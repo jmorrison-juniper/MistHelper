@@ -25,4 +25,4 @@ pytest-timeout==2.4.0
 httpx2==2.16.2
 
 # Run Redis Lua commands in memory without a Redis service (issue #2050).
-fakeredis[lua]==2.40.0
+fakeredis[lua]==2.41.0
