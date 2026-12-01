@@ -94,7 +94,7 @@ class DiffResult:
 class DiffService:
     """Compute field-level diffs between config revisions (R-03).
 
-    Uses deepdiff 8.x with ``ignore_order=True`` and ``verbose_level=2``
+    Uses deepdiff 9.x with ``ignore_order=True`` and ``verbose_level=2``
     to produce old/new value pairs.
     """
 
