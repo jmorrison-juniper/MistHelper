@@ -75,7 +75,7 @@ Juniper Mist Cloud networks.
 - **R-01**: All Mist API calls isolated to Celery workers (never in API request path)
 - **R-02**: LIST-partitioned tables by org_id for multi-tenant scalability
 - **R-04**: Temporal queries use `captured_at <= timestamp ORDER BY desc LIMIT 1`
-- **R-05**: deepdiff 8.x for JSON config diffing
+- **R-05**: deepdiff 9.x for JSON config diffing
 - **R-06**: Saga pattern for multi-step rollback
 - **R-09**: KEDA-ready auto-scaling via queue depth
 

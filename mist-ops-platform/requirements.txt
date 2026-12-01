@@ -24,6 +24,8 @@ authlib==1.9.10
     # via mist-ops-platform (mist-ops-platform/pyproject.toml)
 billiard==4.3.2
     # via celery
+cachebox==6.2.11
+    # via deepdiff
 celery==5.7.0
     # via mist-ops-platform (mist-ops-platform/pyproject.toml)
 certifi==2026.11.20
@@ -53,7 +55,7 @@ cryptography==50.0.2
     #   mist-ops-platform (mist-ops-platform/pyproject.toml)
     #   authlib
     #   joserfc
-deepdiff==8.6.2
+deepdiff==9.2.1
     # via mist-ops-platform (mist-ops-platform/pyproject.toml)
 deprecation==2.1.0
     # via mistapi
