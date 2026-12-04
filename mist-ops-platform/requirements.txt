@@ -217,7 +217,7 @@ tzlocal==5.4.5
     #   celery
 urllib3==2.8.0
     # via requests
-uvicorn==0.54.0
+uvicorn==0.55.0
     # via mist-ops-platform (mist-ops-platform/pyproject.toml)
 vine==5.1.0
     # via
