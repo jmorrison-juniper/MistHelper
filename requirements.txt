@@ -141,7 +141,7 @@ numpy==2.5.5
     #   contourpy
     #   matplotlib
     #   misthelper
-openai==3.57.0
+openai==3.61.0
     # via misthelper
 packaging==26.3
     # via
