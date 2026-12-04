@@ -35,7 +35,7 @@ cffi==2.1.1 ; platform_python_implementation != 'PyPy'
     #   pynacl
 cfgv==3.5.0
     # via pre-commit
-charset-normalizer==3.5.2
+charset-normalizer==3.5.3
     # via
     #   pdfminer-six
     #   requests
