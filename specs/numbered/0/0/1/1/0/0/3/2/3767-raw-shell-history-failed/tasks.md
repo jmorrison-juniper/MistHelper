@@ -15,8 +15,8 @@
 | T003 | verified-present | FR-003 | none |
 | T004 | verified-present | FR-005 | none |
 | T005 | verified-present | FR-006 | none |
-| T006 | open | FR-004 | T001, T004 |
-| T007 | open | FR-004 | T006 |
+| T006 | verified-present | FR-004 | T001, T004 |
+| T007 | verified-present | FR-004 | T006 |
 | T008 | absent | FR-007, FR-008 | T007 and owner authorization |
 | T009 | absent | FR-008 | T008 |
 | T-LOCAL-GATES | open | FR-009, FR-010 | T007, and T009 when T008 applies |
@@ -75,13 +75,16 @@
 - **Depends on**: T001 and T004.
 - **Acceptance**: The run uses Python 3.15.2. The log file `test-artifacts/3767/controlled-run.log` exists. The run count is exactly one.
 - **Verification**: `python -m pytest tests/unit/websocket_streams tests/contract/websocket_streams -x --log-cli-level=DEBUG`. Use the full command with its options in `design/quickstart.md`, section 5.
+- **Status**: verified-present
+
+### T007 Classify the controlled-run signature
 
 - **Requirements**: FR-004, SC-002
 - **Files**: `specs/numbered/0/0/1/1/0/0/3/2/3767-raw-shell-history-failed/design/research.md`
 - **Depends on**: T006.
 - **Acceptance**: Research section "Controlled run result" names the signature, the matched hypothesis, and the reason. If the run passes, the section states "not reproduced".
 - **Verification**: `ste-linter --config .ste-linter.toml --min-score 80 specs/numbered/0/0/1/1/0/0/3/2/3767-raw-shell-history-failed/design/research.md`
-- **Status**: open
+- **Status**: verified-present
 
 ## Phase 3: Authorized fix (conditional)
 
