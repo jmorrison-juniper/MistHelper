@@ -8,8 +8,7 @@
 # rules only. Grade the same files with a dictionary on your own machine too.
 #
 # The `uses:` line pins a full commit SHA of misthelper-devtools, and the
-# comment after it names the release. This copy pins release v0.6.2, the
-# release that requirements-dev.txt and the other callers pin.
+# comment after it names the release. This copy pins release v0.6.5.
 # Re-pin the SHA and the comment together when you adopt a later release, and
 # let Dependabot move the pin with a `github-actions` entry in
 # `.github/dependabot.yml`.
@@ -39,7 +38,7 @@ jobs:
   ste-lint:
     permissions:
       contents: read
-    uses: jmorrison-juniper/misthelper-devtools/.github/workflows/reusable-ste-lint.yml@79a5e45970e876f1656d69520d9635cea1aa25ef # v0.6.4
+    uses: jmorrison-juniper/misthelper-devtools/.github/workflows/reusable-ste-lint.yml@00ba0e51abd0d4b1f374205fe6bdbf3fa1e32c54 # v0.6.5
     with:
       files: README.md AGENTS.md .github/copilot-instructions.md CLAUDE.md documentation/ASD-STE100_writing-guide.md
       config: .ste-linter.toml
