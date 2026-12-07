@@ -49,6 +49,11 @@ Extract the run script of the `sync-issues` job. Run it under bash with three in
 | A | Main | Held. Its pull request is merged. | No `gh issue close` call. The log names the held issue. |
 | B | Main | Not held. Its pull request is merged. | One `gh issue close` call for the issue. |
 | C | Pull request | Held. Its title names this pull request. | No `gh issue close` call. |
+| D | Main | Held, with the main title. The gate fails. | No `gh issue create` call. The log says the issue is open already. |
+| E | Main | Held with the label `Hold`. Its pull request is merged. | No `gh issue close` call. The label match ignores case. |
+| F | Main | Held with `hold`. `HOLD_LABEL` is empty. Its pull request is merged. | One `gh issue close` call. An empty value disables the hold. |
+| G | Main | Held with `keep-open`. The repository sets `HOLD_LABEL=keep-open`. Its pull request is merged. | No `gh issue close` call. The log names `keep-open`. |
+| H | Main | Labeled `hold` only. The repository sets `HOLD_LABEL=keep-open`. Its pull request is merged. | One `gh issue close` call. The default name no longer holds the issue. |
 
 ## 5. Check the prose of the guide
 
@@ -56,7 +61,7 @@ Extract the run script of the `sync-issues` job. Run it under bash with three in
 ste-linter --config .ste-linter.toml --min-score 80 docs/tooling-guide.md
 ```
 
-Expected: the file reports `PASS`. The licensed dictionary is not on this machine, so this run uses the structural rules only. CI runs the full rule set.
+Expected: the file reports `PASS` with a score of at least 80. The output shows `dictionary: used`.
 
 ## 6. Run the local gates for the devtools change
 
@@ -67,7 +72,7 @@ python -m mypy -p misthelper_devtools --config-file pyproject.toml
 python -m pytest
 ```
 
-Expected: `All checks passed!`, `N files would be left unchanged`, `Success: no issues found`, and no failing test.
+Expected: `All checks passed!`, `N files would be left unchanged`, `Success: no issues found`, and no new failing test. Two pytest failures already exist on `origin/main`. T033 lists them.
 
 ## 7. Verify after the merge
 

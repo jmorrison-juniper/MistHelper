@@ -85,7 +85,7 @@ A gate fails on the default branch while a held issue for that gate is open. The
 
 - **SC-001**: In every test run, each issue with the hold label stays open after a passing gate run.
 - **SC-002**: In every test run, each issue without the hold label closes under the current close rule.
-- **SC-003**: After the MistHelper pin change merges, issue 5015 stays open through the next passing run on the default branch.
+- **SC-003**: After the MistHelper pin change merges, issue 5015 stays open through the next passing run on the default branch. The pull request body must not put a closing keyword before `#5015`. See T045.
 - **SC-004**: Before any repository uses the new release, the change passes the shared workflow self-test.
 
 ## Assumptions

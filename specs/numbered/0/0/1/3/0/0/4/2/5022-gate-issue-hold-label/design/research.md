@@ -68,7 +68,7 @@ All open questions from the plan are resolved below. No clarification marker rem
 
 **Decision**: Verify with four checks.
 1. Guard tests in `tests/test_shared_workflow_guards.py`. They check the input default and the hold check in the script text. They run on every platform.
-2. A local behavior run. Run the sync script under bash with a stub `gh` command and a real `jq`. Cover three cases: a held issue on a main run stays open, an unheld issue with a merged pull request closes, and a held issue on a pull request run stays open.
+2. A local behavior run. Run the sync script under bash with a stub `gh` command and a real `jq`. Cover eight cases, A to H. Step 4 of the quickstart lists them.
 3. `actionlint` on the changed workflow.
 4. The devtools `self-test.yml` run in CI. It runs the workflow in dry-run mode. The AGENTS rule requires this run before a consumer pins the commit.
 
@@ -83,7 +83,7 @@ All open questions from the plan are resolved below. No clarification marker rem
 
 **Rationale**: The AGENTS rule requires an upgrade section for each release.
 
-**Known limit**: The local STE run uses the structural rules only. The licensed dictionary is not on this machine. CI uses the full rule set. The final report must state this limit.
+**Result**: The local STE run printed `dictionary: used`. The score was 98 of 100, and the result was PASS.
 
 ## R-09: MistHelper STE scope
 
