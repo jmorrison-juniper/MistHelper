@@ -76,7 +76,7 @@ A gate fails on the default branch while a held issue for that gate is open. The
 
 ### Key Entities *(include if feature involves data)*
 
-- **Gate issue**: An issue that the gate-issue sync opens for a failed gate. Its title names the gate. A pull request run adds the number of that pull request to the title.
+- **Gate issue** (also called a quality-gate issue): An issue that the gate-issue sync opens for a failed gate. Its title names the gate. A pull request run adds the number of that pull request to the title. In this record, *gate issue* and *quality-gate issue* name the same type. The git tag is written `v0.6.6`. In prose, the version is written as release 0.6.6.
 - **Hold label**: A label that a maintainer adds to a gate issue. The label keeps the issue open. A maintainer closes the issue after review.
 
 ## Success Criteria *(mandatory)*

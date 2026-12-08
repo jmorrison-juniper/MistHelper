@@ -174,7 +174,7 @@
 
 - [X] T032 [devtools] Run the STE check in `%TEMP%\devtools-work`: `ste-linter --config .ste-linter.toml --min-score 80 docs/tooling-guide.md`. Expect `PASS`. Repair the prose until it passes. Record that the run printed `dictionary: used`. The score was 98 of 100, and the result was PASS.
 
-- [X] T033 [devtools] Run the local gates in `%TEMP%\devtools-work` and record each output. Result: `ruff`, `black`, and `mypy` pass. `pytest` reports two failures, and both also fail on `origin/main`. `test_the_network_read_compares_the_remote_copy` needs network access. `test_each_implicit_dictionary_lookup_tier[0]` expects a POSIX path separator. This change adds no failure.
+- [X] T033 [devtools] Run the local gates in `%TEMP%\devtools-work` and record each output. Result: `ruff`, `black`, and `mypy` pass. `pytest` reports two failures, and both also fail on `origin/main`. `test_the_network_read_compares_the_remote_copy` needs network access. `test_each_implicit_dictionary_lookup_tier[0]` expects a POSIX path separator. This change adds no failure. Follow-up: devtools PR #105 fixes both failures, and the suite passes on Windows.
   - `python -m ruff check .` expects `All checks passed!`.
   - `python -m black --check .` expects `N files would be left unchanged`.
   - `python -m mypy -p misthelper_devtools --config-file pyproject.toml` expects `Success: no issues found`.
@@ -205,7 +205,7 @@
 
 - [X] T041 [MistHelper] Change the gate-issue pin in `[MistHelper] .github/workflows/ci.yml` on line 1317. Replace `00ba0e51abd0d4b1f374205fe6bdbf3fa1e32c54 # v0.6.5` with `<merge SHA> # v0.6.6`. Change no other line. Confirm with `Select-String` that the other pins still use `00ba0e51abd0d4b1f374205fe6bdbf3fa1e32c54`. This satisfies FR-006.
 
-- [X] T042 [MistHelper] Check the changed files. Parse `[MistHelper] .github/workflows/ci.yml` with `python -c "import yaml, sys; yaml.safe_load(open(sys.argv[1], encoding='utf-8'))" .github/workflows/ci.yml`. Expect no error. Run the guardrail tests under `tests/guardrails` that read `specs/`, if the local environment supports them. If it does not, record that CI runs them.
+- [X] T042 [MistHelper] Check the changed files. Parse `[MistHelper] .github/workflows/ci.yml` with `python -c "import yaml, sys; yaml.safe_load(open(sys.argv[1], encoding='utf-8'))" .github/workflows/ci.yml`. Expect no error. Run the guardrail tests under `tests/guardrails` that read `specs/`, if the local environment supports them. If it does not, record that CI runs them. Result (2026-12-08): see T054.
 
 - [X] T043 [MistHelper] Commit in `%TEMP%\misthelper-work`. The subject is `feat(ci): keep held quality-gate issues open`. The body holds `Closes #5022` and `Refs #5015`. Include `.github/workflows/ci.yml`, `.specify/feature.json`, and the spec record under `specs/numbered/0/0/1/3/0/0/4/2/5022-gate-issue-hold-label/`. Add the Co-authored-by trailer. Run `git fetch origin` and `git rebase origin/main` first. Push with `git push -u origin feat/5022-gate-issue-hold-label`.
 
@@ -230,7 +230,19 @@
 
 - [X] T049 [MistHelper] Confirm the closing references. Run `gh issue view 5022 --repo jmorrison-juniper/MistHelper --json state` and `gh issue view 101 --repo jmorrison-juniper/misthelper-devtools --json state`. Both issues must be closed.
 
-- [ ] T050 Remove the scratch folders after the merges. The folders are `%TEMP%\devtools-work`, `%TEMP%\misthelper-work`, `%TEMP%\hold-harness`, and `%TEMP%\speckit-bodies`. Clear the read-only attribute on the git object files first. Keep the harness output in the final report.
+- [X] T050 Remove the scratch folders after the merges. The folders are `%TEMP%\devtools-work`, `%TEMP%\misthelper-work`, `%TEMP%\hold-harness`, and `%TEMP%\speckit-bodies`. Clear the read-only attribute on the git object files first. Keep the harness output in the final report. Done on 2026-12-08. The four folders are deleted. The behavior check is now the class in misthelper-devtools (T052).
+
+### Review follow-up (2026-12-08)
+
+The speckit analysis left three low findings (L1, L2, and L4) open. Two devtools tests also failed on Windows. Issue #5026 tracks this follow-up. Each task records its result.
+
+- [X] T051 [devtools] Fix the two Windows test failures. Issue #103 and PR #105 (squash commit 3e4718d). The suite passes on Windows, and both tests pass on Ubuntu. This resolves the note in T033.
+- [X] T052 [devtools] Add a run-time check of the hold rules. Issue #104 and PR #106 (squash commit f6afd5b). The class `TestQualityGateHoldBehavior` runs ten cases on Linux. In CI on Ubuntu, the tests job rose from 984 to 994 passed, with 11 skipped before and after. The class skips on Windows and macOS. This resolves L1.
+- [X] T053 [MistHelper] Check the earlier-release edge case. Run the ten cases against the v0.6.5 workflow (commit `00ba0e5`). Rows 1 to 4 fail, and rows 5 to 10 pass. A repository that keeps v0.6.5 keeps the old behavior until it upgrades. This resolves L1.
+- [X] T054 [MistHelper] Check the guardrail tests. Run `tests/guardrails/test_process_folder_structure.py` and `tests/guardrails/test_spec_route_contract.py` with the MistHelper environment. The result is 54 passed, 1 skipped, and 1 failed. The failure is `test_unsafe_feature_selection_fails[symlink]`. This Windows account lacks the symlink privilege (WinError 1314). CI runs `tests/guardrails` in the shard `root-and-contracts`, which passed in run 47950418037 on main. This resolves L4.
+- [X] T055 [MistHelper] Define the terms. In Key Entities, "gate issue" and "quality-gate issue" name the same type. The tag is `v0.6.6`, and the prose form is release 0.6.6. This resolves L2.
+- [X] T056 [ops] Recreate the one-time check for 2026-12-15 at 03:00 UTC. The earlier entry was missing from the automation list. The new entry is enabled. It checks the 2026-12-14 runs, CircuitStats, and the hold label. This task has no repository change.
+- [ ] T057 [MistHelper] After this change merges, confirm that issue #5015 stays open after the next passing `Quality Gates` run on `main`. This check is pending.
 
 ---
 
@@ -281,7 +293,7 @@ User Stories 1 and 2 are both P1. The MVP is Phases 1 to 4. It gives the owner t
 
 ## Notes
 
-- Every new executable line in the workflow and in the tests has a trailing comment. This follows the AGENTS rule.
+- Every new executable line in the workflow has a trailing comment. This follows the AGENTS rule. The class in T052 follows the session style rule instead, with comments only where clarification is needed.
 - Bash log lines use ASCII only. Each action has a log line.
 - Process tasks name the command and the branch instead of a file. Each file-changing task names its file.
 - Avoid any line with a semicolon in the documentation text. The STE gate rejects it.

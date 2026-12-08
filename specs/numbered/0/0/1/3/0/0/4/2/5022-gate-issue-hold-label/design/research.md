@@ -68,14 +68,14 @@ All open questions from the plan are resolved below. No clarification marker rem
 
 **Decision**: Verify with four checks.
 1. Guard tests in `tests/test_shared_workflow_guards.py`. They check the input default and the hold check in the script text. They run on every platform.
-2. A local behavior run. Run the sync script under bash with a stub `gh` command and a real `jq`. Cover eight cases, A to H. Step 4 of the quickstart lists them.
+2. A behavior run. The class `TestQualityGateHoldBehavior` in `tests/test_shared_workflow_guards.py` runs the sync script under Linux bash with a stub `gh` command and a real `jq`. It covers ten cases, and step 4 of the quickstart lists them. CI runs it on Ubuntu.
 3. `actionlint` on the changed workflow.
 4. The devtools `self-test.yml` run in CI. It runs the workflow in dry-run mode. The AGENTS rule requires this run before a consumer pins the commit.
 
 **Rationale**: The guard tests follow the existing style of the file. The behavior run exercises the bash logic that a static test cannot reach. The CI self-test is the gate that the repository rules require.
 
 **Alternatives considered**:
-- Add a pytest case that runs bash with stub tools. Rejected. The repository runs its tests on Windows, macOS, and Linux. Bash and `jq` are not available on every platform. The behavior run is a documented local check instead.
+- Add a pytest case that runs bash with stub tools. Rejected at first, then accepted on 2026-12-08. The devtools CI runs its tests on Ubuntu, where bash 4 and `jq` exist. The class skips on Windows and macOS with a reason, so no platform fails for a missing tool. Devtools PR #106 adds the class.
 
 ## R-08: Documentation gate
 
