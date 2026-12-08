@@ -9,9 +9,9 @@ This guide checks the change in misthelper-devtools first. Then it checks the Mi
 ## Prerequisites
 
 - Git, the GitHub CLI signed in as `jmorrison-juniper`, and Python 3.13.
-- A checkout of `misthelper-devtools` on the branch `feat/101-gate-issue-hold-label`.
+- A checkout of `misthelper-devtools` at `main`, which includes release v0.6.6.
 - `actionlint` version 1.7.12. CI uses this version.
-- `jq` version 1.7 or later. The behavior check in step 4 needs it.
+- Linux with bash 4 and `jq` version 1.7 or later, for the behavior check in step 4. CI runs it on Ubuntu.
 
 ## 1. Prepare the devtools environment
 
@@ -27,7 +27,7 @@ python -m pip install -e ".[dev]"
 python -m pytest tests/test_shared_workflow_guards.py -q
 ```
 
-Expected: every test passes. Before the change, the new hold cases fail.
+Expected: every test passes. On Windows and macOS, the class `TestQualityGateHoldBehavior` skips.
 
 ## 3. Lint the workflow
 
@@ -39,21 +39,30 @@ Expected: no output.
 
 ## 4. Run the behavior check
 
-Extract the run script of the `sync-issues` job. Run it under bash with three inputs:
-- A stub `gh` command. It records each call and returns canned JSON for the issue list and the pull request state.
-- The real `jq` command.
-- The environment variables that the workflow sets, such as `GITHUB_REF`, `EVENT_NAME`, `SCOPE`, `DEFAULT_BRANCH`, `HOLD_LABEL`, and `RESULTS`.
+The check is the class `TestQualityGateHoldBehavior` in `tests/test_shared_workflow_guards.py`, from devtools PR #106. It runs the `sync-issues` script under Linux bash, with a stub `gh` command and the real `jq`. Run it on Linux:
 
-| Case | Run | Issue | Expected result |
+```bash
+python -m pytest tests/test_shared_workflow_guards.py -k HoldBehavior -q
+```
+
+Expected: 10 passed. Windows and macOS skip the class, because the script needs bash 4 and `jq`. CI runs the class on Ubuntu.
+
+| Row | Case | Spec reference | Expected result |
 | - | - | - | - |
-| A | Main | Held. Its pull request is merged. | No `gh issue close` call. The log names the held issue. |
-| B | Main | Not held. Its pull request is merged. | One `gh issue close` call for the issue. |
-| C | Pull request | Held. Its title names this pull request. | No `gh issue close` call. |
-| D | Main | Held, with the main title. The gate fails. | No `gh issue create` call. The log says the issue is open already. |
-| E | Main | Held with the label `Hold`. Its pull request is merged. | No `gh issue close` call. The label match ignores case. |
-| F | Main | Held with `hold`. `HOLD_LABEL` is empty. Its pull request is merged. | One `gh issue close` call. An empty value disables the hold. |
-| G | Main | Held with `keep-open`. The repository sets `HOLD_LABEL=keep-open`. Its pull request is merged. | No `gh issue close` call. The log names `keep-open`. |
-| H | Main | Labeled `hold` only. The repository sets `HOLD_LABEL=keep-open`. Its pull request is merged. | One `gh issue close` call. The default name no longer holds the issue. |
+| 1 | Held issue stays open on a main run | US1 scenario 1, SC-001 | No close call. The log names the hold label. |
+| 2 | Held issue stays open on a pull request run | US1 scenario 2 | No close call. |
+| 3 | Label match ignores case | FR-001 | No close call. |
+| 4 | Repository name keeps a labeled issue open | FR-002 | No close call. The log names the repository name. |
+| 5 | Repository name replaces the default name | FR-002 | One close call. |
+| 6 | Empty name disables the hold | FR-002, VR-03 | One close call. |
+| 7 | Unheld issue of a merged pull request closes | US2 scenario 1, SC-002 | One close call. A removed label gives this result. |
+| 8 | Unheld issue of an open pull request stays open | US2 scenario 2 | No close call. |
+| 9 | Failing gate with a held issue opens no new issue | US3, FR-004 | No create call. |
+| 10 | Held issue that a person closed is not touched | Edge case: a person closes a held issue | No close call and no create call. |
+
+Earlier release: a repository that keeps v0.6.5 keeps closing held issues until it upgrades. Run the same ten cases against the v0.6.5 workflow, commit `00ba0e5`. Rows 1 to 4 fail, and rows 5 to 10 pass.
+
+Local check (2026-12-08): on Windows, the class ran with its platform skip removed for that run only. It passed ten cases with v0.6.6, and four failed with v0.6.5.
 
 ## 5. Check the prose of the guide
 
@@ -72,7 +81,7 @@ python -m mypy -p misthelper_devtools --config-file pyproject.toml
 python -m pytest
 ```
 
-Expected: `All checks passed!`, `N files would be left unchanged`, `Success: no issues found`, and no new failing test. Two pytest failures already exist on `origin/main`. T033 lists them.
+Expected: `All checks passed!`, `N files would be left unchanged`, `Success: no issues found`, and no failing test. Devtools PR #105 fixed the two tests that failed on Windows.
 
 ## 7. Verify after the merge
 
