@@ -114,7 +114,7 @@ dev = [
     "pytest-playwright==0.10.0",  # supplies the `page` fixture; playwright alone has no pytest plugin
     "bandit[toml]==1.9.4",
     "pip-audit==2.10.1",
-    "pylint==4.1.4",
+    "pylint==4.1.5",
     "radon==6.0.1",
     "vulture==2.16",
     "pydocstyle[toml]==6.3.0",
