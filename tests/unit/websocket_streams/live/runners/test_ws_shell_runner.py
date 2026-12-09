@@ -4,7 +4,7 @@ from __future__ import annotations  # Keep annotations lazy for Python 3.13.
 
 import json  # Structured shell records must parse as bounded JSON objects.
 import logging  # caplog checks that logs contain no terminal secrets.
-import threading  # Raw-output tests delay close until after the client starts reading.
+import threading  # Silent and drop devices close from a timer thread.
 import time  # Tests use bounded waits for the reader thread.
 
 import pytest  # The tests use fixtures and exception assertions.
@@ -184,12 +184,10 @@ class RawOutputDevice:
         self._chunks = chunks  # Tests use split UTF-8 and control sequences.
 
     def on_connect(self, connection: FakeConnection) -> None:
-        """Send configured chunks to the client."""
+        """Send configured chunks to the client, then close the shell."""
         for chunk in self._chunks:  # Each chunk becomes one text frame.
             connection.send_binary(chunk)  # Binary frames keep split UTF-8 bytes exact.
-        timer = threading.Timer(0.2, connection.send_close, args=(1000,))  # Let the client read every output frame.
-        timer.daemon = True  # A test failure must not keep the process alive.
-        timer.start()  # End the shell normally after the output frames.
+        connection.send_close(1000)  # Close at once, because a silent gap lets the keepalive close the session first.
 
 
 class RaisingSession(StreamSession):

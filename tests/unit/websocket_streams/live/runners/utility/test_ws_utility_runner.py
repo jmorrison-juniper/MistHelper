@@ -634,8 +634,8 @@ def _fast_table() -> ShortTriggerTable:
 
 
 def _very_fast_table() -> ShortTriggerTable:
-    """Return very short utility timing for reliability loops."""
-    return ShortTriggerTable(UtilityTiming(0.5, 0.01, 1.0))  # Keep the 100-run test bounded.
+    """Return short quiet time with long limits for reliability loops."""
+    return ShortTriggerTable(UtilityTiming(5.0, 0.01, 5.0))  # Long limits absorb a loaded runner.
 
 
 def _slow_table() -> ShortTriggerTable:

@@ -2,7 +2,7 @@
 
 ## Summary
 
-The reported failure is `test_shell_history_preserves_raw_control_and_split_utf8_bytes` at accepted main. The assertion expects `finished` and observes `failed`. No scanned CI log shows this test as FAILED. The leading hypothesis is a keepalive dead-peer close during the silent window that the test device creates. One controlled run must confirm that hypothesis. This authoring step did not run the test, because the brief forbids test runs.
+The reported failure is `test_shell_history_preserves_raw_control_and_split_utf8_bytes` at accepted main. The assertion expects `finished` and observes `failed`. No scanned CI log shows this test as FAILED. The leading hypothesis is a keepalive dead-peer close during the silent window that the test device creates. One controlled run did not reproduce the failure. A deterministic check that delays each keepalive pong confirmed the mechanism. The fix removes the silent window from the test device.
 
 ## Decisions
 
@@ -164,15 +164,62 @@ Step 6 is hypothesis H1. The window is 0.05 seconds, plus or minus the 0.025-sec
 
 | ID | Hypothesis | Evidence for | Evidence against or gap | Status |
 | - | - | - | - | - |
-| H1 | Dead-peer close during the 0.2-second silent window | Failure path steps 1 to 7. Test profile and production default differ by 400 times (R-05, R-21). No checked log shows FAILED (R-46). | No log of the failing run. The issue omits the session reason. | Leading and unconfirmed. T006 and T007 decide it. |
-| H2 | Environment difference: local Python 3.13 and an untracked `coverage.ini` | The issue names Python 3.13 and `--cov-config=coverage.ini` (issue body). | The pin is 3.15 (R-36). CI uses 3.15 (R-37). `coverage.ini` is absent (R-29, R-30). | Confounder. T006 uses 3.15.2 and no `coverage.ini`. |
-| H3 | Candidate server change causes the failure | The failing run used the candidate test file set (R-25). | The change adds a None guard. For a None handler, the old and new forms both skip `on_connect` (U-1). Main already uses the `getattr` form (R-26). | Excluded unless the log shows the fake cloud as the cause. |
-| H4 | Order-dependent shared state from tests that run earlier in the same scope | AGENTS.md requires repair when a test fails in a full run and passes alone (R-55). | The CI scan shows no FAILED line in the full scope (R-46). The test was not run alone (U-8). | Open. T006 uses the same scope as the failing run. |
+| H1 | Dead-peer close during the 0.2-second silent window | Failure path steps 1 to 7. Test profile and production default differ by 400 times (R-05, R-21). No checked log shows FAILED (R-46). | No log of the failing run. The issue omits the session reason. | Mechanism confirmed by the deterministic check. The historical trigger is not reproduced without injection. See Deterministic Keepalive Check. |
+| H2 | Environment difference: local Python 3.13 and an untracked `coverage.ini` | The issue names Python 3.13 and `--cov-config=coverage.ini` (issue body). | The pin is 3.15 (R-36). CI uses 3.15 (R-37). `coverage.ini` is absent (R-29, R-30). | Not supported by the controlled run. The test passed on Python 3.15.2 without `coverage.ini`. |
+| H3 | Candidate server change causes the failure | The failing run used the candidate test file set (R-25). | The change adds a None guard. For a None handler, the old and new forms both skip `on_connect` (U-1). Main already uses the `getattr` form (R-26). The candidate also replaces the half-close with a full close in `send_close`. The first record did not analyze that change. | Not supported by the controlled run. The candidate server closed the connection normally. The full close is a risk. See Candidate Server Risk. |
+| H4 | Order-dependent shared state from tests that run earlier in the same scope | AGENTS.md requires repair when a test fails in a full run and passes alone (R-55). | The CI scan shows no FAILED line in the full scope (R-46). The test was not run alone (U-8). | Not supported by the controlled run. The test passed in the same scope as the failing run. |
 | H5 | No output before the close, which causes NO_ANSWER | Outcome row 3 gives NO_ANSWER when no output was seen (R-09). | The chunks arrive first on the same connection, so the device must fail before output. | Unlikely. |
 
 ## Controlled Run Result
 
-No controlled run took place in this authoring step. The brief forbids test runs for this record. Task T006 runs the command in `design/quickstart.md` once. Task T007 records the signature and the hypothesis result in this section.
+Task T006 ran the command in `design/quickstart.md`, section 5, one time. Task T007 classified the log.
+
+| Item | Result |
+| - | - |
+| Environment | Python 3.15.2 in the `.venv` of the issue worktree. `websocket-client` 1.9.2 and `mistapi` 0.64.1 come from `uv.lock`. |
+| Code under test | Candidate commit `12f10ece0901452bd71eb1baa563ee77de5687db`, in a detached worktree. |
+| Deviation | Section 4 of the quickstart cannot run on the candidate. The candidate has no `uv.lock`, so `uv sync --locked` has no lock to check. The run used the `.venv` of the issue worktree. The record does not claim that the two dependency sets match. |
+| Summary line | `1 failed, 133 passed, 1 warning in 31.59s` |
+| Log SHA256 | `E860E389D3A274B2EF7C44D9182FFB33D4EA691F0A23D6ABBBCD74BD24EDCBCF` |
+| Stop point | The `-x` option stopped the run at `test_capture_stop_sends_delete_only_for_matching_capture`, in `tests/unit/websocket_streams/live/runners/utility/test_ws_utility_runner.py`, at 35 percent. That test is outside this issue. One separate run of it on current `main` passed. |
+| Target result | `test_shell_history_preserves_raw_control_and_split_utf8_bytes` passed. Its call phase took 0.24 seconds. |
+| Signature | S3, normal close. The log line reads `"code":1000,"dropped":true,"status":"output"`. |
+| Keepalive | Three pings started at quiet times of 0.061, 0.062, and 0.068 seconds. The first two pings received a pong, opcode 10, before the 0.1-second threshold. The close frame, opcode 8, arrived after the third ping. |
+| Hypothesis H1 | Not confirmed. The run shows no dead-peer close. |
+
+**Result: not reproduced.** The issue stays open. No fixture change is made. Task T008 stays absent, because it needs H1 confirmed by log evidence.
+
+The candidate server closes the socket after it sends the close frame. This run gives no log evidence that this change causes a failure. The record does not name it as the cause.
+
+## Deterministic Keepalive Check
+
+The owner authorized one deterministic check outside the one-run limit. The check delays each keepalive pong in a scratch test. The scratch file stays in the ignored folder `test-artifacts/3767/`, and no repository file changes.
+
+The check uses Python 3.15.2 in the issue worktree at `origin/main` commit `8e46861ff`, before the fix. The keepalive window is 0.1 seconds, which is two read timeouts of 0.05 seconds. A pong that arrives after about 0.05 seconds lets the window expire.
+
+| Condition | Pong delay | Runs | Final state | Pings sent | Close signature |
+| - | - | - | - | - | - |
+| Control | 0 seconds | 1 | finished | 3 | S3, code 1000 |
+| Below the threshold | 0.01 seconds | 1 | finished | 2 | S3, code 1000 |
+| Above the threshold, before the fix | 0.2 seconds | 3 | failed in 3 of 3 runs | 1 per run | S1, code None, dropped true |
+| Above the threshold, after the fix | 0.2 seconds | 3 | finished in 3 of 3 runs | 0 per run | S3, code 1000 |
+
+The first failed run has a log SHA256 of `D124DC191C11A8D294E6AA02B5499AF7F6D71F9C32DF165461561421DB0A7916`. Its key events are `keepalive_ping_started`, then `socket_close_started`, then `terminal_connection_closed` with `code None`, `dropped true`, and `status output`. The outcome is `failed`.
+
+H1 is confirmed as a mechanism. A pong delayed past the window closes a shell that already sent its output. The session then reads FAILED. The historical failure may have come from a slow pong on a loaded host. That trigger is inferred, and this record does not claim it.
+
+## Fix Verification
+
+Task T008 removes the 0.2-second close delay from `RawOutputDevice.on_connect`. The device sends its output and then the close frame at once. The assertions do not change.
+
+- The target test passed in 25 of 25 loop runs.
+- The runner test file passed with 26 tests.
+- The WebSocket scope (`tests/unit/websocket_streams` and `tests/contract/websocket_streams`) gave 801 passed and 5 skipped. The baseline on `origin/main` gave the same result.
+- The 0.2-second delay check gave zero pings and a `finished` state in each of three runs.
+
+## Candidate Server Risk
+
+The #3760 candidate replaces the half-close in `send_close` with a full close, which calls `drop`. A full close can reset the connection when the client has unread bytes. Current `main` keeps the half-close. The owner of #3760 must keep the half-close before the candidate merges. This record did not test the combination with the immediate close in this fix.
 
 ## Sources
 
