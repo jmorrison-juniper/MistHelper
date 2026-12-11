@@ -37,10 +37,10 @@ Menu 238 will select from the current session's MSP grants when they exist. A si
 - **Principle I**: The specification uses the managed eight-level base-5 route. The new `design/` directory has five children or fewer. No direct child is added under `specs/`.
 - **Principle II**: Keep selection behavior in the existing exporter class. Use small methods instead of a wrapper or a new module.
 - **Principle III**: Use `InputUtils.safe_input` for the numbered selection. Cancelled or invalid input must stop before the API request and output writes.
-- **Principle IV**: Run each applicable local gate and follow the repository pull request pipeline. The change does not alter production configuration or device state.
+- **Principle IV**: Follow the full repository pipeline. Commit, rebase, push, open a pull request, pass CI, merge by squash, wait for the main image build, verify the image revision, and confirm deployment health. Require user approval before production deployment.
 - **Principle V**: Keep new output and log text in ASCII. Do not log credentials or tokens.
-- **Principle VI**: Add an explanatory inline comment to each new executable code line.
-- **Principle VII**: Log before and after selection. Keep the existing API and export action logs.
+- **Principle VI**: Add an explanatory inline comment to each new executable code line. Include this requirement in the implementation tasks.
+- **Principle VII**: Log before and after each new selection action. Include this requirement in the implementation tasks and keep the existing API and export action logs.
 - **Mist Cloud**: Keep `listMspLicenses` as the only license request. Do not use direct HTTP or add a request to discover MSPs.
 - **Data and output**: Do not change the export schema, filenames, primary keys, or output backends.
 - **Compatibility**: Accept an exact MSP ID from the existing web portal when it matches a current grant. Keep the manual prompt when no grants exist.
@@ -126,6 +126,7 @@ No constitution violation is planned. Keep the existing `licenses` entry point w
 4. Return before the SDK call and file writes when the operator cancels or enters an invalid value.
 5. Keep `listMspLicenses`, its output files, its natural keys, and all output backends unchanged.
 6. Add focused tests, the issue changelog fragment, and the required quality evidence.
+7. Commit the feature, rebase on `origin/main`, push, open a pull request, pass checks, and follow the serial merge process. Wait for the main image build and verify its revision. Require user approval before deployment.
 
 ### Post-Design Gate
 
