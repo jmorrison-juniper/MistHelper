@@ -63,7 +63,7 @@ No shared source module, API transport, or data schema change is required.
 - [x] T010 Run the Spec Kit consistency analysis on `spec.md`, `plan.md`, `tasks.md`, and files under `specs\numbered\0\0\1\3\0\1\1\0\5030-msp-picker\design\`.
 - [x] T011 Commit all feature files, including the README, source, tests, Spec Kit artifacts, and changelog fragment. Use a Conventional Commit message and the required co-author trailer.
 - [x] T012 Rebase `5030-msp-picker` on `origin/main`, rerun affected gates, and run the changed-test gate from `.github\copilot-instructions.md` before push.
-- [ ] T013 Push the feature branch and open a pull request with `.github\PULL_REQUEST_TEMPLATE.md`. Include `Closes #5030` and local gate results.
+- [x] T013 Push branch `5030-msp-picker` and open PR #5031 with `.github\PULL_REQUEST_TEMPLATE.md`. Include `Closes #5030` and local gate results.
 - [ ] T014 Run `gh pr checks <number> --watch` for required checks in `.github\workflows\ci.yml` and `.github\workflows\codeql.yml`. Follow the serial merge policy. Squash only after checks pass and the owner approves.
 - [ ] T015 After merge, wait for `.github\workflows\container-build.yml` and verify the image revision matches the merged commit.
 - [ ] T016 Deploy the image from `compose.yml` and verify product health. Keep this task blocked until the user approves production deployment.
