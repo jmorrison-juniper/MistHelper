@@ -1,6 +1,6 @@
 # Implementation Plan: MSP Picker for License Export
 
-**Branch**: `3924-msp-picker` | **Date**: 2026-12-11 | **Spec**: [spec.md](./spec.md)
+**Branch**: `5030-msp-picker` | **Date**: 2026-12-11 | **Spec**: [spec.md](./spec.md)
 
 **Input**: Issue #5030 and the request to select an MSP for menu 238.
 
@@ -35,7 +35,7 @@ Menu 238 will select from the current session's MSP grants when they exist. A si
 ### Gate Results
 
 - **Principle I**: The specification uses the managed eight-level base-5 route. The new `design/` directory has five children or fewer. No direct child is added under `specs/`.
-- **Principle II**: Keep selection behavior in the existing exporter class. Use small methods instead of a wrapper or a new module.
+- **Principle II**: Keep selection behavior in a private nested class under the existing exporter. Do not add a module-level name or a new module.
 - **Principle III**: Use `InputUtils.safe_input` for the numbered selection. Cancelled or invalid input must stop before the API request and output writes.
 - **Principle IV**: Follow the full repository pipeline. Commit, rebase, push, open a pull request, pass CI, merge by squash, wait for the main image build, verify the image revision, and confirm deployment health. Require user approval before production deployment.
 - **Principle V**: Keep new output and log text in ASCII. Do not log credentials or tokens.
@@ -54,8 +54,11 @@ For repository structure and generated files:
   Commit form that the pull request title guard accepts.
 - If repository workflow requires a direct child in an established process
   folder, confirm that the change adds only its own unique record.
-- Record existing process-folder debt and a separate incremental remediation
-  action.
+- On 2026-12-11, `specs/` had 795 direct entries, and `changelog.d/` had 337.
+  This feature adds no direct entry under `specs/` and adds one required,
+  unique fragment under `changelog.d/`.
+- Track a separate follow-up with the release coordinator to assess grouped
+  fragment support before anyone changes the `changelog.d/` path.
 - Confirm that product outputs remain under `data/`.
 - Generated test evidence MAY use the established, git-ignored
   `test-artifacts/` folder.
@@ -110,13 +113,14 @@ src/operations/exporting/export/msp_license_exporter.py
 tests/
 └── unit/export/test_msp_license_exporter.py
 changelog.d/issue-5030-msp-picker.md
+README.md
 ```
 
-**Structure Decision**: Modify the existing MSP license exporter and its unit test. Add one changelog fragment. Keep research, the data model, the menu contract, the quickstart guide, and the checklist under the managed feature route. The web portal keeps its current MSP dropdown.
+**Structure Decision**: Add a private nested MSP source class to the existing license exporter. Keep the module-level surface unchanged. Add one changelog fragment. Keep design artifacts under the managed feature route. Preserve the web portal dropdown.
 
 ## Complexity Tracking
 
-No constitution violation is planned. Keep the existing `licenses` entry point within the method limit by delegating MSP selection to small helpers. Do not add a source module or change the existing exporter hierarchy.
+No constitution violation is planned. The nested MSP source and outer exporter each stay within the five-member limit. Keep every helper within the method limits.
 
 ## Plan of Work
 
@@ -125,7 +129,8 @@ No constitution violation is planned. Keep the existing `licenses` entry point w
 3. Accept the exact grant ID sent by the existing portal control.
 4. Return before the SDK call and file writes when the operator cancels or enters an invalid value.
 5. Keep `listMspLicenses`, its output files, its natural keys, and all output backends unchanged.
-6. Add focused tests, the issue changelog fragment, and the required quality evidence.
+6. Update README.md with the menu 238 selection flow.
+7. Add focused tests, the issue changelog fragment, and the required quality evidence.
 7. Commit the feature, rebase on `origin/main`, push, open a pull request, pass checks, and follow the serial merge process. Wait for the main image build and verify its revision. Require user approval before deployment.
 
 ### Post-Design Gate

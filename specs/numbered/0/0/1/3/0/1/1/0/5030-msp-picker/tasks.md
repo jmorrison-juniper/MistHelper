@@ -34,14 +34,14 @@ No shared source module, API transport, or data schema change is required.
 
 ### Tests for User Story 1
 
-- [ ] T001 [US1] Add tests for one grant, multiple grants, displayed names and roles, duplicate IDs, portal ID input, and manual fallback in `tests\unit\export\test_msp_license_exporter.py`. Run them before source changes.
-- [ ] T002 [US1] Add tests for missing IDs, missing names, cancellation, and invalid choices in `tests\unit\export\test_msp_license_exporter.py`. Assert valid selection makes no discovery request and aborted selection makes no license request or write.
+- [x] T001 [US1] Add tests for one grant, multiple grants, displayed names and roles, duplicate IDs, portal ID input, and manual fallback in `tests\unit\export\test_msp_license_exporter.py`. Run them before source changes.
+- [x] T002 [US1] Test missing IDs, missing names, cancellation, invalid choices, and token redaction in `tests\unit\export\test_msp_license_exporter.py`. Verify rejected input causes no request or write. Verify API errors do not write. Verify no token appears in output or logs.
 
 ### Implementation for User Story 1
 
-- [ ] T003 [US1] Add grant validation and numbered selection helpers in `src\operations\exporting\export\msp_license_exporter.py`. Cite `design/data-model.md` for `MSP Grant.msp_id`, `MSP Grant.msp_name`, `MSP Grant.role`, and `MSP Choice.msp_id`. Add inline comments and before-and-after action logs.
-- [ ] T004 [US1] Update `MSPLicenseExporter.licenses` in `src\operations\exporting\export\msp_license_exporter.py` to use the selection result, keep the manual fallback and portal ID input, and stop before export on cancellation. Add comments and action logs for the new prompt.
-- [ ] T005 [P] [US1] Add the issue release note in `changelog.d\issue-5030-msp-picker.md` with one `###` heading and one bullet for issue #5030.
+- [x] T003 [US1] Add grant validation and numbered selection to a private nested class in `src\operations\exporting\export\msp_license_exporter.py`. Cite `design/data-model.md` for `MSP Grant.msp_id`, `MSP Grant.msp_name`, `MSP Grant.role`, and `MSP Choice.msp_id`. Add comments and before-and-after logs. Do not log credentials.
+- [x] T004 [US1] Update `MSPLicenseExporter.licenses` in `src\operations\exporting\export\msp_license_exporter.py` to use the selection result, keep the manual fallback and portal ID input, and stop before export on cancellation. Add comments and action logs for the new prompt.
+- [x] T005 [P] [US1] Update README.md with the menu 238 selection flow. Add the issue release note in `changelog.d\issue-5030-msp-picker.md` with one `###` heading and one bullet for issue #5030.
 
 **Checkpoint**: Menu 238 must select a known MSP, keep the portal ID answer, and stop safely on cancellation.
 
@@ -49,8 +49,8 @@ No shared source module, API transport, or data schema change is required.
 
 **Purpose**: Verify the user story and preserve repository gates.
 
-- [ ] T006 Run `python -m pytest tests\unit\export\test_msp_license_exporter.py tests\unit\web_portal\test_portal_required_answers.py`.
-- [ ] T007 Run the changed-file quality gates for `src\operations\exporting\export\msp_license_exporter.py` and `tests\unit\export\test_msp_license_exporter.py`.
+- [x] T006 Run `python -m pytest tests\unit\export\test_msp_license_exporter.py tests\unit\web_portal\test_portal_required_answers.py`.
+- [x] T007 Run the changed-file quality gates for `src\operations\exporting\export\msp_license_exporter.py` and `tests\unit\export\test_msp_license_exporter.py`.
   - `python -m ruff check src\operations\exporting\export\msp_license_exporter.py tests\unit\export\test_msp_license_exporter.py`
   - `python -m black --check src\operations\exporting\export\msp_license_exporter.py tests\unit\export\test_msp_license_exporter.py`
   - `python -m py_compile src\operations\exporting\export\msp_license_exporter.py`
@@ -59,10 +59,10 @@ No shared source module, API transport, or data schema change is required.
   - `bandit -c pyproject.toml -r src\operations\exporting\export -q`
   - `symbol-diff --base origin/main src\operations\exporting\export\msp_license_exporter.py`
 - [ ] T008 Run `python -B -m pytest -p no:cacheprovider -s -q tests\guardrails\local_test_quality_loop\test_guidance.py::TestLiveGuides`. After commit and rebase, run `test-quality-analyzer --gate --config .github\test-quality-config.toml --baseline .github\test-quality-baseline.json --changed-from origin/main --full-gate-path .github\workflows\ci.yml --full-gate-path requirements-dev.txt` before push.
-- [ ] T009 Run `ste-linter --config .ste-linter.toml --min-score 80` on `spec.md`, `plan.md`, `tasks.md`, `design\research.md`, `design\data-model.md`, `design\quickstart.md`, `design\contracts\menu-238.md`, and `design\checklists\requirements.md`. Verify the relative links in `plan.md` and `design\checklists\requirements.md`.
-- [ ] T010 Run the Spec Kit consistency analysis on `spec.md`, `plan.md`, `tasks.md`, and files under `specs\numbered\0\0\1\3\0\1\1\0\5030-msp-picker\design\`.
-- [ ] T011 Commit the feature source, tests, and `changelog.d\issue-5030-msp-picker.md` with a Conventional Commit message. Include the required co-author trailer.
-- [ ] T012 Rebase `3924-msp-picker` on `origin/main`, rerun affected gates, and run the changed-test gate from `.github\copilot-instructions.md` before push.
+- [x] T009 Run `ste-linter --config .ste-linter.toml --min-score 80` on `README.md`, `spec.md`, `plan.md`, `tasks.md`, `design\research.md`, `design\data-model.md`, `design\quickstart.md`, `design\contracts\menu-238.md`, and `design\checklists\requirements.md`. Verify the relative links in `README.md`, `plan.md`, and `design\checklists\requirements.md`.
+- [x] T010 Run the Spec Kit consistency analysis on `spec.md`, `plan.md`, `tasks.md`, and files under `specs\numbered\0\0\1\3\0\1\1\0\5030-msp-picker\design\`.
+- [ ] T011 Commit all feature files, including the README, source, tests, Spec Kit artifacts, and changelog fragment. Use a Conventional Commit message and the required co-author trailer.
+- [ ] T012 Rebase `5030-msp-picker` on `origin/main`, rerun affected gates, and run the changed-test gate from `.github\copilot-instructions.md` before push.
 - [ ] T013 Push the feature branch and open a pull request with `.github\PULL_REQUEST_TEMPLATE.md`. Include `Closes #5030` and local gate results.
 - [ ] T014 Run `gh pr checks <number> --watch` for required checks in `.github\workflows\ci.yml` and `.github\workflows\codeql.yml`. Follow the serial merge policy. Squash only after checks pass and the owner approves.
 - [ ] T015 After merge, wait for `.github\workflows\container-build.yml` and verify the image revision matches the merged commit.
@@ -97,7 +97,7 @@ No shared source module, API transport, or data schema change is required.
 ## Parallel Example: User Story 1
 
 ```text
-Task T005: Add the issue release note in changelog.d\issue-5030-msp-picker.md
+Task T005: Update README.md and add the issue release note in changelog.d\issue-5030-msp-picker.md
 Task T001: Add selection tests in tests\unit\export\test_msp_license_exporter.py
 ```
 
