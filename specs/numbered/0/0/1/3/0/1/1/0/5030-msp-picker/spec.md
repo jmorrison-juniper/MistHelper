@@ -25,6 +25,7 @@ An operator runs menu 238 to export MSP license information. When the current se
 3. **Given** one valid MSP grant, **When** the operator starts menu 238, **Then** MistHelper identifies and uses that MSP without asking for an ID.
 4. **Given** no valid MSP grants, **When** the operator starts menu 238, **Then** MistHelper asks for an MSP ID as it does now.
 5. **Given** an invalid choice or cancellation, **When** the operator leaves the picker, **Then** MistHelper makes no export request and writes no export file.
+6. **Given** the existing web portal submits a valid MSP ID, **When** the picker receives it, **Then** MistHelper selects the matching grant.
 
 ### Edge Cases
 
@@ -40,7 +41,7 @@ An operator runs menu 238 to export MSP license information. When the current se
 
 - **FR-001**: When the current session contains multiple valid, unique MSP grants, the menu MUST show one numbered choice for each MSP.
 - **FR-002**: Each choice MUST show the MSP name and role when those values exist.
-- **FR-003**: The menu MUST use the MSP ID that belongs to the selected numbered choice.
+- **FR-003**: The menu MUST use the MSP ID that belongs to the selected choice. It MUST also accept a matching MSP ID from the existing web portal.
 - **FR-004**: When exactly one valid MSP grant exists, the menu MUST identify and use that MSP without asking for an ID.
 - **FR-005**: When no valid MSP grant exists, the menu MUST keep the current manual MSP ID prompt.
 - **FR-006**: The picker MUST show each MSP ID once, even when the session contains repeated grants.
@@ -77,4 +78,5 @@ An operator runs menu 238 to export MSP license information. When the current se
 - The current authenticated session provides the MSP grants that the operator can access.
 - Grants with the same MSP ID refer to the same MSP and appear as one choice.
 - A session without valid MSP grants must retain the manual ID path for existing token-based use.
+- The existing web portal continues to submit a selected MSP ID.
 - Automatically using the only available MSP matches the established interactive login flow.

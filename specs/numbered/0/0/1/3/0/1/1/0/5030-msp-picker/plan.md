@@ -1,0 +1,132 @@
+# Implementation Plan: MSP Picker for License Export
+
+**Branch**: `3924-msp-picker` | **Date**: 2026-12-11 | **Spec**: [spec.md](./spec.md)
+
+**Input**: Issue #5030 and the request to select an MSP for menu 238.
+
+## Summary
+
+Menu 238 will select from the current session's MSP grants when they exist. A single grant will be selected directly. Multiple grants will appear as numbered choices. The existing manual ID prompt remains when no grants exist. The picker will accept the exact MSP ID that the web portal already submits. The existing license request, files, and output fields will remain unchanged.
+
+## Technical Context
+
+**Language/Version**: Python 3.15.2.
+
+**Primary Dependencies**: Existing `mistapi`, `InputUtils`, and `SourceDependencyResolver`. No dependency changes.
+
+**Storage**: Existing CSV, SQLite, ArangoDB, and Redis export paths remain unchanged.
+
+**Testing**: Pytest, Ruff, Black, mypy, STE lint, and the test-quality ratchet.
+
+**Target Platform**: Windows 11, macOS, and Linux command-line sessions.
+
+**Project Type**: Python command-line tool with a web portal that submits an MSP ID.
+
+**Performance Goals**: Build the picker from cached grants and add no Mist Cloud request.
+
+**Constraints**: Preserve the manual ID prompt when grants are unavailable. Preserve the web portal's exact-ID answer. Keep selection cancellation before the license request and file writes.
+
+**Scale/Scope**: Menu 238 only. Do not change other MSP menus or the web portal control.
+
+## Constitution Check
+
+*GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*
+
+### Gate Results
+
+- **Principle I**: The specification uses the managed eight-level base-5 route. The new `design/` directory has five children or fewer. No direct child is added under `specs/`.
+- **Principle II**: Keep selection behavior in the existing exporter class. Use small methods instead of a wrapper or a new module.
+- **Principle III**: Use `InputUtils.safe_input` for the numbered selection. Cancelled or invalid input must stop before the API request and output writes.
+- **Principle IV**: Run each applicable local gate and follow the repository pull request pipeline. The change does not alter production configuration or device state.
+- **Principle V**: Keep new output and log text in ASCII. Do not log credentials or tokens.
+- **Principle VI**: Add an explanatory inline comment to each new executable code line.
+- **Principle VII**: Log before and after selection. Keep the existing API and export action logs.
+- **Mist Cloud**: Keep `listMspLicenses` as the only license request. Do not use direct HTTP or add a request to discover MSPs.
+- **Data and output**: Do not change the export schema, filenames, primary keys, or output backends.
+- **Compatibility**: Accept an exact MSP ID from the existing web portal when it matches a current grant. Keep the manual prompt when no grants exist.
+- **Documentation**: Add one issue-named changelog fragment.
+
+No unresolved design question remains. The current authenticated session provides the grant list, and a session without valid grants uses the existing manual prompt.
+
+For repository structure and generated files:
+
+- Confirm that the commit subject and pull request title use a Conventional
+  Commit form that the pull request title guard accepts.
+- If repository workflow requires a direct child in an established process
+  folder, confirm that the change adds only its own unique record.
+- Record existing process-folder debt and a separate incremental remediation
+  action.
+- Confirm that product outputs remain under `data/`.
+- Generated test evidence MAY use the established, git-ignored
+  `test-artifacts/` folder.
+
+For a feature that uses Juniper Mist Cloud:
+
+- Confirm that every REST request uses a working mistapi method.
+- If the feature proposes an owned WebSocket transport, name the matching
+  mistapi WebSocket path and the contract that it cannot meet.
+- Name the contract tests that prove the SDK path is broken, incomplete, or
+  cannot preserve required output.
+- Confirm that the owned transport preserves SDK authentication and endpoint
+  contracts.
+- Confirm tests cover output, failure handling, safety, and secret redaction.
+- Treat a missing proof or contract test as a failed gate.
+
+## Project Structure
+
+### Documentation (this feature)
+
+```text
+specs/numbered/[base-5-route]/[###-feature]/
+or
+specs/live/[seventeen-base-5-segments]/[timestamp-feature]/
+  spec.md
+  plan.md
+  tasks.md
+  analysis.md
+  design/
+    research.md
+    data-model.md
+    quickstart.md
+    contracts/
+    checklists/
+```
+
+### Source Code (repository root)
+```text
+specs/numbered/0/0/1/3/0/1/1/0/5030-msp-picker/
+├── spec.md
+├── plan.md
+├── tasks.md
+└── design/
+    ├── research.md
+    ├── data-model.md
+    ├── quickstart.md
+    ├── contracts/
+    │   └── menu-238.md
+    └── checklists/
+        └── requirements.md
+src/operations/exporting/export/msp_license_exporter.py
+tests/
+└── unit/export/test_msp_license_exporter.py
+changelog.d/issue-5030-msp-picker.md
+```
+
+**Structure Decision**: Modify the existing MSP license exporter and its unit test. Add one changelog fragment. Keep research, the data model, the menu contract, the quickstart guide, and the checklist under the managed feature route. The web portal keeps its current MSP dropdown.
+
+## Complexity Tracking
+
+No constitution violation is planned. Keep the existing `licenses` entry point within the method limit by delegating MSP selection to small helpers. Do not add a source module or change the existing exporter hierarchy.
+
+## Plan of Work
+
+1. Normalize the cached MSP grants and select one grant by number when multiple unique grants exist.
+2. Select a sole grant directly and keep the manual ID prompt when no valid grants exist.
+3. Accept the exact grant ID sent by the existing portal control.
+4. Return before the SDK call and file writes when the operator cancels or enters an invalid value.
+5. Keep `listMspLicenses`, its output files, its natural keys, and all output backends unchanged.
+6. Add focused tests, the issue changelog fragment, and the required quality evidence.
+
+### Post-Design Gate
+
+The design adds no source module, API request, storage model, output schema, or direct child under `specs/`. The menu continues to use the existing Mist SDK method. Tests will mock the SDK and verify that cancelled selections cause no request or write. The post-design gate passes.
