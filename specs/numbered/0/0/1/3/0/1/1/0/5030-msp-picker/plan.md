@@ -116,6 +116,9 @@ changelog.d/issue-5030-msp-picker.md
 README.md
 ```
 
+The generated menu API references are `documentation/menu-api/interactive-safe.md`
+and `documentation/wiki/Menu-API-Endpoints-Interactive-Safe.md`.
+
 **Structure Decision**: Add a private nested MSP source class to the existing license exporter. Keep the module-level surface unchanged. Add one changelog fragment. Keep design artifacts under the managed feature route. Preserve the web portal dropdown.
 
 ## Complexity Tracking
@@ -129,7 +132,7 @@ No constitution violation is planned. The nested MSP source and outer exporter e
 3. Accept the exact grant ID sent by the existing portal control.
 4. Return before the SDK call and file writes when the operator cancels or enters an invalid value.
 5. Keep `listMspLicenses`, its output files, its natural keys, and all output backends unchanged.
-6. Update README.md with the menu 238 selection flow.
+6. Update README.md and regenerate the two menu API reference pages.
 7. Add focused tests, the issue changelog fragment, and the required quality evidence.
 7. Commit the feature, rebase on `origin/main`, push, open a pull request, pass checks, and follow the serial merge process. Wait for the main image build and verify its revision. Require user approval before deployment.
 
