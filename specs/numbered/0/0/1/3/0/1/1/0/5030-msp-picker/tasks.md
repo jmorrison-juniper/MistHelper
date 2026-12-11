@@ -58,11 +58,11 @@ No shared source module, API transport, or data schema change is required.
   - `radon cc src\operations\exporting\export -j | complexity-gate --max 10`
   - `bandit -c pyproject.toml -r src\operations\exporting\export -q`
   - `symbol-diff --base origin/main src\operations\exporting\export\msp_license_exporter.py`
-- [ ] T008 Run `python -B -m pytest -p no:cacheprovider -s -q tests\guardrails\local_test_quality_loop\test_guidance.py::TestLiveGuides`. After commit and rebase, run `test-quality-analyzer --gate --config .github\test-quality-config.toml --baseline .github\test-quality-baseline.json --changed-from origin/main --full-gate-path .github\workflows\ci.yml --full-gate-path requirements-dev.txt` before push.
+- [x] T008 Run `python -B -m pytest -p no:cacheprovider -s -q tests\guardrails\local_test_quality_loop\test_guidance.py::TestLiveGuides`. After commit and rebase, run `test-quality-analyzer --gate --config .github\test-quality-config.toml --baseline .github\test-quality-baseline.json --changed-from origin/main --full-gate-path .github\workflows\ci.yml --full-gate-path requirements-dev.txt` before push.
 - [x] T009 Run `ste-linter --config .ste-linter.toml --min-score 80` on `README.md`, `spec.md`, `plan.md`, `tasks.md`, `design\research.md`, `design\data-model.md`, `design\quickstart.md`, `design\contracts\menu-238.md`, and `design\checklists\requirements.md`. Verify the relative links in `README.md`, `plan.md`, and `design\checklists\requirements.md`.
 - [x] T010 Run the Spec Kit consistency analysis on `spec.md`, `plan.md`, `tasks.md`, and files under `specs\numbered\0\0\1\3\0\1\1\0\5030-msp-picker\design\`.
 - [x] T011 Commit all feature files, including the README, source, tests, Spec Kit artifacts, and changelog fragment. Use a Conventional Commit message and the required co-author trailer.
-- [ ] T012 Rebase `5030-msp-picker` on `origin/main`, rerun affected gates, and run the changed-test gate from `.github\copilot-instructions.md` before push.
+- [x] T012 Rebase `5030-msp-picker` on `origin/main`, rerun affected gates, and run the changed-test gate from `.github\copilot-instructions.md` before push.
 - [ ] T013 Push the feature branch and open a pull request with `.github\PULL_REQUEST_TEMPLATE.md`. Include `Closes #5030` and local gate results.
 - [ ] T014 Run `gh pr checks <number> --watch` for required checks in `.github\workflows\ci.yml` and `.github\workflows\codeql.yml`. Follow the serial merge policy. Squash only after checks pass and the owner approves.
 - [ ] T015 After merge, wait for `.github\workflows\container-build.yml` and verify the image revision matches the merged commit.
