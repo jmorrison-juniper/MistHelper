@@ -59,33 +59,116 @@ class MSPLicenseExporter:
 
     Why:
         Provides the only MistHelper entry point for the MSP license endpoint.
-        Static methods only, with no per-instance state, matching the peer
-        exporters such as ``SiteApplicationListExporter``.
+        Static exporters have no per-instance state. The nested source class
+        owns cached MSP selection and the SDK call.
     """
 
-    @staticmethod
-    def _fetch(msp_id: str) -> dict[str, Any]:
-        """Call ``listMspLicenses`` for one MSP and return the aggregate payload.
+    class _MSPLicenseSource:
+        """Select an MSP and fetch its license data without adding module symbols."""
 
-        Why:
-            The endpoint is not paginated, so the caller reads ``response.data``
-            instead of running ``mistapi.get_all``.
+        @staticmethod
+        def _fetch(msp_id: str) -> dict[str, Any]:
+            """Call ``listMspLicenses`` for one MSP and return its aggregate payload."""
+            mh = SourceDependencyResolver  # WHY: resolve source dependencies without importing the root module.
+            logger.info("Calling listMspLicenses for msp_id=%s", msp_id)  # Log before the SDK request.
+            response = mistapi.api.v1.msps.licenses.listMspLicenses(mh.apisession, msp_id)  # Use the SDK method.
+            payload = getattr(response, "data", None)  # Read the body from the SDK response.
+            logger.debug("listMspLicenses returned payload_type=%s", type(payload).__name__)  # Log the result type.
+            if not isinstance(payload, dict):  # Reject a body that cannot hold license fields.
+                logger.debug("listMspLicenses returned no dict body")  # Explain the empty result.
+                return {}  # Let the caller report that the MSP has no license data.
+            return payload  # Give the validated body to the row builders.
 
-        Args:
-            msp_id: The MSP identifier the operator supplied.
+        @staticmethod
+        def select_msp_id() -> str | None:
+            """Select a cached MSP or ask for an ID when no grant is available."""
+            logger.info("Reading the MSP grants cached for license export")  # Log before reading session state.
+            grants = MSPLicenseExporter._MSPLicenseSource._unique_msp_grants(  # Normalize cached grant data.
+                SourceDependencyResolver.msp_privileges  # Use only grants from the active session.
+            )
+            logger.debug("Found %d unique MSP grants", len(grants))  # Log the grant count.
+            if not grants:  # Sessions without grants keep the existing manual prompt.
+                logger.info("No cached MSP grants are available; prompting for an MSP ID")  # Explain the fallback.
+                manual_msp_id = InputUtils.prompt_msp_id()  # Preserve token and portal input paths.
+                logger.debug("Manual MSP ID prompt completed; value_present=%s", bool(manual_msp_id))  # Log status.
+                return manual_msp_id  # Pass the validated prompt result to the exporter.
+            if len(grants) == 1:  # A single accessible MSP needs no numbered prompt.
+                selected = grants[0]  # Read the only grant once.
+                msp_id = selected["msp_id"]  # Keep the validated ID for the API call.
+                msp_name = MSPLicenseExporter._MSPLicenseSource._display_value(  # Prepare a safe display label.
+                    selected.get("msp_name") or selected.get("name"), f"MSP-{msp_id[:8]}"  # Use the grant name.
+                )
+                logger.info("Using MSP %s because it is the only available MSP", msp_name)  # Tell the operator.
+                logger.debug("Selected the only cached MSP grant")  # Log the selection result.
+                return msp_id  # Send the only grant to the export flow.
+            return MSPLicenseExporter._MSPLicenseSource._prompt_for_msp(grants)  # Show several MSP choices.
 
-        Returns:
-            The response body as a dict, or an empty dict when the body is absent.
-        """
-        mh = SourceDependencyResolver  # WHY: resolve source dependencies without importing the root module.
-        logger.info("Calling listMspLicenses for msp_id=%s", msp_id)  # Pre-call log.
-        response = mistapi.api.v1.msps.licenses.listMspLicenses(mh.apisession, msp_id)  # SDK call.
-        payload = getattr(response, "data", None)  # The SDK exposes the body on .data.
-        logger.debug("listMspLicenses returned payload_type=%s", type(payload).__name__)  # Post-call trace.
-        if not isinstance(payload, dict):  # A list body or a None body means the MSP has no license record.
-            logger.debug("listMspLicenses returned no dict body for msp_id=%s", msp_id)  # Explain the empty result.
-            return {}
-        return payload
+        @staticmethod
+        def _unique_msp_grants(msp_privileges: Any) -> list[dict[str, Any]]:
+            """Return valid MSP grants once each, in their original order."""
+            logger.info("Validating cached MSP grants")  # Log before transforming the external grant data.
+            if not isinstance(msp_privileges, list):  # Reject a malformed cache before iteration.
+                logger.warning("Cached MSP grants are not a list")  # Explain why the manual path will run.
+                return []  # Use the manual ID prompt when the cache is invalid.
+            unique_grants: dict[str, dict[str, Any]] = {}  # Preserve first occurrence and source order.
+            for privilege in msp_privileges:  # Inspect each grant from the active session.
+                msp_id = privilege.get("msp_id") if isinstance(privilege, dict) else None  # Read a possible key.
+                if not isinstance(msp_id, str) or not msp_id.strip():  # Reject a missing or blank identifier.
+                    logger.warning("Skipping an MSP grant without a valid ID")  # Do not show an invalid choice.
+                    continue  # Keep other grants available.
+                normalized_id = msp_id.strip()  # Remove input whitespace before deduplication.
+                normalized_grant = dict(privilege)  # Copy the grant before normalizing its key.
+                normalized_grant["msp_id"] = normalized_id  # Store the validated key used by the SDK.
+                unique_grants.setdefault(normalized_id, normalized_grant)  # Keep only the first grant for each MSP.
+            logger.debug("Prepared %d unique MSP grants", len(unique_grants))  # Log the transformation result.
+            return list(unique_grants.values())  # Return stable choices for the selector.
+
+        @staticmethod
+        def _display_value(value: Any, fallback: str) -> str:
+            """Return a single-line ASCII value for an MSP menu row."""
+            logger.info("Preparing an MSP value for display")  # Log before transforming API text.
+            raw_value = value.strip() if isinstance(value, str) else ""  # Accept only string labels.
+            display_source = raw_value or fallback  # Use a safe fallback when the field is absent.
+            ascii_value = display_source.encode("ascii", "backslashreplace").decode("ascii")  # Keep output ASCII.
+            display_value = " ".join(ascii_value.split())  # Remove line breaks and control whitespace.
+            result = display_value or fallback  # Keep the row label non-empty after sanitization.
+            logger.debug("Prepared an MSP display value; fallback_used=%s", not bool(raw_value))  # Log safe status.
+            return result  # Give the caller a safe label.
+
+        @staticmethod
+        def _prompt_for_msp(grants: list[dict[str, Any]]) -> str | None:
+            """Display unique MSPs and return one selected ID or None."""
+            logger.info("Displaying %d MSP choices", len(grants))  # Log before writing the menu rows.
+            choices: dict[str, str] = {}  # Map each number and exact portal ID to one validated grant ID.
+            logger.warning("Available MSPs:")  # Show a clear title above the numbered options.
+            for index, grant in enumerate(grants, start=1):  # Display each unique grant once.
+                msp_id = grant["msp_id"]  # Use the validated ID to build a fallback name.
+                choices[str(index)] = msp_id  # Keep the numbered CLI choice.
+                choices.setdefault(msp_id, msp_id)  # Keep the exact ID sent by the portal.
+                msp_name = MSPLicenseExporter._MSPLicenseSource._display_value(  # Sanitize the name for output.
+                    grant.get("msp_name") or grant.get("name"), f"MSP-{msp_id[:8]}"
+                )
+                role = MSPLicenseExporter._MSPLicenseSource._display_value(grant.get("role"), "unknown")  # Safe.
+                logger.warning("  %d. %s (role: %s)", index, msp_name, role)  # Show one operator choice.
+            logger.debug("Displayed %d MSP choices", len(grants))  # Log the completed menu output.
+            try:
+                selection = InputUtils.safe_input(  # Keep CLI and portal answers on the shared input path.
+                    "Select MSP by number, or q to cancel: ",  # Let the operator choose or cancel.
+                    allow_empty=True,  # Blank input returns to the menu.
+                    context="input_utils.msp_id",  # Match the existing web portal input context.
+                ).strip()
+            except (EOFError, SystemExit):  # Treat a disconnected prompt as cancellation.
+                logger.info("! MSP selection cancelled.")  # Tell the operator why the export stopped.
+                return None  # Do not call Mist without a choice.
+            if not selection or selection.lower() in {"q", "quit"}:  # Blank input and q both cancel.
+                logger.info("! MSP selection cancelled.")  # Return to the menu without an export request.
+                return None  # Stop before the API call.
+            selected_msp_id = choices.get(selection)  # Resolve a number or exact portal ID.
+            if selected_msp_id is None:  # Reject every value outside the displayed choices.
+                logger.warning("! Invalid MSP selection. Returning to the menu.")  # Explain the safe abort.
+                return None  # Do not send an unvalidated value to Mist.
+            logger.debug("Resolved a displayed MSP choice")  # Log the successful selection without the ID.
+            return selected_msp_id  # Give the validated grant ID to the exporter.
 
     @staticmethod
     def _build_summary_row(msp_id: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -173,11 +256,11 @@ class MSPLicenseExporter:
             call, and the two writes, and it keeps every failure inside the menu.
         """
         logger.info("MSP Licenses:")  # Menu header echoed to the operator.
-        msp_id = InputUtils.prompt_msp_id()  # Ask which MSP to read.
+        msp_id = MSPLicenseExporter._MSPLicenseSource.select_msp_id()  # Select an MSP or keep the manual fallback.
         if msp_id is None:  # The prompt helper already logged the cancellation.
             return
         try:
-            payload = MSPLicenseExporter._fetch(msp_id)  # Read the aggregate body once.
+            payload = MSPLicenseExporter._MSPLicenseSource._fetch(msp_id)  # Read the aggregate body once.
             summary_rows = [MSPLicenseExporter._build_summary_row(msp_id, payload)] if payload else []  # One row.
             detail_rows = MSPLicenseExporter._build_detail_rows(msp_id, payload)  # One row for each record.
             stem = f"MSPLicenses_{msp_id.replace(' ', '_')}"  # Per-MSP filename stem shared by both files.
