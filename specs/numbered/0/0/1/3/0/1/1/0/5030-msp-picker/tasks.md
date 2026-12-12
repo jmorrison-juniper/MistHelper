@@ -62,7 +62,7 @@ No shared source module, API transport, or data schema change is required.
 - [x] T009 Run `ste-linter --config .ste-linter.toml --min-score 80` on `README.md`, `spec.md`, `plan.md`, `tasks.md`, `documentation\menu-api\interactive-safe.md`, `documentation\wiki\Menu-API-Endpoints-Interactive-Safe.md`, `design\research.md`, `design\data-model.md`, `design\quickstart.md`, `design\contracts\menu-238.md`, `design\checklists\requirements.md`, and `changelog.d\issue-5030-msp-picker.md`. Verify relative links in `README.md`, `plan.md`, and `design\checklists\requirements.md`.
 - [x] T010 Run the Spec Kit consistency analysis on `spec.md`, `plan.md`, `tasks.md`, and files under `specs\numbered\0\0\1\3\0\1\1\0\5030-msp-picker\design\`.
 - [x] T011 Commit all feature files, including the README, source, tests, Spec Kit artifacts, generated references, and changelog fragment. Use a Conventional Commit message and the required co-author trailer.
-- [ ] T012 Rebase `5030-msp-picker` on `origin/main`, rerun affected gates, and run the changed-test gate from `.github\copilot-instructions.md` before push.
+- [x] T012 Rebase `5030-msp-picker` on `origin/main`, rerun affected gates, and run the changed-test gate from `.github\copilot-instructions.md` before push.
 - [x] T013 Push branch `5030-msp-picker` and open PR #5031 with `.github\PULL_REQUEST_TEMPLATE.md`. Include `Closes #5030` and local gate results.
 - [ ] T014 Run `gh pr checks <number> --watch` for required checks in `.github\workflows\ci.yml` and `.github\workflows\codeql.yml`. Follow the serial merge policy. Squash only after checks pass and the owner approves.
 - [ ] T015 After merge, wait for `.github\workflows\container-build.yml` and verify the image revision matches the merged commit.
