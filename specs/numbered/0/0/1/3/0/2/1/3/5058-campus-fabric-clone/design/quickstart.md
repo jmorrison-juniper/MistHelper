@@ -4,6 +4,7 @@ The CLI and portal workflows are not implemented. The read-only selection compon
 site organizations and allow a device or device-type selection. They are not connected to a menu.
 The current modules do not write to Mist.
 The destination write guarantees remain unresolved in issue #5065.
+Do not expose SDK-backed selection to operators until issue #5143 resolves SDK response logging.
 
 The address mapping planner records the supplied pool and relevant exclusions with each candidate.
 The supplied evidence reference does not prove that the pool is approved or the inventory is complete.
