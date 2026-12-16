@@ -2,7 +2,7 @@
 
 import pytest
 
-from src.interfaces.campus_clone.domain.addressing.mapping import MappingError
+from src.interfaces.campus_clone.domain.addressing.mapping import AddressMapping, MappingError, MappingProvenance
 from src.interfaces.campus_clone.planning.addressing import (
     AddressPoolExhaustedError,
     LabAddressRequest,
@@ -53,3 +53,46 @@ def test_invalid_evidence_is_rejected_without_logging_configuration(caplog: pyte
     assert "Address mapping failed validation" in caplog.text
     assert "192.0.2.0/24" not in caplog.text
     assert "198.51.100.0/24" not in caplog.text
+
+
+def test_batch_rejects_overlapping_proposals_in_one_domain(caplog: pytest.LogCaptureFixture) -> None:
+    """Reject overlapping proposed destinations even when each individual mapping is valid."""
+    provenance = MappingProvenance("198.51.100.0/24", (), "evidence-1")
+    mappings = (
+        AddressMapping("192.0.2.0/24", "198.51.100.0/24", "lab-vrf", provenance),
+        AddressMapping("192.0.2.0/25", "198.51.100.0/25", "lab-vrf", provenance),
+    )
+    with pytest.raises(MappingError, match="overlap"):
+        AddressMappingPlanner.validate_destinations(mappings)
+    assert "198.51.100.0" not in caplog.text
+    assert "lab-vrf" not in caplog.text
+
+
+def test_batch_accepts_disjoint_proposals_and_separate_domains() -> None:
+    """Permit distinct destinations and independent routing domains."""
+    provenance = MappingProvenance("198.51.100.0/24", (), "evidence-1")
+    mappings = (
+        AddressMapping("192.0.2.0/25", "198.51.100.0/25", "lab-vrf", provenance),
+        AddressMapping("192.0.2.128/25", "198.51.100.128/25", "lab-vrf", provenance),
+        AddressMapping("192.0.2.0/25", "198.51.100.0/25", "other-vrf", provenance),
+    )
+    assert AddressMappingPlanner.validate_destinations(mappings) is None
+
+
+def test_batch_keeps_ipv4_and_ipv6_separate() -> None:
+    """Keep distinct address families independent in one routing domain."""
+    ipv4 = MappingProvenance("0.0.0.0/0", (), "evidence-1")
+    ipv6 = MappingProvenance("::/0", (), "evidence-1")
+    mappings = (
+        AddressMapping("192.0.2.0/24", "0.0.0.0/24", "lab-vrf", ipv4),
+        AddressMapping("2001:db8::/32", "::/32", "lab-vrf", ipv6),
+    )
+    assert AddressMappingPlanner.validate_destinations(mappings) is None
+
+
+def test_batch_requires_an_explicit_collection_of_mapping_records() -> None:
+    """Reject malformed inputs before any proposal can be treated as checked."""
+    with pytest.raises(MappingError, match="tuple"):
+        AddressMappingPlanner.validate_destinations([])
+    with pytest.raises(MappingError, match="AddressMapping"):
+        AddressMappingPlanner.validate_destinations(("not-a-mapping",))
