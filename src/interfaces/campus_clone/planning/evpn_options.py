@@ -51,10 +51,13 @@ class EvpnOptionsSchema:
         """Reject malformed, noncanonical, or wrong-family subnet text."""
         if not isinstance(value, str) or "%" in value:
             raise EvpnOptionsError("Invalid EVPN subnet.")
+        network: ipaddress.IPv4Network | ipaddress.IPv6Network | None
         try:
             network = ipaddress.ip_network(value, strict=True)
         except ValueError:
-            raise EvpnOptionsError("Invalid EVPN subnet.") from None
+            network = None
+        if network is None:
+            raise EvpnOptionsError("Invalid EVPN subnet.")
         if str(network) != value or (kind == "ipv4" and network.version != 4):
             raise EvpnOptionsError("Invalid EVPN subnet.")
         if kind == "ipv6" and network.version != 6:
@@ -115,11 +118,14 @@ class EvpnOptionsPlanner:
         """Require a disjoint destination subnet of the same family and size."""
         source = EvpnOptionsSchema.network(value, kind)
         LOGGER.info("Translating an EVPN subnet for the preview.")
+        destination_text: str | None
         try:
             destination_text = translate(str(source))
         except ValueError:
+            destination_text = None
+        if destination_text is None:
             LOGGER.error("An EVPN subnet has no valid translation.")
-            raise EvpnOptionsError("An EVPN subnet has no valid translation.") from None
+            raise EvpnOptionsError("An EVPN subnet has no valid translation.")
         destination = EvpnOptionsSchema.network(destination_text, kind)
         if source.version != destination.version or source.prefixlen != destination.prefixlen:
             raise EvpnOptionsError("An EVPN subnet translation changes its family or size.")
