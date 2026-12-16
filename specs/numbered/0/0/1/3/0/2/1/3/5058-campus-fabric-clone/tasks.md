@@ -1,0 +1,78 @@
+---
+description: "Tasks for the campus fabric clone"
+---
+
+# Tasks: Campus Fabric Clone
+
+**Input**: [spec.md](spec.md), [plan.md](plan.md), and the artifacts under `design/`.
+
+## Phase 1: Setup
+
+- [ ] T001 Confirm package capacity and file ownership before creating `src/interfaces/campus_clone/`.
+- [ ] T002 Record verified SDK signatures, API schemas, read completeness, and write semantics in `design/research.md`.
+- [ ] T003 Resolve the existing-file ownership conflict for `web_portal/app.py` before an edit.
+- [ ] T004 Record a verified create-only path for site and device attachment in `design/research.md`. Leave the path blocked if no such path exists.
+
+## Phase 2: Foundational contracts
+
+- [ ] T005 Add contract tests for incomplete inventory, authorization, paging, redaction, and zero source writes in `tests/contract/campus_clone/test_discovery.py`.
+- [X] T006 Define validated selection schemas in `src/interfaces/campus_clone/domain/selection.py`, following [data-model.md](design/data-model.md) for `Selection.operator`, `Selection.source`, `Selection.destination`, `Selection.components`, `Selection.devices`, and `Selection.device_types`.
+- [ ] T007 Define evidence schemas in `src/interfaces/campus_clone/domain/evidence.py`, following [data-model.md](design/data-model.md) for `Evidence.scope`, `Evidence.observed_at`, `Evidence.complete`, and `Evidence.fingerprint`.
+- [ ] T008 Define immutable plan and approval schemas in `src/interfaces/campus_clone/domain/plan.py`, following [data-model.md](design/data-model.md) for `Plan.selection`, `Plan.evidence`, `Plan.mappings`, `Plan.actions`, `Plan.fingerprint`, `Approval.operator`, `Approval.destination`, `Approval.plan_fingerprint`, and `Approval.confirmation`.
+- [ ] T009 Define action and result schemas in `src/interfaces/campus_clone/domain/action.py`, following [data-model.md](design/data-model.md) for `Action.scope`, `Action.dependencies`, `Action.kind`, and `Result.status`.
+- [ ] T010 Implement source read-only and destination inventory interfaces in `src/interfaces/campus_clone/adapters/` using only verified SDK methods.
+
+## Phase 3: User Story 1 - Review a clone plan
+
+**Independent test**: Create a plan through each interface with simulated organizations. Verify zero writes.
+
+- [ ] T011 [P] [US1] Test MSP selection, site membership, pagination, missing permissions, and source read-only behavior in `tests/integration/campus_clone/test_discovery.py`.
+- [ ] T012 [P] [US1] Test CLI review, end-of-file handling, and cancellation in `tests/unit/campus_clone/test_cli.py`.
+- [ ] T013 [P] [US1] Test portal selection, review, authorization, and stable controls in `tests/e2e/web_portal/test_campus_clone.py`.
+- [ ] T014 [US1] Implement source and destination inventory and dependency collection in `src/interfaces/campus_clone/discovery/`.
+- [ ] T015 [US1] Implement read-only plan construction in `src/interfaces/campus_clone/planning/`.
+- [ ] T016 [US1] Integrate the destructive menu entry in `MistHelper.py` and `src/foundation/support/utils/operation_registry.py`.
+- [ ] T017 [US1] Implement a protected portal review flow in `web_portal/routes/` and `web_portal/templates/` without weakening the existing destructive gate.
+
+## Phase 4: User Story 2 - Apply safe destination changes
+
+**Independent test**: Simulate an existing destination object and verify that no overwrite occurs.
+
+- [ ] T018 [P] [US2] Test exact confirmation, plan binding, identity, replay, and stale evidence in `tests/contract/campus_clone/test_approval.py`.
+- [ ] T019 [P] [US2] Test conflicts, concurrent actors, unknown outcomes, and dependency failures in `tests/integration/campus_clone/test_execution.py`.
+- [ ] T020 [US2] Implement single-use plan approval in `src/interfaces/campus_clone/execution/approval.py`.
+- [ ] T021 [US2] Implement scoped execution and per-action evidence in `src/interfaces/campus_clone/execution/`.
+- [ ] T022 [US2] Implement only destination adapters whose create, collision, isolation, and retry guarantees are verified in `src/interfaces/campus_clone/adapters/`.
+- [ ] T023 [US2] Add exact `CONFIRM` and source and destination review to the CLI and portal under `src/interfaces/campus_clone/` and `web_portal/`.
+
+## Phase 5: User Story 3 - Translate a campus fabric
+
+**Independent test**: Translate a simulated dual-router fabric and compare its topology and policy references with the source.
+
+- [ ] T024 [P] [US3] Test IPv4 and IPv6 pools, overlaps, exhaustion, protected routes, and deterministic mappings in `tests/unit/campus_clone/domain/test_address_mapping.py`.
+- [ ] T025 [P] [US3] Test templates, device mappings, BGP, BFD, policy references, and unsupported fields in `tests/integration/campus_clone/test_fabric_mapping.py`.
+- [ ] T026 [US3] Define address mappings in `src/interfaces/campus_clone/domain/address.py`, following [data-model.md](design/data-model.md) for `AddressMapping.source`, `AddressMapping.destination`, `AddressMapping.collision_domain`, and `AddressMapping.provenance`.
+- [ ] T027 [US3] Implement address planning and conflict checks in `src/interfaces/campus_clone/planning/addressing.py`.
+- [ ] T028 [US3] Implement verified fabric, template, network, routing, and policy transformations in `src/interfaces/campus_clone/planning/`.
+- [ ] T029 [US3] Report supported reference-design deviations without changing the source design in `src/interfaces/campus_clone/planning/`.
+
+## Phase 6: User Story 4 - Inspect progress and results
+
+**Independent test**: Interrupt a simulated job and verify that both interfaces show completed and unknown actions.
+
+- [ ] T030 [P] [US4] Test partial results, interruption, authorization, and secret redaction in `tests/integration/campus_clone/test_results.py`.
+- [ ] T031 [US4] Implement protected result persistence and recovery in `src/interfaces/campus_clone/execution/`.
+- [ ] T032 [US4] Display action progress and final results in `src/interfaces/campus_clone/` and `web_portal/`.
+
+## Phase 7: Documentation and validation
+
+- [ ] T033 Update `README.md`, relevant `documentation/` pages, generated wiki references, and `changelog.d/` for the supported behavior and limits.
+- [ ] T034 Run focused unit, integration, contract, and browser tests and the applicable local gates from `.github/copilot-instructions.md`.
+- [ ] T035 Run the Spec Kit consistency analysis against `spec.md`, `plan.md`, and `tasks.md`.
+- [ ] T036 Commit the verified feature, push the branch, and inspect remote CI. Do not run live cloud tests without separate user authorization.
+
+## Dependencies and Execution Order
+
+Phase 1 precedes Phase 2. Phase 2 precedes each story. Story 1 supplies the reviewed plan for Stories 2 and 3. Story 2 requires proven write safety from T002 and T004. Story 4 depends on execution results. Documentation and delivery follow the completed stories.
+
+Tasks marked `[P]` may run in parallel when they use separate files. The first independently useful increment is a read-only review plan. It is not a completed clone feature.

@@ -1,0 +1,145 @@
+# Feature Specification: Campus Fabric Clone
+
+**Feature Branch**: `jmorrison-juniper-campus-fabric-cloning`
+
+**Created**: 2026-12-16
+
+**Status**: Draft
+
+**Input**: Clone a production campus fabric into a lab across Mist organizations without changing the source or disrupting the destination.
+
+## User Scenarios & Testing *(mandatory)*
+
+### User Story 1 - Review a clone plan (Priority: P1)
+
+An operator signs in through an MSP account, selects both organizations and sites, and selects devices and components. The operator reviews a plan that shows dependencies, address mappings, conflicts, and excluded items before any destination change.
+
+**Why this priority**: The operator needs a safe, inspectable plan before a clone can modify a network.
+
+**Independent Test**: With simulated organizations and sites, create a plan in each interface and verify that no write occurs.
+
+**Acceptance Scenarios**:
+
+1. **Given** an MSP account with access to multiple organizations, **When** the operator selects a source and destination, **Then** the interface displays their names and identifiers.
+2. **Given** a site with templates, devices, and routing policies, **When** the operator selects components, **Then** the plan displays their dependencies and address mappings.
+3. **Given** an unreadable source or destination, **When** the operator requests a plan, **Then** the system reports the missing evidence and prevents writes.
+
+### User Story 2 - Apply safe destination changes (Priority: P1)
+
+An operator reviews the plan, confirms the exact source and destination, and types `CONFIRM`. The system creates only safe destination objects and reports each result.
+
+**Why this priority**: A mistaken clone must not modify the source or overwrite a working destination.
+
+**Independent Test**: Apply a simulated plan with an existing destination object and verify that the existing object remains unchanged.
+
+**Acceptance Scenarios**:
+
+1. **Given** a reviewed plan, **When** the operator types a value other than `CONFIRM`, **Then** the system performs no writes.
+2. **Given** a new conflict or changed destination state, **When** the operator starts the clone, **Then** the system blocks the affected writes and reports the conflict.
+3. **Given** an independent component fails, **When** another component remains safe and has no failed dependency, **Then** the system attempts that component and reports both outcomes.
+4. **Given** an unknown write outcome, **When** the system cannot prove whether the destination changed, **Then** it stops dependent writes and reports the uncertainty.
+
+### User Story 3 - Translate a campus fabric (Priority: P1)
+
+An operator maps production addressing to isolated lab addressing while preserving the selected architecture, device roles, templates, and policy relationships.
+
+**Why this priority**: A faithful topology supports investigation without introducing production addresses into the lab.
+
+**Independent Test**: Translate a simulated dual-router fabric and compare its topology and policy relationships against the source.
+
+**Acceptance Scenarios**:
+
+1. **Given** a selected source subnet and an approved available lab pool, **When** the plan is generated, **Then** the plan shows a consistent, nonoverlapping mapping.
+2. **Given** a template with nested addresses and references, **When** translation cannot be proven complete, **Then** the plan blocks that template and its dependents.
+3. **Given** a source architecture that differs from a reference design, **When** the clone is planned, **Then** the system preserves the source design and reports known differences without changing the design.
+
+### User Story 4 - Inspect progress and results (Priority: P2)
+
+An operator follows detailed progress in the CLI or web portal and receives a report of created, skipped, failed, and uncertain components.
+
+**Why this priority**: The operator must understand partial results and recover without repeating unsafe changes.
+
+**Independent Test**: Simulate an interrupted clone and verify that both interfaces show completed and unresolved work.
+
+**Acceptance Scenarios**:
+
+1. **Given** a component failure, **When** the workflow continues safely, **Then** the report identifies the failure, dependent skips, and independent results.
+2. **Given** an interrupted operation, **When** the operator inspects its report, **Then** the report identifies any unknown outcome and does not claim complete success.
+
+### Edge Cases
+
+- The source and destination are identical or their site identifiers do not belong to their selected organizations.
+- An MSP account loses permission, a response is incomplete, or a request is rate limited.
+- A destination object, shared template, route, subnet, pool, identifier, or name conflicts with the plan.
+- A destination address reservation or object changes after the review or between writes.
+- A source object changes after the review or contains an unsupported field, secret, reference, or address.
+- A device model, role, assigned site, interface, or dependency cannot be mapped safely.
+- An address pool is exhausted, overlaps a reserved network, or has an ambiguous external route.
+- An API request times out after the destination may have accepted it.
+- Concurrent clone requests attempt to create the same destination resource.
+- A user disconnects, cancels, or restarts the portal during an operation.
+- An account uses multifactor authentication, a short-lived session, or restricted MSP privileges.
+
+## Requirements *(mandatory)*
+
+### Functional Requirements
+
+- **FR-001**: The system MUST provide equivalent CLI and web workflows for MSP authentication, source and destination selection, component selection, review, confirmation, progress, and results.
+- **FR-002**: The system MUST show organization and site names and identifiers before confirmation and verify site membership and permissions.
+- **FR-003**: The system MUST permit device and device-type selection and disclose the dependency closure of selected components.
+- **FR-004**: The system MUST inventory selected campus fabric configuration, device roles, templates, networks, application policies, routing policies, BGP, and BFD when supported.
+- **FR-005**: The system MUST identify inherited and shared templates and their dependent resources before a write.
+- **FR-006**: The system MUST preserve the selected source architecture and policy relationships. Reference designs MUST NOT change the clone.
+- **FR-007**: The system MUST report substantiated reference-design deviations separately from the clone plan and identify unavailable assessments.
+- **FR-008**: The system MUST support explicit lab address pools and mappings, detect overlap with known destination allocations, and show each proposed translation.
+- **FR-009**: The system MUST preserve address relationships and prefix sizes unless an explicitly reviewed mapping specifies otherwise.
+- **FR-010**: The system MUST block an object and its dependents when address translation, device mapping, object references, or compatibility cannot be verified.
+- **FR-011**: The system MUST use read-only operations for the source organization, including retries, verification, and failure recovery.
+- **FR-012**: The system MUST restrict writes to the selected destination organization and permitted destination objects.
+- **FR-013**: The system MUST NOT overwrite, delete, reassign, or modify existing destination resources, including shared resources and management connectivity.
+- **FR-014**: The system MUST detect destination conflicts before confirmation and recheck relevant destination state immediately before each write.
+- **FR-015**: The system MUST prevent concurrent operations from silently creating conflicting resources. It MUST stop where atomic conflict prevention cannot be demonstrated.
+- **FR-016**: The system MUST display the source, destination, selected scope, proposed changes, conflicts, and risks before accepting exact typed `CONFIRM`.
+- **FR-017**: The system MUST bind confirmation to the reviewed plan, operator, destination, and current evidence. A changed plan requires a new review and confirmation.
+- **FR-018**: The system MUST reject absent, malformed, incomplete, stale, or unauthorized evidence before any affected write.
+- **FR-019**: The system MUST record each action and its status without exposing credentials or sensitive configuration in logs.
+- **FR-020**: The system MUST continue only independent work after a known failure. It MUST stop dependent work after a failure or unknown outcome.
+- **FR-021**: The system MUST report created, skipped, blocked, failed, and uncertain results, with reasons and recovery guidance.
+- **FR-022**: The system MUST NOT retry an uncertain create operation until it verifies the destination state and prevents duplicate creation.
+- **FR-023**: The system MUST preserve existing MistHelper menu and portal safety gates and exclude this operation from unattended safe sweeps.
+- **FR-024**: The system MUST provide user documentation and generated menu and wiki references for the supported workflow and its limits.
+- **FR-025**: The system MUST protect credentials, session material, and configuration data from unauthorized access and must not expose secrets in reports.
+- **FR-026**: The system MUST identify unsupported resources and fields explicitly. It MUST NOT report a full clone when any selected resource is unsupported.
+- **FR-027**: The system MUST require a new plan when it cannot prove that the reviewed source and destination evidence remains current.
+
+### Mist Cloud Transport Requirements *(include if feature uses Mist Cloud)*
+
+The implementation plan MUST enumerate each verified `mistapi` method and the supported read or create operation. No method is assumed available until its installed SDK signature and behavior are verified. Direct REST transport is not permitted when a working SDK method exists. Contract tests MUST cover authentication, endpoint parity, source read-only behavior, destination write boundaries, failure safety, and secret redaction. No owned WebSocket transport is required.
+
+### Key Entities *(include if feature involves data)*
+
+- **Selection**: The operator, MSP session, source and destination organizations and sites, devices, and selected components.
+- **Inventory**: The source and destination resources, references, permissions, and evidence used to build a plan.
+- **Address mapping**: An approved source-to-lab mapping, its pool, exclusions, and conflict evidence.
+- **Clone plan**: The immutable selection, proposed changes, dependencies, conflicts, evidence, and confirmation identity.
+- **Clone result**: The per-component action, status, failure, uncertainty, and recovery information.
+
+## Success Criteria *(mandatory)*
+
+### Measurable Outcomes
+
+- **SC-001**: In all simulated flows, the source receives zero write requests.
+- **SC-002**: In all conflict, missing-evidence, stale-plan, and invalid-confirmation tests, affected writes are zero.
+- **SC-003**: In both interfaces, every attempted component has a visible final status or an explicit unknown status.
+- **SC-004**: In a simulated dual-router fabric, all supported selected relationships and approved address mappings match the reviewed plan.
+- **SC-005**: In every tested partial failure, dependent actions stop and unrelated verified-safe actions remain eligible.
+- **SC-006**: Every supported user journey has a documented example and an automated regression test.
+
+## Assumptions
+
+- The operator has authorized MSP access to the selected organizations.
+- The operator supplies or approves lab pools and identifies protected connectivity. Unknown network state blocks affected changes.
+- The first release is limited to resources with verified SDK contracts and complete dependency and translation coverage.
+- Existing destination resources are never reused in a way that changes them. A clone may be incomplete when safe creation is impossible.
+- Reference-design analysis is advisory and may be unavailable when its evidence is insufficient.
+- Live cloud testing is deferred until the user explicitly authorizes a separate test.

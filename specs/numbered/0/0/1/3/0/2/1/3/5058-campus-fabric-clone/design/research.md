@@ -1,0 +1,58 @@
+# Research: Campus Fabric Clone
+
+## Existing MistHelper workflows
+
+- **Decision**: Keep the operation in the destructive category and use a dedicated portal workflow.
+- **Evidence**: `src/foundation/support/utils/operation_registry.py` classifies menu 165 as destructive. `web_portal/services/operation.py` gates unsafe operations. `src/mist/resources/gateway/template_config.py` has a clone confirmation flow.
+- **Alternative**: Reuse the generic portal executor. Reject it because the existing gate blocks destructive operations.
+- **Existing login**: `MistHelper.py` already provides interactive login, MSP privilege detection, and MSP organization selection. Reuse its session setup where the clone can verify the returned identity and scope.
+- **Evidence limit**: `detect_msp_privileges` returns an empty list when discovery fails. Do not treat that result as evidence that the account has no privileges, or as authorization for a clone.
+- **Confirmation limit**: `InputUtils.safe_input` strips whitespace before it returns an answer. It cannot distinguish `CONFIRM` from a padded answer. The CLI needs an EOF-safe input path that preserves the original confirmation text.
+
+## Recovery and evidence
+
+- **Decision**: Bind approval to a specific plan and retain per-action evidence.
+- **Evidence**: `src/operations/execution/firmware_policy/recovery/backup.py` binds backup proof to a plan and verifies it before application.
+- **Alternative**: Confirm only the selected organization. Reject it because scope or destination state can change after review.
+
+## Mist SDK candidates
+
+The repository index `scripts/menu_api_map/reference/sdk_index.json` lists candidate methods. Their installed signatures, schemas, and guarantees remain unverified.
+
+| Scope | Candidate methods |
+| - | - |
+| MSP organizations | `api.v1.msps.orgs.listMspOrgs`, `searchMspOrgs`, `getMspOrg` |
+| Sites | `api.v1.orgs.sites.listOrgSites`, `searchOrgSites`, `api.v1.sites.sites.getSiteInfo` |
+| EVPN topologies | `api.v1.orgs.evpn_topologies.listOrgEvpnTopologies`, `getOrgEvpnTopology`, `createOrgEvpnTopology` and site equivalents |
+| Networks | `api.v1.orgs.networks.listOrgNetworks`, `createOrgNetwork` |
+| Gateway templates | `api.v1.orgs.gatewaytemplates.listOrgGatewayTemplates`, `getOrgGatewayTemplate`, `createOrgGatewayTemplate` |
+| Network templates | `api.v1.orgs.networktemplates` methods |
+| Site templates | `api.v1.orgs.sitetemplates.listOrgSiteTemplates` |
+
+Switch template and routing policy coverage is not yet established. The organization clone endpoint is not a safe substitute without source-write and destination-conflict evidence.
+
+The installed `mistapi` 0.64.1 exposes `listMspOrgs(mist_session, msp_id)`, `listOrgSites(mist_session, org_id, limit, page)`, and `getSiteInfo(mist_session, site_id)`. It also exposes `createOrgEvpnTopology`, `createOrgNetwork`, and `createOrgGatewayTemplate`, each with `mist_session`, `org_id`, and `body` parameters. The EVPN create implementation calls `mist_post` without a conditional-create parameter. This inspection does not establish server-side uniqueness or isolation guarantees.
+
+The local OpenAPI 3.1 file identifies an array response for `listMspOrgs` and specifies no page parameters for that operation. It identifies page and limit parameters for `listOrgSites`. Its `site` schema includes `id` and `org_id`, but does not require either field. A site ownership check must reject a response that omits either identifier. These contracts do not establish that a list is a consistent snapshot.
+
+The local OpenAPI description for `createOrgEvpnTopology` specifies a POST body and response but does not document a conditional-create parameter or a uniqueness guarantee. Its `build_vpn_topology` guidance mentions `overwrite=true`. The clone must not call that mode. The local contract does not establish a safe attachment method for an existing site or device.
+
+The local `createSiteEvpnTopology` example also contains `overwrite=true`. The site settings endpoint uses PUT for changes. Neither contract documents an atomic, create-only attachment that preserves existing connectivity. Keep both paths blocked until their behavior is verified.
+
+The local site settings schema includes management credentials, SSH keys, arbitrary variables, routing policies, and EVPN options. Do not log or persist the raw settings response. A clone plan needs an explicit field allowlist and a separate secret-handling design before it can process these fields.
+
+## Unresolved write safety
+
+The available API index does not prove atomic create-if-absent behavior, name uniqueness, or isolation from existing sites. A recheck alone cannot prevent an external concurrent write. Each resource adapter must prove a server-side guarantee or remain disabled. Local locking alone cannot protect against other clients.
+
+An existing destination site or device may need a write to attach a fabric. Such a write conflicts with the requested prohibition on modifying existing resources. A safe create-only attachment must be proven before that path is enabled.
+
+## Reference designs
+
+Use the local campus fabric and WAN integration skills only to report evidence-backed deviations. Do not transform the source topology to match a reference design. If a design cannot be assessed, report that limitation.
+
+## VMM prior art
+
+The VMM repository's address claims group prefixes by collision domain and IP version. They reject noncanonical prefixes and overlaps. Its Mist preflight rejects malformed or incomplete inventory and sets `apply_allowed` to false. These are useful design precedents, not proof of safe destination writes.
+
+The examined VMM revision is `2a80ccb8a8cd7e15b267fae0b1468aa3f6ad51d7`. See its [allocation model](https://github.com/jmorrison-juniper/vmm-topology-automation/blob/2a80ccb8a8cd7e15b267fae0b1468aa3f6ad51d7/framework/src/vmm_topology/domain/allocations.py) and [Mist preflight](https://github.com/jmorrison-juniper/vmm-topology-automation/blob/2a80ccb8a8cd7e15b267fae0b1468aa3f6ad51d7/framework/src/vmm_topology/application/mist_preflight.py).
