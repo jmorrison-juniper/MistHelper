@@ -1,0 +1,153 @@
+"""Prepare an incomplete, read-only preview of supported EVPN options."""
+
+from __future__ import annotations
+
+import ipaddress
+import logging
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Literal
+
+LOGGER = logging.getLogger(__name__)
+
+
+class EvpnOptionsError(ValueError):
+    """Report an unsupported or unsafe EVPN options preview."""
+
+
+@dataclass(frozen=True)
+class EvpnOptionsPreview:
+    """Hold preview data that cannot authorize a destination write."""
+
+    options: dict[str, object] = field(repr=False)
+    complete: Literal[False] = field(default=False, init=False)
+
+
+class EvpnOptionsSchema:
+    """Validate the supported subset of the local Mist EVPN schema."""
+
+    FIELDS = {
+        "options": {
+            "auto_loopback_subnet": "ipv4",
+            "auto_loopback_subnet6": "ipv6",
+            "auto_router_id_subnet": "ipv4",
+            "auto_router_id_subnet6": "ipv6",
+            "core_as_border": "bool",
+            "enable_inband_mgmt": "bool",
+            "enable_inband_ztp": "bool",
+            "overlay": "overlay",
+            "per_vlan_vga_v4_mac": "bool",
+            "per_vlan_vga_v6_mac": "bool",
+            "routed_at": "tier",
+            "underlay": "underlay",
+        },
+        "underlay": {"as_base": "asn", "routed_id_prefix": "length", "subnet": "network", "use_ipv6": "bool"},
+        "overlay": {"as": "asn"},
+    }
+
+    @staticmethod
+    def network(value: object, kind: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network:
+        """Reject malformed, noncanonical, or wrong-family subnet text."""
+        if not isinstance(value, str) or "%" in value:
+            raise EvpnOptionsError("Invalid EVPN subnet.")
+        try:
+            network = ipaddress.ip_network(value, strict=True)
+        except ValueError:
+            raise EvpnOptionsError("Invalid EVPN subnet.") from None
+        if str(network) != value or (kind == "ipv4" and network.version != 4):
+            raise EvpnOptionsError("Invalid EVPN subnet.")
+        if kind == "ipv6" and network.version != 6:
+            raise EvpnOptionsError("Invalid EVPN subnet.")
+        return network
+
+    @staticmethod
+    def scalar(value: object, kind: str) -> bool:
+        """Check each scalar without adding a missing schema default."""
+        if kind == "bool":
+            return type(value) is bool
+        if kind == "asn":
+            return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 65535
+        if kind == "tier":
+            return value in ("core", "distribution", "edge")
+        if kind == "length":
+            return isinstance(value, str) and re.fullmatch(r"/(?:[0-9]|[12][0-9]|3[0-2])", value) is not None
+        raise EvpnOptionsError("Unsupported EVPN options field.")
+
+    @classmethod
+    def _underlay(cls, result: dict[str, object]) -> None:
+        """Reject an explicit underlay family that conflicts with its subnet."""
+        if "subnet" in result and "use_ipv6" in result:
+            network = cls.network(result["subnet"], "network")
+            if (network.version == 6) != result["use_ipv6"]:
+                raise EvpnOptionsError("EVPN underlay address family does not match its setting.")
+
+    @classmethod
+    def validate(cls, raw: object, scope: str) -> dict[str, object]:
+        """Validate all fields before any address translation begins."""
+        if not isinstance(raw, dict) or not all(isinstance(key, str) for key in raw):
+            raise EvpnOptionsError("Invalid EVPN options object.")
+        fields = cls.FIELDS[scope]
+        if set(raw) - fields.keys():
+            raise EvpnOptionsError("Unsupported EVPN options field.")
+        result: dict[str, object] = {}
+        for key, value in raw.items():
+            kind = fields[key]
+            if kind in ("underlay", "overlay"):
+                result[key] = cls.validate(value, kind)
+            elif kind in ("ipv4", "ipv6", "network"):
+                cls.network(value, kind)
+                result[key] = value
+            else:
+                if not cls.scalar(value, kind):
+                    raise EvpnOptionsError("Invalid EVPN options field.")
+                result[key] = value
+        if scope == "underlay":
+            cls._underlay(result)
+        return result
+
+
+class EvpnOptionsPlanner:
+    """Translate supported prefixes without authorizing any action."""
+
+    @staticmethod
+    def _translate(value: object, kind: str, translate: Callable[[str], str]) -> str:
+        """Require a disjoint destination subnet of the same family and size."""
+        source = EvpnOptionsSchema.network(value, kind)
+        LOGGER.info("Translating an EVPN subnet for the preview.")
+        try:
+            destination_text = translate(str(source))
+        except ValueError:
+            LOGGER.error("An EVPN subnet has no valid translation.")
+            raise EvpnOptionsError("An EVPN subnet has no valid translation.") from None
+        destination = EvpnOptionsSchema.network(destination_text, kind)
+        if source.version != destination.version or source.prefixlen != destination.prefixlen:
+            raise EvpnOptionsError("An EVPN subnet translation changes its family or size.")
+        if source == destination:
+            raise EvpnOptionsError("An EVPN subnet translation is not disjoint from its source.")
+        LOGGER.debug("An EVPN subnet translation passed the local shape checks.")
+        return str(destination)
+
+    @classmethod
+    def _convert(cls, data: dict[str, object], scope: str, translate: Callable[[str], str]) -> dict[str, object]:
+        """Copy supported fields and translate each explicit subnet."""
+        result: dict[str, object] = {}
+        for key, value in data.items():
+            kind = EvpnOptionsSchema.FIELDS[scope][key]
+            if kind in ("ipv4", "ipv6", "network"):
+                result[key] = cls._translate(value, kind, translate)
+            elif kind in ("underlay", "overlay") and isinstance(value, dict):
+                result[key] = cls._convert(value, kind, translate)
+            else:
+                result[key] = value
+        return result
+
+    def preview(self, options: object, translate: Callable[[str], str]) -> EvpnOptionsPreview:
+        """Return supported options as an incomplete, non-authorizing preview."""
+        LOGGER.info("Validating EVPN options for a read-only preview.")
+        validated = EvpnOptionsSchema.validate(options, "options")
+        LOGGER.debug("Validated the supported EVPN options.")
+        LOGGER.info("Preparing the EVPN options preview.")
+        converted = self._convert(validated, "options", translate)
+        LOGGER.debug("Prepared an incomplete EVPN options preview.")
+        return EvpnOptionsPreview(converted)

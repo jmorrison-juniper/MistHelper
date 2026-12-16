@@ -3,6 +3,12 @@
 The CLI and portal workflows are not implemented. The current modules do not write to Mist.
 The destination write guarantees remain unresolved in issue #5065.
 
+The EVPN options preview translates explicit subnet fields and preserves supported BGP options.
+It rejects unsupported fields and does not add schema defaults.
+The preview is always incomplete. It does not prove inventory completeness, destination isolation,
+or safe writes. Fabric nodes, networks, templates, policies, and device attachments remain outside
+the preview.
+
 1. Prepare the repository environment with the documented worktree bootstrap.
 2. Run the feature's focused unit, contract, integration, and browser tests when they exist.
 3. Use simulated organizations and sites. Confirm that planning sends zero writes.
