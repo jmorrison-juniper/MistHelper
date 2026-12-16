@@ -1,0 +1,147 @@
+"""Verify read-only CLI selection through the installed SDK and discovery records."""
+
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+import requests
+from mistapi import APISession
+
+from src.interfaces.campus_clone.cli.models import CloneSelection, ScopeChoice, SelectionStatus
+from src.interfaces.campus_clone.composition import ReadOnlySelection
+
+ADMIN = "11111111-1111-1111-1111-111111111111"
+MSP = "22222222-2222-2222-2222-222222222222"
+SOURCE_ORG = "33333333-3333-3333-3333-333333333333"
+DEST_ORG = "44444444-4444-4444-4444-444444444444"
+SOURCE_SITE = "55555555-5555-5555-5555-555555555555"
+DEST_SITE = "66666666-6666-6666-6666-666666666666"
+
+
+class Console:
+    """Provide deterministic input and record operator messages."""
+
+    def __init__(self) -> None:
+        """Store the choices and start an empty output record."""
+        self.answers = iter(["1", "1", "1", "2", "1"])
+        self.lines: list[str] = []
+
+    def ask(self, prompt: str) -> str:
+        """Return the next selection."""
+        return next(self.answers)
+
+    def show(self, text: str) -> None:
+        """Keep the text for assertions."""
+        self.lines.append(text)
+
+
+def sdk_response(uri: str, query: dict[str, str]) -> SimpleNamespace:
+    """Return one response for each read in the selection."""
+    if uri == "/api/v1/self":
+        data = {"admin_id": ADMIN, "privileges": [{"scope": "msp", "msp_id": MSP, "role": "read"}]}
+    elif uri == f"/api/v1/msps/{MSP}/orgs":
+        data = [{"id": SOURCE_ORG, "name": "Source"}, {"id": DEST_ORG, "name": "Destination"}]
+    elif uri == f"/api/v1/orgs/{SOURCE_ORG}/sites":
+        data = [{"id": SOURCE_SITE, "org_id": SOURCE_ORG, "name": "Source site"}]
+    elif uri == f"/api/v1/orgs/{DEST_ORG}/sites":
+        data = [{"id": DEST_SITE, "org_id": DEST_ORG, "name": None}]
+    else:
+        raise AssertionError("Unexpected SDK request")
+    headers = {"X-Page-Total": "1", "X-Page-Limit": "100", "X-Page-Page": "1"}
+    return SimpleNamespace(status_code=200, data=data, headers=headers, next=None)
+
+
+def test_selects_scopes_from_real_discovery_records() -> None:
+    """Adapt both discovery schemas while preserving missing names and write denial."""
+    session = Mock(spec=APISession)
+    session.mist_get.side_effect = sdk_response
+    console = Console()
+    outcome = ReadOnlySelection(session, console).run()
+    assert outcome.status is SelectionStatus.SELECTED
+    assert outcome.selection == CloneSelection(
+        msp=ScopeChoice(MSP, "[Name not reported]"),
+        source_org=ScopeChoice(SOURCE_ORG, "Source"),
+        source_site=ScopeChoice(SOURCE_SITE, "Source site"),
+        destination_org=ScopeChoice(DEST_ORG, "Destination"),
+        destination_site=ScopeChoice(DEST_SITE, "[Name not reported]"),
+    )
+    assert outcome.write_authorized is False
+    assert [call.kwargs["uri"] for call in session.mist_get.call_args_list] == [
+        "/api/v1/self",
+        f"/api/v1/msps/{MSP}/orgs",
+        f"/api/v1/orgs/{SOURCE_ORG}/sites",
+        f"/api/v1/orgs/{DEST_ORG}/sites",
+    ]
+    assert [call[0] for call in session.method_calls] == ["mist_get"] * 4
+    assert any("Cloning is not available" in line for line in console.lines)
+
+
+@pytest.mark.parametrize("failure", [requests.ConnectionError, requests.Timeout])
+def test_failed_identity_read_stops_before_scope_discovery(failure: type[Exception]) -> None:
+    """A failed identity read makes no organization or site request."""
+    session = Mock(spec=APISession)
+    session.mist_get.side_effect = failure("private transport detail")
+    outcome = ReadOnlySelection(session, Console()).run()
+    assert outcome.status is SelectionStatus.FAILED
+    assert outcome.write_authorized is False
+    assert "private transport detail" not in outcome.reason
+    assert session.mist_get.call_count == 1
+
+
+def test_duplicate_msp_roles_produce_one_choice() -> None:
+    """Multiple roles for one MSP do not create duplicate menu choices."""
+    session = Mock(spec=APISession)
+
+    def read(uri: str, query: dict[str, str]) -> SimpleNamespace:
+        """Return two compatible MSP grants and the normal discovery data."""
+        result = sdk_response(uri, query)
+        if uri == "/api/v1/self":
+            result.data["privileges"].append({"scope": "msp", "msp_id": MSP, "role": "write", "msp_name": "MSP"})
+        return result
+
+    session.mist_get.side_effect = read
+    outcome = ReadOnlySelection(session, Console()).run()
+    assert outcome.status is SelectionStatus.SELECTED
+    assert outcome.selection == CloneSelection(
+        msp=ScopeChoice(MSP, "MSP"),
+        source_org=ScopeChoice(SOURCE_ORG, "Source"),
+        source_site=ScopeChoice(SOURCE_SITE, "Source site"),
+        destination_org=ScopeChoice(DEST_ORG, "Destination"),
+        destination_site=ScopeChoice(DEST_SITE, "[Name not reported]"),
+    )
+    assert outcome.write_authorized is False
+
+
+def test_conflicting_msp_names_stop_selection() -> None:
+    """Conflicting MSP names stop the selection before an organization request."""
+    session = Mock(spec=APISession)
+    grants = [
+        {"scope": "msp", "msp_id": MSP, "role": "read", "msp_name": "First"},
+        {"scope": "msp", "msp_id": MSP, "role": "write", "msp_name": "Second"},
+    ]
+    session.mist_get.return_value = SimpleNamespace(status_code=200, data={"admin_id": ADMIN, "privileges": grants})
+    outcome = ReadOnlySelection(session, Console()).run()
+    assert outcome.status is SelectionStatus.FAILED
+    assert outcome.write_authorized is False
+    assert session.mist_get.call_count == 1
+
+
+def test_organization_failure_stops_before_site_discovery() -> None:
+    """A failed organization read cannot produce a partial selection."""
+    session = Mock(spec=APISession)
+
+    def read(uri: str, query: dict[str, str]) -> SimpleNamespace:
+        """Return identity evidence, then fail the organization request."""
+        if uri != "/api/v1/self":
+            raise requests.Timeout("private transport detail")
+        return sdk_response(uri, query)
+
+    session.mist_get.side_effect = read
+    outcome = ReadOnlySelection(session, Console()).run()
+    assert outcome.status is SelectionStatus.FAILED
+    assert outcome.selection is None
+    assert "private transport detail" not in outcome.reason
+    assert [call.kwargs["uri"] for call in session.mist_get.call_args_list] == [
+        "/api/v1/self",
+        f"/api/v1/msps/{MSP}/orgs",
+    ]
