@@ -122,3 +122,10 @@ class TestSnmpBaseOidDefaults:
         )
         LOGGER.debug("Evaluated 1 SNMP base OID assignment with status %d", result.returncode)
         assert result.stdout == expected
+
+    def test_missing_bash_fails(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A missing shell must fail instead of skipping the override checks."""
+        monkeypatch.setattr(shutil, "which", lambda name: None)
+        monkeypatch.setattr(os.path, "exists", lambda path: False)
+        with pytest.raises(AssertionError, match="required"):
+            self._bash_executable()
