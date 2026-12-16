@@ -138,6 +138,18 @@ def test_transport_error_is_converted_without_its_text_or_chain() -> None:
     assert secret not in "".join(traceback.format_exception(info.value))
 
 
+def test_connection_timeout_is_converted_without_its_text_or_chain() -> None:
+    """A connection timeout raises the safe error with no cause, no context, and no secret in the traceback."""
+    secret = "timeout-token-value-456"  # Fake credential that a timeout message might contain
+    fake = RecordingListFunction(requests.exceptions.Timeout(f"https://api.example.invalid?token={secret}"))
+    with pytest.raises(MspOrgDiscoveryError, match="before a response") as info:
+        MspOrgDiscovery(list_function=fake).discover(SESSION, MSP_ID)
+    assert info.value.__cause__ is None
+    assert info.value.__context__ is None
+    assert secret not in "".join(traceback.format_exception(info.value))
+    assert fake.calls == [(SESSION, MSP_ID)]  # The timeout ends the discovery after one call
+
+
 def test_non_transport_exception_is_not_swallowed() -> None:
     """An error that is not a transport failure propagates unchanged instead of becoming a safe error."""
     with pytest.raises(RuntimeError, match="unexpected"):
