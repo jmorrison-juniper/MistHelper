@@ -1,0 +1,56 @@
+"""Hold the immutable topology records that the EVPN discovery returns."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Literal
+
+from ..foundation.claims import DETAIL_NOT_PROVEN, LIST_NOT_PROVEN
+
+
+@dataclass(frozen=True)
+class EvpnTopologySummary:
+    """One topology entry from the list endpoint. The list carries no switch members."""
+
+    topology_id: str  # Unique identifier of the EVPN topology
+    org_id: str  # Organization that the entry named, equal to the requested organization
+    name: str | None  # Display name, or None when the response omitted it
+    site_id: str | None  # Site identifier, or None when the response omitted it
+    for_site: bool | None  # Whether the topology is scoped to a site, or None when omitted
+
+
+@dataclass(frozen=True)
+class EvpnListResult:
+    """Topology summaries from validated list pages, with the claims that the pages cannot prove."""
+
+    org_id: str  # Organization that the request used
+    for_site: str  # Scope filter that the request used: any, false, or true
+    page_count: int  # Number of list pages that were read
+    topologies: tuple[EvpnTopologySummary, ...]  # Summaries in page order, with each identifier unique
+    complete: Literal[False] = field(default=False, init=False)  # Never claim a complete inventory
+    not_proven: tuple[str, ...] = LIST_NOT_PROVEN  # Limits that the caller must not treat as proven
+
+
+@dataclass(frozen=True)
+class EvpnSwitchMember:
+    """One switch member of a topology. Optional fields are None when the response omitted them."""
+
+    mac: str  # Switch MAC address in lowercase hex without separators
+    role: str  # EVPN role from the fixed enum
+    pod: int | None  # Pod number, or None when the response omitted it
+    evpn_id: int | None  # Topology identifier number, or None when the response omitted it
+    uplink_macs: tuple[str, ...] | None  # Uplink MAC addresses, or None when the response omitted the list
+    downlink_macs: tuple[str, ...] | None  # Downlink MAC addresses, or None when the response omitted the list
+    esilag_macs: tuple[str, ...] | None  # ESI-LAG MAC addresses, or None when the response omitted the list
+
+
+@dataclass(frozen=True)
+class EvpnTopologyDetail:
+    """One topology read with its switch members, plus the claims that one read cannot prove."""
+
+    topology_id: str  # Unique identifier of the EVPN topology that the request named
+    org_id: str  # Organization that the response named, equal to the requested organization
+    name: str | None  # Display name, or None when the response omitted it
+    site_id: str | None  # Site identifier, or None when the response omitted it
+    switches: tuple[EvpnSwitchMember, ...]  # Switch members in response order, with each MAC unique
+    not_proven: tuple[str, ...] = DETAIL_NOT_PROVEN  # Limits that the caller must not treat as proven

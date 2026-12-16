@@ -1,0 +1,36 @@
+"""Validate optional switch fields in an EVPN topology response."""
+
+from ..foundation.codes import SWITCH_ROLES
+from ..foundation.errors import EvpnDiscoveryError
+from .mac import MacRules
+
+
+class SwitchFieldRules:
+    """Reject malformed switch numbers, roles, and MAC address lists."""
+
+    @staticmethod
+    def optional_int(field_name: str, value: object, minimum: int, maximum: int | None) -> int | None:
+        """Return a permitted integer or None."""
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise EvpnDiscoveryError(f"{field_name} must be an integer when present")
+        if value < minimum or (maximum is not None and value > maximum):
+            raise EvpnDiscoveryError(f"{field_name} is outside the allowed range")
+        return value
+
+    @staticmethod
+    def optional_mac_list(field_name: str, value: object) -> tuple[str, ...] | None:
+        """Return checked MAC addresses or None for an absent list."""
+        if value is None:
+            return None
+        if not isinstance(value, list):
+            raise EvpnDiscoveryError(f"{field_name} must be a list when present")
+        return tuple(MacRules.require_mac(f"{field_name} item {index}", item) for index, item in enumerate(value, 1))
+
+    @staticmethod
+    def require_role(field_name: str, value: object) -> str:
+        """Return a role from the EVPN role enum."""
+        if not isinstance(value, str) or value not in SWITCH_ROLES:
+            raise EvpnDiscoveryError(f"{field_name} must be a known EVPN role")
+        return value
