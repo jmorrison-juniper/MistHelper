@@ -5,7 +5,7 @@ from copy import deepcopy
 
 import pytest
 
-from src.interfaces.campus_clone.domain.address_translation import AddressTranslation
+from src.interfaces.campus_clone.domain.addressing.address_translation import AddressTranslation
 from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsError, EvpnOptionsPlanner, EvpnOptionsPreview
 
 
