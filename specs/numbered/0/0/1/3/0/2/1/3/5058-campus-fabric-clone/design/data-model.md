@@ -16,6 +16,13 @@ The digest covers caller-supplied bytes. Treat the digest as sensitive configura
 
 `AddressMapping.source` and `AddressMapping.destination` identify validated networks or addresses. `AddressMapping.collision_domain` identifies the relevant routing scope. `AddressMapping.provenance` identifies the approved pool and exclusions.
 
+The current record accepts canonical CIDR text, including `/32` and `/128` for host addresses.
+It preserves the address family and prefix length and rejects a destination outside the supplied
+pool or overlapping a supplied exclusion. Its provenance contains a pool, an explicit exclusion
+tuple, and an evidence reference. These are caller-supplied values, not proof of approval,
+complete inventory, freshness, or permission to write. A reviewed prefix-length change is not
+supported by this record.
+
 ## Plan
 
 `Plan.selection`, `Plan.evidence`, `Plan.mappings`, and `Plan.actions` form one immutable reviewed plan. `Plan.fingerprint` identifies the exact reviewed content. A change to any input invalidates confirmation.
