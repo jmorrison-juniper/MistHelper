@@ -463,7 +463,9 @@ def test_startup_does_not_consume_execution_budget(tmp_path: Path, run_recorder:
     assert result.teardown_started(), "The delayed startup prevented the session teardown."
     assert not result.teardown_finished(), "The shared budget did not stop the session teardown."
     assert result.elapsed_seconds > TEARDOWN_SLEEP_SECONDS, "The control did not exceed the old wall-clock bound."
-    assert result.execution_seconds < TEARDOWN_SLEEP_SECONDS, "Startup consumed the execution bound."
+    assert (
+        result.elapsed_seconds - result.execution_seconds >= TEST_BUDGET_SECONDS
+    ), "The execution interval included the delayed startup."
 
 
 def test_setup_still_consumes_execution_budget(tmp_path: Path, run_recorder: PytestRunRecorder) -> None:
