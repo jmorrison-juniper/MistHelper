@@ -7,12 +7,17 @@ import logging
 from mistapi import APISession
 from mistapi.api.v1.sites import sites as site_api
 
-from src.interfaces.campus_clone.cli.models import OperatorContext, SelectionOutcome, SelectionStatus
+from src.interfaces.campus_clone.cli.device_selection import DeviceSelectionCli
+from src.interfaces.campus_clone.cli.models import CloneSelection, OperatorContext, SelectionOutcome, SelectionStatus
 from src.interfaces.campus_clone.cli.selector import CloneSelectionCli, DiscoveryProviders, SelectionConsole
 from src.interfaces.campus_clone.discovery.identity import IdentityDiscovery, IdentityDiscoveryError, MspGrant
 from src.interfaces.campus_clone.discovery.msp_orgs import MspOrgDiscovery
+from src.interfaces.campus_clone.discovery.site.devices.schema.errors import SiteDeviceInventoryError
+from src.interfaces.campus_clone.discovery.site.devices.schema.inputs import DeviceInventoryBounds
+from src.interfaces.campus_clone.discovery.site.devices.wiring import build_site_device_inventory
 from src.interfaces.campus_clone.discovery.site.site_ownership import SiteOwnershipError, SiteOwnershipVerifier
 from src.interfaces.campus_clone.discovery.site.sites import SiteDiscovery
+from src.interfaces.campus_clone.domain.device_selection import Device, DeviceSelector
 
 LOGGER = logging.getLogger(__name__)
 
@@ -51,6 +56,7 @@ class ReadOnlySelection:
                 return SelectionOutcome(
                     status=SelectionStatus.FAILED, reason="Selected site ownership is not verified."
                 )
+            return ReadOnlyDeviceSelection(self._session, self._console).run(selection)
         LOGGER.debug("Read-only selection ended with status %s", outcome.status.value)
         return outcome
 
@@ -85,3 +91,33 @@ class ReadOnlySelection:
             {"id": site.site_id, "org_id": site.org_id, "name": site.name if site.name else "[Name not reported]"}
             for site in result.sites
         ]
+
+
+class ReadOnlyDeviceSelection:
+    """Connect source device discovery and selection without permitting writes."""
+
+    def __init__(self, session: APISession, console: SelectionConsole) -> None:
+        """Store the session and console for this selection."""
+        self._session = session
+        self._console = console
+
+    def run(self, selection: CloneSelection) -> SelectionOutcome:
+        """Read source device candidates and return the operator's selection."""
+        try:
+            inventory = build_site_device_inventory().discover(
+                self._session, selection.source_site.scope_id, DeviceInventoryBounds()
+            )
+        except SiteDeviceInventoryError:
+            LOGGER.error("The source device inventory could not be read")
+            self._console.show("The source device inventory could not be read. No selection was accepted.")
+            return SelectionOutcome(status=SelectionStatus.FAILED, reason="Source device inventory is unavailable.")
+        devices = tuple(Device(record.device_id, record.device_type, record.site_id) for record in inventory.devices)
+        outcome = DeviceSelectionCli(self._console, DeviceSelector().resolve).run(
+            selection.source_site.scope_id, devices
+        )
+        return SelectionOutcome(
+            status=outcome.status,
+            reason=outcome.reason,
+            selection=selection if outcome.status is SelectionStatus.SELECTED else None,
+            selected_devices=outcome.device_ids,
+        )

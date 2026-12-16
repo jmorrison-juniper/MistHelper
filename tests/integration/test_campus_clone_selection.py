@@ -16,6 +16,7 @@ SOURCE_ORG = "33333333-3333-3333-3333-333333333333"
 DEST_ORG = "44444444-4444-4444-4444-444444444444"
 SOURCE_SITE = "55555555-5555-5555-5555-555555555555"
 DEST_SITE = "66666666-6666-6666-6666-666666666666"
+DEVICE_ID = "77777777-7777-4777-8777-777777777777"
 
 
 class Console:
@@ -23,7 +24,7 @@ class Console:
 
     def __init__(self) -> None:
         """Store the choices and start an empty output record."""
-        self.answers = iter(["1", "1", "1", "2", "1"])
+        self.answers = iter(["1", "1", "1", "2", "1", "type:switch"])
         self.lines: list[str] = []
 
     def ask(self, prompt: str) -> str:
@@ -49,6 +50,9 @@ def sdk_response(uri: str, query: dict[str, str]) -> SimpleNamespace:
         data = {"id": SOURCE_SITE, "org_id": SOURCE_ORG}
     elif uri == f"/api/v1/sites/{DEST_SITE}":
         data = {"id": DEST_SITE, "org_id": DEST_ORG}
+    elif uri == f"/api/v1/sites/{SOURCE_SITE}/devices":
+        assert query["type"] == "all"
+        data = [{"id": DEVICE_ID, "site_id": SOURCE_SITE, "type": "switch"}]
     else:
         raise AssertionError("Unexpected SDK request")
     headers = {"X-Page-Total": "1", "X-Page-Limit": "100", "X-Page-Page": "1"}
@@ -70,6 +74,7 @@ def test_selects_scopes_from_real_discovery_records() -> None:
         destination_site=ScopeChoice(DEST_SITE, "[Name not reported]"),
     )
     assert outcome.write_authorized is False
+    assert outcome.selected_devices == (DEVICE_ID,)
     assert [call.kwargs["uri"] for call in session.mist_get.call_args_list] == [
         "/api/v1/self",
         f"/api/v1/msps/{MSP}/orgs",
@@ -77,8 +82,9 @@ def test_selects_scopes_from_real_discovery_records() -> None:
         f"/api/v1/orgs/{DEST_ORG}/sites",
         f"/api/v1/sites/{SOURCE_SITE}",
         f"/api/v1/sites/{DEST_SITE}",
+        f"/api/v1/sites/{SOURCE_SITE}/devices",
     ]
-    assert [call[0] for call in session.method_calls] == ["mist_get"] * 6
+    assert [call[0] for call in session.method_calls] == ["mist_get"] * 7
     assert any("Cloning is not available" in line for line in console.lines)
 
 
@@ -106,6 +112,29 @@ def test_unverified_site_rejects_the_selection(failed_site: str, status: int) ->
     assert all(call[0] == "mist_get" for call in session.method_calls)
     if failed_site == SOURCE_SITE:
         assert all(call.kwargs["uri"] != f"/api/v1/sites/{DEST_SITE}" for call in session.mist_get.call_args_list)
+    assert all(call.kwargs["uri"] != f"/api/v1/sites/{SOURCE_SITE}/devices" for call in session.mist_get.call_args_list)
+
+
+@pytest.mark.parametrize("status", [403, 503])
+def test_device_inventory_failure_rejects_the_selection(status: int) -> None:
+    """A denied or failed source inventory does not produce a selection."""
+    session = Mock(spec=APISession)
+    console = Console()
+
+    def read(uri: str, query: dict[str, str]) -> SimpleNamespace:
+        """Return a failed device response after both site checks."""
+        result = sdk_response(uri, query)
+        if uri == f"/api/v1/sites/{SOURCE_SITE}/devices":
+            result.status_code = status
+        return result
+
+    session.mist_get.side_effect = read
+    outcome = ReadOnlySelection(session, console).run()
+    assert outcome.status is SelectionStatus.FAILED
+    assert outcome.selection is None
+    assert outcome.write_authorized is False
+    assert any("device inventory could not be read" in line for line in console.lines)
+    assert all(call[0] == "mist_get" for call in session.method_calls)
 
 
 @pytest.mark.parametrize("failure", [requests.ConnectionError, requests.Timeout])
