@@ -58,6 +58,13 @@ class TestUnverifiedAuthentication:
 
         assert any("Mist session authentication is unverified" in line for line in console.lines)
 
+    def test_scope_selection_does_not_claim_a_device_selection(self) -> None:
+        """The scope selector reports that it does not select devices."""
+        outcome, console, _ = run_selection(HAPPY_ANSWERS)
+
+        assert outcome.selected_devices == ()
+        assert "Scope selection alone does not select devices." in console.lines
+
     def test_no_output_line_claims_verification_or_authentication(self) -> None:
         """No operator line says that a user or identity was verified or authenticated."""
         _, console, _ = run_selection(HAPPY_ANSWERS)
