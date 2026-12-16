@@ -90,7 +90,17 @@ def test_missing_mapping_does_not_expose_sensitive_error(caplog: pytest.LogCaptu
         EvpnOptionsPlanner().preview({"auto_loopback_subnet": "10.1.0.0/24"}, translate)
     assert secret not in str(raised.value)
     assert raised.value.__cause__ is None
+    assert raised.value.__context__ is None
     assert secret not in caplog.text
+
+
+def test_invalid_prefix_does_not_keep_private_exception_context() -> None:
+    secret = "private-configuration"
+    with pytest.raises(EvpnOptionsError) as raised:
+        EvpnOptionsPlanner().preview({"auto_loopback_subnet": secret}, lambda _: "192.0.2.0/24")
+    assert secret not in str(raised.value)
+    assert raised.value.__cause__ is None
+    assert raised.value.__context__ is None
 
 
 def test_preview_does_not_add_defaults_or_expose_options_in_repr() -> None:
