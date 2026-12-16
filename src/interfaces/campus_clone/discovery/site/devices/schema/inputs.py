@@ -1,4 +1,4 @@
-"""Caller inputs for one inventory read and one selection. Each value is checked when it is built."""
+"""Caller inputs for one inventory read. Each value is checked when it is built."""
 
 from __future__ import annotations
 
@@ -41,11 +41,3 @@ class DeviceInventoryBounds:
             raise SiteDeviceInventoryError(f"{field_name} must be an integer")
         if value < 1 or value > ceiling:  # Keep the value inside the fixed range
             raise SiteDeviceInventoryError(f"{field_name} must be from 1 through {ceiling}")
-
-
-@dataclass(frozen=True)
-class DeviceSelection:
-    """Operator choices made by device ID or by device type. Each tuple must hold unique values."""
-
-    device_ids: tuple[str, ...] = ()  # Device IDs that the operator chose
-    device_types: tuple[str, ...] = ()  # Device types that the operator chose
