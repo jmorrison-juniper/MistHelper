@@ -42,8 +42,16 @@ One response does not prove that the inventory contains all devices at one point
 The installed SDK has list and detail methods for networks and gateway, site, and network templates.
 The local `site` schema names `routertemplate_id` and other template identifiers. No installed
 organization module name contains `routertemplate`. Router template discovery remains unverified.
+The installed `getOrgTemplate` documentation identifies a WLAN template, not a router template.
+The local API schema describes `routertemplate_id` and
+`gatewaytemplate_id` as separate site fields used by gateways. Do not treat them as equivalent.
 One live GET for each list returned HTTP 200, a list, and paging headers. These single-page reads
 do not prove a complete inventory or its dependencies.
+
+An organization topology list returned a site-scoped topology. Its organization detail GET returned
+HTTP 404, but its site detail GET returned HTTP 200. That site response contained topology,
+organization, and site identifiers, a switch list, and `for_site=true`. This observation does not
+establish required fields for every response. See issue #5113.
 
 The local OpenAPI 3.1 file identifies an array response for `listMspOrgs` and specifies no page parameters for that operation. It identifies page and limit parameters for `listOrgSites`. Its `site` schema includes `id` and `org_id`, but does not require either field. A site ownership check must reject a response that omits either identifier. These contracts do not establish that a list is a consistent snapshot.
 
