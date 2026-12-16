@@ -8,10 +8,10 @@ import pytest
 import requests
 from requests.structures import CaseInsensitiveDict
 
-from src.interfaces.campus_clone.discovery.site.devices.behavior.selection import DeviceSelectionResolver
 from src.interfaces.campus_clone.discovery.site.devices.schema.errors import SiteDeviceInventoryError
-from src.interfaces.campus_clone.discovery.site.devices.schema.inputs import DeviceInventoryBounds, DeviceSelection
+from src.interfaces.campus_clone.discovery.site.devices.schema.inputs import DeviceInventoryBounds
 from src.interfaces.campus_clone.discovery.site.devices.wiring import build_site_device_inventory
+from src.interfaces.campus_clone.domain.device_selection import Device, DeviceRequest, DeviceSelector
 
 SITE_ID = "11111111-2222-4333-8444-555555555555"  # Valid site ID that every request uses
 OTHER_SITE_ID = "99999999-2222-4333-8444-555555555555"  # Site ID that entries must not name
@@ -352,70 +352,13 @@ def test_success_result_lists_unproven_claims() -> None:
     assert "complete dependencies" in result.not_proven  # Dependencies are not proven
 
 
-def build_inventory() -> Any:
-    """Return a two-device inventory with one AP and one switch for selection checks."""
+def test_discovery_records_work_with_existing_device_selector() -> None:
+    """Resolve a device ID and a device type from the discovered records."""
     result, _ = discover(build_pages([device_entry(1), device_entry(2, type="switch")], page_size=100))
-    return result
-
-
-def test_selection_by_id_returns_the_chosen_device() -> None:
-    """Selecting a device ID returns only that device."""
-    selected = DeviceSelectionResolver.resolve(DeviceSelection(device_ids=(device_uuid(2),)), build_inventory())
-    assert [device.device_id for device in selected] == [device_uuid(2)]  # Only the chosen device
-
-
-def test_selection_by_type_and_id_is_a_union_in_inventory_order() -> None:
-    """Selecting a type plus an ID returns each matching device once, in inventory order."""
-    selection = DeviceSelection(device_ids=(device_uuid(1),), device_types=("switch",))
-    selected = DeviceSelectionResolver.resolve(selection, build_inventory())
-    assert [device.device_type for device in selected] == ["ap", "switch"]  # Both matched, in order
-
-
-@pytest.mark.parametrize(
-    ("selection", "message"),
-    [
-        (DeviceSelection(), "Select at least one"),
-        (DeviceSelection(device_ids=(device_uuid(9),)), "absent from the site inventory"),
-        (DeviceSelection(device_types=("gateway",)), "selected device type"),
-        (DeviceSelection(device_ids=(device_uuid(1), device_uuid(1).upper())), "must not contain a duplicate"),
-        (DeviceSelection(device_ids=("not-a-uuid",)), "selected device ID must be a UUID"),
-        (DeviceSelection(device_types=("AP",)), "selected device type must be a lowercase device type token"),
-    ],
-)
-def test_unresolved_or_malformed_selection_fails_closed(selection: DeviceSelection, message: str) -> None:
-    """An empty, unknown, duplicate, or malformed selection raises and selects nothing."""
-    with pytest.raises(SiteDeviceInventoryError, match=message):
-        DeviceSelectionResolver.resolve(selection, build_inventory())
-
-
-def test_selection_rejects_list_where_tuple_is_required() -> None:
-    """A list of identifiers is rejected, because selections must be immutable tuples."""
-    with pytest.raises(SiteDeviceInventoryError, match="device_ids must be a tuple"):
-        DeviceSelectionResolver.resolve(DeviceSelection(device_ids=[device_uuid(1)]), build_inventory())  # type: ignore[arg-type]
-
-
-@pytest.mark.parametrize(
-    "selection",
-    [
-        None,
-        "ap",
-        object(),
-        DeviceSelection(device_ids="not-a-tuple"),  # type: ignore[arg-type]
-        DeviceSelection(device_types=5),  # type: ignore[arg-type]
-        DeviceSelection(device_ids=(None,)),  # type: ignore[arg-type]
-    ],
-)
-def test_malformed_selection_shape_raises_schema_error_before_any_access(selection: Any) -> None:
-    """A selection of the wrong shape raises SiteDeviceInventoryError, never AttributeError or TypeError."""
-    with pytest.raises(SiteDeviceInventoryError):
-        DeviceSelectionResolver.resolve(selection, build_inventory())
-
-
-@pytest.mark.parametrize("inventory", [None, object(), "inventory"])
-def test_malformed_inventory_raises_schema_error(inventory: Any) -> None:
-    """An inventory of the wrong type raises SiteDeviceInventoryError before any device is read."""
-    with pytest.raises(SiteDeviceInventoryError, match="DeviceInventoryResult"):
-        DeviceSelectionResolver.resolve(DeviceSelection(device_ids=(device_uuid(1),)), inventory)
+    devices = tuple(Device(record.device_id, record.device_type, record.site_id) for record in result.devices)
+    request = DeviceRequest(SITE_ID, (device_uuid(1),), ("switch",))
+    selected = DeviceSelector().resolve(request, devices)
+    assert [device.identifier for device in selected] == [device_uuid(1), device_uuid(2)]
 
 
 @pytest.mark.parametrize("bounds", [None, "10", object(), {"page_size": 10}])
