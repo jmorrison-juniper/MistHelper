@@ -92,3 +92,9 @@ class SiteOwnershipVerifier:
             raise SiteOwnershipError("The selected site does not match the requested organization and site")
         self.LOGGER.debug("The selected site matches the requested organization")
         return VerifiedSite(site_id=site_id, org_id=org_id)
+
+    def verify_pair(self, source: tuple[str, str], destination: tuple[str, str]) -> tuple[VerifiedSite, VerifiedSite]:
+        """Verify both selected sites, stopping before the second read if the first fails."""
+        first = self.verify(*source)
+        second = self.verify(*destination)
+        return first, second

@@ -45,6 +45,10 @@ def sdk_response(uri: str, query: dict[str, str]) -> SimpleNamespace:
         data = [{"id": SOURCE_SITE, "org_id": SOURCE_ORG, "name": "Source site"}]
     elif uri == f"/api/v1/orgs/{DEST_ORG}/sites":
         data = [{"id": DEST_SITE, "org_id": DEST_ORG, "name": None}]
+    elif uri == f"/api/v1/sites/{SOURCE_SITE}":
+        data = {"id": SOURCE_SITE, "org_id": SOURCE_ORG}
+    elif uri == f"/api/v1/sites/{DEST_SITE}":
+        data = {"id": DEST_SITE, "org_id": DEST_ORG}
     else:
         raise AssertionError("Unexpected SDK request")
     headers = {"X-Page-Total": "1", "X-Page-Limit": "100", "X-Page-Page": "1"}
@@ -71,9 +75,37 @@ def test_selects_scopes_from_real_discovery_records() -> None:
         f"/api/v1/msps/{MSP}/orgs",
         f"/api/v1/orgs/{SOURCE_ORG}/sites",
         f"/api/v1/orgs/{DEST_ORG}/sites",
+        f"/api/v1/sites/{SOURCE_SITE}",
+        f"/api/v1/sites/{DEST_SITE}",
     ]
-    assert [call[0] for call in session.method_calls] == ["mist_get"] * 4
+    assert [call[0] for call in session.method_calls] == ["mist_get"] * 6
     assert any("Cloning is not available" in line for line in console.lines)
+
+
+@pytest.mark.parametrize("failed_site", [SOURCE_SITE, DEST_SITE])
+@pytest.mark.parametrize("status", [200, 403, 503])
+def test_unverified_site_rejects_the_selection(failed_site: str, status: int) -> None:
+    """Reject mismatched or unavailable ownership evidence without making writes."""
+    session = Mock(spec=APISession)
+    console = Console()
+
+    def read(uri: str, query: dict[str, str]) -> SimpleNamespace:
+        """Return a foreign organization or a failed response for the selected site."""
+        result = sdk_response(uri, query)
+        if uri == f"/api/v1/sites/{failed_site}":
+            result.status_code = status
+            result.data["org_id"] = MSP
+        return result
+
+    session.mist_get.side_effect = read
+    outcome = ReadOnlySelection(session, console).run()
+    assert outcome.status is SelectionStatus.FAILED
+    assert outcome.selection is None
+    assert outcome.write_authorized is False
+    assert any("ownership could not be verified" in line for line in console.lines)
+    assert all(call[0] == "mist_get" for call in session.method_calls)
+    if failed_site == SOURCE_SITE:
+        assert all(call.kwargs["uri"] != f"/api/v1/sites/{DEST_SITE}" for call in session.mist_get.call_args_list)
 
 
 @pytest.mark.parametrize("failure", [requests.ConnectionError, requests.Timeout])
