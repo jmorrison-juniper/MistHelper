@@ -48,6 +48,11 @@ organization module name contains `routertemplate`. Router template discovery re
 The installed `getOrgTemplate` documentation identifies a WLAN template, not a router template.
 The local API schema describes `routertemplate_id` and
 `gatewaytemplate_id` as separate site fields used by gateways. Do not treat them as equivalent.
+The local OpenAPI file lists site-level derived gateway and network template GET endpoints.
+The installed SDK exposes `listSiteGatewayTemplatesDerived(mist_session, site_id, resolve=None)`
+and `listSiteNetworkTemplatesDerived(mist_session, site_id, resolve=None)`. Their response
+semantics and use for dependency discovery remain unverified. Neither identifies a separate
+router-template endpoint.
 One live GET for each list returned HTTP 200, a list, and paging headers. These single-page reads
 do not prove a complete inventory or its dependencies.
 
