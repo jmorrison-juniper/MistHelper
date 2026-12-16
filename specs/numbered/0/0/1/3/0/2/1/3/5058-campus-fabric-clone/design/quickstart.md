@@ -1,0 +1,9 @@
+# Validation Guide: Campus Fabric Clone
+
+1. Prepare the repository environment with the documented worktree bootstrap.
+2. Run the feature's focused unit, contract, integration, and browser tests when they exist.
+3. Use simulated organizations and sites. Confirm that planning sends zero writes.
+4. Test invalid confirmation, stale evidence, a conflicting resource, an unknown response, and an exhausted pool.
+5. Confirm that each affected write is blocked and that independent safe work is reported.
+6. Confirm that the source receives no writes in every test.
+7. Do not run a live clone until the user authorizes a separate test.

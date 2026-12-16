@@ -1,0 +1,29 @@
+# Data Model: Campus Fabric Clone
+
+## Selection
+
+`Selection.operator` identifies the authenticated operator. `Selection.source` and `Selection.destination` hold distinct organization and site identifiers. `Selection.components`, `Selection.devices`, and `Selection.device_types` record explicit choices. At least one device identifier or supported device type is required. When the operator selects both, the selected devices are the union of the explicit devices and the devices of the selected types. The system must show the resolved device list before confirmation.
+
+## Evidence
+
+`Evidence.scope` identifies the observed organization and site. `Evidence.observed_at` records UTC time. `Evidence.complete` is true only after every required page and dependency is read. `Evidence.fingerprint` binds normalized evidence to the plan.
+
+## AddressMapping
+
+`AddressMapping.source` and `AddressMapping.destination` identify validated networks or addresses. `AddressMapping.collision_domain` identifies the relevant routing scope. `AddressMapping.provenance` identifies the approved pool and exclusions.
+
+## Plan
+
+`Plan.selection`, `Plan.evidence`, `Plan.mappings`, and `Plan.actions` form one immutable reviewed plan. `Plan.fingerprint` identifies the exact reviewed content. A change to any input invalidates confirmation.
+
+## Approval
+
+`Approval.operator`, `Approval.destination`, and `Approval.plan_fingerprint` bind the authorization to one plan. `Approval.confirmation` must equal `CONFIRM`. Approval is single use.
+
+## Action and Result
+
+`Action.scope` identifies the destination. `Action.dependencies` names prerequisite actions. `Action.kind` names a verified create-only operation. `Result.status` is planned, blocked, created, skipped, failed, or unknown. Unknown outcomes block dependent work.
+
+## State Transitions
+
+Draft becomes reviewed only after complete evidence and validation. Reviewed becomes approved only after exact confirmation. Approved becomes executing only after fresh evidence and an exclusive execution claim. Execution ends as completed, partial, blocked, or unknown. A changed plan requires a new review.
