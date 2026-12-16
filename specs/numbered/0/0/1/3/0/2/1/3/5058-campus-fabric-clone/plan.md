@@ -1,0 +1,65 @@
+# Implementation Plan: Campus Fabric Clone
+
+**Branch**: `jmorrison-juniper-campus-fabric-cloning` | **Date**: 2026-12-16 | **Spec**: [spec.md](spec.md)
+
+## Summary
+
+Build a shared, schema-driven clone workflow for the CLI and web portal. Separate discovery, mapping, review, authorization, execution, and reporting. Allow destination creates only after all safety contracts for that resource are proven. Reject unsupported and ambiguous operations.
+
+## Technical Context
+
+**Language/Version**: Python 3.15 or newer.
+
+**Primary Dependencies**: The repository's supported `mistapi` SDK and existing portal libraries. Do not add a dependency without a compatibility review.
+
+**Storage**: Use only an established protected operational store if durable jobs require it. Define retention, recovery, ownership, and verified persistence before use.
+
+**Testing**: Isolated unit, integration, contract, and browser tests with simulated Mist responses. Defer live cloud tests until the user authorizes them.
+
+**Target Platform**: Windows, macOS, Linux, and the existing Podman deployment.
+
+**Project Type**: CLI and web application.
+
+**Performance Goals**: Do not invent a throughput target. Enforce bounded concurrency and the Mist rate limits.
+
+**Constraints**: Source requests are read only. Existing destination resources are immutable. Exact `CONFIRM` is required. Unsafe or unknown actions fail closed.
+
+**Scale/Scope**: Campus fabric, selected devices, dependent templates, network and routing policies, BGP, and BFD. Resource support is conditional on verified schemas and write safety.
+
+## Constitution Check
+
+- The feature uses the managed numeric route and a unique changelog fragment.
+- Existing oversized source and process directories are technical debt. Do not add a direct child to a noncompliant source directory. Track incremental remediation separately.
+- Use typed contracts between components. Inject existing behavior at composition boundaries rather than add cross-feature imports.
+- Keep each function and module within the repository limits. Use clear names and repository logging and secret-redaction rules.
+- Use `mistapi` for Mist REST operations. [Research](design/research.md) records candidate calls and unverified contracts.
+- Do not use an owned WebSocket transport.
+- No source write or unverified destination write is permitted. Preserve the existing destructive-operation registry and portal gate.
+- Place product output under `data/` and test evidence under `test-artifacts/`.
+- Use a Conventional Commit subject. The remote CI check is part of the requested delivery.
+- **Gate not yet passed**: The candidate create operations lack verified atomic conflict semantics. Do not enable a write for an affected resource until the contract is proven.
+- **Gate not yet passed**: Attaching a fabric to an existing site or device may modify an existing resource. This conflicts with the no-overwrite requirement unless a safe, create-only path is demonstrated.
+- **Gate not yet passed**: Open pull request #4208 changes `web_portal/app.py` and `src/foundation/support/refactors/initialize_mist_session.py`. Do not edit those files without a handover.
+
+## Project Structure
+
+The feature record contains `spec.md`, `plan.md`, `tasks.md`, and supporting artifacts under `design/`.
+
+The proposed implementation uses `src/interfaces/campus_clone/`, with independent domain, adapter, execution, and interface boundaries. Confirm the repository hierarchy guard before adding it. CLI integration requires `MistHelper.py` and `src/foundation/support/utils/operation_registry.py`. The web integration must use an existing safe extension point or wait for ownership of `web_portal/app.py`. Relevant test roots are `tests/unit/`, `tests/integration/`, `tests/contract/`, and `tests/e2e/`.
+
+## Implementation Sequence
+
+1. Verify SDK signatures, authentication, resource schemas, dependency closure, destination mutation semantics, and available atomic create protection.
+2. Define immutable selection, evidence, address mapping, plan, approval, action, and result schemas. Fail on missing evidence.
+3. Implement source-only discovery and destination inventory with bounded reads. Record the provenance and freshness of each observation.
+4. Implement deterministic address mapping and dependency analysis. Reject unknown address-bearing fields and unverified external routes.
+5. Implement a read-only plan and both review interfaces. Do not expose an apply control until the write gates pass.
+6. Implement create-only destination adapters for resources whose SDK contracts prove isolation and collision safety. Recheck evidence before each write.
+7. Bind exact confirmation to the operator, destination, selected scope, plan fingerprint, and evidence. Serialize conflicting jobs.
+8. Implement durable per-action outcomes and stop dependent work after a failure or unknown response.
+9. Add integration, negative, concurrency, browser, and secret-redaction tests. Verify both interfaces.
+10. Update operator documentation, generated menu references, and a unique changelog fragment. Run applicable local gates, commit, push, and inspect remote CI.
+
+## Complexity Tracking
+
+The existing broad menu and portal files are integration points, not a reason to expand their existing violations. Record any touched violation and its separate remediation action in the implementation change. No exception permits weakening the destination safety gates.
