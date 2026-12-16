@@ -1,6 +1,7 @@
 """Test read-only site ownership verification with simulated Mist responses."""
 
 from dataclasses import dataclass
+from traceback import format_exception
 from unittest.mock import Mock
 
 import pytest
@@ -99,3 +100,14 @@ def test_lookup_exception_does_not_expose_credentials(caplog: pytest.LogCaptureF
     assert "private credential" not in str(caught.value)
     assert caught.value.__context__ is None
     assert "private credential" not in caplog.text
+
+
+def test_invalid_identifier_does_not_expose_input_in_traceback() -> None:
+    """Malformed response identifiers do not enter exception chains or tracebacks."""
+    secret = "g" * 32
+    lookup = Mock(return_value=Response(200, {"id": secret, "org_id": ORG}))
+    with pytest.raises(SiteOwnershipError) as caught:
+        SiteOwnershipVerifier(lookup).verify(SITE, ORG)
+    assert caught.value.__context__ is None
+    assert caught.value.__cause__ is None
+    assert secret not in "".join(format_exception(caught.value))

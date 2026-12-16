@@ -57,8 +57,10 @@ class SiteOwnershipVerifier:
             raise SiteOwnershipError(f"{label} must be a canonical UUID")
         try:
             parsed = UUID(value)
-        except ValueError as error:
-            raise SiteOwnershipError(f"{label} must be a canonical UUID") from error
+        except ValueError:
+            parsed = None
+        if parsed is None:
+            raise SiteOwnershipError(f"{label} must be a canonical UUID")
         if str(parsed) != value.lower():
             raise SiteOwnershipError(f"{label} must be a canonical UUID")
         return str(parsed)
