@@ -5,6 +5,10 @@ site organizations and allow a device or device-type selection. They are not con
 The current modules do not write to Mist.
 The destination write guarantees remain unresolved in issue #5065.
 
+The address mapping planner records the supplied pool and relevant exclusions with each candidate.
+The supplied evidence reference does not prove that the pool is approved or the inventory is complete.
+The planner does not verify destination state and does not authorize writes.
+
 The EVPN options preview translates explicit subnet fields and preserves supported BGP options.
 It rejects unsupported fields and does not add schema defaults.
 The preview is always incomplete. It does not prove inventory completeness, destination isolation,
