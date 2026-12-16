@@ -93,7 +93,7 @@ def test_batch_reports_every_overlapping_pair_in_batch_order() -> None:
 
 
 def test_require_disjoint_passes_for_disjoint_batch() -> None:
-    AddressOverlapValidator().require_disjoint([block("10.0.0.0/24"), block("2001:db8::/64")])
+    assert AddressOverlapValidator().require_disjoint([block("10.0.0.0/24"), block("2001:db8::/64")]) is None
 
 
 def test_require_disjoint_raises_without_exposing_prefixes() -> None:
