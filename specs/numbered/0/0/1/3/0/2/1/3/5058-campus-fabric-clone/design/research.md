@@ -7,6 +7,8 @@
 - **Alternative**: Reuse the generic portal executor. Reject it because the existing gate blocks destructive operations.
 - **Existing login**: `MistHelper.py` already provides interactive login, MSP privilege detection, and MSP organization selection. Reuse its session setup where the clone can verify the returned identity and scope.
 - **Evidence limit**: `detect_msp_privileges` returns an empty list when discovery fails. Do not treat that result as evidence that the account has no privileges, or as authorization for a clone.
+- **Portal identity limit**: `web_portal/services/config.py` states that the portal has no user authentication. `web_portal/app.py` stores one application-wide `APISESSION`. An address allowlist and CSRF protection do not identify a Mist operator. Issue #5087 tracks the required operator-bound authentication and session isolation.
+- **Identity response**: The installed SDK `getSelf(mist_session)` sends a read-only request to `/api/v1/self`. The local API schema describes an administrator account or an organization API token. Its `admin_id` and `privileges` fields are not required. An identity string or a session object alone does not prove an authenticated operator, an MSP grant, or destination access. Validate the response and bind it to the operator session before an approval.
 - **Confirmation limit**: `InputUtils.safe_input` strips whitespace before it returns an answer. It cannot distinguish `CONFIRM` from a padded answer. The CLI needs an EOF-safe input path that preserves the original confirmation text.
 
 ## Recovery and evidence
@@ -54,5 +56,10 @@ Use the local campus fabric and WAN integration skills only to report evidence-b
 ## VMM prior art
 
 The VMM repository's address claims group prefixes by collision domain and IP version. They reject noncanonical prefixes and overlaps. Its Mist preflight rejects malformed or incomplete inventory and sets `apply_allowed` to false. These are useful design precedents, not proof of safe destination writes.
+
+Its [fabric planner](https://github.com/jmorrison-juniper/vmm-topology-automation/blob/2a80ccb8a8cd7e15b267fae0b1468aa3f6ad51d7/framework/src/vmm_topology/domain/designer_fabric.py) also includes implicit Mist pools in overlap checks. The local OpenAPI schema
+documents defaults for some EVPN subnets. An omitted source field is not proof that no subnet is
+used. The current options preview does not resolve implicit defaults or establish their live
+applicability. Block dependent writes until effective source and destination pools are verified.
 
 The examined VMM revision is `2a80ccb8a8cd7e15b267fae0b1468aa3f6ad51d7`. See its [allocation model](https://github.com/jmorrison-juniper/vmm-topology-automation/blob/2a80ccb8a8cd7e15b267fae0b1468aa3f6ad51d7/framework/src/vmm_topology/domain/allocations.py) and [Mist preflight](https://github.com/jmorrison-juniper/vmm-topology-automation/blob/2a80ccb8a8cd7e15b267fae0b1468aa3f6ad51d7/framework/src/vmm_topology/application/mist_preflight.py).
