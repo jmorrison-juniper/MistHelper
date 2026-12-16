@@ -50,6 +50,18 @@ def initial_response(uri: str) -> SimpleNamespace:
     raise AssertionError("Unexpected SDK request")
 
 
+def test_identity_without_administrator_id_cannot_start_discovery() -> None:
+    """A response without an administrator ID cannot authorize a selection."""
+    session = Mock(spec=APISession)
+    session.mist_get.return_value = response({"privileges": []})
+    console = Console()
+    outcome = ReadOnlySelection(session, console).run()
+    assert outcome.status is SelectionStatus.FAILED
+    assert outcome.selection is None
+    assert outcome.write_authorized is False
+    assert [call[0] for call in session.method_calls] == ["mist_get"]
+
+
 @pytest.mark.parametrize("status", [401, 403, 429, 500])
 def test_denied_source_inventory_cannot_authorize_selection(status: int) -> None:
     """A denied source read cannot continue to destination inventory or writes."""
