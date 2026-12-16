@@ -49,6 +49,8 @@ The proposed implementation uses `src/interfaces/campus_clone/`, with independen
 
 The site list and ownership modules use `src.interfaces.campus_clone.discovery.site`. Their logger
 names and class `__module__` values use the new paths. No compatibility import remains.
+The address validation and translation modules use `src.interfaces.campus_clone.domain.addressing`.
+Their class `__module__` values use the new paths. No compatibility import remains.
 
 ## Implementation Sequence
 
