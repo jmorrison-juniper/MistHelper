@@ -35,6 +35,10 @@ Switch template and routing policy coverage is not yet established. The organiza
 
 The installed `mistapi` 0.64.1 exposes `listMspOrgs(mist_session, msp_id)`, `listOrgSites(mist_session, org_id, limit, page)`, and `getSiteInfo(mist_session, site_id)`. It also exposes `createOrgEvpnTopology`, `createOrgNetwork`, and `createOrgGatewayTemplate`, each with `mist_session`, `org_id`, and `body` parameters. The EVPN create implementation calls `mist_post` without a conditional-create parameter. This inspection does not establish server-side uniqueness or isolation guarantees.
 
+The installed `listSiteDevices` method accepts `type`, `limit`, and `page`. Set `type="all"`
+to include the supported device types. A live GET returned paging headers and device identifiers.
+One response does not prove that the inventory contains all devices at one point in time.
+
 The local OpenAPI 3.1 file identifies an array response for `listMspOrgs` and specifies no page parameters for that operation. It identifies page and limit parameters for `listOrgSites`. Its `site` schema includes `id` and `org_id`, but does not require either field. A site ownership check must reject a response that omits either identifier. These contracts do not establish that a list is a consistent snapshot.
 
 The local OpenAPI description for `createOrgEvpnTopology` specifies a POST body and response but does not document a conditional-create parameter or a uniqueness guarantee. Its `build_vpn_topology` guidance mentions `overwrite=true`. The clone must not call that mode. The local contract does not establish a safe attachment method for an existing site or device.
