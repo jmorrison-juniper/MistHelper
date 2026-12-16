@@ -5,7 +5,7 @@ from typing import cast
 
 import pytest
 
-from src.interfaces.campus_clone.domain.address import (
+from src.interfaces.campus_clone.domain.addressing.address import (
     AddressBlock,
     AddressOverlapValidator,
     AddressValidationError,

@@ -4,7 +4,7 @@ import traceback
 
 import pytest
 
-from src.interfaces.campus_clone.domain.address_translation import (
+from src.interfaces.campus_clone.domain.addressing.address_translation import (
     AddressTranslation,
     AddressTranslationError,
 )
