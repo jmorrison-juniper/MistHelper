@@ -57,6 +57,8 @@ def test_rejects_non_success_status(status: object) -> None:
         {},
         {"admin_id": ADMIN_ID},
         {"admin_id": ADMIN_ID, "privileges": [None]},
+        {"admin_id": ADMIN_ID, "privileges": [{"scope": "unknown", "role": "read", "msp_id": MSP_ID}]},
+        {"admin_id": ADMIN_ID, "privileges": [{"scope": "org"}]},
         {"admin_id": ADMIN_ID, "privileges": [{"scope": "msp", "msp_id": MSP_ID}]},
         {"admin_id": ADMIN_ID, "privileges": [{"scope": "msp", "msp_id": "bad", "role": "read"}]},
         {"admin_id": ADMIN_ID, "privileges": [{"scope": "msp", "msp_id": MSP_ID, "role": "read", "msp_name": ""}]},

@@ -14,6 +14,7 @@ from mistapi.api.v1.self import self as self_api
 LOGGER = logging.getLogger(__name__)
 UUID_PATTERN = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 ROLES = frozenset({"admin", "helpdesk", "installer", "read", "write"})
+SCOPES = frozenset({"msp", "org", "orggroup", "site", "sitegroup"})
 
 
 class IdentityDiscoveryError(ValueError):
@@ -98,9 +99,13 @@ class IdentityDiscovery:
         grants: list[MspGrant] = []
         seen: set[tuple[str, str]] = set()
         for privilege in privileges:
-            if not isinstance(privilege, Mapping) or not isinstance(privilege.get("scope"), str):
+            if not isinstance(privilege, Mapping):
                 raise IdentityDiscoveryError("Mist identity has an invalid privilege")
-            if privilege["scope"] != "msp":
+            scope = privilege.get("scope")
+            role = privilege.get("role")
+            if not isinstance(scope, str) or scope not in SCOPES or not isinstance(role, str) or role not in ROLES:
+                raise IdentityDiscoveryError("Mist identity has an invalid privilege")
+            if scope != "msp":
                 continue
             grant = self._grant(privilege)
             key = (grant.msp_id.lower(), grant.role)
