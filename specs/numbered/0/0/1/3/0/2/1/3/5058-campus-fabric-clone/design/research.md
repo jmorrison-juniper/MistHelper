@@ -53,8 +53,19 @@ The installed SDK exposes `listSiteGatewayTemplatesDerived(mist_session, site_id
 and `listSiteNetworkTemplatesDerived(mist_session, site_id, resolve=None)`. Their response
 semantics and use for dependency discovery remain unverified. Neither identifies a separate
 router-template endpoint.
-One live GET for each list returned HTTP 200, a list, and paging headers. These single-page reads
-do not prove a complete inventory or its dependencies.
+The installed SDK omits the `resolve` query parameter when passed `False`. The local API contract
+does not state its default. Do not claim that these calls return unresolved values.
+The installed SDK can log a JSON response body on an HTTP error. The derived template reader
+must not use a live SDK binding until the logging boundary prevents sensitive response disclosure.
+Issue #5143 tracks this boundary.
+One live GET for each derived endpoint returned HTTP 200 and a list of objects for one site.
+Each returned object had a nonempty `id` and `org_id`, but none had `site_id` or `template_id`.
+A second GET for each endpoint found unique UUID identifiers and matching organization identifiers
+in every returned object. Neither response had a paging-total header or a next link.
+These observations do not prove completeness, site ownership of each template, or that all
+dependencies are present.
+Earlier live GETs for the organization network and template lists returned HTTP 200, lists, and
+paging headers. These single-page reads do not prove a complete inventory or its dependencies.
 
 An organization topology list returned a site-scoped topology. Its organization detail GET returned
 HTTP 404, but its site detail GET returned HTTP 200. That site response contained topology,
