@@ -5,11 +5,13 @@ from __future__ import annotations
 import logging
 
 from mistapi import APISession
+from mistapi.api.v1.sites import sites as site_api
 
 from src.interfaces.campus_clone.cli.models import OperatorContext, SelectionOutcome, SelectionStatus
 from src.interfaces.campus_clone.cli.selector import CloneSelectionCli, DiscoveryProviders, SelectionConsole
 from src.interfaces.campus_clone.discovery.identity import IdentityDiscovery, IdentityDiscoveryError, MspGrant
 from src.interfaces.campus_clone.discovery.msp_orgs import MspOrgDiscovery
+from src.interfaces.campus_clone.discovery.site.site_ownership import SiteOwnershipError, SiteOwnershipVerifier
 from src.interfaces.campus_clone.discovery.site.sites import SiteDiscovery
 
 LOGGER = logging.getLogger(__name__)
@@ -35,6 +37,20 @@ class ReadOnlySelection:
         context = OperatorContext(operator_identity=identity.admin_id, mist_session=self._session)
         providers = DiscoveryProviders(list_msp_orgs=self._org_rows, list_org_sites=self._site_rows)
         outcome = CloneSelectionCli(context, msps, providers, self._console).run()
+        if outcome.selection is not None:
+            selection = outcome.selection
+            verifier = SiteOwnershipVerifier(lambda site_id: site_api.getSiteInfo(self._session, site_id))
+            try:
+                verifier.verify_pair(
+                    (selection.source_site.scope_id, selection.source_org.scope_id),
+                    (selection.destination_site.scope_id, selection.destination_org.scope_id),
+                )
+            except SiteOwnershipError:
+                LOGGER.error("The selected site ownership could not be verified")
+                self._console.show("The selected site ownership could not be verified. No selection was accepted.")
+                return SelectionOutcome(
+                    status=SelectionStatus.FAILED, reason="Selected site ownership is not verified."
+                )
         LOGGER.debug("Read-only selection ended with status %s", outcome.status.value)
         return outcome
 
