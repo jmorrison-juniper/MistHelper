@@ -1,0 +1,71 @@
+"""Connect read-only identity and discovery records to the CLI selection."""
+
+from __future__ import annotations
+
+import logging
+
+from mistapi import APISession
+
+from src.interfaces.campus_clone.cli.models import OperatorContext, SelectionOutcome, SelectionStatus
+from src.interfaces.campus_clone.cli.selector import CloneSelectionCli, DiscoveryProviders, SelectionConsole
+from src.interfaces.campus_clone.discovery.identity import IdentityDiscovery, IdentityDiscoveryError, MspGrant
+from src.interfaces.campus_clone.discovery.msp_orgs import MspOrgDiscovery
+from src.interfaces.campus_clone.discovery.sites import SiteDiscovery
+
+LOGGER = logging.getLogger(__name__)
+
+
+class ReadOnlySelection:
+    """Compose the SDK readers and the selector without authorizing any write."""
+
+    def __init__(self, session: APISession, console: SelectionConsole) -> None:
+        """Store the session and console for a single selection."""
+        self._session = session
+        self._console = console
+
+    def run(self) -> SelectionOutcome:
+        """Read identity evidence, then select scopes through read-only SDK calls."""
+        LOGGER.info("Starting read-only identity and scope discovery")
+        try:
+            identity = IdentityDiscovery().discover(self._session)
+            msps = self._msp_rows(identity.grants)
+        except IdentityDiscoveryError:
+            LOGGER.error("Identity evidence could not be validated")
+            return SelectionOutcome(status=SelectionStatus.FAILED, reason="Mist identity could not be validated.")
+        context = OperatorContext(operator_identity=identity.admin_id, mist_session=self._session)
+        providers = DiscoveryProviders(list_msp_orgs=self._org_rows, list_org_sites=self._site_rows)
+        outcome = CloneSelectionCli(context, msps, providers, self._console).run()
+        LOGGER.debug("Read-only selection ended with status %s", outcome.status.value)
+        return outcome
+
+    @staticmethod
+    def _msp_rows(grants: tuple[MspGrant, ...]) -> list[dict[str, str]]:
+        """Group roles by MSP and reject conflicting reported names."""
+        names: dict[str, str | None] = {}
+        for grant in grants:
+            key = grant.msp_id.lower()
+            previous = names.get(key)
+            if previous is not None and grant.name is not None and previous != grant.name:
+                raise IdentityDiscoveryError("Mist identity has conflicting MSP names")
+            names[key] = previous if previous is not None else grant.name
+        return [{"id": key, "name": name if name is not None else "[Name not reported]"} for key, name in names.items()]
+
+    def _require_session(self, session: object) -> None:
+        """Reject a provider call that substitutes another session."""
+        if session is not self._session:
+            raise ValueError("The selection session changed")
+
+    def _org_rows(self, session: object, msp_id: str) -> list[dict[str, str]]:
+        """Convert validated organization records to selector rows."""
+        self._require_session(session)
+        result = MspOrgDiscovery().discover(self._session, msp_id)
+        return [{"id": org.org_id, "name": org.name} for org in result.orgs]
+
+    def _site_rows(self, session: object, org_id: str) -> list[dict[str, str]]:
+        """Convert validated site records without inventing a missing name."""
+        self._require_session(session)
+        result = SiteDiscovery().discover(self._session, org_id)
+        return [
+            {"id": site.site_id, "org_id": site.org_id, "name": site.name if site.name else "[Name not reported]"}
+            for site in result.sites
+        ]
