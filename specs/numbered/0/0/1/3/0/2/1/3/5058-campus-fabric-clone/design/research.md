@@ -38,6 +38,9 @@ The installed `mistapi` 0.64.1 exposes `listMspOrgs(mist_session, msp_id)`, `lis
 The installed `listSiteDevices` method accepts `type`, `limit`, and `page`. Set `type="all"`
 to include the supported device types. A live GET returned paging headers and device identifiers.
 One response does not prove that the inventory contains all devices at one point in time.
+One live first page also matched its reported total and requested page size. Each returned record
+contained an identifier, a type, and the requested site identifier. This does not prove that other
+pages or sites follow the same contract.
 
 The installed SDK has list and detail methods for networks and gateway, site, and network templates.
 The local `site` schema names `routertemplate_id` and other template identifiers. No installed
