@@ -1,5 +1,8 @@
 # Validation Guide: Campus Fabric Clone
 
+The CLI and portal workflows are not implemented. The current modules do not write to Mist.
+The destination write guarantees remain unresolved in issue #5065.
+
 1. Prepare the repository environment with the documented worktree bootstrap.
 2. Run the feature's focused unit, contract, integration, and browser tests when they exist.
 3. Use simulated organizations and sites. Confirm that planning sends zero writes.
