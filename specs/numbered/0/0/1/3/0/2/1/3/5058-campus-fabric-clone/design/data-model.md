@@ -8,6 +8,10 @@
 
 `Evidence.scope` identifies the observed organization and site. `Evidence.observed_at` records UTC time. `Evidence.complete` is true only after every required page and dependency is read. `Evidence.fingerprint` binds normalized evidence to the plan.
 
+The current evidence record permits incomplete records only. It stores a digest, not raw content.
+The record does not prove inventory completeness or authorize a write.
+The digest covers caller-supplied bytes. Treat the digest as sensitive configuration.
+
 ## AddressMapping
 
 `AddressMapping.source` and `AddressMapping.destination` identify validated networks or addresses. `AddressMapping.collision_domain` identifies the relevant routing scope. `AddressMapping.provenance` identifies the approved pool and exclusions.
