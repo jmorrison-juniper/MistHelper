@@ -46,6 +46,14 @@ class DeviceSelectionCli:
 
     def run(self, site_id: str, devices: tuple[Device, ...]) -> DeviceSelectionOutcome:
         """Show candidates and resolve one selection, or stop without a selection."""
+        try:
+            return self._select(site_id, devices)
+        except KeyboardInterrupt:
+            LOGGER.info("Device selection was interrupted")
+            return DeviceSelectionOutcome(SelectionStatus.CANCELLED, "Device selection was cancelled.")
+
+    def _select(self, site_id: str, devices: tuple[Device, ...]) -> DeviceSelectionOutcome:
+        """Bound the operator attempts before returning a final result."""
         if not devices:
             self._console.show("No source devices were found. No selection was accepted.")
             return DeviceSelectionOutcome(SelectionStatus.FAILED, "No source devices were found.")
@@ -56,6 +64,7 @@ class DeviceSelectionCli:
             outcome = self._attempt(site_id, devices)
             if outcome is not None:
                 return outcome
+        self._console.show("Too many invalid device selections. No selection was accepted.")
         return DeviceSelectionOutcome(SelectionStatus.FAILED, "Too many invalid device selections.")
 
     def _attempt(self, site_id: str, devices: tuple[Device, ...]) -> DeviceSelectionOutcome | None:
@@ -75,7 +84,7 @@ class DeviceSelectionCli:
             selected = self._resolve(request, devices)
         except DeviceSelectionError:
             LOGGER.error("The device selection was not valid")
-            self._console.show("The device selection is not valid. Try again.")
+            self._console.show("The device selection is not valid.")
             return None
         LOGGER.debug("Validated a selection of %d devices", len(selected))
         for device in selected:

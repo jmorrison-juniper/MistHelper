@@ -15,7 +15,7 @@ description: "Tasks for the campus fabric clone"
 
 ## Phase 2: Foundational contracts
 
-- [ ] T005 Add contract tests for incomplete inventory, authorization, paging, redaction, and zero source writes in `tests/contract/campus_clone/test_discovery.py`.
+- [X] T005 Add contract tests for incomplete inventory, authorization, paging, redaction, and zero source writes in `tests/contract/campus_clone/test_discovery.py`.
 - [X] T006 Define validated selection schemas in `src/interfaces/campus_clone/domain/selection.py`, following [data-model.md](design/data-model.md) for `Selection.operator`, `Selection.source`, `Selection.destination`, `Selection.components`, `Selection.devices`, and `Selection.device_types`.
 - [ ] T007 Define evidence schemas in `src/interfaces/campus_clone/domain/evidence.py`, following [data-model.md](design/data-model.md) for `Evidence.scope`, `Evidence.observed_at`, `Evidence.complete`, and `Evidence.fingerprint`.
 - [ ] T008 Define immutable plan and approval schemas in `src/interfaces/campus_clone/domain/plan.py`, following [data-model.md](design/data-model.md) for `Plan.selection`, `Plan.evidence`, `Plan.mappings`, `Plan.actions`, `Plan.fingerprint`, `Approval.operator`, `Approval.destination`, `Approval.plan_fingerprint`, and `Approval.confirmation`.

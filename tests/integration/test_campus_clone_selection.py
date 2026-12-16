@@ -137,6 +137,21 @@ def test_device_inventory_failure_rejects_the_selection(status: int) -> None:
     assert all(call[0] == "mist_get" for call in session.method_calls)
 
 
+def test_exhausted_device_choices_are_reported_without_writes() -> None:
+    """Five invalid device choices end the composed selection with a visible reason."""
+    session = Mock(spec=APISession)
+    session.mist_get.side_effect = sdk_response
+    console = Console()
+    console.answers = iter(["1", "1", "1", "2", "1", "0", "0", "0", "0", "0"])
+    outcome = ReadOnlySelection(session, console).run()
+    assert outcome.status is SelectionStatus.FAILED
+    assert outcome.selection is None
+    assert outcome.selected_devices == ()
+    assert outcome.write_authorized is False
+    assert console.lines[-1] == "Too many invalid device selections. No selection was accepted."
+    assert all(call[0] == "mist_get" for call in session.method_calls)
+
+
 @pytest.mark.parametrize("failure", [requests.ConnectionError, requests.Timeout])
 def test_failed_identity_read_stops_before_scope_discovery(failure: type[Exception]) -> None:
     """A failed identity read makes no organization or site request."""

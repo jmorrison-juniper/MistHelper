@@ -60,6 +60,26 @@ def test_invalid_choices_stop_after_five_attempts() -> None:
     assert result.status is SelectionStatus.FAILED
     assert result.device_ids == ()
     assert sum("not valid" in line for line in console.lines) == 5
+    assert console.lines[-1] == "Too many invalid device selections. No selection was accepted."
+
+
+@pytest.mark.parametrize("interrupt_on", [1, 5])
+def test_interrupt_during_output_cancels_selection(interrupt_on: int) -> None:
+    """An interruption during candidate or selected-device output cancels the selection."""
+
+    class InterruptedConsole(Console):
+        """Interrupt one output operation without storing the interrupted text."""
+
+        def show(self, text: str) -> None:
+            """Raise an interrupt at the requested output operation."""
+            if len(self.lines) + 1 == interrupt_on:
+                raise KeyboardInterrupt
+            super().show(text)
+
+    console = InterruptedConsole(["1"])
+    result = DeviceSelectionCli(console, DeviceSelector().resolve).run("site-1", DEVICES)
+    assert result.status is SelectionStatus.CANCELLED
+    assert result.device_ids == ()
 
 
 def test_empty_inventory_cannot_be_selected() -> None:
