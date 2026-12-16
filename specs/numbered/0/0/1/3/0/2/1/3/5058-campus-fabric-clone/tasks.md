@@ -51,7 +51,7 @@ description: "Tasks for the campus fabric clone"
 
 - [ ] T024 [P] [US3] Test IPv4 and IPv6 pools, overlaps, exhaustion, protected routes, and deterministic mappings in `tests/unit/campus_clone/domain/test_address_mapping.py`.
 - [ ] T025 [P] [US3] Test templates, device mappings, BGP, BFD, policy references, and unsupported fields in `tests/integration/campus_clone/test_fabric_mapping.py`.
-- [ ] T026 [US3] Define address mappings in `src/interfaces/campus_clone/domain/addressing/address.py`, following [data-model.md](design/data-model.md) for `AddressMapping.source`, `AddressMapping.destination`, `AddressMapping.collision_domain`, and `AddressMapping.provenance`.
+- [X] T026 [US3] Define address mappings in `src/interfaces/campus_clone/domain/addressing/mapping.py`, following [data-model.md](design/data-model.md) for `AddressMapping.source`, `AddressMapping.destination`, `AddressMapping.collision_domain`, and `AddressMapping.provenance`.
 - [ ] T027 [US3] Implement address planning and conflict checks in `src/interfaces/campus_clone/planning/addressing.py`.
 - [ ] T028 [US3] Implement verified fabric, template, network, routing, and policy transformations in `src/interfaces/campus_clone/planning/`.
 - [ ] T029 [US3] Report supported reference-design deviations without changing the source design in `src/interfaces/campus_clone/planning/`.
