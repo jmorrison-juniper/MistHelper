@@ -10,7 +10,7 @@ from src.interfaces.campus_clone.cli.models import OperatorContext, SelectionOut
 from src.interfaces.campus_clone.cli.selector import CloneSelectionCli
 from src.interfaces.campus_clone.cli.validation import ChoiceValidator, SelectionValidationError
 from src.interfaces.campus_clone.discovery.msp_orgs import MspOrgDiscoveryResult, MspOrgRecord
-from src.interfaces.campus_clone.discovery.sites import SiteRecord
+from src.interfaces.campus_clone.discovery.site.sites import SiteRecord
 from tests.unit.campus_clone.cli.test_selector import (
     LAB_ORG,
     MSP_ID,

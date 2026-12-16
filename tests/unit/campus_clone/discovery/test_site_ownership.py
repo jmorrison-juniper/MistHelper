@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import pytest
 from mistapi.api.v1.sites.sites import getSiteInfo
 
-from src.interfaces.campus_clone.discovery.site_ownership import SiteOwnershipError, SiteOwnershipVerifier
+from src.interfaces.campus_clone.discovery.site.site_ownership import SiteOwnershipError, SiteOwnershipVerifier
 
 SITE = "12345678-1234-1234-1234-123456789abc"
 ORG = "abcdefab-cdef-abcd-efab-cdefabcdefab"

@@ -142,4 +142,4 @@ The implementation plan MUST enumerate each verified `mistapi` method and the su
 - The first release is limited to resources with verified SDK contracts and complete dependency and translation coverage.
 - Existing destination resources are never reused in a way that changes them. A clone may be incomplete when safe creation is impossible.
 - Reference-design analysis is advisory and may be unavailable when its evidence is insufficient.
-- Live cloud testing is deferred until the user explicitly authorizes a separate test.
+- The user authorizes live Mist GET requests for testing. Do not send live Mist write requests.

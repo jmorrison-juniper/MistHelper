@@ -9,7 +9,7 @@ import pytest
 import requests
 from requests.structures import CaseInsensitiveDict
 
-from src.interfaces.campus_clone.discovery.sites import (
+from src.interfaces.campus_clone.discovery.site.sites import (
     DiscoveryBounds,
     SiteDiscovery,
     SiteDiscoveryError,

@@ -14,7 +14,7 @@ Build a shared, schema-driven clone workflow for the CLI and web portal. Separat
 
 **Storage**: Use only an established protected operational store if durable jobs require it. Define retention, recovery, ownership, and verified persistence before use.
 
-**Testing**: Isolated unit, integration, contract, and browser tests with simulated Mist responses. Defer live cloud tests until the user authorizes them.
+**Testing**: Use simulated Mist responses for unit, integration, contract, and browser tests. The user authorizes live Mist GET requests. Do not send live Mist write requests.
 
 **Target Platform**: Windows, macOS, Linux, and the existing Podman deployment.
 
@@ -46,6 +46,9 @@ Build a shared, schema-driven clone workflow for the CLI and web portal. Separat
 The feature record contains `spec.md`, `plan.md`, `tasks.md`, and supporting artifacts under `design/`.
 
 The proposed implementation uses `src/interfaces/campus_clone/`, with independent domain, adapter, execution, and interface boundaries. Confirm the repository hierarchy guard before adding it. CLI integration requires `MistHelper.py` and `src/foundation/support/utils/operation_registry.py`. The web integration must use an existing safe extension point or wait for ownership of `web_portal/app.py`. Relevant test roots are `tests/unit/`, `tests/integration/`, `tests/contract/`, and `tests/e2e/`.
+
+The site list and ownership modules use `src.interfaces.campus_clone.discovery.site`. Their logger
+names and class `__module__` values use the new paths. No compatibility import remains.
 
 ## Implementation Sequence
 

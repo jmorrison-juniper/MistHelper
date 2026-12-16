@@ -10,7 +10,7 @@ from src.interfaces.campus_clone.cli.models import OperatorContext, SelectionOut
 from src.interfaces.campus_clone.cli.selector import CloneSelectionCli, DiscoveryProviders, SelectionConsole
 from src.interfaces.campus_clone.discovery.identity import IdentityDiscovery, IdentityDiscoveryError, MspGrant
 from src.interfaces.campus_clone.discovery.msp_orgs import MspOrgDiscovery
-from src.interfaces.campus_clone.discovery.sites import SiteDiscovery
+from src.interfaces.campus_clone.discovery.site.sites import SiteDiscovery
 
 LOGGER = logging.getLogger(__name__)
 
