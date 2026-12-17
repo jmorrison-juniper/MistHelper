@@ -293,7 +293,7 @@ class OwnedProcess:
             logging.debug(  # Report the taskkill exit code for this owned PID.
                 "taskkill returned %s for owned PID %s", result.returncode, self.process.pid
             )
-            if result.returncode != 0 and self.process.poll() is None:  # Refuse only when the owned tree still runs.
+            if result.returncode != 0:  # Every refused stop leaves the owned tree unproven, so report it.
                 detail = (result.stderr or result.stdout).strip()  # Keep the diagnostic text for the operator.
                 raise RuntimeError(
                     f"owned process tree {self.process.pid} cleanup failed with taskkill exit "

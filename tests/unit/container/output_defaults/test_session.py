@@ -18,7 +18,7 @@ from .session import BashSession, OwnedProcess, SessionSandbox  # Execute actual
 
 
 def pid_alive(pid: int) -> bool:
-    """Report whether one owned PID still exists, by PID and never by name."""
+    """Report whether one owned PID still runs, by PID and never by name."""
     if os.name == "nt":  # Query the PID column only, because a name can match another process.
         listing = subprocess.run(  # Ask the system for this PID only.
             ["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True, check=False
@@ -28,6 +28,19 @@ def pid_alive(pid: int) -> bool:
         os.kill(pid, 0)  # Signal zero only checks existence and sends nothing.
     except ProcessLookupError:  # The PID is gone, so the descendant exited.
         return False
+    state = subprocess.run(  # A zombie still has a PID, so read its state too.
+        ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, check=False
+    ).stdout.strip()
+    return not state.startswith("Z")  # A zombie has exited and waits only for its parent to reap it.
+
+
+def descendant_exits(pid: int, seconds: float) -> bool:
+    """Poll one owned PID until it exits or the bound expires."""
+    deadline = time.monotonic() + seconds  # Bound the wait so a surviving descendant fails the test.
+    while pid_alive(pid):  # Repeat only while the owned descendant still runs.
+        if time.monotonic() >= deadline:  # Stop at the bound and report the survivor.
+            return False
+        time.sleep(0.05)  # Avoid a busy loop while the signal is delivered.
     return True
 
 
@@ -114,7 +127,7 @@ class TestBashSyntax:
             assert pid_alive(descendant)  # The descendant must run before cleanup.
             owned.stop_tree()  # Stop the owned tree without the context exit.
             owned.process.wait(timeout=BashSession.TIMEOUT)  # Reap the owned shell after cleanup.
-            assert not pid_alive(descendant)  # The descendant must exit with the owned tree.
+            assert descendant_exits(descendant, 10)  # The descendant must exit within the bound after cleanup.
 
     @pytest.mark.skipif(os.name != "nt", reason="A refused taskkill is a Windows cleanup path.")
     def test_failed_tree_cleanup_is_reported(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
