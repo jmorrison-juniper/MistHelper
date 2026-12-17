@@ -1,0 +1,88 @@
+"""Validate the secret-free subset of the Mist gateway BGP schema for via=lan."""
+
+from typing import ClassVar
+
+from src.interfaces.campus_clone.planning.routing.gateway.errors import GatewayBgpError
+from src.interfaces.campus_clone.planning.routing.gateway.rules import GatewayAddress, GatewayBgpValue
+
+
+class GatewayBgpSchema:
+    """Validate every source field before any address translation begins."""
+
+    MAX_NEIGHBORS: ClassVar[int] = 10000  # Bound the neighbor map to a reviewable size
+    CONFIG_FIELDS: ClassVar[dict[str, str]] = {
+        "via": "via",  # Transport, required and limited to lan
+        "type": "type",  # Session type, required
+        "local_as": "local_as",  # Local AS, required
+        "bfd_minimum_interval": "bfd",  # Explicit BFD minimum interval, never defaulted
+        "bfd_multiplier": "multiplier",  # Explicit BFD multiplier, never defaulted
+        "disable_bfd": "bool",  # Explicit BFD disable flag, never defaulted
+        "hold_time": "hold",  # Session hold time timer
+        "graceful_restart_time": "graceful",  # Session graceful restart timer
+        "import": "label",  # Routing policy for imported routes
+        "export": "label",  # Routing policy for exported routes
+        "import_policy": "label",  # Default import policy
+        "export_policy": "label",  # Default export policy
+        "networks": "network_labels",  # Network names only, never IP addresses or prefixes
+        "extended_v4_nexthop": "bool",  # IPv4 next hop for IPv6 neighbors
+        "no_private_as": "bool",  # Withhold private AS numbers from the neighbor
+        "no_readvertise_to_overlay": "bool",  # Withhold learned routes from the overlay
+    }
+    CONFIG_REQUIRED: ClassVar[frozenset[str]] = frozenset({"via", "type", "local_as"})  # Fields required for via=lan
+    NEIGHBOR_FIELDS: ClassVar[dict[str, str]] = {
+        "neighbor_as": "asn",  # Neighbor AS, required
+        "disabled": "bool",  # Administrative shutdown flag for this neighbor
+        "hold_time": "hold",  # Neighbor hold time timer
+        "import_policy": "label",  # Neighbor import policy
+        "export_policy": "label",  # Neighbor export policy
+        "multihop_ttl": "ttl",  # Neighbor TTL for a non-directly connected peer
+    }
+    NEIGHBOR_REQUIRED: ClassVar[frozenset[str]] = frozenset({"neighbor_as"})  # Fields required for each neighbor
+
+    @classmethod
+    def fields(cls, data: object, allowed: dict[str, str], required: frozenset[str]) -> dict[str, object]:
+        """Copy only supported fields with valid values and reject any missing required field."""
+        if not isinstance(data, dict) or not all(isinstance(key, str) for key in data):  # Require text keys
+            raise GatewayBgpError.reject("Invalid gateway BGP configuration.")
+        if set(data) - allowed.keys() or not required.issubset(data):  # Reject unknown, secret, or missing fields
+            raise GatewayBgpError.reject("Unsupported or missing gateway BGP field.")
+        result: dict[str, object] = {}  # Hold the validated copy of the fields
+        for key, value in data.items():  # Check each supplied field in turn
+            if not GatewayBgpValue.valid(value, allowed[key]):  # Stop at the first value outside its limits
+                raise GatewayBgpError.reject("Invalid gateway BGP field.")
+            result[key] = value.copy() if isinstance(value, list) else value  # Copy lists to keep the source unchanged
+        return result
+
+    @staticmethod
+    def check_bfd(config: dict[str, object]) -> None:
+        """Reject disable_bfd with an explicit BFD value, because the schema defines no precedence."""
+        bfd_keys = ("bfd_minimum_interval", "bfd_multiplier")  # Name the two BFD values that can conflict
+        explicit_bfd = any(config.get(key) is not None for key in bfd_keys)  # Detect an explicit BFD value
+        if config.get("disable_bfd") is True and explicit_bfd:  # Stop when the two settings contradict each other
+            raise GatewayBgpError.reject("Gateway BGP disable_bfd conflicts with an explicit BFD value.")
+
+    @classmethod
+    def validate(cls, raw: object) -> tuple[dict[str, object], dict[str, dict[str, object]]]:
+        """Validate the session fields and the neighbor map before any translation."""
+        if not isinstance(raw, dict) or "neighbors" not in raw:  # Require a mapping that holds the neighbors
+            raise GatewayBgpError.reject("Invalid gateway BGP configuration or missing neighbors.")
+        config_source = {key: value for key, value in raw.items() if key != "neighbors"}  # Separate session fields
+        config = cls.fields(config_source, cls.CONFIG_FIELDS, cls.CONFIG_REQUIRED)  # Validate the session fields
+        cls.check_bfd(config)  # Reject contradictory BFD settings before neighbor work
+        neighbors = cls.neighbors(raw["neighbors"], config)  # Validate neighbors against the session type
+        return config, neighbors
+
+    @classmethod
+    def neighbors(cls, raw: object, config: dict[str, object]) -> dict[str, dict[str, object]]:
+        """Validate neighbor addresses, neighbor settings, and the session AS relationship."""
+        if not isinstance(raw, dict) or not raw or len(raw) > cls.MAX_NEIGHBORS:  # Require a bounded, non-empty map
+            raise GatewayBgpError.reject("Invalid gateway BGP neighbors.")
+        result: dict[str, dict[str, object]] = {}  # Hold the validated neighbor map
+        for address, settings in raw.items():  # Check each neighbor in turn
+            GatewayAddress.address(address)  # Reject a malformed or scoped neighbor address
+            neighbor = cls.fields(settings, cls.NEIGHBOR_FIELDS, cls.NEIGHBOR_REQUIRED)  # Validate neighbor settings
+            same_as = config["local_as"] == neighbor["neighbor_as"]  # Detect a same-AS peering for this neighbor
+            if (config["type"] == "internal") != same_as:  # Reject a session type that does not match the AS pair
+                raise GatewayBgpError.reject("Gateway BGP neighbor AS does not match the session type.")
+            result[address] = neighbor  # Keep the validated settings under the source address
+        return result
