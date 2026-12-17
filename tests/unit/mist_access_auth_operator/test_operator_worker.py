@@ -243,10 +243,7 @@ from tests.unit.mist_access_auth_operator.fake_mist_http import (
 )
 install_network_block()  # Any socket use in the worker fails at once
 from mistapi import APISession
-from src.mist.access.auth.operator.worker import OperatorWorker, serve_lines, silence_sdk_output
-
-if "--no-silence" not in sys.argv:  # Negative control: the flag keeps the SDK output for a comparison test
-    silence_sdk_output()  # Silence the SDK console and logger before any authentication
+from src.mist.access.auth.operator.worker import OperatorWorker, run_stdio_worker, serve_lines
 
 def write_reply(line):  # One reply per request, flushed at once
     protocol_out.write(line + chr(10))  # Newline terminates one reply line
@@ -257,8 +254,11 @@ with open(sys.argv[1], encoding="utf-8") as handle:  # Synthetic Mist replies fo
 fake = FakeHttpSession({path: FakeHttpResponse(status, body) for path, (status, body) in canned.items()})
 api = APISession(host="api.mist.com", show_cli_notif=False, console_log_level=0)
 api._new_session = lambda: fake
-worker = OperatorWorker(api, request_timeout_seconds=float(sys.argv[2]))  # Deadline for each command, set by the parent
-serve_lines(worker, sys.stdin, write_reply)  # Answer until shutdown or end of input
+timeout = float(sys.argv[2])  # Deadline for each command, set by the parent
+if "--no-silence" in sys.argv:  # Negative control: bypass the entry point, so the SDK output stays on
+    serve_lines(OperatorWorker(api, request_timeout_seconds=timeout), sys.stdin, write_reply)
+else:  # Production path: the entry point silences the SDK before any authentication
+    sys.exit(run_stdio_worker(api, sys.stdin, write_reply, timeout))
 """
 
 
@@ -544,3 +544,77 @@ def test_in_process_sdk_logger_records_the_detail_documented_limit(
     _login(worker)  # Failed login in this process
     sdk_messages = [record.getMessage() for record in caplog.records if record.name.startswith("mistapi")]
     assert any(RAW_MARKER in message for message in sdk_messages)  # The limit is real, so it is recorded here
+
+
+def test_every_supported_command_logs_no_response_data(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Login, both reads, and shutdown log no Mist response data, even when the replies carry planted text."""
+    caplog.set_level(logging.DEBUG)  # Capture every level from every logger
+    worker, _ = _in_process_worker(monkeypatch, _operator_routes(OPERATOR_A_USER, ORG_A, _sites(1)))
+    _login(worker)  # Carries the private self field
+    worker.handle({"op": "read", "name": "self"})  # The self read
+    worker.handle({"op": "read", "name": "org_sites", "args": {"org_id": ORG_A}})  # Carries the nested site field
+    worker.handle({"op": "shutdown"})  # The shutdown command
+    messages = [record.getMessage() for record in caplog.records]  # Every log line from this test
+    assert messages, "The worker logged nothing, so the check proves nothing"  # Guard against an empty capture
+    assert not any(RAW_MARKER in message for message in messages), "Response data reached a log line"
+
+
+class RaisingSdkClient:
+    """Stands in for an SDK client whose login raises an exception that carries planted text."""
+
+    def login_with_return(self, **kwargs: Any) -> dict[str, Any]:
+        """Raise a connection error that holds the planted text, as the SDK may do on a proxy failure."""
+        raise ConnectionError(f"Connection error: {RAW_MARKER}")  # The SDK can put text like this into an error
+
+
+def test_sdk_exception_text_stays_out_of_reply_and_logs(caplog: pytest.LogCaptureFixture) -> None:
+    """An SDK exception on the login path gives a fixed reply, and its message reaches no log line."""
+    caplog.set_level(logging.DEBUG)  # Capture every log line
+    worker = OperatorWorker(RaisingSdkClient())  # The client raises on login
+    reply = _login(worker)  # The failing login
+    assert reply == {"ok": False, "reason": "internal_error"}  # Fixed reason only
+    assert RAW_MARKER not in json.dumps(reply)  # The exception text never reaches the caller
+    assert not any(RAW_MARKER in record.getMessage() for record in caplog.records)  # Nor any log line
+
+
+CRASH_CHILD_SCRIPT = """
+import json, sys
+from mistapi import APISession
+from src.mist.access.auth.operator.worker import run_stdio_worker
+
+def lines():  # One good request, then an input failure that carries planted text
+    yield json.dumps({"op": "read", "name": "self"}) + chr(10)
+    raise RuntimeError("CRASH-MARKER-" + "9d4e")
+
+def write_reply(line):  # One reply per request, on the real stdout
+    sys.stdout.write(line + chr(10))
+    sys.stdout.flush()
+
+api = APISession(host="api.mist.com", show_cli_notif=False, console_log_level=0)  # Silent until the entry point runs
+sys.exit(run_stdio_worker(api, lines(), write_reply))
+"""
+
+
+def test_crash_in_the_child_gives_one_fixed_reply_and_no_traceback() -> None:
+    """An uncaught failure in the entry point leaves no traceback on stderr, and the exit code is non-zero."""
+    environment = {key: value for key, value in os.environ.items() if not key.startswith("MIST_")}  # Drop shared tokens
+    environment["PYTHONPATH"] = str(REPO_ROOT)  # Let the child import src
+    completed = subprocess.run(  # Fixed argument list, no request data on the command line
+        [sys.executable, "-c", CRASH_CHILD_SCRIPT],
+        capture_output=True,
+        text=True,
+        cwd=str(REPO_ROOT),
+        env=environment,
+        timeout=60,
+        check=False,
+    )
+    replies = [json.loads(line) for line in completed.stdout.splitlines() if line.strip()]  # Every reply line
+    assert replies == [
+        {"ok": False, "reason": "not_authenticated"},  # The good request still got its reply
+        {"ok": False, "reason": "internal_error"},  # The crash got one fixed reply
+    ]
+    assert completed.returncode == 1  # The parent sees a non-zero exit
+    assert "CRASH-MARKER" not in completed.stdout + completed.stderr  # No traceback text reached either stream
+    assert "Traceback" not in completed.stderr  # No traceback was printed

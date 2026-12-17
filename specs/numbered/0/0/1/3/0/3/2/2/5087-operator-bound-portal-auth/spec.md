@@ -125,6 +125,14 @@ Out of scope:
 - **Still unproven.** Concurrent callers across separate processes. A hung call that is never released.
   Memory left after a kill. Real Mist timing and response shapes. Protection against a debugger or a
   same-user process that reads child memory.
+- **Logging boundary (#5143, mocked).** The only supported entry point is `run_stdio_worker`. It
+  silences the SDK before any work starts, and it turns any uncaught failure into one fixed reply with
+  exit code 1, so no traceback reaches stderr. Tests check each supported command (login, self read,
+  org sites read, shutdown) for response data in logs. Tests check that an SDK exception message
+  reaches neither the reply nor the logs, and that a crash in the child leaves no traceback. The probe
+  confirmed that an uncaught Python exception prints its message to stderr, so the crash test is
+  meaningful. Gaps not covered: the in-process SDK logger without the entry point, and a debugger
+  attached to the child.
 - **SDK response logging (issue #5143).** `mistapi.APIResponse.__init__` prints the full
   response body with `console.debug` on an HTTP status of 400 or more, or when the body has an
   `error` field. `mist_get("/api/v1/self")` uses that path. The module cannot suppress that

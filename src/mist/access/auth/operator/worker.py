@@ -254,3 +254,28 @@ def serve_lines(worker: OperatorWorker, lines: Iterable[str], write_line: Callab
         write_line(json.dumps(worker.handle(request)))  # One reply per request
         if worker.is_closed:  # Stop reading once the worker is closed
             break  # The loop ends and the process can exit
+
+
+def run_stdio_worker(
+    api_session: Any,
+    lines: Iterable[str],
+    write_line: Callable[[str], None],
+    request_timeout_seconds: float = DEFAULT_REQUEST_TIMEOUT_SECONDS,
+) -> int:
+    """Run the worker entry point for one process and return its exit code.
+
+    The SDK is silenced before anything else runs. No exception leaves this function, so a
+    traceback that could carry request data never reaches stderr. A crash gets one fixed reply.
+    """
+    silence_sdk_output()  # Silence the SDK before any authentication in this process
+    worker = OperatorWorker(api_session, request_timeout_seconds=request_timeout_seconds)  # The one client
+    try:  # Every failure in the loop becomes a fixed reply
+        serve_lines(worker, lines, write_line)  # Answer requests until shutdown or end of input
+    except Exception as error:  # pylint: disable=broad-exception-caught  # Traceback text could carry request data
+        logger.error("Operator worker stopped after %s", type(error).__name__)  # Type only, no message
+        try:  # A broken output pipe must not raise a traceback either
+            write_line(json.dumps(_refusal("internal_error")))  # Fixed reason for the caller
+        except OSError:  # The caller is gone, so there is no one to answer
+            logger.info("Operator worker could not write the crash reply")  # Log the fact only
+        return 1  # Non-zero exit code for the parent
+    return 0  # Normal end: shutdown or end of input
