@@ -34,6 +34,13 @@ representations. Direct field access and serialization still expose those values
 
 `Plan.selection`, `Plan.evidence`, `Plan.mappings`, and `Plan.actions` form one immutable reviewed plan. `Plan.fingerprint` identifies the exact reviewed content. A change to any input invalidates confirmation.
 
+The switch BGP preview accepts a subset of the documented switch BGP settings. It translates
+neighbor addresses and retains explicit AS numbers, BFD intervals, timers, policy names, and network
+names. It rejects authentication keys, template variables, and unknown fields. It does not resolve
+policy or network references. The caller must validate the complete destination inventory and each
+address mapping. The preview is incomplete and does not authorize a write. Its default
+representation omits configuration. Direct field access and serialization still expose it.
+
 ## Approval
 
 `Approval.operator`, `Approval.destination`, and `Approval.plan_fingerprint` bind the authorization to one plan. `Approval.confirmation` must equal `CONFIRM`. Approval is single use.
