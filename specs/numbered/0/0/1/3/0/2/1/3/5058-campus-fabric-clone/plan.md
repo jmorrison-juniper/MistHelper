@@ -87,6 +87,14 @@ The `schema` package holds `errors`, `records`, `read_protocols`, and `check_pro
 Logger name: `src.interfaces.campus_clone.discovery.identity.behavior.reader`. The former logger name was `src.interfaces.campus_clone.discovery.identity`. The other identity modules define no logger.
 Class `__module__` values: `IdentityDiscovery` uses `...identity.behavior.reader`, and `IdentityResponseValidator` uses `...identity.behavior.response_validator`. `IdentityDiscoveryError` uses `...identity.schema.errors`. `MspGrant` and `IdentityResult` use `...identity.schema.records`. `SelfReader` uses `...identity.schema.read_protocols`. `IdentifierRules` uses `...identity.rules.identifiers`, and `PrivilegeRules` uses `...identity.rules.privileges`. `IdentityDiscoveryComposition` uses `...identity.composition`.
 The `IdentityDiscovery` constructor now takes the read function and the response parser, and it has no default. The default Mist SDK read function moved to `IdentityDiscoveryComposition`. The original class names are kept, and no alias exists.
+The inventory page module is split into the `src.interfaces.campus_clone.discovery.inventory_pages` package.
+The original module no longer exists, and no compatibility import remains.
+`InventoryEvidenceError`, `FieldRules`, `InventoryRecord`, `InventoryPage`, and `InventoryResult` use `...inventory_pages.schemas`.
+`InventoryPageValidator`, `PageRules`, and `RecordRules` use `...inventory_pages.validator`.
+The `MAX_PAGE_SIZE` constant uses `...inventory_pages.limits`.
+The logger name changes from `src.interfaces.campus_clone.discovery.inventory_pages` to
+`src.interfaces.campus_clone.discovery.inventory_pages.validator`.
+The validation checks do not prove a consistent source snapshot or authorize writes.
 The address validation and translation modules use `src.interfaces.campus_clone.domain.addressing`.
 Their class `__module__` values use the new paths. No compatibility import remains.
 The lab address planner uses the package `src.interfaces.campus_clone.planning.addressing`. Its modules are `rules`, `schemas`, `validation`, `placement`, and `allocator`. The `rules` module holds the errors and the shared CIDR and collision domain rules, and it imports no sibling. The `schemas` module validates each record in its constructor with those rules. The `validation` module rebuilds and checks the text at each allocation with the same rules. The `allocator` and `placement` modules import only `rules` and `schemas`. The allocator receives its input builder and placer through its constructor. The `planning/composition.py` module is the only place that wires the concrete classes. Their logger names and class `__module__` values use the new paths. No compatibility import remains.
