@@ -38,6 +38,7 @@ The draft plan record stores four normalized JSON byte documents and a fingerpri
 The selection is an object. Evidence, mappings, and actions are arrays of objects.
 The record rejects duplicate keys, malformed JSON, fractional or non-finite numbers, and invalid document shapes.
 The record does not validate the contents, evidence completeness, identity, or permissions.
+The record does not screen for secrets. Do not put credentials or secret values in its documents.
 It cannot authorize a review or a write. The default representation omits the documents and fingerprint.
 Direct field access and serialization still expose this sensitive data.
 
