@@ -117,3 +117,10 @@ The export implementation now occupies its package initializer without executabl
 The console and history modules sit below that package.
 The existing export module identity and logger name remain unchanged.
 No baseline value changed.
+
+The full guardrail continuation found a missing canonical path in the symbol-preservation guard.
+Issue #5172 records the failure and its repair.
+The guard now maps the former export file to the content-identical package initializer.
+All 20 guard tests pass.
+The guard examines 930 modules, 16118 baseline symbols, and 69 package-data files.
+No symbol waiver or baseline change was necessary.

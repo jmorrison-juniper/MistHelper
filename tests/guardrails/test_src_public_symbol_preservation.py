@@ -35,6 +35,9 @@ PACKAGE_GROUPS = {  # Map every old direct package to its new domain and group.
 }  # Keep the test map identical to the approved package data model.
 MODULE_PATHS = {  # Map each old direct module to its new canonical module.
     "constants.py": "foundation/constants.py",
+    "interfaces/portals/licensing_comparison/export.py": (
+        "interfaces/portals/licensing_comparison/export/__init__.py"
+    ),  # Compare the preserved licensing export symbols at their package initializer.
     "interfaces/portals/wan_dashboard/services.py": (
         "interfaces/portals/wan_dashboard/services/__init__.py"
     ),  # Preserve symbols across the dashboard service package move.
@@ -449,7 +452,9 @@ def test_current_path_maps_a_moved_baseline_to_itself() -> None:
     assert moved_path == expected_path, f"Checked 1 moved path. Read {moved_path}."
     recovery_path = current_path("src/operations/execution/firmware_policy/backup.py")
     assert recovery_path == SOURCE_ROOT / "operations" / "execution" / "firmware_policy" / "recovery" / "backup.py"
-    print("Checked 2 canonical module paths.")
+    export_path = current_path("src/interfaces/portals/licensing_comparison/export.py")
+    assert export_path == SOURCE_ROOT / "interfaces" / "portals" / "licensing_comparison" / "export" / "__init__.py"
+    print("Checked 3 canonical module paths.")
 
 
 def test_current_path_still_maps_an_old_flat_package() -> None:
