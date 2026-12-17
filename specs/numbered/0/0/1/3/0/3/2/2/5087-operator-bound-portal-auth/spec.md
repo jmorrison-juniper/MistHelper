@@ -80,7 +80,19 @@ Out of scope:
   ignores the password, so the portal must build its client with no environment token.
   Console output: a failed login prints the Mist `detail` through `CONSOLE.error`. The portal must not
   enable debug console logging.
-- **SDK response logging (issue #5143).** `mistapi.APIResponse.__init__` prints the full
+- **Environment token loads at construction.** `APISession.__init__` reads `MIST_APITOKEN` and
+  calls `set_api_token(..., validate=True)`. That validation calls Mist with a real GET, before any
+  operator code runs. A process that sets `MIST_APITOKEN` makes a Mist request when it builds any
+  client. `login_operator_session` clears the inherited token before the password POST, but it cannot
+  stop the construction call. The portal must start without `MIST_APITOKEN` in its environment.
+- **Failure data and console output.** `login_operator_session` returns only a fixed reason code. The
+  SDK still prints the Mist `detail` to its console on a failed login, at the default level. A child
+  process test proves this (`test_child_process_returns_only_the_reason_code`). A per-operator child
+  process isolates the SDK global console and logger from the portal process. The parent must forward
+  only the reason code and never the child stdout or stderr.
+- **Evidence limit.** All login tests use mocked HTTP and synthetic credentials. No test checks the
+  live Mist response shape for an MFA success.
+ `mistapi.APIResponse.__init__` prints the full
   response body with `console.debug` on an HTTP status of 400 or more, or when the body has an
   `error` field. `mist_get("/api/v1/self")` uses that path. The module cannot suppress that
   output without changing the process-global SDK console. The default console level (INFO)
