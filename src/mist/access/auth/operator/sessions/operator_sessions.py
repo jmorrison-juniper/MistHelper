@@ -29,6 +29,7 @@ from src.mist.access.auth.operator.sessions.session_store import (
     OperatorSessionStore,
 )
 from src.mist.access.auth.operator.worker.licensing import LICENSING_COMMAND_DEADLINES
+from src.mist.access.auth.operator.worker.worker import MSP_SITE_READ_TIMEOUT_SECONDS
 from src.mist.access.auth.operator.worker.worker_client import WorkerClient
 
 logger = logging.getLogger(__name__)  # Module logger, named after this file
@@ -305,23 +306,30 @@ class OperatorSessionService:
     def read_org_sites(self, token: str | None, org_id: str) -> dict[str, Any]:
         """Return the sites of one organization for the session that owns ``token``.
 
-        Authorization runs before the worker is asked. A denied organization sends nothing.
+        Direct grants are checked here. The worker verifies MSP organization membership.
         """
         session = self._store.resolve(token)  # Expired or unknown tokens end the worker through the store
         if session is None:  # No live session for this token
             return _refused(REASON_SESSION_NOT_FOUND)  # Nothing is sent
-        try:  # The grant check comes first, so a denied organization never reaches the worker
+        needs_msp_check = False  # Direct organization grants retain the existing request deadline.
+        try:  # Reject a foreign organization unless the worker can verify an MSP grant.
             require_org_access(session.identity, org_id)  # Raises when the org is not granted
         except OperatorAccessDenied:  # The verified grants do not include the organization
-            return _refused(REASON_ORG_NOT_PERMITTED)  # Nothing is sent
+            if not isinstance(org_id, str) or not org_id.strip() or not session.identity.msp_operator:
+                return _refused(REASON_ORG_NOT_PERMITTED)  # No MSP evidence or usable organization identifier.
+            needs_msp_check = True  # The worker must check the complete MSP organization list.
         client = session.api_session  # The worker owned by this session alone
         if not session.gate.acquire(blocking=False):  # Another command is running, so do not wait for it
             logger.info("Operator session busy, so a read was refused")  # Log the refusal only
             return _refused(REASON_BUSY)  # Fixed reason, no worker is asked
         try:  # The gate is released on every path
-            reply: dict[str, Any] = client.request(
-                client.session_id, {"op": "read", "name": "org_sites", "args": {"org_id": org_id}}
-            )
+            operation = {"op": "read", "name": "org_sites", "args": {"org_id": org_id}}  # Read-only command.
+            if needs_msp_check:  # Allow the worker to return its bounded discovery result.
+                reply: dict[str, Any] = client.request(
+                    client.session_id, operation, timeout_seconds=MSP_SITE_READ_TIMEOUT_SECONDS + GRACE_SECONDS
+                )
+            else:  # A direct grant does not need the longer discovery deadline.
+                reply = client.request(client.session_id, operation)
         finally:  # Let the next command for this session start
             session.gate.release()  # Always released
         return reply  # The worker's projected reply
