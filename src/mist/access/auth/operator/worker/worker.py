@@ -307,6 +307,23 @@ def _scalar(value: Any) -> Any:
     return None  # Drop nested structures, so no nested Mist data leaves the worker
 
 
+def _valid_site_fields(rows: list[Any]) -> bool:
+    """Reject site records that cannot identify a site to the operator."""
+    for row in rows:  # Check the whole source before applying the output limit
+        for field in ("id", "name"):  # Both fields are necessary for site selection
+            value = row.get(field)  # The caller has already checked that every row is an object
+            if not isinstance(value, str) or not value.strip():  # Missing or blank values cannot identify a site
+                return False  # Refuse the full list rather than return an incomplete selection
+    return True  # Every site has both required text fields
+
+
+def _valid_list_rows(spec: ReadSpec, rows: list[Any]) -> bool:
+    """Validate all list rows before returning any projected data."""
+    if any(not isinstance(row, dict) for row in rows):  # A non-object would lose data during projection
+        return False  # Refuse the full list
+    return spec != READ_OPERATIONS["org_sites"] or _valid_site_fields(rows)  # Site rows need both text fields
+
+
 def _project(spec: ReadSpec, data: Any) -> dict[str, Any]:
     """Copy the allowed fields of a Mist result, limit the row count, and check the size."""
     if not spec.is_list:  # One object, such as the self read
@@ -317,9 +334,9 @@ def _project(spec: ReadSpec, data: Any) -> dict[str, Any]:
     else:  # A list, such as the site list
         if not isinstance(data, list):  # Any other shape is refused
             return _refusal("unexpected_shape")  # Do not guess a shape
-        if any(not isinstance(row, dict) for row in data):  # Every row, not only the first page, must be an object
-            logger.info("Read refused: a list row is not an object")  # Fact only, no row content
-            return _refusal("unexpected_shape")  # The whole list is refused, no row is silently dropped
+        if not _valid_list_rows(spec, data):  # Check every source row, including those beyond the output limit
+            logger.info("Read refused: a list row has invalid fields")  # Do not log site data
+            return _refusal("unexpected_shape")  # Refuse the full list
         rows = [
             {field: _scalar(row.get(field)) for field in spec.fields} for row in data[:MAX_RESULT_ITEMS]
         ]  # Bounded rows, taken from the complete validated list
