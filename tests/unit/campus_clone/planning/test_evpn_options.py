@@ -38,11 +38,33 @@ def test_preview_translates_ipv6_prefix() -> None:
     assert result.complete is False
 
 
+def test_preview_preserves_virtual_switch_network_references_without_aliasing() -> None:
+    source = {"vs_instances": {"guest": {"networks": ["guest", "iot"]}, "empty": {}}}
+    original = deepcopy(source)
+    result = EvpnOptionsPlanner().preview(source, lambda _: "192.0.2.0/24")
+    assert result.options == original
+    source["vs_instances"]["guest"]["networks"].append("new")
+    assert result.options == original
+    assert result.complete is False
+
+
+def test_preview_rejects_an_oversized_virtual_switch_list() -> None:
+    source = {"vs_instances": {f"switch-{number}": {} for number in range(10001)}}
+    with pytest.raises(EvpnOptionsError):
+        EvpnOptionsPlanner().preview(source, lambda _: "192.0.2.0/24")
+
+
 @pytest.mark.parametrize(
     "source",
     [
         {"unknown": "sensitive-value"},
-        {"vs_instances": {}},
+        {"vs_instances": {"guest": {"networks": ["guest", "guest"]}}},
+        {"vs_instances": {"guest": {"networks": ["192.0.2.1"]}}},
+        {"vs_instances": {"guest": {"networks": ["{{network}}"]}}},
+        {"vs_instances": {"guest": {"unexpected": True}}},
+        {"vs_instances": {"192.0.2.0/24": {}}},
+        {"vs_instances": {"guest": {"networks": "guest"}}},
+        {"vs_instances": []},
         {"underlay": {"unknown": "sensitive-value"}},
         {"overlay": {"unknown": "sensitive-value"}},
         {"overlay": {"as": True}},

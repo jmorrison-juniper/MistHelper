@@ -15,6 +15,9 @@ The supplied evidence reference does not prove that the pool is approved or the 
 The planner does not verify destination state and does not authorize writes.
 
 The EVPN options preview translates explicit subnet fields and preserves supported BGP options.
+It preserves virtual-switch network references without resolving them.
+The local schema specifies these instances for EX9200 switches only.
+The preview does not verify device models or network dependencies.
 It rejects unsupported fields and does not add schema defaults.
 The preview is always incomplete. It does not prove inventory completeness, destination isolation,
 or safe writes. Fabric nodes, networks, templates, policies, and device attachments remain outside

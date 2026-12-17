@@ -53,6 +53,11 @@ The record does not screen for secrets. Do not put credentials or secret values 
 It cannot authorize a review or a write. The default representation omits the documents and fingerprint.
 Direct field access and serialization still expose this sensitive data.
 
+The EVPN options preview preserves virtual-switch network references from the local Mist schema.
+The schema describes these instances for EX9200 switches only. The preview does not verify the
+device model or resolve network references. It rejects duplicate network names and unsupported
+fields. The preview remains incomplete and cannot authorize a destination write.
+
 The switch BGP preview accepts a subset of the documented switch BGP settings. It translates
 neighbor addresses and retains explicit AS numbers, BFD intervals, timers, policy names, and network
 names. It rejects authentication keys, template variables, and unknown fields. It does not resolve

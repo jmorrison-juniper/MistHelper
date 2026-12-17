@@ -13,7 +13,10 @@ from src.interfaces.campus_clone.planning.routing.switch_bgp import SwitchBgpErr
 
 def test_fabric_previews_keep_two_switch_peers_and_policy_names() -> None:
     """Translate a shared underlay and retain both peer relationships without authorizing writes."""
-    fabric = {"underlay": {"subnet": "10.10.0.0/24", "as_base": 65000}}
+    fabric = {
+        "underlay": {"subnet": "10.10.0.0/24", "as_base": 65000},
+        "vs_instances": {"guest": {"networks": ["guest"]}},
+    }
     switches = (
         {
             "type": "external",
@@ -35,7 +38,10 @@ def test_fabric_previews_keep_two_switch_peers_and_policy_names() -> None:
     fabric_preview = EvpnOptionsPlanner().preview(fabric, mapping.translate_subnet)
     switch_previews = tuple(SwitchBgpPlanner().preview(item, mapping.translate_address) for item in switches)
 
-    assert fabric_preview.options == {"underlay": {"subnet": "192.0.2.0/24", "as_base": 65000}}
+    assert fabric_preview.options == {
+        "underlay": {"subnet": "192.0.2.0/24", "as_base": 65000},
+        "vs_instances": {"guest": {"networks": ["guest"]}},
+    }
     assert switch_previews[0].configuration == {
         **switches[0],
         "neighbors": {"192.0.2.2": {"neighbor_as": 65002, "export_policy": "campus_out"}},
