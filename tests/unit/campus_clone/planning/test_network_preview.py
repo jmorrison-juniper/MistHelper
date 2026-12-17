@@ -23,6 +23,12 @@ from src.interfaces.campus_clone.planning.routing.network import NetworkPreviewE
             "2001:db8:1::/64",
             "2001:db8:2::/64",
         ),
+        (
+            {"name": "users", "isolation": True, "disallow_mist_services": False},
+            {"name": "users", "isolation": True, "disallow_mist_services": False},
+            "10.1.0.0/24",
+            "192.0.2.0/24",
+        ),
     ],
 )
 def test_preview_preserves_network_relationships(
@@ -48,6 +54,8 @@ def test_preview_preserves_network_relationships(
         {"name": "users", "subnet6": "10.1.0.0/24"},
         {"name": "users", "vlan_id": True},
         {"name": "users", "vlan_id": "{{ vlan }}"},
+        {"name": "users", "isolation": 1},
+        {"name": "users", "disallow_mist_services": "false"},
         {"name": "users", "unknown": "private-value"},
         {"name": "{{ site }}"},
         {"name": ""},

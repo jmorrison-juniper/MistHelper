@@ -25,6 +25,8 @@ def test_projected_network_can_enter_preview_without_source_metadata() -> None:
         "vlan_id": 25,
         "subnet": "10.1.0.0/24",
         "gateway": "10.1.0.1",
+        "isolation": True,
+        "disallow_mist_services": False,
     }
     original = deepcopy(record)
     projection = NetworkSourceProjector(NetworkFields.validate).project(record, ORG)
@@ -38,6 +40,8 @@ def test_projected_network_can_enter_preview_without_source_metadata() -> None:
         "vlan_id": 25,
         "subnet": "192.0.2.0/24",
         "gateway": "192.0.2.1",
+        "isolation": True,
+        "disallow_mist_services": False,
     }
     configuration["name"] = "changed"
     assert projection.configuration()["name"] == "users"

@@ -65,6 +65,8 @@ class NetworkSourceProjector:
             "gateway",
             "subnet6",
             "gateway6",
+            "isolation",
+            "disallow_mist_services",
         }
         if set(record) - allowed:
             raise NetworkSourceError("The network record contains unsupported fields")
@@ -82,7 +84,7 @@ class NetworkSourceProjector:
 
     def _configuration(self, config: dict[str, object]) -> dict[str, object]:
         """Reject mutable values and ensure the validator retains every field."""
-        if any(isinstance(value, bool) or not isinstance(value, (str, int)) for value in config.values()):
+        if any(type(value) not in (str, int, bool) for value in config.values()):
             raise NetworkSourceError("The network configuration contains unsupported values")
         validated = None
         try:
