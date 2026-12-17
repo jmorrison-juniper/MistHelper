@@ -9,6 +9,14 @@ updates:
       - "dependencies"
     commit-message:
       prefix: "chore"
+    ignore:
+      # radon 6.0.1, the latest radon release, requires mando<0.8.
+      # pip cannot install mando 0.8 or later with radon 6.0.1. The resolver
+      # then fails, and every job that installs requirements-dev.txt fails.
+      # Pull request #4888 raised mando to 0.8.2 and failed for that reason.
+      # When a radon release accepts mando 0.8 or later, remove this entry.
+      - dependency-name: "mando"
+        versions: [">= 0.8"]
 
   - package-ecosystem: "github-actions"
     directory: "/"

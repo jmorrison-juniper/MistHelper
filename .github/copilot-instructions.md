@@ -436,7 +436,7 @@ progress carries `in-progress`.
 | Label set | Labels |
 | - | - |
 | Type | `bug`, `feature`, `chore`, `lint`, `security`, `refactor` |
-| Scope | `MistHelper.py`, `tests`, `ci`, `container`, `docs`, `web-portal` |
+| Scope | `MistHelper.py`, `src`, `scripts`, `tools`, `tests`, `ci`, `container`, `docs`, `web-portal` |
 | Status | `in-progress` |
 
 | Error | Labels | Issue title |

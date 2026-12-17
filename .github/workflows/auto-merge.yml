@@ -82,7 +82,7 @@ jobs:
       issues: write
       # The job reads the linked issues of each merged pull request.
       pull-requests: read
-    uses: jmorrison-juniper/misthelper-devtools/.github/workflows/reusable-close-linked-issues.yml@79a5e45970e876f1656d69520d9635cea1aa25ef # v0.6.4
+    uses: jmorrison-juniper/misthelper-devtools/.github/workflows/reusable-close-linked-issues.yml@00ba0e51abd0d4b1f374205fe6bdbf3fa1e32c54 # v0.6.5
     with:
       # Four runs a day read each merged pull request four times.
       lookback-hours: '24'

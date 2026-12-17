@@ -15,11 +15,12 @@
 | T003 | verified-present | FR-003 | none |
 | T004 | verified-present | FR-005 | none |
 | T005 | verified-present | FR-006 | none |
-| T006 | open | FR-004 | T001, T004 |
-| T007 | open | FR-004 | T006 |
-| T008 | absent | FR-007, FR-008 | T007 and owner authorization |
-| T009 | absent | FR-008 | T008 |
-| T-LOCAL-GATES | open | FR-009, FR-010 | T007, and T009 when T008 applies |
+| T006 | verified-present | FR-004 | T001, T004 |
+| T006a | verified-present | FR-004, SC-002 | T006 |
+| T007 | verified-present | FR-004 | T006 |
+| T008 | verified-present | FR-007, FR-008 | T007 and owner authorization |
+| T009 | verified-present | FR-008 | T008 |
+| T-LOCAL-GATES | verified-present | FR-009, FR-010 | T007, and T009 when T008 applies |
 | T-PR | open | FR-010 | T-LOCAL-GATES |
 | T-REMOTE-CI | open | FR-010 | T-PR |
 | T-MERGE | open | FR-010 | T-REMOTE-CI and orchestrator authorization |
@@ -75,15 +76,27 @@
 - **Depends on**: T001 and T004.
 - **Acceptance**: The run uses Python 3.15.2. The log file `test-artifacts/3767/controlled-run.log` exists. The run count is exactly one.
 - **Verification**: `python -m pytest tests/unit/websocket_streams tests/contract/websocket_streams -x --log-cli-level=DEBUG`. Use the full command with its options in `design/quickstart.md`, section 5.
+- **Status**: verified-present
+
+### T007 Classify the controlled-run signature
 
 - **Requirements**: FR-004, SC-002
 - **Files**: `specs/numbered/0/0/1/1/0/0/3/2/3767-raw-shell-history-failed/design/research.md`
 - **Depends on**: T006.
 - **Acceptance**: Research section "Controlled run result" names the signature, the matched hypothesis, and the reason. If the run passes, the section states "not reproduced".
 - **Verification**: `ste-linter --config .ste-linter.toml --min-score 80 specs/numbered/0/0/1/1/0/0/3/2/3767-raw-shell-history-failed/design/research.md`
-- **Status**: open
+- **Status**: verified-present
 
 ## Phase 3: Authorized fix (conditional)
+
+### T006a Run the deterministic keepalive check (owner authorized)
+
+- **Requirements**: FR-004, SC-002
+- **Files**: No repository file changes. Scratch files stay in the ignored folder `test-artifacts/3767/`.
+- **Depends on**: T006.
+- **Acceptance**: The research section "Deterministic Keepalive Check" names each condition, its runs, and its log signature. H1 is confirmed as a mechanism.
+- **Verification**: `ste-linter --config .ste-linter.toml --min-score 80 specs/numbered/0/0/1/1/0/0/3/2/3767-raw-shell-history-failed/design/research.md`
+- **Status**: verified-present
 
 ### T008 Change the close timing of the raw-output device
 
@@ -92,7 +105,7 @@
 - **Depends on**: T007 confirms hypothesis H1, and the owner authorizes the change.
 - **Acceptance**: The device sends the close frame without the 0.2-second delay. The assertion lines do not change. Each changed line has an inline comment.
 - **Verification**: `python -m pytest tests/unit/websocket_streams/live/runners/test_ws_shell_runner.py`
-- **Status**: absent
+- **Status**: verified-present
 
 ### T009 Check the test quality and the assertions
 
@@ -101,7 +114,7 @@
 - **Depends on**: T008.
 - **Acceptance**: The analyzer prints `gate: 0 new findings vs baseline`. The diff keeps the `FINISHED` assertion and the exact history assertion.
 - **Verification**: `test-quality-analyzer --gate --config .github/test-quality-config.toml --baseline .github/test-quality-baseline.json`
-- **Status**: absent
+- **Status**: verified-present
 
 ## Phase 4: Delivery gates
 
@@ -112,7 +125,7 @@
 - **Depends on**: T007. T009 also applies when T008 applies.
 - **Acceptance**: Each Markdown file scores 80 or above. When T008 applies, the Lint, Format, Types, Tests, and Test quality gates pass.
 - **Verification**: `ste-linter --config .ste-linter.toml --min-score 80 specs/numbered/0/0/1/1/0/0/3/2/3767-raw-shell-history-failed/spec.md` (run the same command for each Markdown file)
-- **Status**: open
+- **Status**: verified-present
 
 ### T-PR Commit, push, and open the pull request
 

@@ -35,7 +35,7 @@ certifi==2026.11.20
     #   requests
 cffi==2.1.1
     # via cryptography
-charset-normalizer==3.5.2
+charset-normalizer==3.5.3
     # via requests
 click==8.5.1
     # via
@@ -154,7 +154,7 @@ pydantic==2.14.4
     #   pydantic-settings
 pydantic-core==2.50.5
     # via pydantic
-pydantic-settings==2.16.3
+pydantic-settings==2.16.4
     # via mist-ops-platform (mist-ops-platform/pyproject.toml)
 python-dateutil==2.9.0.post0
     # via celery
@@ -217,7 +217,7 @@ tzlocal==5.4.5
     #   celery
 urllib3==2.8.0
     # via requests
-uvicorn==0.54.0
+uvicorn==0.55.0
     # via mist-ops-platform (mist-ops-platform/pyproject.toml)
 vine==5.1.0
     # via

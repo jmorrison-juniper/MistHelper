@@ -109,6 +109,7 @@ podman exec -it misthelper-app python MistHelper.py
 ```
 
 Type the number of an operation. The tool asks for each value that it needs. To use your email and password, add `--login` to the end of the command.
+Menu 238 lists MSPs from the current session. Select one by number. If the session has no MSP grants, enter an MSP ID.
 
 Read the [operator guide](documentation/operator-guide.md) for the portals, SSH access, the metrics gateway, and the output paths.
 

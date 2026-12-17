@@ -1110,7 +1110,7 @@ flowchart LR
 
 | Method | Path | SDK function | Called from | Found by |
 | - | - | - | - | - |
-| GET | `/api/v1/msps/{msp_id}/licenses` | [`msps.licenses.listMspLicenses`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/msps/licenses/list-msp-licenses) | [`MSPLicenseExporter._fetch`](../../src/operations/exporting/export/msp_license_exporter.py) | Call |
+| GET | `/api/v1/msps/{msp_id}/licenses` | [`msps.licenses.listMspLicenses`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/msps/licenses/list-msp-licenses) | [`MSPLicenseExporter._MSPLicenseSource._fetch`](../../src/operations/exporting/export/msp_license_exporter.py) | Call |
 
 ## Menu 240
 

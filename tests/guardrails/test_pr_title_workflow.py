@@ -27,6 +27,9 @@ POLICY_SNAPSHOTS = {
                 "open-pull-requests-limit": 5,
                 "labels": ["dependencies"],
                 "commit-message": {"prefix": "deps"},
+                "ignore": [
+                    {"dependency-name": "mando", "versions": [">= 0.8"]},
+                ],
             },
             {
                 "package-ecosystem": "github-actions",

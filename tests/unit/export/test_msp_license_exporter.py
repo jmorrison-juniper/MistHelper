@@ -47,7 +47,8 @@ def fake_mh() -> Any:
     """
     module = MagicMock()  # WHY: a MagicMock auto-creates each attribute the exporter reads.
     module.apisession = MagicMock()  # WHY: the SDK call receives this as its first argument.
-    return module
+    module.msp_privileges = []  # WHY: an empty cached grant list exercises the manual-ID fallback.
+    return module  # WHY: the exporter receives one stand-in for every resolved dependency.
 
 
 class TestFetch:
@@ -56,22 +57,28 @@ class TestFetch:
     def test_passes_the_session_and_the_identifier_positionally(self, fake_mh: Any) -> None:
         """The SDK contract is exactly two positional arguments, session first."""
         sdk_callable = MagicMock(return_value=MagicMock(data=_PAYLOAD))  # WHY: stand in for the SDK function.
-        with (
-            patch("src.operations.exporting.export.msp_license_exporter.SourceDependencyResolver", fake_mh),
-            patch.object(mistapi.api.v1.msps.licenses, "listMspLicenses", sdk_callable),
+        with (  # Keep the session and SDK boundaries under test control.
+            patch(  # Provide cached session state without using the active application.
+                "src.operations.exporting.export.msp_license_exporter.SourceDependencyResolver",
+                fake_mh,
+            ),
+            patch.object(mistapi.api.v1.msps.licenses, "listMspLicenses", sdk_callable),  # Stub the Mist SDK call.
         ):
-            assert MSPLicenseExporter._fetch("msp-1") == _PAYLOAD
-        sdk_callable.assert_called_once_with(fake_mh.apisession, "msp-1")
+            assert MSPLicenseExporter._MSPLicenseSource._fetch("msp-1") == _PAYLOAD  # Check the normalized body.
+        sdk_callable.assert_called_once_with(fake_mh.apisession, "msp-1")  # Check the SDK argument order.
 
     @pytest.mark.parametrize("body", [None, [], "unexpected"])
     def test_returns_an_empty_dict_for_a_non_dict_body(self, fake_mh: Any, body: Any) -> None:
         """A null body or a list body means the MSP holds no license record."""
         sdk_callable = MagicMock(return_value=MagicMock(data=body))  # WHY: drive the non-dict guard.
-        with (
-            patch("src.operations.exporting.export.msp_license_exporter.SourceDependencyResolver", fake_mh),
-            patch.object(mistapi.api.v1.msps.licenses, "listMspLicenses", sdk_callable),
+        with (  # Keep the session and SDK boundaries under test control.
+            patch(  # Provide cached session state without using the active application.
+                "src.operations.exporting.export.msp_license_exporter.SourceDependencyResolver",
+                fake_mh,
+            ),
+            patch.object(mistapi.api.v1.msps.licenses, "listMspLicenses", sdk_callable),  # Stub the Mist SDK call.
         ):
-            assert MSPLicenseExporter._fetch("msp-1") == {}
+            assert MSPLicenseExporter._MSPLicenseSource._fetch("msp-1") == {}  # Normalize non-dictionary bodies.
 
 
 class TestBuildSummaryRow:
@@ -152,49 +159,164 @@ class TestPersist:
 class TestLicensesEntryPoint:
     """Cover ``licenses``, the menu 238 entry point."""
 
-    def test_aborts_before_any_api_call_when_the_operator_declines(self, fake_mh: Any) -> None:
-        """No MSP identifier means no API call and no write."""
+    @pytest.mark.parametrize(
+        ("selection", "input_method"),
+        [
+            (None, "prompt_msp_id"),  # WHY: no cached grants use the existing manual prompt.
+            ("", "safe_input"),  # WHY: blank input cancels a numbered choice.
+            ("q", "safe_input"),  # WHY: q cancels without reaching the SDK.
+            ("99", "safe_input"),  # WHY: an out-of-range choice must abort.
+            ("invalid", "safe_input"),  # WHY: a non-number must abort.
+        ],
+    )
+    def test_aborts_before_any_api_call_when_the_operator_declines(
+        self, fake_mh: Any, selection: str | None, input_method: str
+    ) -> None:
+        """A missing identifier, a cancel, or an invalid choice must stop safely."""
+        fake_mh.msp_privileges = (  # WHY: only selection inputs need cached grants.
+            []  # WHY: None selects the existing manual-ID prompt.
+            if selection is None
+            else [  # WHY: other inputs exercise the numbered grant picker.
+                {"msp_id": "msp-one", "msp_name": "One", "role": "admin"},  # WHY: first option is valid.
+                {"msp_id": "msp-two", "msp_name": "Two", "role": "read"},  # WHY: second option is valid.
+            ]
+        )
         sdk_callable = MagicMock()  # WHY: assert the SDK is never reached.
-        with (
-            patch("src.operations.exporting.export.msp_license_exporter.SourceDependencyResolver", fake_mh),
-            patch.object(InputUtils, "prompt_msp_id", return_value=None),
-            patch.object(mistapi.api.v1.msps.licenses, "listMspLicenses", sdk_callable),
+        with (  # Isolate the cache, input, and SDK dependencies.
+            patch(  # Provide session state without using the active application.
+                "src.operations.exporting.export.msp_license_exporter.SourceDependencyResolver",
+                fake_mh,
+            ),
+            patch.object(  # WHY: supply the selected input path without reading the terminal.
+                InputUtils,
+                input_method,
+                return_value=None if selection is None else selection,
+            ),
+            patch.object(mistapi.api.v1.msps.licenses, "listMspLicenses", sdk_callable),  # Stub the Mist SDK call.
         ):
-            MSPLicenseExporter.licenses()
-        sdk_callable.assert_not_called()
-        fake_mh.DataExporter.write_with_format_selection.assert_not_called()
+            MSPLicenseExporter.licenses()  # WHY: exercise the menu path with safe input.
+        sdk_callable.assert_not_called()  # WHY: invalid or cancelled selection must stop before Mist.
+        fake_mh.DataExporter.write_with_format_selection.assert_not_called()  # WHY: aborted selection writes nothing.
 
     def test_writes_a_summary_file_and_a_detail_file(self, fake_mh: Any) -> None:
         """One API call must produce exactly two writes with distinct names."""
-        with (
-            patch("src.operations.exporting.export.msp_license_exporter.SourceDependencyResolver", fake_mh),
-            patch.object(InputUtils, "prompt_msp_id", return_value="msp-1"),
-            patch.object(MSPLicenseExporter, "_fetch", return_value=_PAYLOAD),
+        fake_mh.msp_privileges = [  # WHY: one cached grant must avoid a raw-ID prompt.
+            {"msp_id": "msp-1", "msp_name": "MSP One", "role": "admin"},  # WHY: provide one selectable MSP.
+        ]
+        fetch = MagicMock(return_value=_PAYLOAD)  # WHY: keep the test independent of the Mist Cloud.
+        with (  # Isolate the cached grant and SDK dependencies.
+            patch(  # Provide session state without using the active application.
+                "src.operations.exporting.export.msp_license_exporter.SourceDependencyResolver",
+                fake_mh,
+            ),
+            patch.object(  # WHY: fail the test if the single-grant path asks for an ID.
+                InputUtils,
+                "prompt_msp_id",
+                side_effect=AssertionError("single MSP selection must not prompt for an ID"),
+            ) as manual_prompt,
+            patch.object(MSPLicenseExporter._MSPLicenseSource, "_fetch", fetch),  # Return controlled license data.
         ):
-            MSPLicenseExporter.licenses()
-        written = [call.args[1] for call in fake_mh.DataExporter.write_with_format_selection.call_args_list]
-        assert written == ["MSPLicenses_msp-1_summary.csv", "MSPLicenses_msp-1_details.csv"]
+            MSPLicenseExporter.licenses()  # WHY: run the single-grant export path.
+        fetch.assert_called_once_with("msp-1")  # WHY: use the only cached grant.
+        manual_prompt.assert_not_called()  # WHY: one grant removes the need to type an ID.
+        written = [  # WHY: the selected MSP ID still names both output files.
+            call.args[1] for call in fake_mh.DataExporter.write_with_format_selection.call_args_list
+        ]
+        assert written == ["MSPLicenses_msp-1_summary.csv", "MSPLicenses_msp-1_details.csv"]  # WHY: preserve filenames.
+
+    @pytest.mark.parametrize(
+        "selection_case",
+        [
+            ("2", "msp-two"),  # WHY: cover the numbered CLI choice.
+            ("msp-two", "msp-two"),  # WHY: cover the portal's exact-ID answer.
+        ],
+        ids=("numbered-choice", "portal-id"),  # WHY: keep test cases readable in pytest output.
+    )
+    def test_selects_unique_grants_by_number_or_portal_id(
+        self, fake_mh: Any, caplog: Any, capsys: Any, selection_case: tuple[str, str]
+    ) -> None:
+        """The picker displays unique MSP labels and accepts the portal's ID."""
+        selection, expected_msp_id = selection_case  # WHY: use one named case for the two input values.
+        secret_marker = "test-token-redaction-marker"  # WHY: use a fake value to test secret isolation.
+        fake_mh.apisession._apitoken = secret_marker  # WHY: model the active SDK session token.
+        fake_mh.msp_privileges = [  # WHY: include duplicate, incomplete, and named grant records.
+            {  # WHY: attach a fake token to verify that grant details do not leak.
+                "msp_id": "msp-one",
+                "msp_name": "North MSP",
+                "role": "admin",
+                "api_token": secret_marker,
+            },
+            {"msp_id": "msp-two", "role": "read"},  # WHY: the missing name needs a safe fallback label.
+            {"msp_id": "msp-two", "msp_name": "Duplicate MSP", "role": "write"},  # WHY: do not show it twice.
+            {"msp_name": "Invalid MSP", "role": "admin"},  # WHY: omit a grant without an MSP ID.
+        ]
+        caplog.set_level("INFO")  # WHY: the operator-facing list uses info-level records.
+        fetch = MagicMock(return_value=_PAYLOAD)  # WHY: keep the test independent of the Mist Cloud.
+        with (  # Isolate session state, operator input, and Mist API boundaries.
+            patch(  # Provide cached grants without using the active application.
+                "src.operations.exporting.export.msp_license_exporter.SourceDependencyResolver",
+                fake_mh,
+            ),
+            patch.object(  # Test both numbered CLI choices and exact portal IDs.
+                InputUtils,
+                "safe_input",
+                return_value=selection,
+            ) as selection_prompt,
+            patch.object(  # Fail if the cached grant path requests a manual ID.
+                InputUtils,
+                "prompt_msp_id",
+                side_effect=AssertionError("cached MSP grants must not prompt for an ID"),
+            ),
+            patch.object(MSPLicenseExporter._MSPLicenseSource, "_fetch", fetch),  # Return controlled license data.
+            patch("mistapi.api.v1.self.self.getSelf") as discovery_call,  # Detect an unnecessary discovery request.
+        ):
+            MSPLicenseExporter.licenses()  # WHY: exercise numbered and web-portal selection.
+        fetch.assert_called_once_with(expected_msp_id)  # WHY: use the grant that the operator selected.
+        discovery_call.assert_not_called()  # WHY: use cached grants without another Mist request.
+        selection_prompt.assert_called_once_with(  # WHY: keep the named answer compatible with the portal.
+            "Select MSP by number, or q to cancel: ", allow_empty=True, context="input_utils.msp_id"
+        )
+        expected_labels = ("North MSP", "role: admin", "MSP-msp-two", "role: read")  # WHY: expose names and roles.
+        assert all(label in caplog.text for label in expected_labels)  # WHY: verify the available options.
+        assert "Duplicate MSP" not in caplog.text and "Invalid MSP" not in caplog.text  # WHY: filter bad grants.
+        captured = capsys.readouterr()  # WHY: inspect text emitted outside the logger.
+        assert secret_marker not in caplog.text  # WHY: keep token values out of the application logs.
+        assert secret_marker not in captured.out  # WHY: keep token values out of standard output.
+        assert secret_marker not in captured.err  # WHY: keep token values out of standard error.
 
     def test_writes_nothing_when_the_msp_holds_no_license(self, fake_mh: Any) -> None:
         """An empty body must produce no summary row and no detail row."""
-        with (
-            patch("src.operations.exporting.export.msp_license_exporter.SourceDependencyResolver", fake_mh),
-            patch.object(InputUtils, "prompt_msp_id", return_value="msp-1"),
-            patch.object(MSPLicenseExporter, "_fetch", return_value={}),
+        with (  # Keep the empty-license case independent from Mist and terminal input.
+            patch(  # Provide cached session state without using the active application.
+                "src.operations.exporting.export.msp_license_exporter.SourceDependencyResolver",
+                fake_mh,
+            ),
+            patch.object(InputUtils, "prompt_msp_id", return_value="msp-1"),  # Select the fixture MSP.
+            patch.object(  # Return an empty license response.
+                MSPLicenseExporter._MSPLicenseSource, "_fetch", return_value={}
+            ),
         ):
-            MSPLicenseExporter.licenses()
-        fake_mh.DataExporter.write_with_format_selection.assert_not_called()
+            MSPLicenseExporter.licenses()  # Run menu 238 through the empty-license path.
+        fake_mh.DataExporter.write_with_format_selection.assert_not_called()  # Keep empty results out of storage.
 
     def test_swallows_an_sdk_error_so_the_menu_survives(self, fake_mh: Any, caplog: Any) -> None:
         """A network or SDK failure must be logged, not raised into the menu loop."""
         caplog.set_level("ERROR")  # WHY: the handler reports the failure at ERROR level.
-        with (
-            patch("src.operations.exporting.export.msp_license_exporter.SourceDependencyResolver", fake_mh),
-            patch.object(InputUtils, "prompt_msp_id", return_value="msp-1"),
-            patch.object(MSPLicenseExporter, "_fetch", side_effect=RuntimeError("connection reset")),
+        with (  # Keep the SDK error case independent from Mist and terminal input.
+            patch(  # Provide cached session state without using the active application.
+                "src.operations.exporting.export.msp_license_exporter.SourceDependencyResolver",
+                fake_mh,
+            ),
+            patch.object(InputUtils, "prompt_msp_id", return_value="msp-1"),  # Select the fixture MSP.
+            patch.object(  # WHY: inject an SDK failure before the exporter writes files.
+                MSPLicenseExporter._MSPLicenseSource,  # Target the nested source that owns the SDK call.
+                "_fetch",  # Replace the external request boundary.
+                side_effect=RuntimeError("connection reset"),  # Simulate a recoverable connection failure.
+            ),
         ):
             MSPLicenseExporter.licenses()  # WHY: the menu loop must keep running.
-        assert "connection reset" in caplog.text
+        assert "connection reset" in caplog.text  # WHY: the operator must receive the SDK failure.
+        fake_mh.DataExporter.write_with_format_selection.assert_not_called()  # WHY: an SDK failure must not write data.
 
 
 class TestPrimaryKeyStrategies:
