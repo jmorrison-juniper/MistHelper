@@ -55,11 +55,15 @@ class DerivedTemplateDiscovery:
     def _read_one(self, kind: str, lookup: Callable[[str], object], site_id: str, org_id: str) -> tuple[str, ...]:
         """Reject failed, partial, malformed, or foreign-organization responses."""
         self.LOGGER.info("Reading derived %s template identifiers", kind)
+        read_failed = False
+        response: object = None
         try:
             response = lookup(site_id)
         except (OSError, RequestException):
+            read_failed = True
+        if read_failed:
             self.LOGGER.error("The derived %s template read failed", kind)
-            raise DerivedTemplateError("Derived template read failed") from None
+            raise DerivedTemplateError("Derived template read failed")
         status = getattr(response, "status_code", None)
         if isinstance(status, bool) or not isinstance(status, int) or status != 200:
             raise DerivedTemplateError("Derived template read did not return HTTP 200")
@@ -91,10 +95,11 @@ class DerivedTemplateDiscovery:
         """Require a canonical UUID before use in a path or comparison."""
         if not isinstance(value, str):
             raise DerivedTemplateError("A template scope or identifier is not a canonical UUID")
+        parsed: UUID | None
         try:
             parsed = UUID(value)
         except ValueError:
-            raise DerivedTemplateError("A template scope or identifier is not a canonical UUID") from None
-        if str(parsed) != value.lower():
+            parsed = None
+        if parsed is None or str(parsed) != value.lower():
             raise DerivedTemplateError("A template scope or identifier is not a canonical UUID")
         return str(parsed)
