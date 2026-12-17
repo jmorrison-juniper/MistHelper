@@ -121,6 +121,8 @@ class ReadOnlyDeviceSelection:
         if outcome.status is not SelectionStatus.SELECTED:
             return SelectionOutcome(status=outcome.status, reason=outcome.reason)
         components = ComponentSelectionCli(self._console).run()
+        if components.status is SelectionStatus.SELECTED:
+            self._show_summary(selection, outcome.device_ids, components.components)
         return SelectionOutcome(
             status=components.status,
             reason=components.reason,
@@ -128,3 +130,22 @@ class ReadOnlyDeviceSelection:
             selected_devices=outcome.device_ids if components.status is SelectionStatus.SELECTED else (),
             selected_components=components.components,
         )
+
+    def _show_summary(self, selection: CloneSelection, devices: tuple[str, ...], components: tuple[str, ...]) -> None:
+        """Show the combined selection without presenting it as an approved plan."""
+        LOGGER.info("Displaying the read-only selection summary")
+        self._console.show("Selection summary:")
+        self._console.show(f"MSP: {selection.msp.name} ({selection.msp.scope_id})")
+        self._console.show(f"Source organization: {selection.source_org.name} ({selection.source_org.scope_id})")
+        self._console.show(f"Source site: {selection.source_site.name} ({selection.source_site.scope_id})")
+        self._console.show(
+            f"Destination organization: {selection.destination_org.name} ({selection.destination_org.scope_id})"
+        )
+        self._console.show(
+            f"Destination site: {selection.destination_site.name} ({selection.destination_site.scope_id})"
+        )
+        for device in devices:
+            self._console.show(f"Selected device: {device}")
+        self._console.show(f"Requested components: {', '.join(components)}")
+        self._console.show("This selection is not a clone plan and does not authorize writes.")
+        LOGGER.debug("Displayed %d devices and %d requested components", len(devices), len(components))
