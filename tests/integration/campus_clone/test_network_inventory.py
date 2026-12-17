@@ -9,6 +9,7 @@ import requests
 from src.interfaces.campus_clone.discovery.inventory_pages.network import NetworkInventory, NetworkInventoryError
 from src.interfaces.campus_clone.discovery.site.site_list.rules.paging.headers import HeaderRules
 from src.interfaces.campus_clone.domain.addressing.address_translation import AddressTranslation
+from src.interfaces.campus_clone.planning.composition import NetworkDependencyComposition
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields, NetworkPreviewPlanner
 from src.interfaces.campus_clone.planning.routing.network_source import NetworkSourceProjector
 
@@ -76,6 +77,29 @@ def test_discovered_network_enters_translated_preview() -> None:
     }
     assert inventory.blocked_network_ids == ()
     assert inventory.complete is False
+    assert preview.write_authorized is False
+
+
+def test_dependency_preview_uses_supported_records_from_paged_inventory() -> None:
+    """Keep blocked inventory separate from missing references in the partial preview."""
+    read = Mock(
+        side_effect=[
+            page([record(FIRST, routed_for_networks=["campus"])], 3, 1, 1),
+            page([record(SECOND, name="campus", routed_for_networks=["services"])], 3, 2, 1),
+            page([record("44444444-4444-4444-8444-444444444444", hosts={"private": PRIVATE})], 3, 3, 1),
+        ]
+    )
+    projector = NetworkSourceProjector(NetworkFields.validate)
+    inventory = NetworkInventory(read, projector.project, HeaderRules.read_metadata).discover(ORG, 1, 3, 10)
+    records = tuple(network.configuration() for network in inventory.networks)
+    options = {"vs_instances": {"switch": {"networks": ["users"]}}}
+    preview = NetworkDependencyComposition.preview(options, records)
+    assert preview.networks == ("users", "campus")
+    assert preview.edges == (("users", "campus"), ("campus", "services"))
+    assert preview.missing == ("services",)
+    assert inventory.blocked_network_ids == ("44444444-4444-4444-8444-444444444444",)
+    assert read.call_args_list == [call(ORG, 1, 1), call(ORG, 1, 2), call(ORG, 1, 3)]
+    assert preview.complete is False
     assert preview.write_authorized is False
 
 
