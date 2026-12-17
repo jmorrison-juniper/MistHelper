@@ -60,6 +60,12 @@ entries that contain IP addresses or prefixes because it does not translate thos
 The preview does not resolve references, prove destination safety, or authorize a write.
 Its default representation omits configuration. Direct access and serialization still expose it.
 
+The network preview accepts a name, a numeric VLAN, and explicit IPv4 and IPv6 subnet and gateway
+fields. It preserves each gateway offset in a disjoint translated subnet. It rejects unresolved
+variables and all other fields. It does not check network dependencies, protected addresses,
+destination conflicts, or permissions. Its output is incomplete and does not authorize a write.
+Its default representation omits configuration. Direct access and serialization still expose it.
+
 ## Approval
 
 `Approval.operator`, `Approval.destination`, and `Approval.plan_fingerprint` bind the authorization to one plan. `Approval.confirmation` must equal `CONFIRM`. Approval is single use.
