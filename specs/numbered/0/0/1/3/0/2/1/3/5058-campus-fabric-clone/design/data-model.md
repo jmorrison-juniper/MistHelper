@@ -34,6 +34,13 @@ representations. Direct field access and serialization still expose those values
 
 `Plan.selection`, `Plan.evidence`, `Plan.mappings`, and `Plan.actions` form one immutable reviewed plan. `Plan.fingerprint` identifies the exact reviewed content. A change to any input invalidates confirmation.
 
+The draft plan record stores four normalized JSON byte documents and a fingerprint.
+The selection is an object. Evidence, mappings, and actions are arrays of objects.
+The record rejects duplicate keys, malformed JSON, fractional or non-finite numbers, and invalid document shapes.
+The record does not validate the contents, evidence completeness, identity, or permissions.
+It cannot authorize a review or a write. The default representation omits the documents and fingerprint.
+Direct field access and serialization still expose this sensitive data.
+
 The switch BGP preview accepts a subset of the documented switch BGP settings. It translates
 neighbor addresses and retains explicit AS numbers, BFD intervals, timers, policy names, and network
 names. It rejects authentication keys, template variables, and unknown fields. It does not resolve
