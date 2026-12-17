@@ -80,7 +80,9 @@ def _operator_routes(
         "privileges": privileges,
         "private_note": RAW_MARKER,
     }
-    sites = [{"id": f"site-{user_id[:4]}", "name": f"name-{user_id[:4]}", "nested": {"secret": RAW_MARKER}}]
+    sites = [
+        {"id": user_id, "org_id": org_id, "name": f"name-{user_id[:4]}", "nested": {"secret": RAW_MARKER}}
+    ]  # Supply the valid site and organization identifiers the worker requires.
     login = [200, {}] if password_ok else [401, {"detail": RAW_MARKER}]  # Password accepted or rejected
     return {"/api/v1/login": login, "/api/v1/self": [200, self_body], f"/api/v1/orgs/{org_id}/sites": [200, sites]}
 
