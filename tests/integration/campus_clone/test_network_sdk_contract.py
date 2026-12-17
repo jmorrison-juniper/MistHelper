@@ -10,6 +10,7 @@ from mistapi import APISession
 from mistapi.__api_response import APIResponse
 from mistapi.api.v1.orgs import networks as network_api
 
+from src.interfaces.campus_clone.discovery.inventory_pages.composition import NetworkInventoryComposition
 from src.interfaces.campus_clone.discovery.inventory_pages.network import NetworkInventory, NetworkInventoryError
 from src.interfaces.campus_clone.discovery.site.site_list.rules.paging.headers import HeaderRules
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields
@@ -38,20 +39,27 @@ def test_sdk_network_inventory_uses_only_get_requests() -> None:
     assert first.next == f"/api/v1/orgs/{ORG}/networks?limit=1&page=2"
     assert last.next is None
     session.mist_get.side_effect = [first, last]
-    projector = NetworkSourceProjector(NetworkFields.validate)
-
-    def read(org_id: str, size: int, number: int) -> object:
-        """Send one organization network list request through the SDK."""
-        return network_api.listOrgNetworks(session, org_id, limit=size, page=number)
-
-    result = NetworkInventory(read, projector.project, HeaderRules.read_metadata).discover(ORG, 1, 3, 10)
+    result = NetworkInventoryComposition(session).discovery().discover(ORG, 1, 3, 10)
     assert [item.resource_id for item in result.networks] == [FIRST, SECOND]
     assert result.blocked_network_ids == ()
+    assert result.complete is False and result.write_authorized is False
     assert [item[0] for item in session.method_calls] == ["mist_get", "mist_get"]
     assert session.mist_get.call_args_list == [
         call(uri=f"/api/v1/orgs/{ORG}/networks", query={"limit": "1", "page": "1"}),
         call(uri=f"/api/v1/orgs/{ORG}/networks", query={"limit": "1", "page": "2"}),
     ]
+
+
+def test_composed_sdk_inventory_refuses_missing_paging_headers() -> None:
+    """Reject an SDK response without page evidence and issue no write."""
+    session = Mock(spec=APISession)
+    response = sdk_page(FIRST, 1, {"isolation": True})
+    response.headers = None
+    response.next = None
+    session.mist_get.return_value = response
+    with pytest.raises(NetworkInventoryError):
+        NetworkInventoryComposition(session).discovery().discover(ORG, 1, 3, 10)
+    assert [item[0] for item in session.method_calls] == ["mist_get"]
 
 
 @pytest.mark.parametrize("status", [401, 403, 429, 500])
