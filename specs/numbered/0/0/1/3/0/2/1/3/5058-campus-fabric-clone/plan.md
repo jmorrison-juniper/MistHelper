@@ -122,6 +122,10 @@ subnet and address translators from the caller. It rejects unsupported fields an
 The `planning/routing/network_source.py` module projects a supported organization network record into
 preview fields. It receives the field validator from the caller and rejects unsupported fields.
 The projection does not prove inventory completeness or authorize writes.
+The `discovery/inventory_pages/network.py` module reads bounded organization network pages through
+injected read and projection functions. It reports records that the projector cannot support.
+It rejects missing or inconsistent pagination evidence and never follows a server-supplied URL.
+The reader is not connected to the Mist SDK or an operator session.
 
 ## Implementation Sequence
 
