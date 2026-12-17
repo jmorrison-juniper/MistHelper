@@ -63,6 +63,20 @@ Out of scope:
 - The `privileges` list in `/api/v1/self` is the authority for organization access. The
   campus clone must still check the operator role for each write, in a later step.
 
+## Known Limitations
+
+- **Not integrated.** No route, cookie handler, or organization guard calls this module.
+  The clone has no write path that checks `require_org_access` or an operator role.
+  Destination writes stay disabled until integration and a verified MSP operator check exist.
+- **Personal API token only.** The spec requires a verified MSP operator. A personal
+  token does not prove the MSP role. The MSP login flow is not built.
+- **SDK response logging (issue #5143).** `mistapi.APIResponse.__init__` prints the full
+  response body with `console.debug` on an HTTP status of 400 or more, or when the body has an
+  `error` field. `mist_get("/api/v1/self")` uses that path. The module cannot suppress that
+  output without changing the process-global SDK console. The default console level (INFO)
+  hides it, but a debug console level exposes the body. Do not enable debug console logging
+  on a portal that serves operators.
+
 ## Verification
 
 - Unit tests in `tests/unit/operator_auth/` cover each FR with fakes. No test calls Mist.
