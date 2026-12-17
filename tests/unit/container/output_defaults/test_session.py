@@ -6,6 +6,7 @@ import logging  # Report temporary mutations and measured outcomes.
 import os  # The skip markers ask the platform whether POSIX signals exist.
 import signal  # Compare the script's existing signal behavior.
 import subprocess  # Prove owned cleanup after a bounded wait fails.
+import time  # Bound polling for an owned descendant's marker.
 from pathlib import Path  # Keep every test write under tmp_path.
 from types import SimpleNamespace  # Isolate the harness deadline clock without changing process waits.
 from unittest.mock import Mock, patch  # Inject only harness decisions and refuse Git history reads.
@@ -14,6 +15,20 @@ import pytest  # Keep every required session case bounded and unskipped.
 
 from . import session as session_module  # Exercise explicit missing-capability branches.
 from .session import BashSession, OwnedProcess, SessionSandbox  # Execute actual Bash.
+
+
+def pid_alive(pid: int) -> bool:
+    """Report whether one owned PID still exists, by PID and never by name."""
+    if os.name == "nt":  # Query the PID column only, because a name can match another process.
+        listing = subprocess.run(  # Ask the system for this PID only.
+            ["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True, check=False
+        ).stdout
+        return any(line.split()[1:2] == [str(pid)] for line in listing.splitlines())  # Match the PID column exactly.
+    try:
+        os.kill(pid, 0)  # Signal zero only checks existence and sends nothing.
+    except ProcessLookupError:  # The PID is gone, so the descendant exited.
+        return False
+    return True
 
 
 @pytest.mark.timeout(30)
@@ -80,6 +95,47 @@ class TestBashSyntax:
         if os.name != "nt":  # POSIX reports the signal that the cleanup sent to the process group.
             assert owned.process.returncode == -signal.SIGKILL
         assert owned.handle.closed is True
+
+    def test_owned_cleanup_stops_descendant(self, tmp_path: Path) -> None:
+        """Stopping the owned tree must end a Python descendant started by the owned shell."""
+        sandbox = SessionSandbox.create(tmp_path, ((0, 0.0),))  # Keep every path and PID owned by this test.
+        marker = tmp_path / "descendant.pid"  # The descendant records its own PID here.
+        child_code = f"import os,pathlib,time; pathlib.Path(r'{marker}').write_text(str(os.getpid())); time.sleep(120)"
+        script = tmp_path / "descendant.sh"  # Keep the owned shell script under tmp_path.
+        script.write_text(
+            f'"$MISTHELPER_PYTHON" -c "{child_code}"\n', encoding="utf-8"
+        )  # Run the descendant in the foreground.
+        with OwnedProcess(sandbox, script) as owned:  # Own the shell and its descendants.
+            deadline = time.monotonic() + 20  # Bound the wait for the descendant start.
+            while not marker.exists() and time.monotonic() < deadline:  # Poll until the descendant records its PID.
+                time.sleep(0.05)  # Avoid a busy loop while the descendant starts.
+            assert marker.exists()  # Refuse a test that never started a descendant.
+            descendant = int(marker.read_text(encoding="utf-8"))  # Read the descendant's own PID.
+            assert pid_alive(descendant)  # The descendant must run before cleanup.
+            owned.stop_tree()  # Stop the owned tree without the context exit.
+            owned.process.wait(timeout=BashSession.TIMEOUT)  # Reap the owned shell after cleanup.
+            assert not pid_alive(descendant)  # The descendant must exit with the owned tree.
+
+    @pytest.mark.skipif(os.name != "nt", reason="A refused taskkill is a Windows cleanup path.")
+    def test_failed_tree_cleanup_is_reported(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A refused taskkill must raise while the owned tree runs, and still close the output handle."""
+        sandbox = SessionSandbox.create(tmp_path, ((0, 0.0),))  # Keep the held process fully owned.
+        script = tmp_path / "hold.sh"  # Keep the held shell script under tmp_path.
+        script.write_text("sleep 120\n", encoding="utf-8")  # Hold the owned tree alive for the refusal.
+        owned = OwnedProcess(sandbox, script)  # Own the process before any cleanup.
+        owned.__enter__()  # Start the owned shell.
+        refusal = subprocess.CompletedProcess(["taskkill"], 5, "", "Access is denied.")  # Simulate a refused stop.
+        monkeypatch.setattr(session_module.subprocess, "run", Mock(return_value=refusal))  # Refuse only the stop.
+        try:  # Always remove the owned tree, even when the assertions fail.
+            with pytest.raises(RuntimeError, match="cleanup failed with taskkill exit 5: Access is denied"):
+                owned.__exit__(None, None, None)  # The refusal must surface while the tree still runs.
+            assert owned.handle.closed is True  # The output file must close after the refusal.
+        finally:
+            monkeypatch.undo()  # Restore the real subprocess.run before the owned stop.
+            subprocess.run(  # Stop only the owned PID tree after the test.
+                ["taskkill", "/PID", str(owned.process.pid), "/T", "/F"], capture_output=True, check=False
+            )
+            owned.process.wait(timeout=BashSession.TIMEOUT)  # Reap the owned shell.
 
     @pytest.mark.parametrize(
         "mode",

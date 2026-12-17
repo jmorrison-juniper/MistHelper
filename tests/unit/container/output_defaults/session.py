@@ -270,24 +270,35 @@ class OwnedProcess:
         traceback: TracebackType | None,
     ) -> None:
         """Stop only this context's unfinished descendants and close its log."""
-        if self.process is not None and self.process.poll() is None:  # A timeout must not leave this child running.
-            logging.info("Stop unfinished owned process tree %s", self.process.pid)  # Mark exact owned cleanup.
-            self.stop_tree()  # Kill only this PID and its descendants on every platform.
-            self.process.wait(timeout=BashSession.TIMEOUT)  # Reap the exact owned child.
-            logging.debug("Stopped owned process tree %s", self.process.pid)  # Report the completed cleanup.
-        if self.handle is not None:  # Context setup may fail before an output handle opens.
-            self.handle.close()  # Release the owned output file on success and failure.
+        try:  # Release the output file even when the tree cleanup refuses.
+            if self.process is not None and self.process.poll() is None:  # A timeout must not leave this child running.
+                logging.info("Stop unfinished owned process tree %s", self.process.pid)  # Mark exact owned cleanup.
+                self.stop_tree()  # Kill only this PID and its descendants on every platform.
+                self.process.wait(timeout=BashSession.TIMEOUT)  # Reap the exact owned child.
+                logging.debug("Stopped owned process tree %s", self.process.pid)  # Report the completed cleanup.
+        finally:
+            if self.handle is not None:  # Context setup may fail before an output handle opens.
+                self.handle.close()  # Release the owned output file on success and failure.
 
     def stop_tree(self) -> None:
         """Kill the owned PID and its descendants without matching any process name."""
         assert self.process is not None  # A stop must never target an absent or unrelated PID.
         if sys.platform == "win32":  # Windows has no process group signal, so walk the owned PID tree.
-            subprocess.run(  # Kill by PID and tree only, because an image name can match another process.
+            result = subprocess.run(  # Kill by PID and tree only, because an image name can match another process.
                 ["taskkill", "/PID", str(self.process.pid), "/T", "/F"],  # Target this harness's PID only.
-                capture_output=True,  # Keep taskkill output out of the test log.
-                check=False,  # A process that already exited must not raise here.
+                capture_output=True,  # Capture diagnostics so a refusal can be reported.
+                text=True,  # Decode taskkill diagnostics for the error message.
+                check=False,  # Judge the result below, because a refusal must not pass silently.
             )
-            self.process.kill()  # Backstop the owned PID if taskkill could not stop it.
+            logging.debug(  # Report the taskkill exit code for this owned PID.
+                "taskkill returned %s for owned PID %s", result.returncode, self.process.pid
+            )
+            if result.returncode != 0 and self.process.poll() is None:  # Refuse only when the owned tree still runs.
+                detail = (result.stderr or result.stdout).strip()  # Keep the diagnostic text for the operator.
+                raise RuntimeError(
+                    f"owned process tree {self.process.pid} cleanup failed with taskkill exit "
+                    f"{result.returncode}: {detail}"
+                )  # Surface the failed cleanup instead of killing only the parent.
         else:
             os.killpg(self.process.pid, signal.SIGKILL)  # The new session contains only this harness's descendants.
 
