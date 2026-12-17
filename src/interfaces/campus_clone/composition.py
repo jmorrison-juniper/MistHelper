@@ -11,7 +11,7 @@ from src.interfaces.campus_clone.cli.device_selection import DeviceSelectionCli
 from src.interfaces.campus_clone.cli.models import CloneSelection, OperatorContext, SelectionOutcome, SelectionStatus
 from src.interfaces.campus_clone.cli.selector import CloneSelectionCli, DiscoveryProviders, SelectionConsole
 from src.interfaces.campus_clone.discovery.identity import IdentityDiscovery, IdentityDiscoveryError, MspGrant
-from src.interfaces.campus_clone.discovery.msp_orgs import MspOrgDiscovery
+from src.interfaces.campus_clone.discovery.msp_orgs.composition import MspOrgDiscoveryComposition
 from src.interfaces.campus_clone.discovery.site.devices.schema.errors import SiteDeviceInventoryError
 from src.interfaces.campus_clone.discovery.site.devices.schema.inputs import DeviceInventoryBounds
 from src.interfaces.campus_clone.discovery.site.devices.wiring import build_site_device_inventory
@@ -80,7 +80,7 @@ class ReadOnlySelection:
     def _org_rows(self, session: object, msp_id: str) -> list[dict[str, str]]:
         """Convert validated organization records to selector rows."""
         self._require_session(session)
-        result = MspOrgDiscovery().discover(self._session, msp_id)
+        result = MspOrgDiscoveryComposition().discovery().discover(self._session, msp_id)
         return [{"id": org.org_id, "name": org.name} for org in result.orgs]
 
     def _site_rows(self, session: object, org_id: str) -> list[dict[str, str]]:
