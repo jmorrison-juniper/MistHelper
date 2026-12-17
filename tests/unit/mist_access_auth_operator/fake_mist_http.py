@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import socket
+import threading
 from typing import Any
 
 
@@ -40,6 +41,9 @@ class FakeHttpResponse:
         return self._body  # Parsed body
 
 
+HANG_STATUS = -1  # Route status that stalls the call until a test releases it, bounded to protect the suite
+
+
 class FakeHttpSession:
     """Routes each request to a canned response and records every call."""
 
@@ -47,6 +51,7 @@ class FakeHttpSession:
         """Store the path-to-response map and an empty call log."""
         self.routes = routes  # Canned replies keyed by the URL path
         self.calls: list[tuple[str, str]] = []  # Method and path of each request
+        self.release = threading.Event()  # Lets a test end a stalled call
         self.headers: dict[str, str] = {}  # Accepted for SDK compatibility
         self.cookies: dict[str, str] = {"csrftoken": "mocked-csrf"}  # CSRF cookie the SDK reads after login
         self.proxies: dict[str, str] = {}  # Accepted for SDK compatibility
@@ -64,5 +69,8 @@ class FakeHttpSession:
         return self._reply("POST", url)  # Canned reply
 
     def get(self, url: str) -> FakeHttpResponse:
-        """Answer a GET with the canned reply."""
-        return self._reply("GET", url)  # Canned reply
+        """Answer a GET with the canned reply, stalling first when the route asks for it."""
+        reply = self._reply("GET", url)  # Record the request and find the canned reply
+        if reply.status_code == HANG_STATUS:  # The route models a Mist call that never answers
+            self.release.wait(timeout=30)  # Stall until a test releases it, but never forever
+        return reply  # Returned only after the stall ends
