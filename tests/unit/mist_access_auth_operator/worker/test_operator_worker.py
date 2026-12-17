@@ -748,6 +748,24 @@ def _read_org_sites(monkeypatch: pytest.MonkeyPatch, body: Any) -> dict[str, Any
     return worker.handle({"op": "read", "name": "org_sites", "args": {"org_id": ORG_A}})  # The read under test
 
 
+@pytest.mark.parametrize(
+    "row",
+    [
+        {"name": "site"},  # Missing identifiers cannot identify a site
+        {"id": "site-1"},  # Missing names cannot identify a site to the operator
+        {"id": "", "name": "site"},  # Empty identifiers cannot identify a site
+        {"id": "site-1", "name": "  "},  # Blank names cannot identify a site
+        {"id": 123, "name": "site"},  # Identifiers must be text
+        {"id": "site-1", "name": []},  # Nested names cannot identify a site
+    ],
+)
+@pytest.mark.parametrize("prefix_count", [0, MAX_RESULT_ITEMS])
+def test_sites_refuse_invalid_fields(monkeypatch: pytest.MonkeyPatch, row: dict[str, Any], prefix_count: int) -> None:
+    """Reject invalid site fields before and beyond the output limit."""
+    rows = _sites(prefix_count) + [row]  # The final row can be beyond the output limit
+    assert _read_org_sites(monkeypatch, rows) == {"ok": False, "reason": "unexpected_shape"}  # No partial list
+
+
 def test_malformed_row_beyond_the_row_bound_refuses_the_whole_list(monkeypatch: pytest.MonkeyPatch) -> None:
     """A non-object row after the first page refuses the whole list, so no row is silently dropped."""
     rows = _sites(MAX_RESULT_ITEMS + 1) + ["not-an-object"]  # The bad row sits beyond the returned page
