@@ -6,14 +6,15 @@ import traceback
 
 import pytest
 
-from src.interfaces.campus_clone.planning.addressing import (
+from src.interfaces.campus_clone.planning.addressing.rules import (
     MAX_PROTECTED_PREFIXES,
     AddressPlanningError,
     AddressPoolExhaustedError,
-    LabAddressAllocator,
-    LabAddressRequest,
-    ProtectedPrefix,
 )
+from src.interfaces.campus_clone.planning.addressing.schemas import LabAddressRequest, ProtectedPrefix
+from src.interfaces.campus_clone.planning.composition import AddressPlanningComposition
+
+ALLOCATOR = AddressPlanningComposition.allocator()  # Allocator wired with the default collaborators
 
 LAB = "lab-org"  # Collision domain that the planned lab prefixes live in
 OTHER = "other-org"  # A different routing scope that must never block LAB
@@ -32,14 +33,14 @@ def _plan(source: str, pool: str, protected: list[ProtectedPrefix], domain: str 
         collision_domain=domain,
         protected_prefixes=protected,
     )  # Build the validated request exactly as an operator input would
-    return LabAddressAllocator().allocate(request).prefix  # Run the allocator and keep the prefix text
+    return ALLOCATOR.allocate(request).prefix  # Run the allocator and keep the prefix text
 
 
 def test_planning_record_representations_hide_configuration() -> None:
     """Keep prefixes and routing domains out of automatic diagnostics."""
     protected = _protected("198.51.100.0/25")
     request = LabAddressRequest("192.0.2.0/25", "198.51.100.0/24", LAB, (protected,))
-    candidate = LabAddressAllocator().allocate(request)
+    candidate = ALLOCATOR.allocate(request)
     for record in (protected, request, candidate):
         text = repr(record)
         assert "192.0.2." not in text
@@ -175,7 +176,7 @@ def test_ipv6_full_pool_is_exhausted_by_one_supernet():
 def test_candidate_result_carries_request_context():
     """Return the source, pool, and domain with the chosen prefix."""
     request = LabAddressRequest("192.0.2.0/26", "192.0.2.0/24", LAB, [])  # Build a request with no inventory
-    candidate = LabAddressAllocator().allocate(request)  # Run the allocator once
+    candidate = ALLOCATOR.allocate(request)  # Run the allocator once
     assert (candidate.source_prefix, candidate.pool_prefix, candidate.collision_domain) == (  # Check each field
         "192.0.2.0/26",
         "192.0.2.0/24",
@@ -308,6 +309,7 @@ def test_log_lines_omit_prefixes_and_domain(caplog: pytest.LogCaptureFixture):
         _plan("192.0.2.0/26", "198.51.100.0/24", [_protected("198.51.100.0/26", domain=domain)], domain=domain)
     assert "Planning lab candidate from 1 protected prefixes" in caplog.text  # Count-only info line
     assert "Planned lab candidate from slot 1 of 4" in caplog.text  # Slot numbers only in debug line
+    assert "Allocated one lab candidate of the requested prefix length" in caplog.text  # Value-free result line
     for sensitive in ("192.0.2.0/26", "198.51.100.0/24", "198.51.100.0/26", domain):
         assert sensitive not in caplog.text  # No configuration value leaks into logs
 
@@ -316,7 +318,7 @@ def test_mutated_pool_text_is_rebuilt_not_cached():
     """Plan against the pool text that exists at allocation time, not an earlier object."""
     request = LabAddressRequest("192.0.2.0/26", "192.0.2.0/24", LAB, [])  # Build a valid request first
     object.__setattr__(request, "pool_prefix", "10.0.0.0/8")  # Simulate a changed pool after validation
-    assert LabAddressAllocator().allocate(request).prefix == "10.0.0.0/26"  # Result follows the new pool text
+    assert ALLOCATOR.allocate(request).prefix == "10.0.0.0/26"  # Result follows the new pool text
 
 
 def test_mutated_protected_text_is_rebuilt_not_cached():
@@ -331,7 +333,7 @@ def test_invalid_mutated_pool_text_fails_closed():
     request = LabAddressRequest("192.0.2.0/26", "192.0.2.0/24", LAB, [])  # Build a valid request first
     object.__setattr__(request, "pool_prefix", "192.0.2.1/24")  # Host bits make the pool invalid
     with pytest.raises(AddressPlanningError, match="not a valid CIDR"):  # Fail closed before planning
-        LabAddressAllocator().allocate(request)
+        ALLOCATOR.allocate(request)
 
 
 def test_caller_list_mutation_does_not_change_request():
@@ -339,14 +341,14 @@ def test_caller_list_mutation_does_not_change_request():
     inventory = [_protected("192.0.2.0/26")]  # Caller-owned list that blocks slot zero
     request = LabAddressRequest("192.0.2.0/26", "192.0.2.0/24", LAB, inventory)  # Snapshot the inventory
     inventory.clear()  # Caller empties its own list after validation
-    assert LabAddressAllocator().allocate(request).prefix == "192.0.2.64/26"  # Snapshot still blocks slot zero
+    assert ALLOCATOR.allocate(request).prefix == "192.0.2.64/26"  # Snapshot still blocks slot zero
 
 
 @pytest.mark.parametrize("bad_request", [None, "192.0.2.0/26", {"source_prefix": "192.0.2.0/26"}])
 def test_non_request_object_is_rejected(bad_request: object):
     """Reject any allocation input that is not a validated LabAddressRequest."""
     with pytest.raises(AddressPlanningError, match="must be a LabAddressRequest"):  # Type gate before planning
-        LabAddressAllocator().allocate(bad_request)
+        ALLOCATOR.allocate(bad_request)
 
 
 SENSITIVE_DOMAIN = "tenant-secret-domain-9d2"  # Unique marker for routing domains in rendered errors
@@ -393,7 +395,7 @@ def test_allocation_errors_do_not_expose_values(
     inventory = [ProtectedPrefix(cidr=cidr, collision_domain=SENSITIVE_DOMAIN) for cidr in protected_cidrs]
     request = LabAddressRequest(source, pool, SENSITIVE_DOMAIN, inventory)  # Valid request that fails in planning
     with pytest.raises(AddressPlanningError) as caught:  # Capture the planning failure
-        LabAddressAllocator().allocate(request)
+        ALLOCATOR.allocate(request)
     _assert_redacted(caught.value, sensitive + (SENSITIVE_DOMAIN,))
 
 
@@ -411,5 +413,5 @@ def test_mutated_pool_error_does_not_expose_value():
     mutated_pool = "192.0.2.1/24"  # Host bits make the mutated pool invalid
     object.__setattr__(request, "pool_prefix", mutated_pool)  # Simulate a change after validation
     with pytest.raises(AddressPlanningError) as caught:  # Capture the rebuild failure
-        LabAddressAllocator().allocate(request)
+        ALLOCATOR.allocate(request)
     _assert_redacted(caught.value, (mutated_pool, "192.0.2.1", SENSITIVE_DOMAIN))

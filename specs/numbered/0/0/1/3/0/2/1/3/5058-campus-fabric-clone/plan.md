@@ -51,6 +51,7 @@ The site list and ownership modules use `src.interfaces.campus_clone.discovery.s
 names and class `__module__` values use the new paths. No compatibility import remains.
 The address validation and translation modules use `src.interfaces.campus_clone.domain.addressing`.
 Their class `__module__` values use the new paths. No compatibility import remains.
+The lab address planner uses the package `src.interfaces.campus_clone.planning.addressing`. Its modules are `rules`, `schemas`, `validation`, `placement`, and `allocator`. The `rules` module holds the errors and the shared CIDR and collision domain rules, and it imports no sibling. The `schemas` module validates each record in its constructor with those rules. The `validation` module rebuilds and checks the text at each allocation with the same rules. The `allocator` and `placement` modules import only `rules` and `schemas`. The allocator receives its input builder and placer through its constructor. The `planning/composition.py` module is the only place that wires the concrete classes. Their logger names and class `__module__` values use the new paths. No compatibility import remains.
 
 ## Implementation Sequence
 
