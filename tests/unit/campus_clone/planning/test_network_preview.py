@@ -29,6 +29,18 @@ from src.interfaces.campus_clone.planning.routing.network import NetworkPreviewE
             "10.1.0.0/24",
             "192.0.2.0/24",
         ),
+        (
+            {"name": "users", "routed_for_networks": ["campus", "services"]},
+            {"name": "users", "routed_for_networks": ["campus", "services"]},
+            "10.1.0.0/24",
+            "192.0.2.0/24",
+        ),
+        (
+            {"name": "users", "routed_for_networks": []},
+            {"name": "users", "routed_for_networks": []},
+            "10.1.0.0/24",
+            "192.0.2.0/24",
+        ),
     ],
 )
 def test_preview_preserves_network_relationships(
@@ -56,6 +68,13 @@ def test_preview_preserves_network_relationships(
         {"name": "users", "vlan_id": "{{ vlan }}"},
         {"name": "users", "isolation": 1},
         {"name": "users", "disallow_mist_services": "false"},
+        {"name": "users", "routed_for_networks": "campus"},
+        {"name": "users", "routed_for_networks": [""]},
+        {"name": "users", "routed_for_networks": ["{{ network }}"]},
+        {"name": "users", "routed_for_networks": ["192.0.2.1"]},
+        {"name": "users", "routed_for_networks": ["192.0.2.0/24"]},
+        {"name": "users", "routed_for_networks": [1]},
+        {"name": "users", "routed_for_networks": ["campus"] * 10001},
         {"name": "users", "unknown": "private-value"},
         {"name": "{{ site }}"},
         {"name": ""},
@@ -73,6 +92,18 @@ def test_invalid_or_unsupported_input_fails_before_translation(source: dict[str,
     with pytest.raises(NetworkPreviewError):
         NetworkPreviewPlanner().preview(source, translate, translate)
     assert calls == []
+
+
+def test_preview_does_not_share_routing_references_with_the_source() -> None:
+    """Keep the original reference list separate from the preview."""
+    source = {"name": "users", "routed_for_networks": ["campus"]}
+    preview = NetworkPreviewPlanner().preview(source, lambda value: value, lambda value: value)
+    references = preview.network["routed_for_networks"]
+    assert isinstance(references, list)
+    references.append("services")
+    assert source["routed_for_networks"] == ["campus"]
+    assert preview.complete is False
+    assert preview.write_authorized is False
 
 
 def test_dual_stack_preview_translates_both_families() -> None:
