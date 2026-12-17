@@ -64,6 +64,21 @@ The Protocols use `...site_list.schema.read_protocols` and `...site_list.schema.
 `FieldRules`, `HeaderRules`, `PagingMath`, `PageShapeRules`, `ResponseStatusRules`, and `InventoryRules` use
 `...site_list.rules` modules `field_rules`, `headers`, `paging_math`, `page_shape`, and `inventory`.
 `SiteDiscoveryComposition` uses `...site_list.composition`.
+The MSP organization discovery module is split into the `src.interfaces.campus_clone.discovery.msp_orgs` package.
+This split covers the MSP organization portion of T037. The module file `discovery/msp_orgs.py` no longer exists,
+and no compatibility import remains. Its parts are `schema` (`errors`, `records`, `read_protocols`, and
+`check_protocols`), `rules` (`field_rules`, `status`, `page_shape`, and `entries`), `behavior` (`reader` and
+`page_validator`), and `composition`. The `behavior` modules receive every check through their constructors.
+They import only `schema`. The `composition` module is the only module that wires the concrete classes and the
+Mist SDK read function `listMspOrgs`. Its class `MspOrgDiscoveryComposition` is new. The `MspOrgDiscovery`
+constructor now takes the read function, the validator, and the field check, and it has no default.
+Logger names: `...msp_orgs.behavior.reader` and `...msp_orgs.behavior.page_validator`. The former logger name
+was `src.interfaces.campus_clone.discovery.msp_orgs`. The other MSP organization modules define no logger.
+Class `__module__` values: `MspOrgDiscovery` uses `...msp_orgs.behavior.reader`, and `MspOrgResponseValidator`
+uses `...msp_orgs.behavior.page_validator`. `MspOrgDiscoveryError` uses `...msp_orgs.schema.errors`.
+`MspOrgRecord` and `MspOrgDiscoveryResult` use `...msp_orgs.schema.records`. `MspOrgListFunction` uses
+`...msp_orgs.schema.read_protocols`. `FieldRules` uses `...msp_orgs.rules.field_rules`. The original class
+names are kept, and no alias exists.
 The site ownership module stays at `src.interfaces.campus_clone.discovery.site.site_ownership`, and its logger name is unchanged.
 The address validation and translation modules use `src.interfaces.campus_clone.domain.addressing`.
 Their class `__module__` values use the new paths. No compatibility import remains.
