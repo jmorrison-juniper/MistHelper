@@ -1,5 +1,6 @@
 """Verify that draft plans bind their contents without granting write permission."""
 
+import json
 import logging
 from dataclasses import FrozenInstanceError, replace
 from typing import cast
@@ -76,6 +77,21 @@ def test_non_bytes_are_rejected(draft: DraftPlan) -> None:
     """Mutable and non-byte inputs cannot enter an immutable draft."""
     with pytest.raises(DraftPlanError, match="JSON bytes"):
         replace(draft, selection=cast(bytes, bytearray(b"{}")))
+
+
+def test_empty_body_is_rejected(draft: DraftPlan) -> None:
+    """An empty document cannot stand in for a selection."""
+    with pytest.raises(DraftPlanError, match="invalid JSON"):
+        DraftPlan(b"", draft.evidence, draft.mappings, draft.actions)
+
+
+def test_malformed_json_is_rejected(draft: DraftPlan) -> None:
+    """A truncated evidence document cannot become a draft."""
+    malformed = b'[{"complete":false}'
+    with pytest.raises(json.JSONDecodeError):
+        json.loads(malformed)
+    with pytest.raises(DraftPlanError, match="invalid JSON"):
+        DraftPlan(draft.selection, malformed, draft.mappings, draft.actions)
 
 
 def test_default_representation_excludes_documents_and_fingerprint(draft: DraftPlan) -> None:
