@@ -9,6 +9,8 @@
 /* global getCsrfToken, connectSSE, formatTimestamp, DataPreviewModal */
 
 var selectedMenuNumber = null;
+// Menu 238 opens this dedicated page, because its organization selector needs checkboxes and format choices.
+var MSP_LICENSE_HISTORY_URL = '/license-history';
 var selectedCategory = null;
 var currentRunId = null;
 var currentSSE = null;
@@ -141,6 +143,8 @@ function buildOperationItem(op) {
     html += 'data-category="' + (op.category || 'non_interactive') + '" ';
     if (op.category === 'settings_workflow') {
         html += 'data-testid="' + (String(op.menu_number) === '305' ? 'firmware-policy-menu' : 'settings-restore-menu') + '" ';
+    } else if (String(op.menu_number) === '238') {
+        html += 'data-testid="msp-license-menu" ';  // Stable hook for the organization license history workflow.
     }
     html += 'data-work-in-progress="' + (op.work_in_progress === true) + '" ';
     html += 'onclick="selectOperation(' + op.menu_number + ', this)">';
@@ -168,6 +172,10 @@ function selectOperation(menuNumber, element) {
     selectedMenuNumber = String(menuNumber);
     selectedCategory = element ? element.getAttribute('data-category') : 'non_interactive';
     highlightActiveItem(element);
+    if (String(menuNumber) === '238') {  // Menu 238 is a dedicated history workflow, not a generic job.
+        window.location.assign(MSP_LICENSE_HISTORY_URL);
+        return;
+    }
     setElementVisible('firmwarePolicyWorkspace', String(menuNumber) === '305');
     setElementVisible('settingsRestoreWorkspace', String(menuNumber) === '306');
     var pageUrl = new URL(window.location.href);

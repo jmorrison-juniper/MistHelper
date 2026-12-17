@@ -8,6 +8,7 @@
   <header class="licensing-header">
     <h1>Mist organization licensing comparison</h1>
     <p>Compare license use and inventory across organizations available to this Mist session.</p>
+    <p><a href="{{ url_for('licensing_comparison.history_page') }}" data-testid="license-history-link">Organization license history export</a></p>
   </header>
   {% if not session_available %}
   <div class="licensing-notice" role="alert" data-testid="missing-session">

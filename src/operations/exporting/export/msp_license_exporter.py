@@ -248,6 +248,25 @@ class MSPLicenseExporter:
         logger.info("! %d MSP %s records exported to %s", len(rows), noun, filename)  # User notice with count.
 
     @staticmethod
+    def _run_organization_history() -> None:
+        """Run the organization license history console with the active CLI session.
+
+        Why:
+            The selector and the export live in the shared licensing history
+            service, so the CLI, SSH, and the portal produce the same files.
+        """
+        # Import here so the module's top-level names stay unchanged.
+        from src.interfaces.portals.licensing_comparison.export.cli import (
+            LicenseHistoryConsole,  # WHY: the organization history selector shared with the portal and SSH.
+        )
+        from src.mist.access.api import api_usage_cache  # WHY: the shared quota cache that the rate limiter reads.
+
+        mh = SourceDependencyResolver  # WHY: resolve the active session and org without importing the root module.
+        logger.info("Starting the organization license history console.")  # Log before the console starts.
+        LicenseHistoryConsole.run(mh.apisession, mh.org_id, api_usage_cache.api_usage_cache)  # Shared selector.
+        logger.debug("The organization license history console returned.")  # Log after the console returns.
+
+    @staticmethod
     def licenses() -> None:
         """Export the license summary and the license details for an MSP (menu 238).
 
@@ -256,8 +275,20 @@ class MSPLicenseExporter:
             call, and the two writes, and it keeps every failure inside the menu.
         """
         logger.info("MSP Licenses:")  # Menu header echoed to the operator.
+        mode = InputUtils.safe_input(
+            "Enter 1 for the MSP license export (default), or 2 for organization license history: ",
+            default_value="1",
+            allow_empty=True,
+            context="msp_license.mode",
+        ).strip()  # EOF returns the default. Blank input and Ctrl+C keep the MSP export.
+        if mode == "2":  # Organization history works for zero, one, and several MSP grants.
+            MSPLicenseExporter._run_organization_history()  # Hand off to the shared selector and export.
+            return
+        if mode not in ("", "1"):  # Any other answer is refused before a Mist call.
+            logger.warning("! Enter 1 or 2. No license export was started.")  # Name the valid answers.
+            return
         msp_id = MSPLicenseExporter._MSPLicenseSource.select_msp_id()  # Select an MSP or keep the manual fallback.
-        if msp_id is None:  # The prompt helper already logged the cancellation.
+        if msp_id is None:  # The picker or prompt already logged the cancellation.
             return
         try:
             payload = MSPLicenseExporter._MSPLicenseSource._fetch(msp_id)  # Read the aggregate body once.
