@@ -57,7 +57,7 @@ Each `[x]` task names its evidence.
 - [x] T055 Regenerate menu references after the title revert. Evidence: `generate_menu_wiki.py` and `menu_api_map` ran. `MistHelper.py` matches `HEAD`.
 - [x] T056 Regenerate menu references after the isolated replay onto `origin/main`. Evidence: both generators ran. The API map examined 309 operations.
 - [x] T057 Run full test shards and quality gates. Evidence: focused coverage 95.50%, Pylint 9.91, vulture clean, pip-audit clean. Full shards expose Windows baseline failures #5154, #5155, and #5156.
-- [ ] T058 Run the test-quality ratchet. Open. The parent owns this check after the isolated rebase.
+- [x] T058 Run the committed test-quality ratchets. Evidence: input preflight passes. Changed scope checks seven files with zero new findings. Full scope checks 1299 files with 384 baseline findings and zero new findings.
 - [ ] T059 Verify `getOrgLicensesBySite` and `listMspOrgs` against a tenant. Open. Tests use mocks and the OpenAPI schema.
 
 ## Constrained-field implementation references

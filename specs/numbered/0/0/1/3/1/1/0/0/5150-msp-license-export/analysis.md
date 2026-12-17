@@ -80,9 +80,9 @@ reports a test-quality preflight that passed. This feature did not change those 
    is not checked.
 5. **Generated docs.** Upstream commit `741a5d432` changed generated endpoint docs. The working tree
    regenerates them from the current code. The parent must regenerate after the isolated rebase.
-6. **Structure rule.** The `history/` package holds five non-init modules and one `__init__.py`.
-   That count fits the five-child rule for modules.
-7. **Browser runtime.** The two browser tests pass in Chromium in this session.
+6. **Structure rule.** The history package holds five behavior modules and its initializer.
+   The console lives in the parent export package. The package ratchet passes without baseline changes.
+7. **Browser runtime.** The history browser suite passes in Chromium, including operations-menu navigation and error recovery.
 
 ## Test isolation issue #5164
 
@@ -91,7 +91,8 @@ licensing, SDK, portal, and menu-number guards.
 The debugger identified a bcrypt/PyO3 repeated-initialization error during entry-module import.
 Dotted coverage-source initialization triggers the dependency import before test collection.
 Filesystem-scoped coverage avoids the eager package import.
-The combined selection then passed: 181 passed, one skipped, and 95.50 percent coverage.
+After the package correction, the combined selection passed: 190 passed and one skipped.
+History-package coverage is 95.94 percent.
 No menu declaration or assertion changed to hide the failure.
 
 ## STE exception
@@ -102,10 +103,11 @@ The STE linter reports one sentence-length error, in `spec.md`. It is the verbat
 ## Final local evidence
 
 - Full Ruff, Black, and configured mypy pass. Mypy examines 914 source files.
-- History coverage is 95.50 percent. Pylint scores 9.91. Vulture reports no finding.
+- History coverage is 95.94 percent. Pylint scores 9.91. Vulture reports no finding.
 - Full pydocstyle passes. Interrogate reports 99.7 percent. The dependency audit reports no known vulnerability.
 - Full Windows shards expose baseline issues #5154, #5155, and #5156. They do not pass.
-- The test-quality ratchet runs after the final implementation commit.
+- The committed changed-scope ratchet checks seven files with zero new findings.
+- The full ratchet checks 1299 files with 384 baseline findings and zero new findings.
 - No live Mist call or SSH tenant validation occurred. Only live writes are forbidden.
 
 ## Package structure correction
