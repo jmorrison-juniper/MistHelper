@@ -29,16 +29,18 @@ class FakeResponse:
 
 
 class FakeApiSession:
-    """Records each GET so a test can prove only ``mist_get`` was used."""
+    """Records each GET so a test can prove the SDK ``getSelf`` request was used."""
 
     def __init__(self, response: FakeResponse) -> None:
         """Store the response that ``mist_get`` will return."""
         self.response = response  # Canned Mist reply
         self.get_uris: list[str] = []  # Every URI requested through mist_get
+        self.get_queries: list[dict[str, str]] = []  # Every query passed with a GET
 
-    def mist_get(self, uri: str) -> FakeResponse:
-        """Record the URI and return the canned reply."""
+    def mist_get(self, uri: str, query: dict[str, str] | None = None) -> FakeResponse:
+        """Record the URI and query, then return the canned reply, as the SDK signature does."""
         self.get_uris.append(uri)  # Track the read for the assertion
+        self.get_queries.append(query or {})  # Track the query the SDK sends
         return self.response  # Canned reply
 
 
@@ -77,12 +79,13 @@ def test_identity_rejects_incomplete_self_payload(override: dict[str, Any]) -> N
         identity_from_self_payload(_self_payload(**override))  # Attempt to parse it
 
 
-def test_verifier_builds_identity_using_only_mist_get() -> None:
-    """A successful read yields an identity and issues exactly one GET to /api/v1/self."""
+def test_verifier_builds_identity_using_sdk_get_self() -> None:
+    """A successful read yields an identity and issues one SDK getSelf GET to /api/v1/self."""
     api_session = FakeApiSession(FakeResponse(200, _self_payload()))  # Successful Mist reply
     identity = OperatorVerifier(build_self_fetcher(api_session)).verify()  # Verify through the real fetcher
     assert identity.email == "operator@example.com"  # Identity came from the payload
     assert api_session.get_uris == ["/api/v1/self"]  # Only the read-only endpoint was called
+    assert api_session.get_queries == [{}]  # getSelf sends an empty query, as the SDK does
 
 
 @pytest.mark.parametrize(

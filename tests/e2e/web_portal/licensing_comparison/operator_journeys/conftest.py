@@ -102,7 +102,7 @@ def operator_portal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator
     Yields:
         A handle with the server address and the account selector.
     """
-    repository_root = Path(__file__).resolve().parents[4]  # The repository root, from this test file.
+    repository_root = Path(__file__).resolve().parents[5]  # The grouped browser fixture remains below the repository.
     portal_root = repository_root / "web_portal"  # Shared shell templates and static files.
     licensing_templates = (
         repository_root / "src/interfaces/portals/licensing_comparison/templates"

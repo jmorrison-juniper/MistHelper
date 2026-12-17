@@ -4,7 +4,7 @@ from typing import Any
 
 from playwright.sync_api import expect
 
-from tests.e2e.web_portal.licensing_operator.conftest import OperatorPortal, signed_in_account
+from tests.e2e.web_portal.licensing_comparison.operator_journeys.conftest import OperatorPortal, signed_in_account
 
 JOB_ID = "a" * 32  # A synthetic opaque job identifier with the DM-C7 shape.
 STATUS_URL = f"/api/license-history/export-jobs/{JOB_ID}"  # The only status route that the page may poll.

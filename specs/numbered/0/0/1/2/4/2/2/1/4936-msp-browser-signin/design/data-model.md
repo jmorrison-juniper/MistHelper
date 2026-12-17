@@ -172,15 +172,15 @@ No email, password, code, token, digest, or Mist text is written.
 
 Login and session: `authenticated`, `logged_out`, `credentials_missing`, `invalid_input`, `login_rejected`, `mfa_required`, `mfa_rejected`, `second_factor_limited`, `not_verified`, `cloud_rejected`, `rate_limited`, `pending_expired`, `transport_insecure`, `csrf_expired`, `session_not_found` (absent, expired, logged-out, or revoked token; HTTP 401 for both absent and expired), `session_expired` (the worker lost its authentication during a request; D20), `worker_unavailable`, `worker_limit_exceeded`, `busy`, `timeout` (504 on the operator command path, D21), `cleanup_failed`, `invalid_session_lifetime`, `already_signed_in` (409, D23).
 
-UI-only keys (never returned by the server): `sign_out_incomplete`, used when a logout clears the browser cookie but the server cleanup fails.
+UI-only keys (never returned by the server): `sign_out_incomplete`, used when a logout clears the browser cookie but the server cleanup fails. `shared_environment_unavailable` is a retained client message key, not a server reason (D16).
 
 Discovery: `grant_list_refused`, `profile_refused`, `no_managed_organizations`, `mist_unavailable`.
 
 Export and download: `organization_not_granted`, `export_limit`, `discovery_required`, `export_incomplete`, `handoff_too_large`, `file_unavailable`, `job_in_progress`, `export_capacity`, `job_not_found`, `job_cancelled`, `job_deadline_exceeded`, `upstream_error`.
 
-Mode: `shared_environment_unavailable`, `invalid_credential_mode`, `invalid_worker_count`, `multiple_workers_detected`.
+Mode: `invalid_credential_mode`, `invalid_worker_count`, `multiple_workers_detected`.
 
-Profile lifetime (planned, pending agent delivery): a malformed present `session_expiry` refuses the sign-in. Its reason code is not yet in the code set. Record it when the identity agent delivers it.
+Profile lifetime: a malformed present `session_expiry` refuses sign-in with `invalid_session_lifetime`. The verified value uses integer minutes from 10 through 20160.
 
 Pending decisions (resolved): `organization_not_granted` is HTTP 403 in code and in this record. Intentional: while an export job runs for the session, discovery and comparison return 409 `job_in_progress` at once. The earlier 503 `busy` wording for that case is withdrawn. `busy` (503) remains only for a worker lock wait that times out for a non-job caller.
 

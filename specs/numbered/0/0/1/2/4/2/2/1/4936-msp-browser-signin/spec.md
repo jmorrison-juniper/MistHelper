@@ -232,6 +232,7 @@ The operator guide and the project wiki explain how to sign in, how to select or
 - **FR-043**: An export request MUST validate its input, start a bounded background job, and return HTTP 202 with the job identifier. The job belongs to the operator session. A status request for another session's job MUST show no existence hint. A job that is cancelled, fails, or passes its deadline MUST NOT produce a download link.
 - **FR-044** (privacy, #5195): Private operator export files under `operator_exports/` MUST NOT appear in any generic data browser listing, preview, or resolution, and MUST NOT appear in the generic output file scan. Each of these surfaces MUST exclude that directory through the one shared constant, so a future surface cannot expose it by accident.
 - **FR-045** (request size, #5196): An export selection of up to the complete discovered list MUST reach the worker without truncation. A request that does not fit the current worker transport bound MUST fail with a clear reason, never a partial selection. The 2001-ID case (80156 bytes) is the regression case.
+- **FR-046** (repeated sign-in, #5208): A sign-in request with a live browser session MUST return `already_signed_in` (409). It MUST preserve that session and start no worker. An absent, expired, or unknown session cookie MUST NOT prevent sign-in.
 
 ### Mist Cloud Transport Requirements *(include if feature uses Mist Cloud)*
 

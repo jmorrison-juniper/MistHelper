@@ -47,7 +47,7 @@ Test files live under `tests/unit/licensing_history/operator_auth/` (layout in `
 | V-12 | Two browsers, two synthetic accounts | Each browser sees only its own organizations. Browser B cannot download A's file (404). | `isolation/test_two_browsers.py` |
 | V-13 | Logout of browser A, then A requests a license route. B stays signed in. | A sees sign-in state. `APISESSION` sentinel never touched. B works. | `isolation/test_two_browsers.py` |
 | V-14 | Session past `expires_at` | `session_not_found` (401). Worker closed. Export directory deleted. Evidence: `tests/unit/mist_access_auth_operator/sessions/lifecycle/test_expiry_maintenance.py::test_idle_expired_session_is_purged_without_another_request`; request-time reason mapping is pending (T075). |
-| V-15 | Missing CSRF token on `POST /operator/login` | `csrf_expired` (400). No worker started. | Real HTTP case `tests/e2e/web_portal/licensing_operator/session_end/test_real_session.py::test_login_without_csrf_is_refused` (400 evidenced). No-worker assertion pending, see T027. |
+| V-15 | Missing CSRF token on `POST /operator/login` | `csrf_expired` (400). No worker started. | Real HTTP case `tests/e2e/web_portal/licensing_comparison/operator_journeys/session_end/test_real_session.py::test_login_without_csrf_is_refused` (400 evidenced). No-worker assertion pending, see T027. |
 | V-16 | Non-loopback address over HTTP | `transport_insecure` (403). No worker started. | `routes/test_transport.py` |
 | V-17 | Cookie attributes | `HttpOnly`, `SameSite=Strict`, `Path=/`. `Secure` only over HTTPS. `Cache-Control: no-store`. | `routes/test_transport.py` |
 | V-18 | Download of another session's name, or a name outside the pattern | 404 with no existence hint. | `isolation/test_export.py` |

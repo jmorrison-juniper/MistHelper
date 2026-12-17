@@ -4,8 +4,12 @@ from typing import Any
 
 from playwright.sync_api import expect
 
-from tests.e2e.web_portal.licensing_operator.conftest import OperatorPortal, signed_in_account, signed_out_account
-from tests.e2e.web_portal.licensing_operator.test_export_jobs import (
+from tests.e2e.web_portal.licensing_comparison.operator_journeys.conftest import (
+    OperatorPortal,
+    signed_in_account,
+    signed_out_account,
+)
+from tests.e2e.web_portal.licensing_comparison.operator_journeys.test_export_jobs import (
     JOB_ID,
     STEM,
     _files,

@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 from playwright.sync_api import expect
 
-from tests.e2e.web_portal.licensing_operator.conftest import OperatorPortal, signed_out_account
+from tests.e2e.web_portal.licensing_comparison.operator_journeys.conftest import OperatorPortal, signed_out_account
 from tests.integration.web_portal.licensing_comparison.access.test_operator_routes import SyntheticLicensingWorker
 
 FIRST_EMAIL = "first@example.invalid"  # The account that signs in first, on the live session.

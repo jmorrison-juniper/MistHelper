@@ -1,7 +1,9 @@
 """Verify an operator against Mist without prompting and without writing.
 
 The SDK method ``APISession._getself`` calls ``input()`` when authentication fails.
-A web request must not block on stdin, so this module calls ``mist_get`` directly.
+A web request must not block on stdin. The named SDK operation ``getSelf`` performs only a
+``mist_get`` on ``/api/v1/self`` with no prompt, so this module calls it instead of the
+private method.
 """
 
 from __future__ import annotations
@@ -9,6 +11,8 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from typing import Any
+
+from mistapi.api.v1.self.self import getSelf  # SDK operation that reads /api/v1/self without prompting
 
 from src.mist.access.auth.operator.identity.errors import OperatorAuthenticationError  # Shared error type
 from src.mist.access.auth.operator.identity.identity import (
@@ -37,7 +41,7 @@ def build_self_fetcher(api_session: Any) -> Callable[[], Any]:
 
     def fetch_self() -> Any:  # Closure over one session, so no shared state is used
         logger.info("Requesting the operator identity from %s", SELF_URI)  # Log before the Mist call
-        response = api_session.mist_get(SELF_URI)  # GET only, the SDK does not prompt on this path
+        response = getSelf(api_session)  # SDK read of /api/v1/self, GET only, no prompt
         logger.debug("Mist self request returned status %s", response.status_code)  # Log the outcome
         return response  # Hand the raw response to the verifier
 

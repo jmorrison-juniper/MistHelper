@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 from playwright.sync_api import expect
 
-from tests.e2e.web_portal.licensing_operator.conftest import OperatorPortal
+from tests.e2e.web_portal.licensing_comparison.operator_journeys.conftest import OperatorPortal
 from tests.integration.web_portal.licensing_comparison.access.test_operator_routes import SyntheticLicensingWorker
 
 

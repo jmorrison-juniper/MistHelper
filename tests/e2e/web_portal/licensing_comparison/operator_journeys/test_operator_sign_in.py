@@ -5,7 +5,7 @@ from typing import Any
 
 from playwright.sync_api import expect
 
-from tests.e2e.web_portal.licensing_operator.conftest import (
+from tests.e2e.web_portal.licensing_comparison.operator_journeys.conftest import (
     TEST_EMAIL,
     OperatorPortal,
     signed_in_account,

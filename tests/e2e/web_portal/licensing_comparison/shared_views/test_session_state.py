@@ -34,7 +34,7 @@ def assert_session_values(page: Any) -> None:
 
 def save_failure_screenshot(page: Any) -> Path:
     """Write a browser screenshot to the CI artifact directory after a failure."""
-    target = Path(__file__).resolve().parents[4] / "test-artifacts/licensing-comparison-session-state.png"
+    target = Path(__file__).resolve().parents[5] / "test-artifacts/licensing-comparison-session-state.png"
     target.parent.mkdir(parents=True, exist_ok=True)  # Create the artifact directory when needed.
     page.screenshot(path=str(target), full_page=True)  # Preserve the failed browser state for review.
     return target  # Return the exact evidence path.
