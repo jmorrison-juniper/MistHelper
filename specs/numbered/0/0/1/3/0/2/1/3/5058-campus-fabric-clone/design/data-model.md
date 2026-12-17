@@ -33,6 +33,11 @@ and address family. The caller must supply the full proposed batch. This check d
 protected inventory, freshness, complete dependency coverage, or write authorization.
 The mapping planner excludes the source prefix when it overlaps the destination pool.
 This computed exclusion does not prove that the destination inventory is complete.
+The batch planner accepts up to 1000 requests with one pool, collision domain, and inventory.
+It excludes all batch sources and each earlier destination before it plans the next mapping.
+It rejects overlapping sources and returns no partial batch when allocation fails.
+It uses request order and can report exhaustion when a different order might fit.
+The batch does not verify its inventory or authorize a destination write.
 Address planning and translation records do not include configuration values in their default
 representations. Direct field access and serialization still expose those values.
 
