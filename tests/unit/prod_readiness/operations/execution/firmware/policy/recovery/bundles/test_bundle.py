@@ -120,3 +120,17 @@ def test_job_status_directory_is_not_a_backup_selection(tmp_path: Path) -> None:
     session = RestoreSession(tmp_path)
     (session.backup.root / ".portal-jobs").mkdir(mode=0o700)
     assert [row["token"] for row in BundleFiles(session.backup).list()] == [session.path.stem]
+
+
+def test_restored_mtime_same_size_edit_fails_the_next_write_check(tmp_path: Path) -> None:
+    """A same-size edit with a restored modification time must still fail the per-write identity check."""
+    session = RestoreSession(tmp_path)  # Saved backup with a known same-size value "8.8.8.8"
+    files = BundleFiles(session.backup)
+    bundle = files.read(session.path.stem)  # Capture the handle-based identity after validation
+    files.unchanged(bundle)  # An unchanged source passes the write check
+    original = session.path.stat()  # Keep the modification time to restore after the edit
+    text = session.path.read_text(encoding="utf-8")  # Read the complete private backup text
+    session.path.write_text(text.replace('"8.8.8.8"', '"8.8.8.9"'), encoding="utf-8")  # Same-size edit
+    os.utime(session.path, ns=(original.st_atime_ns, original.st_mtime_ns))  # Hide the edit in modification time
+    with pytest.raises(PolicyError):
+        files.unchanged(bundle)  # Change time from the handle must reveal the edit
