@@ -307,6 +307,41 @@ def test_missing_selected_feature_fails(tmp_path: Path) -> None:
     assert "Feature directory not found" in result.stderr
 
 
+WINDOWS_PRIVILEGE_NOT_HELD = 1314  # WinError 1314: the account lacks SeCreateSymbolicLinkPrivilege
+
+
+class PrivilegeNotHeldError(OSError):
+    """Typed stand-in for the OSError that os.symlink raises with WinError 1314."""
+
+    winerror: int  # Declared here so the test double needs no type suppression
+
+    def __init__(self) -> None:
+        """Build the error with the Windows privilege code."""
+        super().__init__(13, "A required privilege is not held by the client")
+        self.winerror = WINDOWS_PRIVILEGE_NOT_HELD
+
+
+def create_symlink_or_skip(link: Path, target: Path) -> None:
+    """Create a directory symlink, skipping only when Windows denies the privilege."""
+    try:
+        link.symlink_to(target, target_is_directory=True)  # Create the link the guard must reject
+    except OSError as error:
+        if getattr(error, "winerror", None) != WINDOWS_PRIVILEGE_NOT_HELD:  # Any other failure is a real error
+            raise
+        pytest.skip(
+            f"Cannot create a symbolic link ({error}). Grant the symbolic-link privilege or enable "
+            "Developer Mode. Directory-junction coverage runs in test_unsafe_feature_junction_fails."
+        )
+
+
+def create_junction(link: Path, target: Path) -> None:
+    """Create a directory junction with mklink and fail when the command fails."""
+    creation = subprocess.run(  # Junctions need no link privilege, so a failure is unexpected
+        ["cmd", "/c", "mklink", "/J", str(link), str(target)], capture_output=True, text=True, check=False
+    )
+    assert creation.returncode == 0, f"mklink /J failed with code {creation.returncode}: {creation.stderr.strip()}"
+
+
 @pytest.mark.parametrize("case", ["outside", "nested", "symlink"])
 def test_unsafe_feature_selection_fails(tmp_path: Path, case: str) -> None:
     """Reject escaping and nested selections before command execution."""
@@ -317,19 +352,62 @@ def test_unsafe_feature_selection_fails(tmp_path: Path, case: str) -> None:
         selected = fixture.feature(str(parent.relative_to(tmp_path) / "design" / "child"))
     if case == "symlink":
         selected = tmp_path / "specs" / "linked"
-        if os.name == "nt":
-            subprocess.run(
-                [os.environ["COMSPEC"], "/c", "mklink", "/J", str(selected), str(parent)],
-                check=True,
-                capture_output=True,
-            )
-        else:
-            selected.symlink_to(parent, target_is_directory=True)
+        create_symlink_or_skip(selected, parent)
     before = snapshot_tree(tmp_path)
     result = fixture.run("check-prerequisites.ps1", selected, "-Json", "-RequireSpec")
     assert result.returncode != 0
     assert "Examined" in result.stderr
     assert snapshot_tree(tmp_path) == before
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Directory junctions exist only on Windows.")
+def test_unsafe_feature_junction_fails(tmp_path: Path) -> None:
+    """Reject a directory junction, which needs no symbolic-link privilege."""
+    fixture = SpecCommandFixture(tmp_path)
+    parent = fixture.feature("specs/live/20261013-182828-parent")
+    selected = tmp_path / "specs" / "junction"
+    create_junction(selected, parent)
+    before = snapshot_tree(tmp_path)
+    result = fixture.run("check-prerequisites.ps1", selected, "-Json", "-RequireSpec")
+    assert result.returncode != 0
+    assert "Examined" in result.stderr
+    assert snapshot_tree(tmp_path) == before
+
+
+def test_symlink_helper_skips_only_privilege_denial(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Skip the symlink case only for WinError 1314 and keep every other error visible."""
+
+    def raise_privilege_error(self: Path, target: Path, target_is_directory: bool = False) -> None:
+        """Raise the simulated privilege error for every link attempt."""
+        raise PrivilegeNotHeldError()
+
+    monkeypatch.setattr(type(tmp_path), "symlink_to", raise_privilege_error)
+    with pytest.raises(pytest.skip.Exception, match="Cannot create a symbolic link"):
+        create_symlink_or_skip(tmp_path / "linked", tmp_path)
+
+
+def test_symlink_helper_reraises_unrelated_os_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail, not skip, when link creation fails for a reason other than the privilege."""
+
+    def raise_other_error(self: Path, target: Path, target_is_directory: bool = False) -> None:
+        """Raise an access error that is unrelated to the symbolic-link privilege."""
+        raise OSError(13, "Permission denied")
+
+    monkeypatch.setattr(type(tmp_path), "symlink_to", raise_other_error)
+    with pytest.raises(OSError, match="Permission denied"):
+        create_symlink_or_skip(tmp_path / "linked", tmp_path)
+
+
+def test_junction_helper_fails_when_mklink_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Report a failed junction creation as a test failure instead of a skip."""
+
+    def fail_mklink(command: list[str], **keyword_arguments: object) -> subprocess.CompletedProcess[str]:
+        """Return a failed mklink result for any command."""
+        return subprocess.CompletedProcess(command, 1, stdout="", stderr="Access is denied.")
+
+    monkeypatch.setattr(subprocess, "run", fail_mklink)
+    with pytest.raises(AssertionError, match="mklink /J failed"):
+        create_junction(tmp_path / "junction", tmp_path)
 
 
 def test_explicit_selection_disambiguates_duplicate_feature_names(tmp_path: Path) -> None:
@@ -435,7 +513,7 @@ def test_non_file_source_blocks_prerequisites_without_mutation(tmp_path: Path) -
 
 
 @pytest.mark.skipif(
-    sys.platform == "win32" or os.geteuid() == 0, reason="Directory permission checks need a non-root POSIX user."
+    os.name == "nt" or os.geteuid() == 0, reason="Directory permission checks need a non-root POSIX user."
 )
 def test_unreadable_source_blocks_prerequisites_without_mutation(tmp_path: Path) -> None:
     """Reject a source directory that denies feature-file access."""
