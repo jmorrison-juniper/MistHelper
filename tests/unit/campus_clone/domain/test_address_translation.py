@@ -22,6 +22,13 @@ def ipv6_mapping() -> AddressTranslation:
     return AddressTranslation("2001:db8:1::/64", "2001:db8:f::/64")
 
 
+def test_mapping_representation_hides_source_and_destination(ipv4_mapping: AddressTranslation) -> None:
+    """Keep source and destination prefixes out of automatic diagnostics."""
+    text = repr(ipv4_mapping)
+    assert "10.1.0.0" not in text
+    assert "192.0.2.0" not in text
+
+
 def test_invalid_address_does_not_expose_input_in_traceback(ipv4_mapping: AddressTranslation) -> None:
     """Keep malformed address input out of tracebacks."""
     address = "sensitive-invalid-address"

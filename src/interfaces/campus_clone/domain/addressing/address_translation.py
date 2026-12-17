@@ -53,7 +53,7 @@ def _parse_canonical_network(text: str) -> IPNetwork:
     return network
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)
 class AddressTranslation:
     """Immutable mapping from one source prefix to one destination prefix."""
 
