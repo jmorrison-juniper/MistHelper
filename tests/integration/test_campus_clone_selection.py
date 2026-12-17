@@ -89,6 +89,24 @@ def test_selects_scopes_from_real_discovery_records() -> None:
     assert any("Cloning is not available" in line for line in console.lines)
 
 
+def test_final_selection_summary_identifies_scope_and_requests() -> None:
+    """Show the complete selection without presenting it as an approved plan."""
+    session = Mock(spec=APISession)
+    session.mist_get.side_effect = sdk_response
+    console = Console()
+    outcome = ReadOnlySelection(session, console).run()
+    assert outcome.status is SelectionStatus.SELECTED
+    summary = "\n".join(console.lines[console.lines.index("Selection summary:") :])
+    assert f"Source organization: Source ({SOURCE_ORG})" in summary
+    assert f"Source site: Source site ({SOURCE_SITE})" in summary
+    assert f"Destination organization: Destination ({DEST_ORG})" in summary
+    assert f"Destination site: [Name not reported] ({DEST_SITE})" in summary
+    assert f"Selected device: {DEVICE_ID}" in summary
+    assert "Requested components: fabric_topology, networks, routing" in summary
+    assert "This selection is not a clone plan and does not authorize writes." in summary
+    assert all(call[0] == "mist_get" for call in session.method_calls)
+
+
 def test_component_cancellation_discards_scope_and_devices() -> None:
     """A cancelled component request does not return a partial selection."""
     session = Mock(spec=APISession)
@@ -101,6 +119,7 @@ def test_component_cancellation_discards_scope_and_devices() -> None:
     assert outcome.selected_devices == ()
     assert outcome.selected_components == ()
     assert outcome.write_authorized is False
+    assert "Selection summary:" not in console.lines
     assert all(call[0] == "mist_get" for call in session.method_calls)
 
 
