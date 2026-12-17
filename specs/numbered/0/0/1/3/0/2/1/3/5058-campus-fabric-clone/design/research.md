@@ -62,6 +62,10 @@ The SDK uses different rules for its console and Python logger. A synthetic loca
 that `console_log_level=0` disables its console output. The SDK passes `logging_log_level=0`
 to `logger.setLevel`, where zero means `NOTSET`. The logger then inherits its parent level.
 Do not treat that setting as proof that SDK logging is disabled.
+The SDK uses one process-wide console and logger. Each `APISession` constructor can change their
+levels for all sessions. The existing `SdkErrorMute` also changes the shared console and logger.
+Neither mechanism isolates the logs of concurrent operators. A clone-specific logging boundary
+must not depend on these shared settings.
 One live GET for each derived endpoint returned HTTP 200 and a list of objects for one site.
 Each returned object had a nonempty `id` and `org_id`, but none had `site_id` or `template_id`.
 A second GET for each endpoint found unique UUID identifiers and matching organization identifiers
