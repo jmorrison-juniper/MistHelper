@@ -107,6 +107,67 @@ INTENTIONAL_SYMBOL_REMOVALS: dict[str, set[str]] = {
     # BatchTargetPickerService, so the service factory no longer imports the base class.
     # No other module imports the name from the factory.
     "src/mist/realtime/websocket_streams/web/services/assembly/factory.py": {"BatchTargetPickerService"},
+    # Issue #4200 removes package aliases. All callers use the concrete canonical modules.
+    "src/interfaces/wan_performance/__init__.py": {
+        "CircuitIdentity",
+        "GatewayIdentity",
+        "HourlyMeasurement",
+        "MetricMeasurement",
+        "PeerPathIdentity",
+        "SiteIdentity",
+        "SnapshotClient",
+        "__all__",
+    },
+    "src/interfaces/wan_performance/collection/__init__.py": {
+        "GatewayInsights",
+        "PeerQualityInsights",
+        "PeerSnapshotMetrics",
+        "SnapshotClient",
+        "SnapshotRecords",
+        "SnapshotStates",
+        "__all__",
+    },
+    "src/interfaces/wan_performance/domain/__init__.py": {
+        "CircuitIdentity",
+        "GatewayIdentity",
+        "HourlyMeasurement",
+        "MetricMeasurement",
+        "PeerPathIdentity",
+        "SiteIdentity",
+        "__all__",
+    },
+    # Issue #4200 uses supported scalar peer statistics, not undocumented metric-row arrays.
+    "src/interfaces/wan_performance/collection/peer_insights.py": {
+        "HourlyMeasurement",
+        "MistSession",
+        "PEER_INTERVAL_SECONDS",
+        "PEER_ROW_LIMIT",
+        "PeerQualityInsights",
+        "PeerResponseValidator",
+        "timedelta",
+    },
+    # Issue #4200 puts positional rate validation in GatewayInsights and records in SnapshotRates.
+    "src/interfaces/wan_performance/collection/snapshot_client.py": {
+        "GatewayInsightSampleBuilder",
+        "GatewayInsightValidator",
+        "RATE_METRICS",
+        "SNAPSHOT_PAGE_LIMIT",
+        "SnapshotPageValidator",
+        "SnapshotRates",
+    },
+    # Issue #4200 builds exact scalar/sample records through the current identity and record subjects.
+    "src/interfaces/wan_performance/collection/snapshot_records.py": {
+        "IdentityValidator",
+        "InsightRecordBuilder",
+        "SiteIdentity",
+        "hashlib",
+        "json",
+    },
+    # Issue #4200 uses explicit finite/missing/coverage validators without a compatibility class.
+    "src/interfaces/wan_performance/domain/measurement.py": {"MetricValueValidator"},
+    "src/interfaces/wan_performance/domain/metric_validation.py": {"MetricValueValidator"},
+    # Issue #4200 types the Redis boundary directly instead of retaining the Any import.
+    "src/interfaces/wan_performance/integration/refresh_store.py": {"Any"},
 }  # Record each reviewed module-level removal, so the guard reports only an unapproved loss.
 
 
