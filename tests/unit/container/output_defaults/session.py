@@ -271,12 +271,28 @@ class OwnedProcess:
     ) -> None:
         """Stop only this context's unfinished descendants and close its log."""
         if self.process is not None and self.process.poll() is None:  # A timeout must not leave this child running.
-            logging.info("Stop unfinished owned process group %s", self.process.pid)  # Mark exact owned cleanup.
-            os.killpg(self.process.pid, signal.SIGKILL)  # The new session contains only this harness's descendants.
+            logging.info("Stop unfinished owned process tree %s", self.process.pid)  # Mark exact owned cleanup.
+            self._kill_owned_tree()  # Use the platform mechanism that reaches only this PID's descendants.
             self.process.wait(timeout=BashSession.TIMEOUT)  # Reap the exact owned child.
-            logging.debug("Stopped owned process group %s", self.process.pid)  # Report the completed cleanup.
+            logging.debug("Stopped owned process tree %s", self.process.pid)  # Report the completed cleanup.
         if self.handle is not None:  # Context setup may fail before an output handle opens.
             self.handle.close()  # Release the owned output file on success and failure.
+
+    def _kill_owned_tree(self) -> None:
+        """Kill this PID and its children, never a process found by image name."""
+        assert self.process is not None  # Cleanup must not target an absent or unrelated PID.
+        if sys.platform == "win32":  # Windows has no process group, so taskkill walks this PID's tree instead.
+            logging.info("Run taskkill for owned PID tree %s", self.process.pid)  # Mark the exact tree kill.
+            subprocess.run(  # Kill the tree rooted at this PID only.
+                ["taskkill", "/PID", str(self.process.pid), "/T", "/F"],
+                capture_output=True,
+                check=False,  # A child that exits first makes taskkill fail, and the wait below still decides.
+                timeout=BashSession.TIMEOUT,
+            )
+            if self.process.poll() is None:  # Fall back when taskkill could not reach this PID.
+                self.process.kill()  # Terminate only the PID that this context created.
+        else:  # POSIX sessions were created with start_new_session, so the group holds only owned descendants.
+            os.killpg(self.process.pid, signal.SIGKILL)  # Kill the owned process group.
 
 
 class BashSession:

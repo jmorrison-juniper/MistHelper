@@ -6,6 +6,7 @@ import logging  # Report temporary mutations and measured outcomes.
 import os  # The skip markers ask the platform whether POSIX signals exist.
 import signal  # Compare the script's existing signal behavior.
 import subprocess  # Prove owned cleanup after a bounded wait fails.
+import sys  # Pick the platform cleanup assertion that mypy can check.
 from pathlib import Path  # Keep every test write under tmp_path.
 from types import SimpleNamespace  # Isolate the harness deadline clock without changing process waits.
 from unittest.mock import Mock, patch  # Inject only harness decisions and refuse Git history reads.
@@ -65,12 +66,9 @@ class TestBashSyntax:
         owned.__exit__(None, None, None)  # Unstarted cleanup must leave every unrelated process alone.
         assert owned.process is None and owned.handle is None  # No resource may leak after the refusal.
 
-    @pytest.mark.skipif(  # Windows has no POSIX process group to release.
-        os.name == "nt", reason="Windows has no POSIX process group, so owned descendant cleanup is POSIX-only."
-    )
     def test_owned_cleanup_after_timeout(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """A failed 30-second wait must release only its owned process group."""
-        sandbox = SessionSandbox.create(tmp_path, ((0, 2.0),))  # Keep the actual child alive for the refusal decision.
+        """A failed 30-second wait must release only its owned process tree."""
+        sandbox = SessionSandbox.create(tmp_path, ((0, 30.0),))  # Keep the child alive past the cleanup decision.
         with OwnedProcess(sandbox, BashSession.SCRIPT) as owned:  # Own the exact group before injecting a wait failure.
             assert isinstance(owned.process, subprocess.Popen)
             assert owned.process.pid > 0
@@ -79,19 +77,13 @@ class TestBashSyntax:
                 with pytest.raises(subprocess.TimeoutExpired) as failure:  # Keep the 30-second refusal explicit.
                     owned.wait()  # Inject a harness wait failure, not a production script change.
                 assert failure.value.timeout == 30  # The harness timeout must stay at the required value.
-        assert owned.process.returncode == -signal.SIGKILL
-        assert owned.handle.closed is True
+        if sys.platform == "win32":  # taskkill /F ends the process with a nonzero exit code, not a signal.
+            assert owned.process.returncode != 0
+        else:  # POSIX reports the SIGKILL that the group kill sent.
+            assert owned.process.returncode == -signal.SIGKILL
+        assert owned.handle is not None and owned.handle.closed is True
 
-    @pytest.mark.parametrize(
-        "mode",
-        [
-            "missing-token",
-            pytest.param(  # The timeout path releases its child with a POSIX process group.
-                "launch-timeout",
-                marks=pytest.mark.skipif(os.name == "nt", reason="Windows has no POSIX process group to release."),
-            ),
-        ],
-    )
+    @pytest.mark.parametrize("mode", ["missing-token", "launch-timeout"])
     def test_signal_without_launch_fails(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
         """A missing recorder must refuse a signal instead of passing an unmeasured case."""
         sandbox = SessionSandbox.create(tmp_path)  # Keep the refusal session fully owned.
@@ -238,6 +230,8 @@ class TestSessionRestarts:
 # Unsetting SECONDS removes its wall-clock behavior in this owned shell.
 unset SECONDS
 SECONDS=0
+# Skip real restart delays; the reported delay values still prove each decision.
+sleep() { return 0; }
 ISSUE4531_DURATIONS=(__DURATIONS__)
 ISSUE4531_RUN_INDEX=0
 issue4531_clock() {
