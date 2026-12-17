@@ -1,5 +1,7 @@
 """Bind preparation proofs to durable, current, private, single-use operations."""
 
+import os
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +11,21 @@ from src.operations.execution.firmware_policy.sdk import PolicyError
 from tests.integration.firmware_policy.test_workflow import prepared
 from tests.unit.prod_readiness.operations.execution.firmware.policy.fakes import ORG_ID, SITE_ID
 from tests.unit.prod_readiness.operations.execution.firmware.policy.recovery.fakes import RestoreSession
+
+
+def make_public(path: Path) -> None:
+    """Give another account read access, using the access control that the host applies."""
+    if os.name != "nt":  # POSIX mode bits decide access, so a group-readable mode exposes the file.
+        path.chmod(0o644)  # Make the file readable by the group and by others.
+        return
+    # Windows chmod changes only the read-only flag, so grant BUILTIN Users read access in the ACL.
+    users_grant = "*S-1-5-32-545:R"  # Use the Users SID, because its name depends on the locale.
+    subprocess.run(  # Run icacls with a fixed argument list and no shell.
+        ["icacls", str(path), "/grant", users_grant],  # Pass each argument as a separate list item.
+        check=True,  # A failed grant must stop the test instead of passing silently.
+        capture_output=True,  # Keep icacls output out of the test log unless the grant fails.
+        text=True,  # Decode the icacls report as text.
+    )
 
 
 @pytest.mark.parametrize("kind", ["policy", "restore"])
@@ -50,7 +67,7 @@ def test_prepared_proof_rechecks_private_recovery_and_current_plan(tmp_path: Pat
     if change == "backup":
         proof.path.write_text("{}")
     elif change == "public":
-        proof.path.chmod(0o644)
+        make_public(proof.path)  # Expose the recovery file to another account on this host.
     with pytest.raises(PolicyError):
         apply()
     assert session.writes == []
