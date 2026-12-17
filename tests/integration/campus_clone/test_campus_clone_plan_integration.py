@@ -4,9 +4,11 @@ import json
 from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from src.interfaces.campus_clone.domain.addressing.mapping import AddressMapping, MappingProvenance
 from src.interfaces.campus_clone.domain.evidence import Evidence, EvidenceScope
-from src.interfaces.campus_clone.domain.plan import DraftPlan
+from src.interfaces.campus_clone.domain.plan import DraftPlan, DraftPlanError
 from src.interfaces.campus_clone.domain.selection import CloneSelection, SiteScope
 
 
@@ -36,3 +38,19 @@ def test_existing_records_bind_to_a_read_only_draft() -> None:
     assert draft.reviewable is False
     assert changed.write_authorized is False
     assert "198.51.100.0" not in repr(draft)
+
+
+def test_empty_body_rejected_for_plan_selection() -> None:
+    """An empty selection document cannot produce a draft."""
+    with pytest.raises(DraftPlanError, match="invalid JSON"):
+        DraftPlan(b"", b"[]", b"[]", b"[]")
+
+
+def test_malformed_json_rejects_an_existing_evidence_record() -> None:
+    """A truncated evidence serialization cannot produce a draft."""
+    evidence = Evidence(EvidenceScope("lab", "site-b"), datetime(2026, 12, 16, tzinfo=UTC), b"inventory")
+    malformed = json.dumps([{"fingerprint": evidence.fingerprint}]).encode()[:-1]
+    with pytest.raises(json.JSONDecodeError):
+        json.loads(malformed)
+    with pytest.raises(DraftPlanError, match="invalid JSON"):
+        DraftPlan(b"{}", malformed, b"[]", b"[]")
