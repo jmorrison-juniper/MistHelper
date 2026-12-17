@@ -25,6 +25,7 @@ def licensing_app(tmp_path: Path) -> Iterator[Flask]:
     app.config.update(
         TESTING=True,
         SECRET_KEY="licensing-comparison-test-key",
+        MISTHELPER_LICENSING_CREDENTIAL_MODE="shared_environment",
         APISESSION=object(),
         ORG_ID="org-1",
         ORG_NAME="Primary",

@@ -33,6 +33,19 @@ MSP mode needs a credential that carries an MSP grant. Two kinds of credential d
 
 [Sign in for an MSP run](../operator-guide.md#sign-in-for-an-msp-run) gives the start command of each front end, the prompts, and the grants that give MSP scope.
 
+## Browser sign-in for licensing
+
+The licensing pages have a separate account session for each browser.
+Open `/license-history` from **Operations** to sign in and review the accessible organizations.
+Clear unwanted organizations before the export.
+
+The [licensing guide](../licensing-comparison.md) gives the complete browser workflow,
+the second-factor step, the three output formats, and the server settings.
+Its [message reference](../licensing-comparison.md#sign-in-messages) gives each refusal reason and required action.
+
+Licensing sign-in does not switch the account for other portal operations.
+The CLI and SSH account workflows above remain unchanged.
+
 ## MSP-Enabled Operations
 
 | Menu | Operation | Category | MSP Capability |

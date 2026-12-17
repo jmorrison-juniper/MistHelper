@@ -10,7 +10,8 @@
     <p>Compare license use and inventory across organizations available to this Mist session.</p>
     <p><a href="{{ url_for('licensing_comparison.history_page') }}" data-testid="license-history-link">Organization license history export</a></p>
   </header>
-  {% if not session_available %}
+  {% include "operator_account.html" %}
+  {% if licensing_account is defined and licensing_account.mode == 'shared_environment' and not session_available %}
   <div class="licensing-notice" role="alert" data-testid="missing-session">
     The Mist API session is not available. Sign in again, then reload this page.
   </div>
@@ -73,5 +74,6 @@
 </div>
 {% endblock %}
 {% block extra_scripts %}
+<script defer src="{{ url_for('licensing_comparison.static', filename='operator_sign_in.js') }}"></script>
 <script defer src="{{ url_for('licensing_comparison.static', filename='licensing_comparison.js') }}"></script>
 {% endblock %}

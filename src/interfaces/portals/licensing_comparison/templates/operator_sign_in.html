@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Sign in with a Mist account - {{ config.PORTAL.title }}{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('licensing_comparison.static', filename='licensing_comparison.css') }}">
+{% endblock %}
+{% block content %}
+<div class="licensing-dashboard" data-testid="operator-sign-in-root">
+  <header class="licensing-header">
+    <h1>Sign in with a Mist account</h1>
+    <p>Sign in to read the organizations that your Mist account manages. The portal does not keep your password.</p>
+    <p>The portal detects MSP access from your account. You do not need a separate MSP switch.</p>
+    <p><a href="{{ url_for('licensing_comparison.history_page') }}" data-testid="operator-back-to-history">Organization license history export</a></p>
+  </header>
+  {% include "operator_account.html" %}
+</div>
+{% endblock %}
+{% block extra_scripts %}
+<script defer src="{{ url_for('licensing_comparison.static', filename='operator_sign_in.js') }}"></script>
+{% endblock %}

@@ -15,7 +15,7 @@
 **Goal**: Restore readable comparisons in the shared shell.
 **Independent test**: Compare synthetic organizations and verify numeric columns, descriptions, totals, shell, and narrow layout.
 
-- [X] T005 [US1] Add failing layout, numeric, missing-data, and escaped-value browser cases in `tests/e2e/web_portal/licensing_comparison/test_layout.py`.
+- [X] T005 [US1] Add failing layout, numeric, missing-data, and escaped-value browser cases in `tests/e2e/web_portal/licensing_comparison/shared_views/test_layout.py`.
 - [X] T006 [US1] Extend the shared shell and restore panel order in `src/interfaces/portals/licensing_comparison/templates/licensing_comparison.html`.
 - [X] T007 [P] [US1] Scope charcoal and magenta responsive styles in `src/interfaces/portals/licensing_comparison/static/licensing_comparison.css`.
 - [X] T008 [US1] Add checkbox discovery, refresh, numeric columns, descriptions, totals, and summary cards in `src/interfaces/portals/licensing_comparison/static/licensing_comparison.js`. An absent count remains `Unavailable`, not zero.
@@ -25,7 +25,7 @@
 **Goal**: Preserve adjustment and export workflows without JSON entry.
 **Independent test**: Enter numeric manual values and purchases, reload, compare, remove, and export.
 
-- [X] T009 [US2] Update persistence tests and add purchase, bundle, invalid-input, refresh, and export cases in `tests/e2e/web_portal/licensing_comparison/test_session_state.py` and `test_layout.py`.
+- [X] T009 [US2] Update persistence tests and add purchase, bundle, invalid-input, refresh, and export cases in `tests/e2e/web_portal/licensing_comparison/shared_views/test_session_state.py` and `test_layout.py`.
 - [X] T010 [US2] Connect numeric manual and purchase controls, balance labels, validation, and stale-purchase filtering in `src/interfaces/portals/licensing_comparison/static/licensing_comparison.js`.
 
 ## Phase 5: Validation and Delivery

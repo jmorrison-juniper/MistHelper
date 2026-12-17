@@ -110,6 +110,10 @@ INTENTIONAL_SYMBOL_REMOVALS: dict[str, set[str]] = {
     # BatchTargetPickerService, so the service factory no longer imports the base class.
     # No other module imports the name from the factory.
     "src/mist/realtime/websocket_streams/web/services/assembly/factory.py": {"BatchTargetPickerService"},
+    # Issue #5219 moves licensing page rendering to OperatorPortalRuntime.page.
+    # The route modules no longer use or expose Flask's rendering helper.
+    "src/interfaces/portals/licensing_comparison/routes.py": {"render_template"},
+    "src/interfaces/portals/licensing_comparison/export/history/routes.py": {"render_template"},
 }  # Record each reviewed module-level removal, so the guard reports only an unapproved loss.
 
 

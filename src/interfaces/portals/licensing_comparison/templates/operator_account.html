@@ -1,0 +1,52 @@
+{# Operator sign-in panel. The license pages and the sign-in page include it. Server values print with autoescape. #}
+{% if licensing_account is defined %}{% set account = licensing_account %}{% else %}{% set account = {'mode': 'operator', 'state': 'signed_out', 'transport_secure': true, 'cloud_hosts': [], 'account_email': none, 'expires_at_utc': none} %}{% endif %}{# Fail closed: without the parent context, show the operator sign-in with no cloud and no shared data. #}
+{% set mode = account.mode %}{# shared_environment or operator. #}
+{% set state = account.state %}{# signed_out, mfa_pending, signed_in, session_ended, or shared. #}
+{% set is_signed_in = state == 'signed_in' %}
+{% if mode == 'operator' and not account.transport_secure %}{% set initial_reason = 'transport_insecure' %}{% elif mode == 'operator' and state == 'session_ended' %}{% set initial_reason = 'session_expired' %}{% else %}{% set initial_reason = '' %}{% endif %}{# Pick the one sentence to show on first paint. #}
+<section class="licensing-panel operator-account" id="operator-account-panel" aria-labelledby="operator-account-heading" data-testid="operator-account-panel" data-mode="{{ mode }}" data-state="{{ state }}">
+  <div class="licensing-panel-heading">
+    <h2 id="operator-account-heading">Mist account</h2>
+    {% if mode == 'operator' %}
+    <button id="operator-sign-out-button" class="licensing-secondary" type="button" data-testid="operator-sign-out" data-signed-in-only {% if not is_signed_in %}hidden{% endif %}>Sign out</button>
+    {% endif %}
+  </div>
+  {% if mode == 'shared_environment' %}
+  <p class="licensing-status" data-testid="shared-environment-label">Shared environment session. Data comes from the server's configured Mist account, not from your sign-in.</p>
+  {% else %}
+  <p class="licensing-status" role="status" data-testid="operator-signed-in-line" data-signed-in-only {% if not is_signed_in %}hidden{% endif %}>Signed in as <strong data-testid="operator-account-email">{{ account.account_email or '' }}</strong>. Sign-in ends at <time datetime="{{ account.expires_at_utc or '' }}">{{ account.expires_at_utc or '' }}</time>.</p>
+  {% endif %}
+  <p id="operator-sentence" role="alert" tabindex="-1" data-testid="operator-sentence" data-reason="{{ initial_reason }}" {% if not initial_reason %}hidden{% endif %}></p>
+  {% if mode == 'operator' and account.transport_secure %}
+  {% if not is_signed_in %}
+  <p><a href="#operator-account-panel" data-testid="operator-sign-in-link">Sign in with a Mist account</a></p>
+  {% endif %}
+  <form id="operator-sign-in-form" class="operator-sign-in-form" data-testid="operator-sign-in-form" method="post" action="/operator/login" {% if is_signed_in %}hidden{% endif %}>
+    <div class="licensing-field">
+      <label for="operator-email">Work email</label>
+      <input id="operator-email" name="email" type="email" autocomplete="username" required data-testid="operator-email">
+    </div>
+    <div class="licensing-field">
+      <label for="operator-password">Password</label>
+      <input id="operator-password" name="password" type="password" autocomplete="current-password" required data-testid="operator-password">
+    </div>
+    <div class="licensing-field">
+      <label for="operator-cloud">Mist cloud</label>
+      <select id="operator-cloud" name="cloud" required data-testid="operator-cloud">
+        {% for cloud in account.cloud_hosts %}{# Each entry is a host string, or a {short, host} record from the trusted catalog. #}
+        {% if cloud is mapping %}
+        <option value="{{ cloud.host }}">{{ cloud.short }} ({{ cloud.host }})</option>
+        {% else %}
+        <option value="{{ cloud }}">{{ cloud }}</option>
+        {% endif %}
+        {% endfor %}
+      </select>
+    </div>
+    <div class="licensing-field">
+      <label for="operator-two-factor">Second-factor code (only if your account asks for one)</label>
+      <input id="operator-two-factor" name="two_factor" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="16" data-testid="operator-two-factor">
+    </div>
+    <button id="operator-sign-in-submit" type="submit" data-testid="operator-sign-in-submit">Sign in</button>
+  </form>
+  {% endif %}
+</section>

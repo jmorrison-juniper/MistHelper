@@ -56,7 +56,7 @@ def mist(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     def get_self(_session: object) -> SimpleNamespace:
         """Return the session grants and count the discovery call."""
         world.self_calls += 1  # Count discovery so tests can prove that a legacy run skips it.
-        return _ok({"privileges": [{"msp_id": msp_id} for msp_id in world.grants]})
+        return _ok({"privileges": [{"scope": "msp", "msp_id": msp_id} for msp_id in world.grants]})
 
     def list_msp_orgs(_session: object, msp_id: str) -> SimpleNamespace:
         """Return the organizations that one MSP grant exposes."""

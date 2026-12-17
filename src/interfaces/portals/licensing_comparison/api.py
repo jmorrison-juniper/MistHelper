@@ -131,7 +131,10 @@ class OrganizationAccess:
             {
                 row["msp_id"]
                 for row in privileges
-                if isinstance(row, dict) and isinstance(row.get("msp_id"), str) and row["msp_id"]
+                if isinstance(row, dict)
+                and row.get("scope") == "msp"
+                and isinstance(row.get("msp_id"), str)
+                and row["msp_id"]
             }
         )
 

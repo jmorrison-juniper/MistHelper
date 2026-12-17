@@ -42,7 +42,7 @@ Observed result: `Success: no issues found in 850 source files`.
 Run the browser test for session-only input:
 
 ```bash
-./.venv/bin/python -m pytest -q tests/e2e/web_portal/licensing_comparison/test_session_state.py
+./.venv/bin/python -m pytest -q tests/e2e/web_portal/licensing_comparison/shared_views/test_session_state.py
 ```
 
 Observed result: one browser test passed. It checks reload, same-tab navigation, and an empty new browser session.

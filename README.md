@@ -44,6 +44,9 @@ Use MistHelper for one of these tasks.
 | A feed for Prometheus, Grafana, or an SNMP poller | [Operator guide](documentation/operator-guide.md) |
 | A command run across many devices over SSH | [SSH guide](documentation/SSH_GUIDE.md) |
 
+The [licensing browser workflow](documentation/licensing-comparison.md) uses separate account sessions.
+`MISTHELPER_LICENSING_CREDENTIAL_MODE` selects operator mode or explicit shared environment mode.
+
 ## Run as a container
 
 The container is the supported way to run MistHelper. Before you start, install Podman.

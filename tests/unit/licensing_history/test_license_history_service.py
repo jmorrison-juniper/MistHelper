@@ -80,7 +80,9 @@ def _ok(data: Any) -> SimpleNamespace:
 def discovery(monkeypatch: pytest.MonkeyPatch) -> None:
     """Expose three MSP organizations through the real discovery code with no network."""
     monkeypatch.setattr(licensing_api.RateLimitingUtils, "get_rate_limited_delay", lambda *_a: (None, 0.0))  # No waits.
-    monkeypatch.setattr(licensing_api.self_api, "getSelf", lambda _s: _ok({"privileges": [{"msp_id": "msp-1"}]}))
+    monkeypatch.setattr(
+        licensing_api.self_api, "getSelf", lambda _s: _ok({"privileges": [{"scope": "msp", "msp_id": "msp-1"}]})
+    )
     monkeypatch.setattr(
         msp_orgs_sdk,
         "listMspOrgs",

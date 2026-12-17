@@ -69,7 +69,7 @@ def test_readable_comparison_and_responsive_source_palette(page: Any, licensing_
         page.locator(".licensing-dashboard").evaluate("(node) => getComputedStyle(node).backgroundColor")
         == "rgb(26, 26, 26)"
     )
-    target = Path(__file__).resolve().parents[4] / "test-artifacts/licensing-comparison-desktop.png"
+    target = Path(__file__).resolve().parents[5] / "test-artifacts/licensing-comparison-desktop.png"
     target.parent.mkdir(parents=True, exist_ok=True)
     page.screenshot(path=str(target), full_page=True)
     page.set_viewport_size({"width": 390, "height": 844})

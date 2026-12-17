@@ -440,13 +440,20 @@ class TestAPIEndpoints:
 class TestLicensingComparisonPage:
     """Licensing comparison page smoke tests."""
 
-    def test_page_shows_missing_session_state(self, client):
-        """The page clearly blocks comparison when the shared session is absent."""
-        response = client.get("/license-comparison")  # Request the feature through the shared Flask app.
-        html = response.data.decode()  # Read the rendered unavailable state.
-        assert response.status_code == 503  # Keep a missing API session explicit to the operator.
-        assert 'data-testid="missing-session"' in html  # Confirm that the page names the session problem.
-        assert 'data-testid="compare-button"' in html  # Confirm that the blocked control remains discoverable.
+    @pytest.mark.parametrize(
+        ("page_path", "missing_marker"),
+        [("/license-comparison", "missing-session"), ("/license-history", "history-missing-session")],
+    )
+    def test_page_shows_operator_sign_in_without_a_shared_session(
+        self, client: Any, page_path: str, missing_marker: str
+    ) -> None:
+        """Show browser sign-in instead of requiring a shared server session."""
+        response = client.get(page_path)
+        html = response.data.decode()
+        assert response.status_code == 200
+        assert 'data-testid="operator-sign-in-form"' in html
+        assert 'data-mode="operator" data-state="signed_out"' in html
+        assert f'data-testid="{missing_marker}"' not in html
 
     def test_page_has_stable_feature_selectors(self, client):
         """The comparison page exposes stable selectors for its main controls."""
@@ -462,8 +469,8 @@ class TestLicensingComparisonPage:
         for marker in expected_markers:  # Check every core feature selector.
             assert marker in html, f"Missing marker: {marker}"  # Fail when the page loses a required selector.
 
-    def test_organization_api_reports_missing_session(self, client):
-        """The organization API returns an explicit unavailable status."""
-        response = client.get("/api/license-comparison/organizations")  # Request choices without a Mist session.
-        assert response.status_code == 503  # Return the service-unavailable status instead of an empty success.
-        assert response.get_json()["errors"]  # Include an actionable explanation in the response.
+    def test_organization_api_requires_operator_sign_in(self, client: Any) -> None:
+        """Refuse organization discovery until this browser has an authenticated session."""
+        response = client.get("/api/license-comparison/organizations")
+        assert response.status_code == 401
+        assert response.get_json()["reason"] == "session_not_found"
