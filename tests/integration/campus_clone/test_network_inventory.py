@@ -54,14 +54,26 @@ def test_discovery_reports_unsupported_network_and_continues() -> None:
 
 def test_discovered_network_enters_translated_preview() -> None:
     """Translate a supported network without authorizing any destination write."""
-    read = Mock(return_value=page([record(FIRST, subnet="10.1.0.0/24", gateway="10.1.0.1")], 1, 1, 1))
+    read = Mock(
+        return_value=page(
+            [record(FIRST, subnet="10.1.0.0/24", gateway="10.1.0.1", routed_for_networks=["services"])],
+            1,
+            1,
+            1,
+        )
+    )
     projector = NetworkSourceProjector(NetworkFields.validate)
     inventory = NetworkInventory(read, projector.project, HeaderRules.read_metadata).discover(ORG, 1, 3, 10)
     translation = AddressTranslation("10.1.0.0/24", "192.0.2.0/24")
     preview = NetworkPreviewPlanner().preview(
         inventory.networks[0].configuration(), translation.translate_subnet, translation.translate_address
     )
-    assert preview.network == {"name": "users", "subnet": "192.0.2.0/24", "gateway": "192.0.2.1"}
+    assert preview.network == {
+        "name": "users",
+        "subnet": "192.0.2.0/24",
+        "gateway": "192.0.2.1",
+        "routed_for_networks": ["services"],
+    }
     assert inventory.blocked_network_ids == ()
     assert inventory.complete is False
     assert preview.write_authorized is False
