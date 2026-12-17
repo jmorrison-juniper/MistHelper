@@ -208,25 +208,72 @@ class SessionObservation:
         assert RecorderApplication.TOKEN not in json.dumps(self.records)  # Records must contain booleans, not tokens.
 
 
+def pid_alive(pid: int) -> bool:
+    """Report whether one owned PID still runs, by PID and never by name. A failed query raises."""
+    if os.name == "nt":  # Query the PID column only, because a name can match another process.
+        result = subprocess.run(  # Ask the system for this PID only.
+            ["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True, check=False
+        )
+        if result.returncode != 0:  # A failed query proves nothing, so it must not read as exited.
+            raise RuntimeError(f"tasklist query failed for PID {pid}: {result.stderr.strip()}")
+        return any(
+            line.split()[1:2] == [str(pid)] for line in result.stdout.splitlines()
+        )  # Match the PID column exactly.
+    try:
+        os.kill(pid, 0)  # Signal zero only checks existence and sends nothing.
+    except ProcessLookupError:  # The PID is gone, so the descendant exited.
+        return False
+    result = subprocess.run(  # A zombie still has a PID, so read its state too.
+        ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, check=False
+    )
+    if result.returncode != 0:  # A reaped PID makes ps fail, so recheck the PID before refusing.
+        return pid_alive_by_signal(pid, result.stderr.strip())
+    return not result.stdout.strip().startswith("Z")  # A zombie has exited and waits only for its parent to reap it.
+
+
+def pid_alive_by_signal(pid: int, detail: str) -> bool:
+    """Confirm a PID with signal zero after a failed ps query; refuse when the PID still exists."""
+    try:
+        os.kill(pid, 0)  # Existence only, because this sends nothing.
+    except ProcessLookupError:  # The PID vanished during the ps query, so it exited.
+        return False
+    raise RuntimeError(f"ps query failed for live PID {pid}: {detail}")  # Refuse an unproven state.
+
+
+def process_image(pid: int) -> str:
+    """Return the image name of one PID for diagnostics on Windows, or unknown."""
+    if os.name != "nt":  # Image names come from tasklist, which exists on Windows only.
+        return "unknown"
+    result = subprocess.run(  # Ask for this PID only, never by name.
+        ["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True, check=False
+    )
+    fields = result.stdout.split()  # The first column is the image name.
+    return fields[0] if result.returncode == 0 and fields else "unknown"
+
+
 class OwnedProcess:
     """Own one isolated process group and release it on every exit path."""
 
-    def __init__(self, sandbox: SessionSandbox, script: Path) -> None:
+    def __init__(self, sandbox: SessionSandbox, script: Path, command: list[str] | None = None) -> None:
         """Store process ownership before opening an output file or starting Bash."""
         self.sandbox = sandbox  # Retain the clean environment and owned paths.
         self.script = script  # Execute the actual script or its immutable base copy.
+        self.command = command  # Run an explicit owned command instead of Bash when a test needs one.
         self.process: subprocess.Popen[bytes] | None = None  # No process exists before context entry.
         self.handle: BinaryIO | None = None  # No log handle exists before context entry.
 
     def __enter__(self) -> OwnedProcess:
         """Start actual Bash with no ambient credentials or startup file."""
-        executable = BashSession.capability()
-        logging.info("Start an owned Bash session for %s", self.script)
+        if self.command is not None:  # An explicit owned command never needs Bash.
+            argv = self.command
+        else:  # A script run needs the existing Bash capability.
+            argv = [BashSession.capability(), str(self.script)]
+        logging.info("Start an owned process for %s", self.script)
         output = self.sandbox.root / "app" / "data" / "stdout.log"
         with ExitStack() as cleanup:
             self.handle = cleanup.enter_context(output.open("wb"))
             self.process = subprocess.Popen(
-                [executable, str(self.script)],
+                argv,
                 cwd=self.sandbox.environment["MISTHELPER_APP_DIR"],
                 env=self.sandbox.environment,
                 stdin=subprocess.DEVNULL,
@@ -293,14 +340,36 @@ class OwnedProcess:
             logging.debug(  # Report the taskkill exit code for this owned PID.
                 "taskkill returned %s for owned PID %s", result.returncode, self.process.pid
             )
-            if result.returncode != 0:  # Every refused stop leaves the owned tree unproven, so report it.
-                detail = (result.stderr or result.stdout).strip()  # Keep the diagnostic text for the operator.
-                raise RuntimeError(
-                    f"owned process tree {self.process.pid} cleanup failed with taskkill exit "
-                    f"{result.returncode}: {detail}"
-                )  # Surface the failed cleanup instead of killing only the parent.
+            if result.returncode != 0:  # A nonzero stop is unproven until every named PID is gone.
+                self.require_named_exit(result)  # Raise when any named or root PID still runs.
         else:
             os.killpg(self.process.pid, signal.SIGKILL)  # The new session contains only this harness's descendants.
+
+    def require_named_exit(self, result: subprocess.CompletedProcess[str]) -> None:
+        """Raise unless taskkill named PIDs and every one of them, with the root, has exited."""
+        assert self.process is not None  # A check must never run for an absent or unrelated PID.
+        detail = (result.stderr or result.stdout).strip()  # Keep the diagnostic text for the operator.
+        named = {int(pid) for pid in re.findall(r"PID (\d+)", result.stderr + result.stdout)}  # Read the failed PIDs.
+        if not named:  # Without a named PID, no evidence proves the tree exited.
+            raise RuntimeError(
+                f"owned process tree {self.process.pid} cleanup failed with taskkill exit "
+                f"{result.returncode}: {detail}"
+            )  # Refuse an unexplained failure instead of passing it.
+        deadline = time.monotonic() + 10  # Allow a PID that is exiting to leave the process table, within a bound.
+        while True:  # Re-probe until no named PID runs or the bound expires.
+            survivors = sorted(
+                pid for pid in named | {self.process.pid} if pid_alive(pid)
+            )  # Probe each PID by PID only.
+            if not survivors:  # Every named PID and the root have exited.
+                break
+            if time.monotonic() >= deadline:  # A PID still runs after the bound, so the tree is unproven.
+                names = [f"{pid} ({process_image(pid)})" for pid in survivors]  # Name each survivor for the operator.
+                raise RuntimeError(
+                    f"owned process tree {self.process.pid} cleanup failed with taskkill exit "
+                    f"{result.returncode}: {detail}; still running PIDs {names}"
+                )  # Surface each survivor for the operator.
+            time.sleep(0.2)  # Pause briefly before the next probe.
+        logging.info("Named owned PIDs exited after taskkill exit %s", result.returncode)  # Record the race outcome.
 
 
 class BashSession:

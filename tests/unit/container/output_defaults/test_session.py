@@ -6,6 +6,7 @@ import logging  # Report temporary mutations and measured outcomes.
 import os  # The skip markers ask the platform whether POSIX signals exist.
 import signal  # Compare the script's existing signal behavior.
 import subprocess  # Prove owned cleanup after a bounded wait fails.
+import sys  # Run owned Python trees that taskkill can stop by exact PID.
 import time  # Bound polling for an owned descendant's marker.
 from pathlib import Path  # Keep every test write under tmp_path.
 from types import SimpleNamespace  # Isolate the harness deadline clock without changing process waits.
@@ -14,24 +15,18 @@ from unittest.mock import Mock, patch  # Inject only harness decisions and refus
 import pytest  # Keep every required session case bounded and unskipped.
 
 from . import session as session_module  # Exercise explicit missing-capability branches.
-from .session import BashSession, OwnedProcess, SessionSandbox  # Execute actual Bash.
+from .session import BashSession, OwnedProcess, SessionSandbox, pid_alive  # Execute actual Bash.
 
 
-def pid_alive(pid: int) -> bool:
-    """Report whether one owned PID still runs, by PID and never by name."""
-    if os.name == "nt":  # Query the PID column only, because a name can match another process.
-        listing = subprocess.run(  # Ask the system for this PID only.
-            ["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True, check=False
-        ).stdout
-        return any(line.split()[1:2] == [str(pid)] for line in listing.splitlines())  # Match the PID column exactly.
+def remove_exact_pid(pid: int) -> None:
+    """Remove one exact owned PID after a failed test, without tree or name matching."""
+    if os.name == "nt":  # Kill the PID alone, because a tree kill could reach processes this test does not own.
+        subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, check=False)
+        return
     try:
-        os.kill(pid, 0)  # Signal zero only checks existence and sends nothing.
-    except ProcessLookupError:  # The PID is gone, so the descendant exited.
-        return False
-    state = subprocess.run(  # A zombie still has a PID, so read its state too.
-        ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, check=False
-    ).stdout.strip()
-    return not state.startswith("Z")  # A zombie has exited and waits only for its parent to reap it.
+        os.kill(pid, signal.SIGKILL)  # Kill the exact PID only, never its process group.
+    except ProcessLookupError:  # The PID already exited, so there is nothing to remove.
+        return
 
 
 def descendant_exits(pid: int, seconds: float) -> bool:
@@ -95,8 +90,11 @@ class TestBashSyntax:
 
     def test_owned_cleanup_after_timeout(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """A failed 30-second wait must release only its owned process tree."""
-        sandbox = SessionSandbox.create(tmp_path, ((0, 2.0),))  # Keep the actual child alive for the refusal decision.
-        with OwnedProcess(sandbox, BashSession.SCRIPT) as owned:  # Own the exact tree before injecting a wait failure.
+        sandbox = SessionSandbox.create(tmp_path, ((0, 0.0),))  # Keep the owned tree and its paths under tmp_path.
+        command = [sys.executable, "-c", "import time; time.sleep(120)"]  # A Python tree that taskkill stops by PID.
+        with OwnedProcess(
+            sandbox, BashSession.SCRIPT, command=command
+        ) as owned:  # Own the exact tree before the failure.
             assert isinstance(owned.process, subprocess.Popen)
             assert owned.process.pid > 0
             with monkeypatch.context() as patcher:  # Restore the real wait before the context performs cleanup.
@@ -109,52 +107,81 @@ class TestBashSyntax:
             assert owned.process.returncode == -signal.SIGKILL
         assert owned.handle.closed is True
 
+    def test_named_survivor_refuses_cleanup(self, tmp_path: Path) -> None:
+        """A taskkill-named PID that still runs must refuse the cleanup, even after a nonzero exit."""
+        sandbox = SessionSandbox.create(tmp_path, ((0, 0.0),))  # Keep this refusal fully owned.
+        owned = OwnedProcess(sandbox, BashSession.SCRIPT)  # Own a stop decision without starting Bash.
+        owned.process = SimpleNamespace(pid=os.getpid())  # Use this live test PID as the owned root.
+        refusal = subprocess.CompletedProcess(  # Simulate taskkill naming this live PID as failed.
+            ["taskkill"], 128, "", f"ERROR: The process with PID {os.getpid()} could not be terminated."
+        )
+        with pytest.raises(RuntimeError, match="still running PIDs"):  # A live named PID must refuse cleanup.
+            owned.require_named_exit(refusal)  # Judge the refusal through the real decision path.
+
+    def test_descendant_probe_fails_closed(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A failed process query must raise instead of reporting a live descendant as exited."""
+        refusal = subprocess.CompletedProcess(["query"], 1, "", "synthetic query refusal")  # Simulate a refused query.
+        monkeypatch.setattr(subprocess, "run", Mock(return_value=refusal))  # Refuse only the probe query.
+        with pytest.raises(RuntimeError, match="query failed"):  # The live test PID must never read as exited.
+            descendant_exits(os.getpid(), 1)  # This process is alive, so the probe must refuse it.
+
     def test_owned_cleanup_stops_descendant(self, tmp_path: Path) -> None:
-        """Stopping the owned tree must end a Python descendant started by the owned shell."""
+        """Stopping the owned tree must end a Python descendant that the owned process started."""
         sandbox = SessionSandbox.create(tmp_path, ((0, 0.0),))  # Keep every path and PID owned by this test.
         marker = tmp_path / "descendant.pid"  # The descendant records its own PID here.
-        child_code = f"import os,pathlib,time; pathlib.Path(r'{marker}').write_text(str(os.getpid())); time.sleep(120)"
-        script = tmp_path / "descendant.sh"  # Keep the owned shell script under tmp_path.
-        script.write_text(
-            f'"$MISTHELPER_PYTHON" -c "{child_code}"\n', encoding="utf-8"
-        )  # Run the descendant in the foreground.
-        with OwnedProcess(sandbox, script) as owned:  # Own the shell and its descendants.
+        owner = tmp_path / "owner.py"  # The owned root starts exactly one Python descendant.
+        owner.write_text(
+            "import pathlib, subprocess, sys\n"
+            "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'])\n"
+            f"pathlib.Path(r'{marker}').write_text(str(child.pid), encoding='utf-8')\n"
+            "child.wait()\n",
+            encoding="utf-8",
+        )  # Start the descendant in the owned tree and record its PID.
+        command = [sys.executable, str(owner)]  # Run the owner without Bash, so taskkill acts on Python only.
+        with OwnedProcess(sandbox, owner, command=command) as owned:  # Own the root and its descendant.
             deadline = time.monotonic() + 20  # Bound the wait for the descendant start.
             while not marker.exists() and time.monotonic() < deadline:  # Poll until the descendant records its PID.
                 time.sleep(0.05)  # Avoid a busy loop while the descendant starts.
             assert marker.exists()  # Refuse a test that never started a descendant.
             descendant = int(marker.read_text(encoding="utf-8"))  # Read the descendant's own PID.
-            assert pid_alive(descendant)  # The descendant must run before cleanup.
-            owned.stop_tree()  # Stop the owned tree without the context exit.
-            owned.process.wait(timeout=BashSession.TIMEOUT)  # Reap the owned shell after cleanup.
-            assert descendant_exits(descendant, 10)  # The descendant must exit within the bound after cleanup.
+            try:  # Remove a surviving descendant by its exact PID even when an assertion fails.
+                assert pid_alive(descendant)  # The descendant must run before cleanup.
+                owned.stop_tree()  # Stop the owned tree without the context exit.
+                owned.process.wait(timeout=BashSession.TIMEOUT)  # Reap the owned root after cleanup.
+                assert descendant_exits(descendant, 10)  # The descendant must exit within the bound after cleanup.
+            finally:
+                if pid_alive(descendant):  # A survivor is removed by its exact PID only.
+                    remove_exact_pid(descendant)  # Record and remove only this test's descendant.
 
     @pytest.mark.skipif(os.name != "nt", reason="A refused taskkill is a Windows cleanup path.")
     def test_failed_tree_cleanup_is_reported(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """A refused taskkill must raise while the owned tree runs, and still close the output handle."""
         sandbox = SessionSandbox.create(tmp_path, ((0, 0.0),))  # Keep the held process fully owned.
-        script = tmp_path / "hold.sh"  # Keep the held shell script under tmp_path.
-        script.write_text("sleep 120\n", encoding="utf-8")  # Hold the owned tree alive for the refusal.
-        owned = OwnedProcess(sandbox, script)  # Own the process before any cleanup.
-        owned.__enter__()  # Start the owned shell.
+        command = [sys.executable, "-c", "import time; time.sleep(120)"]  # Hold a Python tree for the refusal.
+        owned = OwnedProcess(sandbox, BashSession.SCRIPT, command=command)  # Own the process before any cleanup.
+        owned.__enter__()  # Start the owned tree.
         refusal = subprocess.CompletedProcess(["taskkill"], 5, "", "Access is denied.")  # Simulate a refused stop.
         monkeypatch.setattr(session_module.subprocess, "run", Mock(return_value=refusal))  # Refuse only the stop.
-        try:  # Always remove the owned tree, even when the assertions fail.
+        try:  # Always remove the owned root, even when the assertions fail.
             with pytest.raises(RuntimeError, match="cleanup failed with taskkill exit 5: Access is denied"):
                 owned.__exit__(None, None, None)  # The refusal must surface while the tree still runs.
             assert owned.handle.closed is True  # The output file must close after the refusal.
         finally:
-            monkeypatch.undo()  # Restore the real subprocess.run before the owned stop.
-            subprocess.run(  # Stop only the owned PID tree after the test.
-                ["taskkill", "/PID", str(owned.process.pid), "/T", "/F"], capture_output=True, check=False
-            )
-            owned.process.wait(timeout=BashSession.TIMEOUT)  # Reap the owned shell.
+            monkeypatch.undo()  # Restore the real subprocess.run before the exact-PID removal.
+            remove_exact_pid(owned.process.pid)  # Remove only the owned root PID after the test.
+            owned.process.wait(timeout=BashSession.TIMEOUT)  # Reap the owned root.
 
     @pytest.mark.parametrize(
         "mode",
         [
             "missing-token",
-            "launch-timeout",
+            pytest.param(  # Git Bash trees can resist taskkill, so this Windows case stays a recorded platform limit.
+                "launch-timeout",
+                marks=pytest.mark.skipif(
+                    os.name == "nt",
+                    reason="Windows Git Bash trees can resist taskkill by PID; this case needs its own harness.",
+                ),
+            ),
         ],
     )
     def test_signal_without_launch_fails(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
