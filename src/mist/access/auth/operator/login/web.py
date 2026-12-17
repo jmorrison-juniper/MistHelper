@@ -20,8 +20,8 @@ from typing import Any, Protocol
 
 from flask import Blueprint, Response, jsonify, request
 
-from src.mist.access.auth.operator.operator_sessions import OperatorSessionService
-from src.mist.access.auth.operator.session_store import SESSION_COOKIE_NAME, session_cookie_attributes
+from src.mist.access.auth.operator.sessions.operator_sessions import OperatorSessionService
+from src.mist.access.auth.operator.sessions.session_store import SESSION_COOKIE_NAME, session_cookie_attributes
 
 logger = logging.getLogger(__name__)  # Module logger, named after this file
 

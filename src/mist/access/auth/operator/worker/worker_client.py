@@ -19,15 +19,15 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from src.mist.access.auth.operator.worker import READ_OPERATIONS
+from src.mist.access.auth.operator.worker.worker import READ_OPERATIONS
 
 logger = logging.getLogger(__name__)  # Module logger, named after this file
 
 DEFAULT_TIMEOUT_SECONDS = 20.0  # Deadline for a request, and for the first reply of a new process
 MAX_REQUEST_BYTES = 4096  # Largest request the client sends, matching the worker bound
 MAX_REPLY_BYTES = 65536 + 4096  # Largest reply the client reads, above the worker reply bound
-WORKER_MODULE = "src.mist.access.auth.operator.worker_process"  # Production command for one worker
-REPO_ROOT = Path(__file__).resolve().parents[5]  # The repository root, so the module path resolves
+WORKER_MODULE = "src.mist.access.auth.operator.worker.worker_process"  # Production command for one worker
+REPO_ROOT = Path(__file__).resolve().parents[6]  # The repository root, so the module path resolves
 _OVERSIZED = object()  # Queue marker for a reply above the client bound
 _END_OF_OUTPUT = None  # Queue marker for the worker closing its stdout
 

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import logging
 
-from src.mist.access.auth.operator.errors import OperatorAccessDenied  # Error raised on a denied request
-from src.mist.access.auth.operator.identity import OperatorIdentity  # Verified identity to check
+from src.mist.access.auth.operator.identity.errors import OperatorAccessDenied  # Error raised on a denied request
+from src.mist.access.auth.operator.identity.identity import OperatorIdentity  # Verified identity to check
 
 logger = logging.getLogger(__name__)  # Module logger, named after this file
 

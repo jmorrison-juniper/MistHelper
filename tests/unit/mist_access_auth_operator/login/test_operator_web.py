@@ -16,14 +16,14 @@ import pytest
 from flask import Flask
 from flask_wtf.csrf import generate_csrf
 
-from src.mist.access.auth.operator.operator_sessions import OperatorSessionService
-from src.mist.access.auth.operator.session_store import SESSION_COOKIE_NAME, OperatorSessionStore
-from src.mist.access.auth.operator.web import (
+from src.mist.access.auth.operator.login.web import (
     FixedWindowLoginThrottle,
     RegistrationBlocked,
     create_operator_blueprint,
 )
-from tests.unit.mist_access_auth_operator.test_operator_sessions import (
+from src.mist.access.auth.operator.sessions.operator_sessions import OperatorSessionService
+from src.mist.access.auth.operator.sessions.session_store import SESSION_COOKIE_NAME, OperatorSessionStore
+from tests.unit.mist_access_auth_operator.sessions.test_operator_sessions import (
     EMAIL_A,
     EMAIL_B,
     EMAIL_C,
@@ -34,7 +34,7 @@ from tests.unit.mist_access_auth_operator.test_operator_sessions import (
     Harness,
     _profiles,
 )
-from tests.unit.mist_access_auth_operator.test_operator_worker import RAW_MARKER
+from tests.unit.mist_access_auth_operator.worker.test_operator_worker import RAW_MARKER
 from web_portal.services.config import SecurityMiddleware
 
 SYNTHETIC_SECRET_KEY = "synthetic-test-key-not-real"  # Flask signing key for the test app only

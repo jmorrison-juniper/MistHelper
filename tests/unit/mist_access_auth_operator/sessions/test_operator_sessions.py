@@ -16,16 +16,20 @@ from typing import Any
 
 import pytest
 
-from src.mist.access.auth.operator.operator_sessions import (
+from src.mist.access.auth.operator.sessions.operator_sessions import (
     REASON_MSP_EVIDENCE_MISSING,
     REASON_NOT_VERIFIED,
     REASON_ORG_NOT_PERMITTED,
     REASON_SESSION_NOT_FOUND,
     OperatorSessionService,
 )
-from src.mist.access.auth.operator.session_store import OperatorSessionStore
-from src.mist.access.auth.operator.worker_client import WorkerClient
-from tests.unit.mist_access_auth_operator.test_operator_worker import CHILD_WORKER_SCRIPT, RAW_MARKER, SECRET_MARKER
+from src.mist.access.auth.operator.sessions.session_store import OperatorSessionStore
+from src.mist.access.auth.operator.worker.worker_client import WorkerClient
+from tests.unit.mist_access_auth_operator.worker.test_operator_worker import (
+    CHILD_WORKER_SCRIPT,
+    RAW_MARKER,
+    SECRET_MARKER,
+)
 
 USER_A = "aaaaaaaa-0000-0000-0000-00000000000a"  # Synthetic operator one
 USER_B = "bbbbbbbb-0000-0000-0000-00000000000b"  # Synthetic operator two

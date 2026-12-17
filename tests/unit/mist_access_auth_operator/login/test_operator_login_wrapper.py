@@ -18,7 +18,7 @@ import pytest
 from mistapi import APISession
 from mistapi import __api_session as sdk_session_module
 
-from src.mist.access.auth.operator.sdk_login import (
+from src.mist.access.auth.operator.login.sdk_login import (
     REASON_AUTHENTICATED,
     REASON_CREDENTIALS_MISSING,
     REASON_LOGIN_REJECTED,
@@ -27,9 +27,9 @@ from src.mist.access.auth.operator.sdk_login import (
     REASON_NOT_VERIFIED,
     login_operator_session,
 )
-from tests.unit.mist_access_auth_operator.fake_mist_http import FakeHttpResponse, FakeHttpSession, block_network
+from tests.unit.mist_access_auth_operator.worker.fake_mist_http import FakeHttpResponse, FakeHttpSession, block_network
 
-REPO_ROOT = Path(__file__).resolve().parents[3]  # Repository root, so the child process can import src and tests
+REPO_ROOT = Path(__file__).resolve().parents[4]  # Repository root, so the child process can import src and tests
 RAW_MARKER = "RAW-MIST-BODY-MARKER-7f3a"  # Synthetic text that must never reach the parent-visible result
 SYNTHETIC_EMAIL = "operator-synthetic@example.com"  # Synthetic login, not a real account
 SYNTHETIC_PASSWORD = "synthetic-password-not-real"  # Synthetic secret, not a real credential
@@ -198,12 +198,12 @@ def test_unreadable_self_response_fails_closed(monkeypatch: pytest.MonkeyPatch) 
 
 CHILD_SCRIPT = """
 import json, sys
-from tests.unit.mist_access_auth_operator.fake_mist_http import (
+from tests.unit.mist_access_auth_operator.worker.fake_mist_http import (
     FakeHttpResponse, FakeHttpSession, install_network_block,
 )
 install_network_block()  # Any socket use in the child fails at once
 from mistapi import APISession
-from src.mist.access.auth.operator.sdk_login import login_operator_session
+from src.mist.access.auth.operator.login.sdk_login import login_operator_session
 
 payload = json.loads(sys.stdin.read())  # Synthetic inputs arrive on stdin, not on the command line
 routes = {path: FakeHttpResponse(status, body) for path, (status, body) in payload["routes"].items()}

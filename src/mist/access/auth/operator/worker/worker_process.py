@@ -13,7 +13,7 @@ from collections.abc import Sequence
 
 from mistapi import APISession
 
-from src.mist.access.auth.operator.worker import DEFAULT_REQUEST_TIMEOUT_SECONDS, run_stdio_worker
+from src.mist.access.auth.operator.worker.worker import DEFAULT_REQUEST_TIMEOUT_SECONDS, run_stdio_worker
 
 DEFAULT_HOST = "api.mist.com"  # Mist cloud host used when the parent names none
 

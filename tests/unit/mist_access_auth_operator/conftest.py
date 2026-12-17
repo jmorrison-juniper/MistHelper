@@ -2,7 +2,7 @@
 
 import pytest
 
-from tests.unit.mist_access_auth_operator.fake_mist_http import block_network
+from tests.unit.mist_access_auth_operator.worker.fake_mist_http import block_network
 
 
 @pytest.fixture(autouse=True)

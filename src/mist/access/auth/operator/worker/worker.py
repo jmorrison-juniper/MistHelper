@@ -15,11 +15,11 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from src.mist.access.auth.operator.authorization import require_org_access
-from src.mist.access.auth.operator.errors import OperatorAccessDenied, OperatorAuthenticationError
-from src.mist.access.auth.operator.identity import OperatorIdentity
-from src.mist.access.auth.operator.sdk_login import REASON_AUTHENTICATED, login_operator_session
-from src.mist.access.auth.operator.verifier import OperatorVerifier, build_self_fetcher
+from src.mist.access.auth.operator.identity.authorization import require_org_access
+from src.mist.access.auth.operator.identity.errors import OperatorAccessDenied, OperatorAuthenticationError
+from src.mist.access.auth.operator.identity.identity import OperatorIdentity
+from src.mist.access.auth.operator.identity.verifier import OperatorVerifier, build_self_fetcher
+from src.mist.access.auth.operator.login.sdk_login import REASON_AUTHENTICATED, login_operator_session
 
 logger = logging.getLogger(__name__)  # Module logger, named after this file
 

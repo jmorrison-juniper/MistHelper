@@ -10,8 +10,8 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-from src.mist.access.auth.operator.errors import OperatorAuthenticationError  # Shared error type
-from src.mist.access.auth.operator.identity import (
+from src.mist.access.auth.operator.identity.errors import OperatorAuthenticationError  # Shared error type
+from src.mist.access.auth.operator.identity.identity import (
     OperatorIdentity,
     identity_from_self_payload,
 )  # Identity builder

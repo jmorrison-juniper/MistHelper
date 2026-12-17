@@ -13,7 +13,7 @@ from src.mist.access.auth.operator import (
     OperatorSessionStore,
     require_org_access,
 )
-from src.mist.access.auth.operator.session_store import SESSION_COOKIE_NAME, session_cookie_attributes
+from src.mist.access.auth.operator.sessions.session_store import SESSION_COOKIE_NAME, session_cookie_attributes
 
 ORG_A = "11111111-1111-1111-1111-111111111111"  # Organization granted to operator one
 ORG_B = "22222222-2222-2222-2222-222222222222"  # Organization granted to operator two

@@ -14,12 +14,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from src.mist.access.auth.operator.authorization import require_org_access
-from src.mist.access.auth.operator.errors import OperatorAccessDenied
-from src.mist.access.auth.operator.identity import OperatorIdentity
-from src.mist.access.auth.operator.sdk_login import REASON_AUTHENTICATED
-from src.mist.access.auth.operator.session_store import OperatorSessionStore
-from src.mist.access.auth.operator.worker_client import WorkerClient
+from src.mist.access.auth.operator.identity.authorization import require_org_access
+from src.mist.access.auth.operator.identity.errors import OperatorAccessDenied
+from src.mist.access.auth.operator.identity.identity import OperatorIdentity
+from src.mist.access.auth.operator.login.sdk_login import REASON_AUTHENTICATED
+from src.mist.access.auth.operator.sessions.session_store import OperatorSessionStore
+from src.mist.access.auth.operator.worker.worker_client import WorkerClient
 
 logger = logging.getLogger(__name__)  # Module logger, named after this file
 

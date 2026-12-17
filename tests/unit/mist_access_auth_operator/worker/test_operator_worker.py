@@ -20,15 +20,15 @@ from typing import Any
 import pytest
 from mistapi import APISession
 
-from src.mist.access.auth.operator.worker import (
+from src.mist.access.auth.operator.worker.worker import (
     MAX_REQUEST_BYTES,
     MAX_RESULT_ITEMS,
     OperatorWorker,
     serve_lines,
 )
-from tests.unit.mist_access_auth_operator.fake_mist_http import HANG_STATUS, FakeHttpResponse, FakeHttpSession
+from tests.unit.mist_access_auth_operator.worker.fake_mist_http import HANG_STATUS, FakeHttpResponse, FakeHttpSession
 
-REPO_ROOT = Path(__file__).resolve().parents[3]  # Repository root, so child processes can import src and tests
+REPO_ROOT = Path(__file__).resolve().parents[4]  # Repository root, so child processes can import src and tests
 RAW_MARKER = "RAW-MIST-WORKER-MARKER-91c2"  # Synthetic error text that must never appear in a reply
 OPERATOR_A_USER = "aaaaaaaa-0000-0000-0000-00000000000a"  # Synthetic operator one
 OPERATOR_B_USER = "bbbbbbbb-0000-0000-0000-00000000000b"  # Synthetic operator two
@@ -238,12 +238,12 @@ CHILD_WORKER_SCRIPT = """
 import json, sys
 protocol_out = sys.stdout  # Replies go to the real stdout, the only channel the parent reads
 sys.stdout = sys.stderr  # Any stray print lands on stderr, so it cannot corrupt the reply stream
-from tests.unit.mist_access_auth_operator.fake_mist_http import (
+from tests.unit.mist_access_auth_operator.worker.fake_mist_http import (
     FakeHttpResponse, FakeHttpSession, install_network_block,
 )
 install_network_block()  # Any socket use in the worker fails at once
 from mistapi import APISession
-from src.mist.access.auth.operator.worker import OperatorWorker, run_stdio_worker, serve_lines
+from src.mist.access.auth.operator.worker.worker import OperatorWorker, run_stdio_worker, serve_lines
 
 def write_reply(line):  # One reply per request, flushed at once
     protocol_out.write(line + chr(10))  # Newline terminates one reply line
@@ -580,7 +580,7 @@ def test_sdk_exception_text_stays_out_of_reply_and_logs(caplog: pytest.LogCaptur
 CRASH_CHILD_SCRIPT = """
 import json, sys
 from mistapi import APISession
-from src.mist.access.auth.operator.worker import run_stdio_worker
+from src.mist.access.auth.operator.worker.worker import run_stdio_worker
 
 def lines():  # One good request, then an input failure that carries planted text
     yield json.dumps({"op": "read", "name": "self"}) + chr(10)

@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from src.mist.access.auth.operator.errors import OperatorAuthenticationError  # Shared error type
+from src.mist.access.auth.operator.identity.errors import OperatorAuthenticationError  # Shared error type
 
 
 @dataclass(frozen=True)

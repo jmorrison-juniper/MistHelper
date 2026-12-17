@@ -19,8 +19,8 @@ from typing import Any
 
 import pytest
 
-from src.mist.access.auth.operator.worker_client import REPO_ROOT, WorkerClient
-from tests.unit.mist_access_auth_operator.test_operator_worker import (
+from src.mist.access.auth.operator.worker.worker_client import REPO_ROOT, WorkerClient
+from tests.unit.mist_access_auth_operator.worker.test_operator_worker import (
     CHILD_WORKER_SCRIPT,
     OPERATOR_A_USER,
     ORG_A,
@@ -207,7 +207,7 @@ def test_production_command_shuts_down_without_any_mist_call() -> None:
 def test_production_entry_exits_when_its_input_ends() -> None:
     """The production entry point exits with code 0 at end of input, with no output and no network."""
     completed = subprocess.run(  # Fixed argument list, empty input, no shared token
-        [sys.executable, "-m", "src.mist.access.auth.operator.worker_process"],
+        [sys.executable, "-m", "src.mist.access.auth.operator.worker.worker_process"],
         input="",
         capture_output=True,
         text=True,

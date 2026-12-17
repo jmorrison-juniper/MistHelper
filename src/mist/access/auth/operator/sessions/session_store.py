@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from src.mist.access.auth.operator.identity import OperatorIdentity  # Verified identity bound to each session
+from src.mist.access.auth.operator.identity.identity import OperatorIdentity  # Verified identity bound to each session
 
 logger = logging.getLogger(__name__)  # Module logger, named after this file
 

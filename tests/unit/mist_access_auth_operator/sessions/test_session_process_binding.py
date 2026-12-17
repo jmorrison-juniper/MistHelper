@@ -6,8 +6,8 @@ import os
 
 import pytest
 
-from src.mist.access.auth.operator.identity import OperatorIdentity
-from src.mist.access.auth.operator.session_store import OperatorSessionStore
+from src.mist.access.auth.operator.identity.identity import OperatorIdentity
+from src.mist.access.auth.operator.sessions.session_store import OperatorSessionStore
 
 IDENTITY = OperatorIdentity(mist_user_id="aaaaaaaa-0000-0000-0000-00000000000a", email="op@example.com")  # Synthetic
 

@@ -10,7 +10,7 @@ import pytest
 from mistapi import APISession
 from mistapi import __api_session as sdk_session_module
 
-from tests.unit.mist_access_auth_operator.fake_mist_http import FakeHttpResponse, FakeHttpSession
+from tests.unit.mist_access_auth_operator.worker.fake_mist_http import FakeHttpResponse, FakeHttpSession
 
 
 def _make_session(

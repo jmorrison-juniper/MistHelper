@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from src.mist.access.auth.operator.identity import identity_from_self_payload
+from src.mist.access.auth.operator.identity.identity import identity_from_self_payload
 
 USER = "aaaaaaaa-0000-0000-0000-00000000000a"  # Synthetic operator id
 ORG = "11111111-1111-1111-1111-111111111111"  # Synthetic organization id
