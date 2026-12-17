@@ -8,9 +8,12 @@ worker termination. Child processes receive only synthetic data, and no test rea
 from __future__ import annotations
 
 import json
+import logging
 import os
 import subprocess  # nosec B404 - The tests run the current interpreter with a fixed argument list.
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +26,7 @@ from src.mist.access.auth.operator.worker import (
     OperatorWorker,
     serve_lines,
 )
-from tests.unit.mist_access_auth_operator.fake_mist_http import FakeHttpResponse, FakeHttpSession
+from tests.unit.mist_access_auth_operator.fake_mist_http import HANG_STATUS, FakeHttpResponse, FakeHttpSession
 
 REPO_ROOT = Path(__file__).resolve().parents[3]  # Repository root, so child processes can import src and tests
 RAW_MARKER = "RAW-MIST-WORKER-MARKER-91c2"  # Synthetic error text that must never appear in a reply
@@ -59,17 +62,23 @@ def _sites(count: int, name_length: int = 8) -> list[dict[str, Any]]:
 
 
 def _in_process_worker(
-    monkeypatch: pytest.MonkeyPatch, routes: dict[str, list[Any]]
+    monkeypatch: pytest.MonkeyPatch,
+    routes: dict[str, list[Any]],
+    session_class: type[FakeHttpSession] = FakeHttpSession,
+    request_timeout_seconds: float = 20.0,
 ) -> tuple[OperatorWorker, FakeHttpSession]:
     """Build a worker with a real SDK client whose HTTP goes to the fake."""
     monkeypatch.delenv("MIST_APITOKEN", raising=False)  # No shared token in the environment
     monkeypatch.delenv("MIST_API_TOKEN", raising=False)  # Same for the alternate name
-    fake = FakeHttpSession(
+    fake = session_class(
         {path: FakeHttpResponse(status, body) for path, (status, body) in routes.items()}
     )  # Canned HTTP
     api = APISession(host="api.mist.com", show_cli_notif=False)  # No request is sent at construction
     monkeypatch.setattr(api, "_new_session", lambda: fake)  # Login builds its client through this hook
-    return OperatorWorker(api), fake  # The worker owns this client alone
+    return (
+        OperatorWorker(api, request_timeout_seconds=request_timeout_seconds),
+        fake,
+    )  # The worker owns this client alone
 
 
 def _login(worker: OperatorWorker) -> dict[str, Any]:
@@ -245,7 +254,7 @@ with open(sys.argv[1], encoding="utf-8") as handle:  # Synthetic Mist replies fo
 fake = FakeHttpSession({path: FakeHttpResponse(status, body) for path, (status, body) in canned.items()})
 api = APISession(host="api.mist.com", show_cli_notif=False)
 api._new_session = lambda: fake
-worker = OperatorWorker(api)
+worker = OperatorWorker(api, request_timeout_seconds=float(sys.argv[2]))  # Deadline for each command, set by the parent
 serve_lines(worker, sys.stdin, write_reply)  # Answer until shutdown or end of input
 """
 
@@ -253,17 +262,18 @@ serve_lines(worker, sys.stdin, write_reply)  # Answer until shutdown or end of i
 class ChildWorker:
     """Parent-side handle for one worker process, talking JSON lines over its pipes."""
 
-    def __init__(self, tmp_path: Path, name: str, routes: dict[str, list[Any]]) -> None:
+    def __init__(self, tmp_path: Path, name: str, routes: dict[str, list[Any]], timeout_seconds: float = 20.0) -> None:
         """Start a worker process whose only canned data is the synthetic routes file."""
         routes_file = tmp_path / f"{name}-routes.json"  # Synthetic replies for this operator
         routes_file.write_text(json.dumps(routes), encoding="utf-8")  # Written before the child starts
-        self._stderr = (tmp_path / f"{name}-stderr.log").open("w", encoding="utf-8")  # A file cannot block the child
+        self.stderr_path = tmp_path / f"{name}-stderr.log"  # Where the SDK console output lands
+        self._stderr = self.stderr_path.open("w", encoding="utf-8")  # A file cannot block the child
         environment = {
             key: value for key, value in os.environ.items() if not key.startswith("MIST_")
         }  # Drop shared tokens
         environment["PYTHONPATH"] = str(REPO_ROOT)  # Let the child import src and tests
         self.process = subprocess.Popen(  # Fixed argument list, requests arrive only on stdin
-            [sys.executable, "-c", CHILD_WORKER_SCRIPT, str(routes_file)],
+            [sys.executable, "-c", CHILD_WORKER_SCRIPT, str(routes_file), str(timeout_seconds)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=self._stderr,
@@ -332,3 +342,112 @@ def test_child_worker_exits_when_its_input_ends(tmp_path: Path) -> None:
         assert child.process.wait(timeout=30) == 0  # The loop ends and the process exits
     finally:
         child.stop()  # Never leave the process running after a failure
+
+
+class SlowSession(FakeHttpSession):
+    """Records how many requests are in flight at once, and holds each one briefly."""
+
+    def __init__(self, routes: dict[str, FakeHttpResponse]) -> None:
+        """Start with no request in flight."""
+        super().__init__(routes)  # Canned replies and the call log
+        self._count_lock = threading.Lock()  # Guards the in-flight counters
+        self.in_flight = 0  # Requests running right now
+        self.max_in_flight = 0  # Highest concurrency seen during the test
+
+    def get(self, url: str) -> FakeHttpResponse:
+        """Count the request as in flight while it runs."""
+        with self._count_lock:  # Update the counters atomically
+            self.in_flight += 1  # One more request is running
+            self.max_in_flight = max(self.max_in_flight, self.in_flight)  # Keep the peak
+        try:  # The counter must drop on every path
+            time.sleep(0.2)  # Hold the request long enough for a second caller to overlap
+            return super().get(url)  # The canned reply
+        finally:  # Always leave the in-flight count
+            with self._count_lock:  # Update the counter atomically
+                self.in_flight -= 1  # The request is done
+
+
+def test_concurrent_callers_are_serialized(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Three callers at once each get a reply, and only one request runs at a time."""
+    worker, fake = _in_process_worker(monkeypatch, _operator_routes(OPERATOR_A_USER, ORG_A, _sites(1)), SlowSession)
+    _login(worker)  # Verified operator
+    replies: list[dict[str, Any]] = []  # Every reply, collected from the threads
+    reply_lock = threading.Lock()  # Guards the reply list
+
+    def read_sites() -> None:
+        """Run one org read and keep its reply."""
+        reply = worker.handle({"op": "read", "name": "org_sites", "args": {"org_id": ORG_A}})  # Concurrent read
+        with reply_lock:  # Append safely from the thread
+            replies.append(reply)  # Keep the reply
+
+    threads = [threading.Thread(target=read_sites) for _ in range(3)]  # Three concurrent callers
+    for thread in threads:  # Start them together
+        thread.start()  # Begin the read
+    for thread in threads:  # Wait for each caller
+        thread.join(timeout=30)  # Bounded wait
+    assert [reply["ok"] for reply in replies] == [True, True, True]  # Every caller got a reply
+    assert fake.max_in_flight == 1  # The SDK never saw two requests at once
+
+
+def test_stalled_call_times_out_closes_the_worker_and_refuses_later_commands(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A Mist call that never answers returns a timeout, closes the worker, and sends nothing more."""
+    routes = _operator_routes(OPERATOR_A_USER, ORG_A, _sites(1))  # Login and self are valid
+    routes[f"/api/v1/orgs/{ORG_A}/sites"] = [HANG_STATUS, None]  # The site read never answers
+    worker, fake = _in_process_worker(monkeypatch, routes, request_timeout_seconds=2.0)
+    _login(worker)  # Verified operator
+    started = time.monotonic()  # Measure the wait before the deadline
+    reply = worker.handle({"op": "read", "name": "org_sites", "args": {"org_id": ORG_A}})  # Stalled read
+    waited = time.monotonic() - started  # Seconds spent before the timeout reply
+    fake.release.set()  # Let the stalled daemon thread finish
+    assert reply == {"ok": False, "reason": "timeout"}  # Fixed reason, no request detail
+    assert waited < 10  # The deadline held, so the caller was not blocked
+    assert worker.is_closed is True  # The worker stopped after the timeout
+    assert worker.handle({"op": "read", "name": "self"}) == {"ok": False, "reason": "worker_closed"}  # Refused
+
+
+def test_child_worker_times_out_and_exits(tmp_path: Path) -> None:
+    """A stalled Mist call in a child process returns a timeout, and the child then exits."""
+    routes = _operator_routes(OPERATOR_A_USER, ORG_A, _sites(1))  # Login and self are valid
+    routes[f"/api/v1/orgs/{ORG_A}/sites"] = [HANG_STATUS, None]  # The site read never answers
+    child = ChildWorker(tmp_path, "hang", routes, timeout_seconds=2.0)  # A short deadline for the child
+    try:  # Always clean up the child
+        child.send(
+            {"op": "login", "credentials": {"email": "a@example.com", "password": SYNTHETIC_PASSWORD}}
+        )  # Verified
+        assert child.send({"op": "read", "name": "org_sites", "args": {"org_id": ORG_A}}) == {
+            "ok": False,
+            "reason": "timeout",
+        }  # The deadline fired inside the child
+        assert child.process.wait(timeout=30) == 0  # The closed worker ends the loop and the process exits
+    finally:  # Never leave the child running
+        child.stop()  # Kill and reap it if it is still alive
+
+
+def test_sdk_console_output_stays_out_of_replies_and_worker_logs(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The SDK writes the Mist detail to its console file only, never to a reply or to worker logs."""
+    caplog.set_level(logging.DEBUG)  # Capture every level the worker and the SDK emit
+    child = ChildWorker(tmp_path, "console", {"/api/v1/login": [401, {"detail": RAW_MARKER}]})  # Password rejected
+    try:  # Always clean up the child
+        reply = child.send({"op": "login", "credentials": {"email": "a@example.com", "password": "wrong-synthetic"}})
+        assert reply == {"ok": False, "reason": "login_rejected"}  # Fixed reason only
+        assert RAW_MARKER not in json.dumps(reply)  # The parent never sees the detail in a reply
+    finally:  # Stop the child before reading its console file
+        child.stop()  # Kill and reap it if it is still alive
+    assert RAW_MARKER in child.stderr_path.read_text(
+        encoding="utf-8"
+    )  # Evidence: the SDK console kept the detail in its file
+    worker_records = [record.getMessage() for record in caplog.records if record.name.startswith("src.mist.access")]
+    assert all(RAW_MARKER not in message for message in worker_records)  # Worker logs stay clean
+
+
+def test_in_process_sdk_logger_records_the_detail_documented_limit(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Known limit: the SDK logger records the Mist detail in the same process. The portal must not forward SDK logs."""
+    caplog.set_level(logging.DEBUG)  # Capture the SDK logger too
+    worker, _ = _in_process_worker(monkeypatch, {"/api/v1/login": [401, {"detail": RAW_MARKER}]})
+    _login(worker)  # Failed login in this process
+    sdk_messages = [record.getMessage() for record in caplog.records if record.name.startswith("mistapi")]
+    assert any(RAW_MARKER in message for message in sdk_messages)  # The limit is real, so it is recorded here

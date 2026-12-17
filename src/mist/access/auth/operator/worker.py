@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
@@ -24,6 +25,7 @@ logger = logging.getLogger(__name__)  # Module logger, named after this file
 MAX_REQUEST_BYTES = 4096  # Largest request line the worker accepts
 MAX_RESULT_ITEMS = 100  # Most rows returned for one list read
 MAX_RESPONSE_BYTES = 65536  # Largest serialized reply the worker sends
+DEFAULT_REQUEST_TIMEOUT_SECONDS = 20.0  # Longest time one command may run, and longest wait for the lock
 UUID_PATTERN = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )  # Org id shape
@@ -55,11 +57,13 @@ def _refusal(reason: str) -> dict[str, Any]:
 class OperatorWorker:
     """Hold one operator's SDK client and answer requests for it."""
 
-    def __init__(self, api_session: Any) -> None:
+    def __init__(self, api_session: Any, request_timeout_seconds: float = DEFAULT_REQUEST_TIMEOUT_SECONDS) -> None:
         """Bind the worker to one SDK client. The client is never shared."""
         self._api = api_session  # Authenticated client owned by this worker alone
         self._identity: OperatorIdentity | None = None  # Set only after a verified login
-        self._closed = False  # True after a failed login or a shutdown
+        self._closed = False  # True after a failed login, a shutdown, or a timeout
+        self._request_timeout = request_timeout_seconds  # Bound on one command and on the wait for the lock
+        self._lock = threading.Lock()  # Serializes commands, so concurrent callers never share a request
 
     @property
     def is_closed(self) -> bool:
@@ -67,9 +71,43 @@ class OperatorWorker:
         return self._closed  # Read the lifecycle flag
 
     def handle(self, request: dict[str, Any]) -> dict[str, Any]:
-        """Route one request to its handler and return the reply."""
+        """Run one command at a time, with a deadline, and return the reply."""
+        # pylint: disable=consider-using-with  # A bounded lock wait needs acquire(timeout), which has no with form
         if self._closed:  # A closed worker refuses every command
-            return _refusal("worker_closed")  # No command runs after a failure or a shutdown
+            return _refusal("worker_closed")  # No command runs after a failure, a shutdown, or a timeout
+        acquired = self._lock.acquire(timeout=self._request_timeout)  # Bounded wait for the previous command
+        if not acquired:  # The previous command did not finish in time
+            return _refusal("busy")  # Refuse instead of queueing without limit
+        try:  # The lock is released on every path
+            return self._run_bounded(request)  # The command runs under its deadline
+        finally:  # Always release the lock for the next caller
+            self._lock.release()  # Let the next command start
+
+    def _run_bounded(self, request: dict[str, Any]) -> dict[str, Any]:
+        """Run one command on a daemon thread, and close the worker when it misses its deadline."""
+        outcome: dict[str, Any] = {}  # The reply, set by the command thread
+        finished = threading.Event()  # Set when the command thread has a reply
+
+        def run_command() -> None:
+            """Run the command and record its reply, without any exception text."""
+            try:  # Catch every failure, so no exception text leaves the worker
+                outcome["reply"] = self._dispatch(request)  # The command's own reply
+            except Exception as error:  # pylint: disable=broad-exception-caught  # Only the error type name is kept
+                logger.info("Operator worker command failed with %s", type(error).__name__)  # Type only, no message
+                outcome["reply"] = _refusal("internal_error")  # Fixed reason, no exception text
+            finally:  # Signal the waiting caller on every path
+                finished.set()  # The reply is ready
+
+        threading.Thread(target=run_command, daemon=True).start()  # A daemon thread cannot hold the process open
+        if not finished.wait(self._request_timeout):  # The command missed its deadline
+            self._closed = True  # The worker stops, so the SDK call cannot be followed by another command
+            logger.error("Operator worker command timed out and the worker was closed")  # Log without request data
+            return _refusal("timeout")  # Fixed reason for the caller
+        reply: dict[str, Any] = outcome["reply"]  # The command finished in time
+        return reply  # The command's reply
+
+    def _dispatch(self, request: dict[str, Any]) -> dict[str, Any]:
+        """Route one request to its handler and return the reply."""
         operation = request.get("op")  # The command name chosen by the caller
         if operation == "shutdown":  # Stop the worker on request
             return self._shutdown()  # Close the worker

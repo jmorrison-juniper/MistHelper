@@ -103,19 +103,31 @@ Out of scope:
   - Two worker processes answer only for their own operator, and each exits on shutdown or end of input.
 - **Unproven.** The worker runs as the same OS user as the portal, so an operator with local access can
   read its memory. Input is trusted to come from the parent process only. The protocol has no
-  authentication, no timeout, and no rate limit. A Mist call that hangs blocks the worker. The
-  worker does not restart after a crash. Real Mist response shapes and status codes are untested.
-  Concurrent callers are not tested, because the worker handles one request at a time.
- All login tests use mocked HTTP and synthetic credentials. No test checks the
-  live Mist response shape for an MFA success.
- `mistapi.APIResponse.__init__` prints the full
+  authentication and no rate limit. The worker does not restart after a crash. Real Mist response
+  shapes and status codes are untested.
+- **Timeouts and serialization (mocked).** Each command runs on a daemon thread with a deadline of
+  `request_timeout_seconds`, which defaults to 20 seconds. A command that misses its deadline returns
+  `timeout`, and the worker closes, so no later command runs. Commands hold one lock. A caller that
+  waits longer than the deadline for the lock gets `busy`. Tests prove the timeout closes the worker,
+  a child process exits after a timeout, and three concurrent callers never overlap in the SDK.
+  A timed-out SDK call keeps its daemon thread until the underlying call returns. Only the process
+  exit ends it.
+- **SDK stderr containment (mocked).** The child process writes SDK console output to a file. The parent
+  reads only the reply lines. Tests prove the Mist detail is in the console file and not in any reply,
+  and not in the worker's own log records. In-process, the SDK logger still records the Mist detail.
+  The portal must not forward `mistapi` log records.
+- **Still unproven.** Concurrent callers across separate processes. A hung call that the daemon thread
+  never releases. Memory of a timed-out call. Real Mist timing and response shapes.
+- **SDK response logging (issue #5143).** `mistapi.APIResponse.__init__` prints the full
   response body with `console.debug` on an HTTP status of 400 or more, or when the body has an
   `error` field. `mist_get("/api/v1/self")` uses that path. The module cannot suppress that
   output without changing the process-global SDK console. The default console level (INFO)
   hides it, but a debug console level exposes the body. Do not enable debug console logging
   on a portal that serves operators.
+- **Evidence limit.** All login tests use mocked HTTP and synthetic credentials. No test checks the
+  live Mist response shape for an MFA success.
 
 ## Verification
 
-- Unit tests in `tests/unit/operator_auth/` cover each FR with fakes. No test calls Mist.
+- Unit tests in `tests/unit/mist_access_auth_operator/` cover each FR with fakes. No test calls Mist.
 - The existing web portal test suite must still pass.
