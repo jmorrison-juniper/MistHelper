@@ -51,6 +51,24 @@ def fake_mh() -> Any:
     return module  # WHY: the exporter receives one stand-in for every resolved dependency.
 
 
+def _answer_prompts(answers: dict[str, str]) -> MagicMock:
+    """Answer each operator prompt by its context name and fail on any other prompt.
+
+    Why:
+        Menu 238 asks the mode question first and the MSP picker second. Answering
+        by context keeps each test on the prompt it targets and reports a stray prompt.
+    """
+
+    def respond(_prompt: str, *_args: Any, **keywords: Any) -> str:
+        """Return the scripted answer for the prompt context, or fail the test."""
+        context = keywords.get("context")  # The exporter names each prompt context.
+        if context not in answers:  # A prompt that the test did not script is a failure.
+            raise AssertionError(f"unexpected operator prompt: {context}")
+        return answers[context]
+
+    return MagicMock(side_effect=respond)
+
+
 class TestFetch:
     """Cover ``_fetch``, which owns the SDK call and normalizes the body."""
 
@@ -160,18 +178,16 @@ class TestLicensesEntryPoint:
     """Cover ``licenses``, the menu 238 entry point."""
 
     @pytest.mark.parametrize(
-        ("selection", "input_method"),
+        "selection",
         [
-            (None, "prompt_msp_id"),  # WHY: no cached grants use the existing manual prompt.
-            ("", "safe_input"),  # WHY: blank input cancels a numbered choice.
-            ("q", "safe_input"),  # WHY: q cancels without reaching the SDK.
-            ("99", "safe_input"),  # WHY: an out-of-range choice must abort.
-            ("invalid", "safe_input"),  # WHY: a non-number must abort.
+            None,  # WHY: no cached grants use the existing manual prompt.
+            "",  # WHY: blank input cancels a numbered choice.
+            "q",  # WHY: q cancels without reaching the SDK.
+            "99",  # WHY: an out-of-range choice must abort.
+            "invalid",  # WHY: a non-number must abort.
         ],
     )
-    def test_aborts_before_any_api_call_when_the_operator_declines(
-        self, fake_mh: Any, selection: str | None, input_method: str
-    ) -> None:
+    def test_aborts_before_any_api_call_when_the_operator_declines(self, fake_mh: Any, selection: str | None) -> None:
         """A missing identifier, a cancel, or an invalid choice must stop safely."""
         fake_mh.msp_privileges = (  # WHY: only selection inputs need cached grants.
             []  # WHY: None selects the existing manual-ID prompt.
@@ -182,16 +198,16 @@ class TestLicensesEntryPoint:
             ]
         )
         sdk_callable = MagicMock()  # WHY: assert the SDK is never reached.
+        answers = {"msp_license.mode": "1"}  # WHY: the default MSP export answers the mode question first.
+        if selection is not None:  # WHY: a grant picker answer comes after the mode answer.
+            answers["input_utils.msp_id"] = selection
         with (  # Isolate the cache, input, and SDK dependencies.
             patch(  # Provide session state without using the active application.
                 "src.operations.exporting.export.msp_license_exporter.SourceDependencyResolver",
                 fake_mh,
             ),
-            patch.object(  # WHY: supply the selected input path without reading the terminal.
-                InputUtils,
-                input_method,
-                return_value=None if selection is None else selection,
-            ),
+            patch.object(InputUtils, "safe_input", _answer_prompts(answers)),  # Script the mode and picker prompts.
+            patch.object(InputUtils, "prompt_msp_id", return_value=None),  # WHY: the manual fallback declines.
             patch.object(mistapi.api.v1.msps.licenses, "listMspLicenses", sdk_callable),  # Stub the Mist SDK call.
         ):
             MSPLicenseExporter.licenses()  # WHY: exercise the menu path with safe input.
@@ -209,6 +225,7 @@ class TestLicensesEntryPoint:
                 "src.operations.exporting.export.msp_license_exporter.SourceDependencyResolver",
                 fake_mh,
             ),
+            patch.object(InputUtils, "safe_input", _answer_prompts({"msp_license.mode": "1"})),  # Default MSP path.
             patch.object(  # WHY: fail the test if the single-grant path asks for an ID.
                 InputUtils,
                 "prompt_msp_id",
@@ -257,10 +274,10 @@ class TestLicensesEntryPoint:
                 "src.operations.exporting.export.msp_license_exporter.SourceDependencyResolver",
                 fake_mh,
             ),
-            patch.object(  # Test both numbered CLI choices and exact portal IDs.
+            patch.object(  # Answer the mode question with the default MSP export and the picker with the choice.
                 InputUtils,
                 "safe_input",
-                return_value=selection,
+                _answer_prompts({"msp_license.mode": "1", "input_utils.msp_id": selection}),
             ) as selection_prompt,
             patch.object(  # Fail if the cached grant path requests a manual ID.
                 InputUtils,
@@ -273,7 +290,7 @@ class TestLicensesEntryPoint:
             MSPLicenseExporter.licenses()  # WHY: exercise numbered and web-portal selection.
         fetch.assert_called_once_with(expected_msp_id)  # WHY: use the grant that the operator selected.
         discovery_call.assert_not_called()  # WHY: use cached grants without another Mist request.
-        selection_prompt.assert_called_once_with(  # WHY: keep the named answer compatible with the portal.
+        selection_prompt.assert_any_call(  # WHY: keep the named answer compatible with the portal.
             "Select MSP by number, or q to cancel: ", allow_empty=True, context="input_utils.msp_id"
         )
         expected_labels = ("North MSP", "role: admin", "MSP-msp-two", "role: read")  # WHY: expose names and roles.
@@ -291,6 +308,7 @@ class TestLicensesEntryPoint:
                 "src.operations.exporting.export.msp_license_exporter.SourceDependencyResolver",
                 fake_mh,
             ),
+            patch.object(InputUtils, "safe_input", _answer_prompts({"msp_license.mode": "1"})),  # Default MSP path.
             patch.object(InputUtils, "prompt_msp_id", return_value="msp-1"),  # Select the fixture MSP.
             patch.object(  # Return an empty license response.
                 MSPLicenseExporter._MSPLicenseSource, "_fetch", return_value={}
@@ -307,6 +325,7 @@ class TestLicensesEntryPoint:
                 "src.operations.exporting.export.msp_license_exporter.SourceDependencyResolver",
                 fake_mh,
             ),
+            patch.object(InputUtils, "safe_input", _answer_prompts({"msp_license.mode": "1"})),  # Default MSP path.
             patch.object(InputUtils, "prompt_msp_id", return_value="msp-1"),  # Select the fixture MSP.
             patch.object(  # WHY: inject an SDK failure before the exporter writes files.
                 MSPLicenseExporter._MSPLicenseSource,  # Target the nested source that owns the SDK call.

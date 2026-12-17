@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Organization license history - {{ config.PORTAL.title }}{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('licensing_comparison.static', filename='licensing_comparison.css') }}">
+{% endblock %}
+{% block content %}
+<div class="licensing-dashboard" data-testid="license-history-root" data-session-available="{{ 'true' if session_available else 'false' }}">
+  <header class="licensing-header">
+    <h1>Organization license history export</h1>
+    <p>Export license records, order numbers, start and end dates, and current consumption for each selected organization.</p>
+    <p><a href="{{ url_for('licensing_comparison.comparison_page') }}" data-testid="license-comparison-link">Back to license comparison</a></p>
+  </header>
+  {% if not session_available %}
+  <div class="licensing-notice" role="alert" data-testid="history-missing-session">
+    The Mist API session is not available. Sign in again, then reload this page.
+  </div>
+  {% endif %}
+
+  <section class="licensing-panel" aria-labelledby="history-selection-heading">
+    <div class="licensing-panel-heading">
+      <h2 id="history-selection-heading">Organizations</h2>
+      <div class="licensing-actions">
+        <button id="history-select-all" class="licensing-secondary" type="button" data-testid="history-select-all" disabled>Select all</button>
+        <button id="history-clear-all" class="licensing-secondary" type="button" data-testid="history-clear-all" disabled>Clear selection</button>
+      </div>
+    </div>
+    <div id="history-organization-list" class="licensing-organizations" role="group" aria-label="Organizations" data-testid="history-organization-list"></div>
+    <p class="licensing-status">
+      Selected: <span id="history-selected-count" data-testid="history-selected-count">0</span>
+    </p>
+    <ul id="history-selected-names" data-testid="history-selected-names" aria-label="Selected organizations"></ul>
+  </section>
+
+  <section class="licensing-panel" aria-labelledby="history-export-heading">
+    <div class="licensing-panel-heading">
+      <h2 id="history-export-heading">Export</h2>
+      <button id="history-export-button" type="button" data-testid="history-export-button" disabled>Export selected organizations</button>
+    </div>
+    <p>Each export writes JSON, YAML, and CSV from one read of Mist. Excluded organizations receive no license request.</p>
+    <p id="history-status" class="licensing-status" role="status" aria-live="polite" data-testid="history-status" data-tone="info"></p>
+    <ul id="history-discovery-errors" data-testid="history-discovery-errors" aria-label="Discovery problems"></ul>
+    <ul id="history-download-list" data-testid="history-download-list" aria-label="Export files"></ul>
+  </section>
+
+  <p class="licensing-attribution">
+    <strong>Source attribution:</strong> MistOrgLicensingComparison by jmorrison-juniper is licensed under
+    <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>.
+  </p>
+</div>
+{% endblock %}
+{% block extra_scripts %}
+<script defer src="{{ url_for('licensing_comparison.static', filename='license_history.js') }}"></script>
+{% endblock %}

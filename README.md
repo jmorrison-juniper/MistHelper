@@ -38,6 +38,7 @@ Use MistHelper for one of these tasks.
 | You need | Start at |
 |----------|----------|
 | The full organization in a CSV file or a database | [Menu reference](documentation/menu_reference.md) |
+| Licensing records for selected MSP organizations in CSV, JSON, and YAML | [Menu 238 licensing workflow](specs/numbered/0/0/1/3/1/1/0/0/5150-msp-license-export/design/quickstart.md) |
 | The same export on a schedule | [Command line reference](documentation/cli-reference.md) |
 | A record of a site before a firmware upgrade and after it | [Upgrade capture portal](documentation/upgrade_capture_portal.md) |
 | A feed for Prometheus, Grafana, or an SNMP poller | [Operator guide](documentation/operator-guide.md) |

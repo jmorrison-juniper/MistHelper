@@ -61,6 +61,30 @@ def test_generator_calls_route_helper() -> None:
     assert "$featureDir = Join-Path $specsDir $branchName" not in source
 
 
+@pytest.mark.parametrize("redirects", [False, True])
+def test_route_distinguishes_cloud_placeholders_from_links(tmp_path: Path, redirects: bool) -> None:
+    """Accept nonredirecting cloud placeholders but reject directory links."""
+    pwsh = shutil.which("pwsh")
+    if pwsh is None:
+        pytest.fail("Install pwsh to verify directory ownership.")
+    environment = dict(os.environ, ROUTE_ROOT=str(tmp_path), REDIRECTS=str(redirects).lower())
+    command = (
+        f". '{ROUTE_SCRIPT}'; "
+        "function Get-Item { param($LiteralPath, [switch]$Force, $ErrorAction); "
+        "$linkType = if ($env:REDIRECTS -eq 'true') { 'Junction' } else { $null }; "
+        "return [pscustomobject]@{ PSIsContainer = $true; "
+        "Attributes = [IO.FileAttributes]::ReparsePoint; LinkType = $linkType } }; "
+        "Get-SpecDirectoryCount -Path $env:ROUTE_ROOT"
+    )
+    result = subprocess.run([pwsh, "-NoProfile", "-Command", command], env=environment, text=True, capture_output=True)
+    if redirects:
+        assert result.returncode != 0
+        assert "Unsafe feature directory" in result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == "0"
+
+
 def test_powershell_route_reports_environment() -> None:
     """Run PowerShell when available or report its absence explicitly."""
     pwsh = shutil.which("pwsh")
@@ -293,7 +317,14 @@ def test_unsafe_feature_selection_fails(tmp_path: Path, case: str) -> None:
         selected = fixture.feature(str(parent.relative_to(tmp_path) / "design" / "child"))
     if case == "symlink":
         selected = tmp_path / "specs" / "linked"
-        selected.symlink_to(parent, target_is_directory=True)
+        if os.name == "nt":
+            subprocess.run(
+                [os.environ["COMSPEC"], "/c", "mklink", "/J", str(selected), str(parent)],
+                check=True,
+                capture_output=True,
+            )
+        else:
+            selected.symlink_to(parent, target_is_directory=True)
     before = snapshot_tree(tmp_path)
     result = fixture.run("check-prerequisites.ps1", selected, "-Json", "-RequireSpec")
     assert result.returncode != 0
@@ -404,7 +435,7 @@ def test_non_file_source_blocks_prerequisites_without_mutation(tmp_path: Path) -
 
 
 @pytest.mark.skipif(
-    os.name == "nt" or os.geteuid() == 0, reason="Directory permission checks need a non-root POSIX user."
+    sys.platform == "win32" or os.geteuid() == 0, reason="Directory permission checks need a non-root POSIX user."
 )
 def test_unreadable_source_blocks_prerequisites_without_mutation(tmp_path: Path) -> None:
     """Reject a source directory that denies feature-file access."""

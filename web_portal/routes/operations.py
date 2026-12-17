@@ -103,6 +103,8 @@ class PickList(list):
 
 operations_bp = Blueprint("operations", __name__)
 operations_bp.register_blueprint(firmware_policy_bp)  # Reuse portal CSRF and address access controls.
+MSP_LICENSE_HISTORY_MENU = "238"  # Menu whose organization history workflow has its own page.
+MSP_LICENSE_HISTORY_URL = "/license-history"  # Page that serves the organization selector and export.
 
 
 @operations_bp.route("/operations")
@@ -144,6 +146,17 @@ def run_operation():
     """Start an operation execution in a background thread."""
     data = request.get_json(silent=True) or {}
     menu_number = str(data.get("menu_number", ""))
+    if menu_number == MSP_LICENSE_HISTORY_MENU:  # Generic prompts cannot drive the selector, so refuse them.
+        logger.info("Refused a generic run of menu 238 and named the license history page.")  # Log the refusal.
+        return (
+            jsonify(
+                {
+                    "error": "Menu 238 uses the organization license history page. Open /license-history instead.",
+                    "workflow_url": MSP_LICENSE_HISTORY_URL,
+                }
+            ),
+            400,
+        )
     parameters = data.get("parameters", {})
     input_answers = parameters.get("input_answers", [])
     if input_answers:

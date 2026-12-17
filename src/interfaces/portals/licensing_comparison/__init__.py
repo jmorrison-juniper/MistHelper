@@ -11,5 +11,6 @@ licensing_comparison_bp = Blueprint(
 )
 
 from src.interfaces.portals.licensing_comparison import routes as _routes  # noqa: E402,F401
+from src.interfaces.portals.licensing_comparison.export.history import routes as _history_routes  # noqa: E402,F401
 
 __all__ = ["licensing_comparison_bp"]

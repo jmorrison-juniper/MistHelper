@@ -27,8 +27,8 @@ flowchart LR
     root --> f_sites_mxedges["sites/mxedges<br/>5 menu options"]
     root --> f_const_countries["const/countries<br/>4 menu options"]
     root --> f_const_device_models["const/device_models<br/>4 menu options"]
+    root --> f_msps_orgs["msps/orgs<br/>4 menu options"]
     root --> f_orgs_devices["orgs/devices<br/>4 menu options"]
-    root --> f_orgs_inventory["orgs/inventory<br/>4 menu options"]
     root --> more["173 more families"]
 ```
 
@@ -1105,12 +1105,29 @@ flowchart LR
 
 - Title: Export the license entitlement, usage, and subscriptions for an MSP (listMspLicenses)
 - Handler: `MSPLicenseExporter.licenses`
-- Shared helpers: [`DataExporter`](Menu-API-Endpoints#dataexporter), [`InputUtils`](Menu-API-Endpoints#inpututils), [`SourceDependencyResolver`](Menu-API-Endpoints#sourcedependencyresolver)
-- Endpoints: 1
+- Shared helpers: [`DataExporter`](Menu-API-Endpoints#dataexporter), [`InputUtils`](Menu-API-Endpoints#inpututils), [`RateLimitingUtils`](Menu-API-Endpoints#ratelimitingutils), [`SourceDependencyResolver`](Menu-API-Endpoints#sourcedependencyresolver)
+- Endpoints: 5
+
+```mermaid
+flowchart LR
+    menu["Menu 238: Export the<br/>license entitlement,<br/>usage..."]
+    menu --> c1["LicenseHistory<br/>Collector"]
+    c1 --> e1["GET<br/>/api/v1/orgs<br/>/{org_id}/licenses"]
+    c1 --> e2["GET<br/>/api/v1/orgs<br/>/{org_id}/licenses<br/>/usages"]
+    menu --> c2["OrganizationAccess"]
+    c2 --> e3["GET<br/>/api/v1/msps<br/>/{msp_id}/orgs"]
+    c2 --> e4["GET<br/>/api/v1/self"]
+    menu --> c3["MSPLicenseExporter"]
+    c3 --> e5["GET<br/>/api/v1/msps<br/>/{msp_id}/licenses"]
+```
 
 | Method | Path | SDK function | Called from | Found by |
 | - | - | - | - | - |
 | GET | `/api/v1/msps/{msp_id}/licenses` | [`msps.licenses.listMspLicenses`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/msps/licenses/list-msp-licenses) | [`MSPLicenseExporter._MSPLicenseSource._fetch`](https://github.com/jmorrison-juniper/MistHelper/blob/main/src/operations/exporting/export/msp_license_exporter.py) | Call |
+| GET | `/api/v1/msps/{msp_id}/orgs` | [`msps.orgs.listMspOrgs`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/msps/orgs/list-msp-orgs) | [`OrganizationAccess._msp_organizations`](https://github.com/jmorrison-juniper/MistHelper/blob/main/src/interfaces/portals/licensing_comparison/api.py) | Call |
+| GET | `/api/v1/orgs/{org_id}/licenses` | [`orgs.licenses.getOrgLicensesSummary`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/orgs/licenses/get-org-licenses-summary) | [`LicenseHistoryCollector._collect_one`](https://github.com/jmorrison-juniper/MistHelper/blob/main/src/interfaces/portals/licensing_comparison/export/history/collection.py) | Call |
+| GET | `/api/v1/orgs/{org_id}/licenses/usages` | [`orgs.licenses.getOrgLicensesBySite`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/orgs/licenses/get-org-licenses-by-site) | [`LicenseHistoryCollector._collect_one`](https://github.com/jmorrison-juniper/MistHelper/blob/main/src/interfaces/portals/licensing_comparison/export/history/collection.py) | Call |
+| GET | `/api/v1/self` | [`self.self.getSelf`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/self/account/get-self) | [`OrganizationAccess.discover`](https://github.com/jmorrison-juniper/MistHelper/blob/main/src/interfaces/portals/licensing_comparison/api.py) | Reference |
 
 ## Menu 240
 
