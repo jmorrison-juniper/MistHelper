@@ -99,7 +99,7 @@ def test_read_before_login_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_self_read_returns_only_allowed_fields(monkeypatch: pytest.MonkeyPatch) -> None:
     """After login, the self read returns only the allowlisted fields."""
     worker, _ = _in_process_worker(monkeypatch, _operator_routes(OPERATOR_A_USER, ORG_A, _sites(1)))
-    assert _login(worker)["identity"] == {"mist_user_id": OPERATOR_A_USER}  # Verified identity
+    assert _login(worker)["identity"]["mist_user_id"] == OPERATOR_A_USER  # Verified identity
     reply = worker.handle({"op": "read", "name": "self"})  # The allowlisted self read
     assert reply["ok"] is True and reply["data"] == {
         "id": OPERATOR_A_USER,
@@ -334,16 +334,14 @@ def test_child_workers_hold_separate_sessions_and_terminate(tmp_path: Path) -> N
     child_a = ChildWorker(tmp_path, "a", _operator_routes(OPERATOR_A_USER, ORG_A, _sites(1)))  # Operator one
     child_b = ChildWorker(tmp_path, "b", _operator_routes(OPERATOR_B_USER, ORG_B, _sites(1)))  # Operator two
     try:
-        assert child_a.send({"op": "login", "credentials": {"email": "a@example.com", "password": SYNTHETIC_PASSWORD}})[
-            "identity"
-        ] == {
-            "mist_user_id": OPERATOR_A_USER
-        }  # Operator one verified inside its own process
-        assert child_b.send({"op": "login", "credentials": {"email": "b@example.com", "password": SYNTHETIC_PASSWORD}})[
-            "identity"
-        ] == {
-            "mist_user_id": OPERATOR_B_USER
-        }  # Operator two verified inside its own process
+        login_a = child_a.send(
+            {"op": "login", "credentials": {"email": "a@example.com", "password": SYNTHETIC_PASSWORD}}
+        )
+        assert login_a["identity"]["mist_user_id"] == OPERATOR_A_USER  # Operator one verified inside its own process
+        login_b = child_b.send(
+            {"op": "login", "credentials": {"email": "b@example.com", "password": SYNTHETIC_PASSWORD}}
+        )
+        assert login_b["identity"]["mist_user_id"] == OPERATOR_B_USER  # Operator two verified inside its own process
         assert child_a.send({"op": "read", "name": "org_sites", "args": {"org_id": ORG_A}})["data"] == [
             {"id": "site-0", "name": "n" * 8}
         ]  # Each process reads its own org

@@ -66,6 +66,11 @@ class WorkerClient:  # pylint: disable=too-many-instance-attributes  # Each attr
         self._answered_once = False  # False until the first reply, which uses the startup deadline
         self._closed = False  # True once the process has been ended for any reason
 
+    @property
+    def session_id(self) -> str:
+        """Return the operator session this client serves."""
+        return self._session_id  # Read-only binding, set once at construction
+
     def request(self, session_id: str, operation: dict[str, Any]) -> dict[str, Any]:
         """Send one allowed operation and return its reply, or a fixed refusal."""
         if session_id != self._session_id:  # Another operator must not reach this worker

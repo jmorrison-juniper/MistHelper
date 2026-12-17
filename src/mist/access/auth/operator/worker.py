@@ -167,7 +167,13 @@ class OperatorWorker:
             return self._fail_login("not_verified")  # Close the worker
         self._identity = identity  # Keep the verified identity for org checks
         logger.info("Operator worker authenticated for %s", identity.mist_user_id)  # Log without the email
-        return {"ok": True, "reason": REASON_AUTHENTICATED, "identity": {"mist_user_id": identity.mist_user_id}}
+        identity_reply = {  # Verified identity evidence the parent needs for org and MSP checks
+            "mist_user_id": identity.mist_user_id,
+            "email": identity.email,
+            "org_roles": dict(identity.org_roles),
+            "msp_operator": identity.msp_operator,
+        }
+        return {"ok": True, "reason": REASON_AUTHENTICATED, "identity": identity_reply}
 
     def _fail_login(self, reason: str) -> dict[str, Any]:
         """Close the worker after a failed login, so later commands are refused."""
