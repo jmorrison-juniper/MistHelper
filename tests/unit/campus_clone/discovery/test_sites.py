@@ -9,12 +9,10 @@ import pytest
 import requests
 from requests.structures import CaseInsensitiveDict
 
-from src.interfaces.campus_clone.discovery.site.sites import (
-    DiscoveryBounds,
-    SiteDiscovery,
-    SiteDiscoveryError,
-    SiteDiscoveryResult,
-)
+from src.interfaces.campus_clone.discovery.site.site_list.composition import SiteDiscoveryComposition
+from src.interfaces.campus_clone.discovery.site.site_list.schema.errors import SiteDiscoveryError
+from src.interfaces.campus_clone.discovery.site.site_list.schema.inputs import DiscoveryBounds
+from src.interfaces.campus_clone.discovery.site.site_list.schema.records import SiteDiscoveryResult
 
 ORG_ID = "11111111-2222-4333-8444-555555555555"  # Valid organization ID that every request uses
 OTHER_ORG_ID = "99999999-2222-4333-8444-555555555555"  # Organization ID that entries must not name
@@ -91,7 +89,7 @@ def discover(
 ) -> tuple[SiteDiscoveryResult, ScriptedSiteList]:
     """Run one discovery against scripted pages and return the result with its recorded calls."""
     fake = ScriptedSiteList(pages)  # Build the scripted read function
-    result = SiteDiscovery(list_function=fake).discover(object(), org_id, bounds)  # Run once
+    result = SiteDiscoveryComposition(fake).discovery().discover(object(), org_id, bounds)  # Run once
     return result, fake
 
 
@@ -103,7 +101,7 @@ def expect_error(
     """Run a discovery that must fail with a message that matches the pattern, then return the recorded calls."""
     fake = ScriptedSiteList(pages)  # Build the scripted read function
     with pytest.raises(SiteDiscoveryError, match=message):
-        SiteDiscovery(list_function=fake).discover(object(), ORG_ID, bounds)  # Must raise, never return
+        SiteDiscoveryComposition(fake).discovery().discover(object(), ORG_ID, bounds)  # Must raise, never return
     return fake
 
 
@@ -165,7 +163,7 @@ def test_authorization_failure_is_named(status: int, caplog: pytest.LogCaptureFi
     caplog.set_level(logging.DEBUG)  # Capture every log line that the module writes
     page = FakeResponse(status_code=status, data={"detail": SECRET_TEXT})
     with pytest.raises(SiteDiscoveryError, match="authorization is missing"):
-        SiteDiscovery(list_function=ScriptedSiteList({1: page})).discover(object(), ORG_ID)
+        SiteDiscoveryComposition(ScriptedSiteList({1: page})).discovery().discover(object(), ORG_ID)
     assert SECRET_TEXT not in caplog.text  # The body must never reach a log
 
 
@@ -308,7 +306,7 @@ def test_invalid_organization_id_makes_no_request() -> None:
     """A malformed organization ID must fail before the read function is called."""
     fake = ScriptedSiteList({})
     with pytest.raises(SiteDiscoveryError):
-        SiteDiscovery(list_function=fake).discover(object(), "not-an-org")
+        SiteDiscoveryComposition(fake).discovery().discover(object(), "not-an-org")
     assert fake.calls == []
 
 
@@ -317,7 +315,7 @@ def test_transport_failure_hides_exception_text_and_secret(caplog: pytest.LogCap
     caplog.set_level(logging.DEBUG)  # Capture every log line that the module writes
     error = requests.ConnectionError(f"connection failed token={SECRET_TEXT}")  # Error with a secret in its text
     with pytest.raises(SiteDiscoveryError) as raised:
-        SiteDiscovery(list_function=ScriptedSiteList({1: error})).discover(object(), ORG_ID)
+        SiteDiscoveryComposition(ScriptedSiteList({1: error})).discovery().discover(object(), ORG_ID)
     assert raised.value.__cause__ is None  # The SDK exception was not chained
     assert SECRET_TEXT not in str(raised.value)  # The message does not carry the secret
     assert SECRET_TEXT not in caplog.text  # The log carries only the error type name
@@ -330,7 +328,7 @@ def test_connection_timeout_on_later_page_fails_without_partial_result(caplog: p
     timeout = requests.exceptions.Timeout(f"read timed out token={SECRET_TEXT}")  # Timeout with a secret in its text
     fake = ScriptedSiteList({1: pages[1], 2: timeout})  # Page one succeeds, page two times out
     with pytest.raises(SiteDiscoveryError, match="before a response") as raised:
-        SiteDiscovery(list_function=fake).discover(object(), ORG_ID, DiscoveryBounds(page_size=1))
+        SiteDiscoveryComposition(fake).discovery().discover(object(), ORG_ID, DiscoveryBounds(page_size=1))
     assert [call[3] for call in fake.calls] == [1, 2]  # The timeout stops the read on page two
     assert raised.value.__cause__ is None  # The SDK timeout was not chained
     assert SECRET_TEXT not in str(raised.value)  # The message does not carry the secret
@@ -370,7 +368,7 @@ def test_real_sdk_call_uses_only_mist_get_and_sends_paging_query() -> None:
             raise AssertionError("write method mist_post_file must not be called")
 
     session = ReadOnlySession(FakeResponse(data=[site_entry(1)], headers=headers(1, 100, 1)))
-    result = SiteDiscovery().discover(session, ORG_ID)  # Use the default SDK read function
+    result = SiteDiscoveryComposition().discovery().discover(session, ORG_ID)  # Use the default SDK read function
     assert session.get_calls == [(f"/api/v1/orgs/{ORG_ID}/sites", {"limit": "100", "page": "1"})]
     assert [record.site_id for record in result.sites] == [site_uuid(1)]
 

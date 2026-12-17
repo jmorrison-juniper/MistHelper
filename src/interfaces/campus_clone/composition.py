@@ -15,8 +15,8 @@ from src.interfaces.campus_clone.discovery.msp_orgs import MspOrgDiscovery
 from src.interfaces.campus_clone.discovery.site.devices.schema.errors import SiteDeviceInventoryError
 from src.interfaces.campus_clone.discovery.site.devices.schema.inputs import DeviceInventoryBounds
 from src.interfaces.campus_clone.discovery.site.devices.wiring import build_site_device_inventory
+from src.interfaces.campus_clone.discovery.site.site_list.composition import SiteDiscoveryComposition
 from src.interfaces.campus_clone.discovery.site.site_ownership import SiteOwnershipError, SiteOwnershipVerifier
-from src.interfaces.campus_clone.discovery.site.sites import SiteDiscovery
 from src.interfaces.campus_clone.domain.device_selection import Device, DeviceSelector
 
 LOGGER = logging.getLogger(__name__)
@@ -86,7 +86,7 @@ class ReadOnlySelection:
     def _site_rows(self, session: object, org_id: str) -> list[dict[str, str]]:
         """Convert validated site records without inventing a missing name."""
         self._require_session(session)
-        result = SiteDiscovery().discover(self._session, org_id)
+        result = SiteDiscoveryComposition().discovery().discover(self._session, org_id)
         return [
             {"id": site.site_id, "org_id": site.org_id, "name": site.name if site.name else "[Name not reported]"}
             for site in result.sites

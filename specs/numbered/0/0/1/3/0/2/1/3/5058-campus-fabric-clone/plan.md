@@ -47,8 +47,24 @@ The feature record contains `spec.md`, `plan.md`, `tasks.md`, and supporting art
 
 The proposed implementation uses `src/interfaces/campus_clone/`, with independent domain, adapter, execution, and interface boundaries. Confirm the repository hierarchy guard before adding it. CLI integration requires `MistHelper.py` and `src/foundation/support/utils/operation_registry.py`. The web integration must use an existing safe extension point or wait for ownership of `web_portal/app.py`. Relevant test roots are `tests/unit/`, `tests/integration/`, `tests/contract/`, and `tests/e2e/`.
 
-The site list and ownership modules use `src.interfaces.campus_clone.discovery.site`. Their logger
-names and class `__module__` values use the new paths. No compatibility import remains.
+The site list module is split into the `src.interfaces.campus_clone.discovery.site.site_list` package. The old module
+`src.interfaces.campus_clone.discovery.site.sites` no longer exists, and no compatibility import remains. Its parts are
+`schema` (errors, inputs, records, `read_protocols`, and `page_protocols`), `rules` (field, headers, paging_math,
+page_shape, and inventory checks), `behavior` (`reader` and `page_validator`), and `composition`. The
+`behavior` modules receive every rule through their constructors, and they import only `schema`. The `composition`
+module is the only place that wires the concrete classes and the Mist SDK read function together.
+Logger names: `src.interfaces.campus_clone.discovery.site.site_list.behavior.reader` and
+`src.interfaces.campus_clone.discovery.site.site_list.behavior.page_validator`. The former logger name was
+`src.interfaces.campus_clone.discovery.site.sites`. The other site list modules define no logger.
+Class `__module__` values: `SiteDiscovery` uses `...site_list.behavior.reader`, and `SiteResponseValidator` uses
+`...site_list.behavior.page_validator`. The original class name `SiteResponseValidator` is kept, and no alias
+exists. `SiteDiscoveryError`, `DiscoveryBounds`, `SiteRecord`, `PageMetadata`,
+`PageResult`, and `SiteDiscoveryResult` use the `...site_list.schema` modules `errors`, `inputs`, and `records`.
+The Protocols use `...site_list.schema.read_protocols` and `...site_list.schema.page_protocols`.
+`FieldRules`, `HeaderRules`, `PagingMath`, `PageShapeRules`, `ResponseStatusRules`, and `InventoryRules` use
+`...site_list.rules` modules `field_rules`, `headers`, `paging_math`, `page_shape`, and `inventory`.
+`SiteDiscoveryComposition` uses `...site_list.composition`.
+The site ownership module stays at `src.interfaces.campus_clone.discovery.site.site_ownership`, and its logger name is unchanged.
 The address validation and translation modules use `src.interfaces.campus_clone.domain.addressing`.
 Their class `__module__` values use the new paths. No compatibility import remains.
 The lab address planner uses the package `src.interfaces.campus_clone.planning.addressing`. Its modules are `rules`, `schemas`, `validation`, `placement`, and `allocator`. The `rules` module holds the errors and the shared CIDR and collision domain rules, and it imports no sibling. The `schemas` module validates each record in its constructor with those rules. The `validation` module rebuilds and checks the text at each allocation with the same rules. The `allocator` and `placement` modules import only `rules` and `schemas`. The allocator receives its input builder and placer through its constructor. The `planning/composition.py` module is the only place that wires the concrete classes. Their logger names and class `__module__` values use the new paths. No compatibility import remains.
