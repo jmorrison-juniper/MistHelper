@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import sys
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, TextIO
@@ -266,7 +267,13 @@ class BundleFiles:
 
     @staticmethod
     def identity(status: os.stat_result) -> tuple[int, ...]:
-        """Include change time so timestamp restoration cannot conceal a source edit."""
+        """Include change time on POSIX so timestamp restoration cannot conceal a source edit.
+
+        Windows reports a change time for an open handle that differs from the path status, so it is omitted there.
+        The file id, size, and modification time still bind the read to the same file.
+        """
+        if sys.platform == "win32":  # Windows change time differs between a path and an open handle.
+            return (status.st_dev, status.st_ino, status.st_size, status.st_mtime_ns)
         return (status.st_dev, status.st_ino, status.st_size, status.st_mtime_ns, status.st_ctime_ns)
 
     def unchanged(self, bundle: RestoreBundle) -> None:

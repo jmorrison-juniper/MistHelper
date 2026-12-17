@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import json
+import os
 import stat
 import subprocess
 from pathlib import Path
@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from src.operations.execution.firmware_policy.recovery.backup import WINDOWS_ACL_QUERY, BackupAccess
+from src.operations.execution.firmware_policy.recovery.backup import BackupAccess
 from src.operations.execution.firmware_policy.sdk import PolicyError
 
 
@@ -30,34 +30,24 @@ def acl_document() -> dict[str, Any]:
     }
 
 
-def test_windows_query_uses_fixed_script_literal_path_and_bounded_execution(
-    tmp_path: Path, monkeypatch: Any, acl_document: dict[str, Any]
-) -> None:
-    """A path with shell punctuation must never enter the PowerShell command text."""
-    monkeypatch.setenv("SystemRoot", str(tmp_path))
-    path = tmp_path / "a'; Write-Output unwanted;'.json"
-    calls = []
+@pytest.mark.skipif(os.name != "nt", reason="The Windows ACL reader reads only Windows security descriptors.")
+def test_windows_reader_accepts_a_private_file_and_refuses_another_account(tmp_path: Path) -> None:
+    """Read the real owner and access entries: the owner passes, and a granted local user is refused."""
+    path = tmp_path / "private.json"
+    path.write_text("{}", encoding="utf-8")
+    BackupAccess.windows(path)  # The owner-only inherited ACL is the private baseline.
+    subprocess.run(["icacls", str(path), "/grant", "*S-1-5-32-545:(R)"], capture_output=True, check=True)
+    with pytest.raises(PolicyError, match="another account"):  # A granted Users entry must stop the decision.
+        BackupAccess.windows(path)
 
-    def query(command: list[str], **options: Any) -> Any:
-        """Inspect the exact subprocess boundary without starting Windows software."""
-        calls.append(command)
-        assert command == [
-            str(tmp_path / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"),
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            WINDOWS_ACL_QUERY,
-        ]
-        assert str(path) not in command[-1]
-        assert options["env"]["MISTHELPER_BACKUP_ACL_PATH"] == str(path)
-        assert options["timeout"] == 10
-        assert options["check"] is True
-        assert "shell" not in options
-        return SimpleNamespace(stdout=json.dumps(acl_document))
 
-    monkeypatch.setattr(subprocess, "run", query)
-    BackupAccess.windows(path)
-    assert len(calls) == 1
+@pytest.mark.skipif(os.name != "nt", reason="The Windows ACL reader reads only Windows security descriptors.")
+def test_windows_reader_refuses_a_missing_file_without_disclosing_its_path(tmp_path: Path) -> None:
+    """A failed security read must refuse without echoing the private path."""
+    path = tmp_path / "missing-private-backup.json"
+    with pytest.raises(PolicyError) as error:
+        BackupAccess.windows(path)
+    assert "missing-private-backup" not in str(error.value)
 
 
 @pytest.mark.parametrize(
@@ -83,34 +73,6 @@ def test_windows_owner_and_access_rejections(
     monkeypatch.setattr(BackupAccess, "windows_document", lambda path: acl_document)
     with pytest.raises(PolicyError):
         BackupAccess.windows(tmp_path)
-
-
-@pytest.mark.parametrize(
-    "failure", ["missing-root", "relative-root", "unavailable", "timeout", "failure", "empty", "malformed", "oversized"]
-)
-def test_windows_acl_unavailable_or_invalid_report_fails(tmp_path: Path, monkeypatch: Any, failure: str) -> None:
-    """No platform failure can become permission success or disclose diagnostic text."""
-    monkeypatch.setenv("SystemRoot", str(tmp_path))
-    if failure == "missing-root":
-        monkeypatch.delenv("SystemRoot")
-    elif failure == "relative-root":
-        monkeypatch.setenv("SystemRoot", "relative-system-directory")
-
-    def query(*args: Any, **kwargs: Any) -> Any:
-        """Simulate failures from the fixed security query without external processes."""
-        if failure == "unavailable":
-            raise OSError("private-fixture")
-        if failure == "timeout":
-            raise subprocess.TimeoutExpired("private-fixture", 10)
-        if failure == "failure":
-            raise subprocess.CalledProcessError(1, "private-fixture", stderr="private-fixture")
-        content = {"empty": b"", "malformed": b"bad json", "oversized": b" " * (1024 * 1024 + 1)}
-        return SimpleNamespace(stdout=content.get(failure, b"[]").decode())
-
-    monkeypatch.setattr(subprocess, "run", query)
-    with pytest.raises(PolicyError) as error:
-        BackupAccess.windows(tmp_path)
-    assert "private-fixture" not in str(error.value)
 
 
 @pytest.mark.parametrize("directory", [False, True])

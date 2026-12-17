@@ -8,9 +8,6 @@ import logging
 import os
 import re
 import stat
-
-# The fixed Windows security query never includes caller-controlled command text.
-import subprocess  # nosec B404
 import sys
 import threading
 from dataclasses import dataclass, field
@@ -20,6 +17,7 @@ from typing import Any
 from uuid import uuid4
 
 from ..sdk import PolicyError
+from .windows_acl import WindowsAclReader
 
 logger = logging.getLogger(__name__)
 
@@ -68,19 +66,6 @@ class BackupProof:
 
 
 BACKUP_DIRECTORY = ".firmware-policy-backups"
-WINDOWS_ACL_QUERY = """
-$ErrorActionPreference = 'Stop'
-$identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$acl = Get-Acl -LiteralPath $env:MISTHELPER_BACKUP_ACL_PATH
-$raw = [System.Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
-$rules = @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) |
-    ForEach-Object { @{sid=$_.IdentityReference.Value;
-        allowed=($_.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Allow);
-        rights=[int64]$_.FileSystemRights} })
-@{owner=$acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value;
-  current=$identity; null_dacl=($null -eq $raw.DiscretionaryAcl); rules=$rules} |
-    ConvertTo-Json -Depth 4 -Compress
-"""
 
 
 class BackupAccess:
@@ -88,30 +73,8 @@ class BackupAccess:
 
     @staticmethod
     def windows_document(path: Path) -> dict[str, Any]:
-        """Run a fixed Windows ACL query with a literal path outside command text."""
-        root = os.environ.get("SystemRoot")
-        if not root or not Path(root).is_absolute():
-            raise PolicyError("The Windows system directory is unavailable. Backup access cannot be verified.")
-        executable = Path(root) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
-        environment = {**os.environ, "MISTHELPER_BACKUP_ACL_PATH": str(path)}
-        try:
-            # The fixed command receives the path only as a literal environment value.
-            result = subprocess.run(  # nosec B603
-                [str(executable), "-NoProfile", "-NonInteractive", "-Command", WINDOWS_ACL_QUERY],
-                env=environment,
-                capture_output=True,
-                text=True,
-                timeout=10,
-                check=True,
-            )
-            if len(result.stdout) > 1024 * 1024:
-                raise PolicyError("The Windows backup access report exceeds its size limit.")
-            document = json.loads(result.stdout)
-        except (OSError, subprocess.SubprocessError, ValueError):
-            raise PolicyError("Windows backup ownership and access could not be verified.") from None
-        if not isinstance(document, dict):
-            raise PolicyError("The Windows backup access report is invalid.")
-        return document
+        """Read the owner and access entries in process, so no shell or module load can change the result."""
+        return WindowsAclReader.read(path)
 
     @staticmethod
     def windows(path: Path) -> None:
@@ -125,7 +88,8 @@ class BackupAccess:
         if not isinstance(rules, list) or not 1 <= len(rules) <= 4096:
             raise PolicyError("The Windows backup access rules are unavailable or invalid.")
         for rule in rules:
-            BackupAccess.windows_rule(rule, {current, "S-1-5-18", "S-1-5-32-544"})
+            # OWNER RIGHTS applies only to the verified owner, which the owner check above already fixes.
+            BackupAccess.windows_rule(rule, {current, "S-1-5-18", "S-1-5-32-544", "S-1-3-4"})
         logger.debug("Verified %s Windows private backup access rules", len(rules))
 
     @staticmethod
