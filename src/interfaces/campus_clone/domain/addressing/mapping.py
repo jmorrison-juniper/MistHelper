@@ -14,11 +14,12 @@ def _network(value: object) -> ipaddress.IPv4Network | ipaddress.IPv6Network:
     """Accept only canonical CIDR text without a scoped IPv6 address."""
     if not isinstance(value, str) or "/" not in value or "%" in value:
         raise MappingError("An address must be canonical CIDR text")
+    network: ipaddress.IPv4Network | ipaddress.IPv6Network | None
     try:
         network = ipaddress.ip_network(value, strict=True)
     except ValueError:
-        raise MappingError("An address must be canonical CIDR text") from None
-    if str(network) != value:
+        network = None
+    if network is None or str(network) != value:
         raise MappingError("An address must be canonical CIDR text")
     return network
 

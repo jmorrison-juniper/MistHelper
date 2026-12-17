@@ -35,10 +35,13 @@ class AddressBlock:
             raise AddressValidationError("Collision domain must contain printable text")
         if collision_domain != collision_domain.strip():  # Keep the domain key exact
             raise AddressValidationError("Collision domain must not have surrounding spaces")
+        network: ipaddress.IPv4Network | ipaddress.IPv6Network | None
         try:
             network = ipaddress.ip_network(cidr, strict=True)  # Reject host bits and bare addresses
         except ValueError:
-            raise AddressValidationError("Malformed CIDR") from None
+            network = None
+        if network is None:
+            raise AddressValidationError("Malformed CIDR")
         if str(network) != cidr:  # Reject leading zeros, uppercase IPv6, and other spellings
             raise AddressValidationError("Noncanonical CIDR")
 
