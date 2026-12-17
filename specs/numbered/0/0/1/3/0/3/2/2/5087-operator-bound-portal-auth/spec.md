@@ -1,0 +1,69 @@
+# Feature Specification: Operator-Bound Portal Authentication
+
+**Feature Branch**: `jmorrison-juniper-operator-bound-portal-auth`
+**Issue**: #5087 (parent request #5058, campus fabric clone)
+**Status**: Draft
+
+## Problem
+
+The web portal serves one application-wide Mist API session (`app.config["APISESSION"]`,
+set in `web_portal/app.py`). The portal has no operator authentication. The security
+configuration in `web_portal/services/config.py` says the address allowlist is the only
+access control. An allowlist, a CSRF token, or a browser cookie does not identify an
+operator. A campus clone must not show protected organization data or approve a clone
+until the portal knows which Mist identity is acting.
+
+## Scope
+
+In scope:
+
+- A pure, independently testable operator authentication module under
+  `src/mist/access/auth/operator/`. The `mist` package holds the access and authentication code.
+- Operator identity derived only from a successful `GET /api/v1/self` call.
+- A server-side session store. The browser holds an opaque random token. The store maps the
+  SHA-256 digest of that token to one operator-bound Mist client.
+- Organization authorization from the `privileges` list of the verified Mist identity.
+
+Out of scope:
+
+- Editing `web_portal/app.py`. Open PR #4208 owns that file. Wiring the module into the
+  Flask app is a later integration step.
+- Any Mist write. The module issues one read-only `GET /api/v1/self` per login.
+- Changes to the IP allowlist, CSRF, or CSP settings. Those gates stay as they are.
+
+## Functional Requirements
+
+- **FR-001**: The portal MUST derive the operator identity from the Mist `/api/v1/self`
+  response. A cookie value, a form field, or a query parameter MUST NOT supply the identity.
+- **FR-002**: Login MUST fail when `/api/v1/self` returns a proxy error, a non-200 status,
+  a non-dict body, a missing user `id`, a missing `email`, or a two-factor challenge that
+  the operator did not pass.
+- **FR-003**: The verifier MUST NOT call `APISession._getself()`. That method calls `input()`
+  on failure, and a web request must not block on stdin.
+- **FR-004**: Each login MUST bind one fresh Mist client to one operator session. A client
+  object MUST NOT be bound to two live sessions.
+- **FR-005**: The store MUST keep only the SHA-256 digest of the browser token. A raw token
+  MUST NOT appear in a log line or in the store.
+- **FR-006**: A session MUST expire after its time-to-live. An expired session MUST NOT
+  resolve, and the store MUST delete it.
+- **FR-007**: An organization request MUST be allowed only when its `org_id` appears in the
+  verified `privileges` list. Any other `org_id`, including an empty value, MUST be denied.
+- **FR-008**: An API token supplied by an operator MUST be one token. A comma-separated list
+  or a token with whitespace MUST be rejected, because `APISession.set_api_token` accepts a
+  comma-separated list and rotates through it.
+- **FR-009**: The browser cookie MUST be `HttpOnly`, `SameSite=Strict`, and `Secure` when the
+  portal runs behind TLS.
+
+## Assumptions
+
+- The operator supplies a personal Mist API token. Password login with two-factor
+  authentication is a later step, because it needs an interactive challenge flow.
+- Sessions live in process memory. A restart signs every operator out. Persistence is out of
+  scope.
+- The `privileges` list in `/api/v1/self` is the authority for organization access. The
+  campus clone must still check the operator role for each write, in a later step.
+
+## Verification
+
+- Unit tests in `tests/unit/operator_auth/` cover each FR with fakes. No test calls Mist.
+- The existing web portal test suite must still pass.
