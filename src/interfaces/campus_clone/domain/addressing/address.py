@@ -16,7 +16,7 @@ class AddressValidationError(ValueError):
     """Report an invalid address block or an overlapping batch."""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)
 class AddressBlock:
     """One canonical CIDR block bound to an explicit collision domain."""
 

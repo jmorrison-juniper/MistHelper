@@ -27,6 +27,16 @@ def test_parse_accepts_canonical_cidr(cidr: str) -> None:
     assert parsed.collision_domain == LAB
 
 
+def test_block_and_finding_representations_hide_configuration() -> None:
+    """Keep address values and routing domains out of automatic diagnostics."""
+    first = block("192.0.2.0/24")
+    second = block("192.0.2.0/25")
+    finding = AddressOverlapValidator().find_overlaps((first, second))[0]
+    for record in (first, finding):
+        assert "192.0.2." not in repr(record)
+        assert LAB not in repr(record)
+
+
 @pytest.mark.parametrize(
     "cidr",
     [
