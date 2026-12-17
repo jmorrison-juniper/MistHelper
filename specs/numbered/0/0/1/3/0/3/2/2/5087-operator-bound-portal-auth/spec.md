@@ -154,6 +154,16 @@ Out of scope:
   is owned by open PR #5173, so it must not change without a handover. The path is: a new blueprint
   module outside those files, with `OperatorSessionService` for login and reads and the store cookie
   from `session_cookie_attributes`, plus a single registration line that the owner of #4208 applies.
+- **Operator blueprint (`web.py`, unregistered).** `create_operator_blueprint` builds routes under
+  `/operator`: POST `/login`, POST `/logout`, and GET `/orgs/<org_id>/sites`. Nothing registers it.
+  The cookie holds only the store token, set with `HttpOnly`, `SameSite=Strict`, and `Secure` by default.
+  Every response sets `Cache-Control: no-store`. Input is bounded. Failures return fixed reasons, and
+  tests show the password and Mist detail never reach a response or a log. Tests use a Flask app with
+  CSRF protection and mocked worker processes. Known gaps: CSRF relies on the portal-wide protection
+  that `SecurityMiddleware` applies, and the test app proves it only for itself. The caller must pass
+  `secure_cookie=False` on plain HTTP, and the module does not refuse that. The cookie lifetime must
+  match the store TTL, and the module does not check it. No login rate limit exists. The production
+  worker factory and the cloud host are not wired. Registration needs the owner of `web_portal/app.py`.
   Memory left after a kill. Real Mist timing and response shapes. Protection against a debugger or a
   same-user process that reads child memory.
 - **Logging boundary (#5143, mocked).** The only supported entry point is `run_stdio_worker`. It
