@@ -121,6 +121,8 @@ The `planning/routing/network.py` module previews explicit network subnets and g
 subnet and address translators from the caller. It rejects unsupported fields and does not authorize writes.
 It preserves the explicit `isolation` and `disallow_mist_services` Boolean fields without defaults.
 It also preserves `routed_for_networks` names without resolving their dependencies.
+It preserves the explicit `internal_access.enabled` and `internet_access` Boolean settings.
+It rejects NAT rules and does not resolve service policy dependencies.
 The shared `planning/routing/schema.py` validates network names for both network and gateway previews.
 The gateway value class no longer defines its own name validation methods.
 The `planning/routing/network_source.py` module projects a supported organization network record into
