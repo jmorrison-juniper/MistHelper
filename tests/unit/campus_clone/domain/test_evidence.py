@@ -29,6 +29,7 @@ def test_incomplete_evidence_does_not_store_raw_configuration(scope: EvidenceSco
     assert evidence.complete is False
     assert len(evidence.fingerprint) == 64
     assert secret.decode() not in repr(evidence)
+    assert evidence.fingerprint not in repr(evidence)
     assert "normalized" not in asdict(evidence)
 
 
