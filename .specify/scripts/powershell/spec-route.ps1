@@ -107,7 +107,7 @@ function Get-SpecDirectoryCount {
         return 0
     }
     $entry = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
-    if (-not $entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    if (-not $entry.PSIsContainer -or $null -ne $entry.ResolveLinkTarget($false)) {
         throw "Unsafe feature directory: $Path. Examined 1 directory."
     }
     if (-not $AllowFeature -and (Test-Path -LiteralPath (Join-Path $Path 'spec.md'))) {
