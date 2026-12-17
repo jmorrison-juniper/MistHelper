@@ -9,6 +9,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
+from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
+
 LOGGER = logging.getLogger(__name__)
 
 
@@ -41,6 +43,7 @@ class EvpnOptionsSchema:
             "per_vlan_vga_v6_mac": "bool",
             "routed_at": "tier",
             "underlay": "underlay",
+            "vs_instances": "vs_instances",
         },
         "underlay": {"as_base": "asn", "routed_id_prefix": "length", "subnet": "network", "use_ipv6": "bool"},
         "overlay": {"as": "asn"},
@@ -85,6 +88,26 @@ class EvpnOptionsSchema:
             if (network.version == 6) != result["use_ipv6"]:
                 raise EvpnOptionsError("EVPN underlay address family does not match its setting.")
 
+    @staticmethod
+    def _instances(raw: object) -> dict[str, object]:
+        """Copy bounded EX9200 virtual-switch references without resolving them."""
+        if not isinstance(raw, dict) or len(raw) > 10000:
+            raise EvpnOptionsError("Invalid EVPN virtual-switch instances.")
+        result: dict[str, object] = {}
+        for name, settings in raw.items():
+            if not NetworkReferenceNames.network_labels([name]) or not isinstance(settings, dict):
+                raise EvpnOptionsError("Invalid EVPN virtual-switch instance.")
+            if set(settings) - {"networks"}:
+                raise EvpnOptionsError("Unsupported EVPN virtual-switch field.")
+            copied: dict[str, object] = {}
+            if "networks" in settings:
+                networks = settings["networks"]
+                if not NetworkReferenceNames.network_labels(networks) or len(networks) != len(set(networks)):
+                    raise EvpnOptionsError("Invalid EVPN virtual-switch networks.")
+                copied["networks"] = list(networks)
+            result[name] = copied
+        return result
+
     @classmethod
     def validate(cls, raw: object, scope: str) -> dict[str, object]:
         """Validate all fields before any address translation begins."""
@@ -98,6 +121,8 @@ class EvpnOptionsSchema:
             kind = fields[key]
             if kind in ("underlay", "overlay"):
                 result[key] = cls.validate(value, kind)
+            elif kind == "vs_instances":
+                result[key] = cls._instances(value)
             elif kind in ("ipv4", "ipv6", "network"):
                 cls.network(value, kind)
                 result[key] = value
@@ -105,8 +130,7 @@ class EvpnOptionsSchema:
                 if not cls.scalar(value, kind):
                     raise EvpnOptionsError("Invalid EVPN options field.")
                 result[key] = value
-        if scope == "underlay":
-            cls._underlay(result)
+        cls._underlay(result)
         return result
 
 
