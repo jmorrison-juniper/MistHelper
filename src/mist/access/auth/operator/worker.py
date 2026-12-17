@@ -1,0 +1,200 @@
+"""Long-lived operator worker that keeps one authenticated SDK session and answers allowlisted reads.
+
+The worker owns its SDK client. A caller sends JSON requests and receives JSON replies. Each
+reply holds a fixed reason code and bounded, projected data. It never holds a raw Mist error body.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from typing import Any
+
+from src.mist.access.auth.operator.authorization import require_org_access
+from src.mist.access.auth.operator.errors import OperatorAccessDenied, OperatorAuthenticationError
+from src.mist.access.auth.operator.identity import OperatorIdentity
+from src.mist.access.auth.operator.sdk_login import REASON_AUTHENTICATED, login_operator_session
+from src.mist.access.auth.operator.verifier import OperatorVerifier, build_self_fetcher
+
+logger = logging.getLogger(__name__)  # Module logger, named after this file
+
+MAX_REQUEST_BYTES = 4096  # Largest request line the worker accepts
+MAX_RESULT_ITEMS = 100  # Most rows returned for one list read
+MAX_RESPONSE_BYTES = 65536  # Largest serialized reply the worker sends
+UUID_PATTERN = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)  # Org id shape
+
+
+@dataclass(frozen=True)
+class ReadSpec:
+    """One allowlisted read: its path, the fields it may return, and its shape."""
+
+    path_template: str  # Mist path, with {org_id} where an organization is needed
+    fields: tuple[str, ...]  # Only these keys are copied into a reply
+    is_list: bool  # True when Mist returns a list of objects
+    requires_org: bool = False  # True when the caller must name an organization
+
+
+READ_OPERATIONS: dict[str, ReadSpec] = {
+    "self": ReadSpec("/api/v1/self", ("id", "email"), is_list=False),  # The operator's own identity
+    "org_sites": ReadSpec(
+        "/api/v1/orgs/{org_id}/sites", ("id", "name"), is_list=True, requires_org=True
+    ),  # Sites in one org
+}
+
+
+def _refusal(reason: str) -> dict[str, Any]:
+    """Return a reply that carries only a fixed reason code."""
+    return {"ok": False, "reason": reason}  # No Mist text is included
+
+
+class OperatorWorker:
+    """Hold one operator's SDK client and answer requests for it."""
+
+    def __init__(self, api_session: Any) -> None:
+        """Bind the worker to one SDK client. The client is never shared."""
+        self._api = api_session  # Authenticated client owned by this worker alone
+        self._identity: OperatorIdentity | None = None  # Set only after a verified login
+        self._closed = False  # True after a failed login or a shutdown
+
+    @property
+    def is_closed(self) -> bool:
+        """Return True once the worker refuses every further command."""
+        return self._closed  # Read the lifecycle flag
+
+    def handle(self, request: dict[str, Any]) -> dict[str, Any]:
+        """Route one request to its handler and return the reply."""
+        if self._closed:  # A closed worker refuses every command
+            return _refusal("worker_closed")  # No command runs after a failure or a shutdown
+        operation = request.get("op")  # The command name chosen by the caller
+        if operation == "shutdown":  # Stop the worker on request
+            return self._shutdown()  # Close the worker
+        if operation == "login":  # Verify the operator once
+            return self._login(request)  # Password and MFA path
+        if operation == "read":  # Run an allowlisted read
+            return self._read(request)  # Read path
+        return _refusal("unknown_command")  # Any other command is refused
+
+    def _shutdown(self) -> dict[str, Any]:
+        """Close the worker and drop its reference to the client."""
+        self._closed = True  # Refuse every later command
+        self._identity = None  # Drop the verified identity from memory
+        logger.info("Operator worker shut down")  # Log the lifecycle change
+        return {"ok": True, "reason": "shutdown"}  # Confirm the stop
+
+    def _login(self, request: dict[str, Any]) -> dict[str, Any]:
+        """Run the password and MFA login, then verify the identity once."""
+        if self._identity is not None:  # A second login would replace a verified session
+            return _refusal("already_logged_in")  # Refuse without a request
+        credentials = request.get("credentials")  # Synthetic or operator credentials
+        if not isinstance(credentials, dict):  # The payload must be an object
+            return self._fail_login("credentials_missing")  # Close after a bad payload
+        outcome = login_operator_session(
+            self._api,
+            str(credentials.get("email", "")),  # Blank values are refused by the wrapper
+            str(credentials.get("password", "")),  # Blank values are refused by the wrapper
+            credentials.get("two_factor"),  # Optional MFA code
+        )
+        if outcome.reason != REASON_AUTHENTICATED:  # The SDK path did not authenticate
+            return self._fail_login(outcome.reason)  # Close and return only the reason
+        return self._verify_identity()  # Confirm the identity from the self read
+
+    def _verify_identity(self) -> dict[str, Any]:
+        """Read the self endpoint, then store the identity if it is complete."""
+        try:  # Any verification failure closes the worker
+            identity = OperatorVerifier(build_self_fetcher(self._api)).verify()  # One read-only self request
+        except OperatorAuthenticationError:  # The self response did not verify the operator
+            return self._fail_login("not_verified")  # Close the worker
+        self._identity = identity  # Keep the verified identity for org checks
+        logger.info("Operator worker authenticated for %s", identity.mist_user_id)  # Log without the email
+        return {"ok": True, "reason": REASON_AUTHENTICATED, "identity": {"mist_user_id": identity.mist_user_id}}
+
+    def _fail_login(self, reason: str) -> dict[str, Any]:
+        """Close the worker after a failed login, so later commands are refused."""
+        self._closed = True  # A failed login ends the worker
+        logger.info("Operator worker login failed: reason %s", reason)  # Log the reason only
+        return _refusal(reason)  # Reply with the fixed reason
+
+    def _read(self, request: dict[str, Any]) -> dict[str, Any]:
+        """Run one allowlisted read for the verified operator."""
+        if self._identity is None:  # Reads need a verified login
+            return _refusal("not_authenticated")  # Refuse before any request
+        name = request.get("name")  # Operation name chosen by the caller
+        spec = READ_OPERATIONS.get(name) if isinstance(name, str) else None  # Allowlist lookup, string names only
+        if spec is None:  # The name is not on the allowlist
+            return _refusal("operation_not_allowed")  # Refuse before any request
+        try:  # Validate the path arguments and the organization grant
+            path = self._build_path(spec, request.get("args"))  # Expand the path template
+        except ValueError:  # A malformed argument
+            return _refusal("invalid_arguments")  # Refuse before any request
+        except OperatorAccessDenied:  # The organization is not in the verified grants
+            return _refusal("org_not_permitted")  # Refuse before any request
+        response = self._api.mist_get(path)  # One GET to the allowlisted path
+        if response.proxy_error or response.status_code != 200:  # Mist did not return a usable reply
+            return {"ok": False, "reason": "upstream_error", "status": response.status_code}  # Status only, no body
+        return _project(spec, response.data)  # Copy only the allowed fields, within bounds
+
+    def _build_path(self, spec: ReadSpec, args: Any) -> str:
+        """Return the concrete path, or raise for a bad argument or an org the operator may not reach."""
+        if not spec.requires_org:  # Paths without an organization need no argument check
+            return spec.path_template  # The fixed path
+        if not isinstance(args, dict) or not isinstance(args.get("org_id"), str):  # The org id must be a string
+            raise ValueError("org_id is required")  # Reject a missing org id
+        org_id = args["org_id"]  # Organization UUID supplied by the caller
+        if not UUID_PATTERN.match(org_id):  # Reject anything that is not a UUID, such as a path fragment
+            raise ValueError("org_id is not a UUID")  # Reject a malformed org id
+        if self._identity is None:  # Defensive check, the caller already verified the login
+            raise OperatorAccessDenied("no verified identity")  # Fail closed
+        require_org_access(self._identity, org_id)  # Raises when the org is not granted
+        return spec.path_template.format(org_id=org_id)  # Expanded path for the granted org
+
+
+def _scalar(value: Any) -> Any:
+    """Keep a scalar value, and replace any nested value with None."""
+    if value is None or isinstance(value, (str, int, float, bool)):  # Only flat values are returned
+        return value  # Keep the scalar
+    return None  # Drop nested structures, so no nested Mist data leaves the worker
+
+
+def _project(spec: ReadSpec, data: Any) -> dict[str, Any]:
+    """Copy the allowed fields of a Mist result, limit the row count, and check the size."""
+    if not spec.is_list:  # One object, such as the self read
+        if not isinstance(data, dict):  # Any other shape is refused
+            return _refusal("unexpected_shape")  # Do not guess a shape
+        rows: Any = {field: _scalar(data.get(field)) for field in spec.fields}  # Copy allowed scalar fields only
+        truncated = False  # A single object cannot be truncated
+    else:  # A list, such as the site list
+        if not isinstance(data, list):  # Any other shape is refused
+            return _refusal("unexpected_shape")  # Do not guess a shape
+        objects = [row for row in data if isinstance(row, dict)]  # Skip non-object rows
+        rows = [
+            {field: _scalar(row.get(field)) for field in spec.fields} for row in objects[:MAX_RESULT_ITEMS]
+        ]  # Bounded rows
+        truncated = len(objects) > MAX_RESULT_ITEMS  # Tell the caller that rows were cut
+    reply = {"ok": True, "reason": "read", "data": rows, "truncated": truncated}  # The complete reply
+    if len(json.dumps(reply)) > MAX_RESPONSE_BYTES:  # A reply over the bound is refused, not cut mid-value
+        return _refusal("result_too_large")  # Refuse the oversized reply
+    return reply  # Bounded, projected reply
+
+
+def serve_lines(worker: OperatorWorker, lines: Iterable[str], write_line: Callable[[str], None]) -> None:
+    """Answer one JSON request per line until the worker closes or the input ends."""
+    for raw_line in lines:  # Read one request at a time
+        if len(raw_line) > MAX_REQUEST_BYTES:  # Refuse an oversized request before parsing it
+            write_line(json.dumps(_refusal("request_too_large")))  # Reply with the fixed reason
+            continue  # Keep reading after a refused line
+        try:  # Parse one JSON object
+            request = json.loads(raw_line)  # The request as Python data
+        except ValueError:  # Malformed JSON gets a fixed reply
+            write_line(json.dumps(_refusal("malformed_request")))  # Reply without echoing the input
+            continue  # Keep reading
+        if not isinstance(request, dict):  # A request must be an object
+            write_line(json.dumps(_refusal("malformed_request")))  # Reply with the fixed reason
+            continue  # Keep reading
+        write_line(json.dumps(worker.handle(request)))  # One reply per request
+        if worker.is_closed:  # Stop reading once the worker is closed
+            break  # The loop ends and the process can exit
