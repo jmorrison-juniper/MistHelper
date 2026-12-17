@@ -58,6 +58,13 @@ The schema describes these instances for EX9200 switches only. The preview does 
 device model or resolve network references. It rejects duplicate network names and unsupported
 fields. The preview remains incomplete and cannot authorize a destination write.
 
+The topology detail reader projects supported EVPN options into immutable JSON bytes.
+The projection reports `absent`, `unsupported`, or `available`.
+An absent field is not an empty configuration. Unsupported fields are not copied.
+The projection does not prove that the topology or its dependencies are complete.
+It does not authorize a destination write. Its default representation omits the options.
+Direct field access and serialization still expose the options.
+
 The switch BGP preview accepts a subset of the documented switch BGP settings. It translates
 neighbor addresses and retains explicit AS numbers, BFD intervals, timers, policy names, and network
 names. It rejects authentication keys, template variables, and unknown fields. It does not resolve

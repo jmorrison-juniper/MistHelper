@@ -1,7 +1,9 @@
 """Behavior tests for read-only EVPN topology detail reads with injected fake SDK responses."""
 
+import json
 from dataclasses import dataclass, field
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 import requests
@@ -10,6 +12,7 @@ from src.interfaces.campus_clone.discovery.evpn.factory import EvpnDiscoveryFact
 from src.interfaces.campus_clone.discovery.evpn.schemas.foundation.errors import EvpnDiscoveryError
 from src.interfaces.campus_clone.discovery.evpn.schemas.foundation.limits import MAX_SWITCHES
 from src.interfaces.campus_clone.discovery.evpn.schemas.records.scope import EvpnTopologyScope
+from src.interfaces.campus_clone.discovery.evpn.validation import TopologyDetailValidator
 
 ORG_ID = "11111111-2222-4333-8444-555555555555"  # Organization ID that every request uses
 OTHER_ORG_ID = "99999999-2222-4333-8444-555555555555"  # Organization ID that a body must not name
@@ -114,6 +117,36 @@ class TestDetailHappyPath:
         assert "consistent snapshot with the list" in detail.not_proven  # The snapshot claim is named
         assert "configuration safety" in detail.not_proven  # The safety claim is named
 
+    def test_supported_options_are_copied_without_exposing_them_in_repr(self) -> None:
+        """Retain supported options for a later preview without sharing the response object."""
+        options = {"underlay": {"subnet": "10.1.0.0/24"}, "vs_instances": {"guest": {"networks": ["guest"]}}}
+        detail, _ = read(FakeResponse(data=topology_body(evpn_options=options)))
+        options["vs_instances"]["guest"]["networks"].append("new")
+        assert detail.options.status == "available"
+        assert json.loads(detail.options.configuration) == {
+            "underlay": {"subnet": "10.1.0.0/24"},
+            "vs_instances": {"guest": {"networks": ["guest"]}},
+        }
+        assert "10.1.0.0/24" not in repr(detail)
+
+    @pytest.mark.parametrize("options", [None, {"unknown": SECRET_TEXT}, {"vs_instances": {"guest": {"bad": 1}}}])
+    def test_unsupported_options_do_not_discard_switch_members(self, options: object) -> None:
+        """Mark unsupported options without copying them or discarding valid members."""
+        detail, _ = read(FakeResponse(data=topology_body(evpn_options=options)))
+        assert detail.options.status == "unsupported"
+        assert detail.options.configuration is None
+        assert len(detail.switches) == 1
+        assert SECRET_TEXT not in repr(detail)
+
+    def test_missing_options_are_not_an_empty_configuration(self) -> None:
+        """Distinguish a missing options field from an explicitly empty object."""
+        absent, _ = read(FakeResponse(data=topology_body()))
+        empty, _ = read(FakeResponse(data=topology_body(evpn_options={})))
+        assert absent.options.status == "absent"
+        assert absent.options.configuration is None
+        assert empty.options.status == "available"
+        assert empty.options.configuration == b"{}"
+
 
 class TestDetailValidation:
     """Each invalid status, identifier, role, MAC address, or switch list raises a named error."""
@@ -159,6 +192,16 @@ class TestDetailValidation:
         """A malformed topology identifier fails when the scope is built, so no read can run."""
         with pytest.raises(EvpnDiscoveryError, match="topology_id must be a UUID"):  # Bad identifier
             EvpnTopologyScope(org_id=ORG_ID, topology_id="not-a-uuid", for_site=False, site_id=None)
+
+    def test_foreign_organization_is_rejected_before_projecting_options(self) -> None:
+        """Do not process options from a topology outside the requested organization."""
+        projector = Mock()
+        validator = TopologyDetailValidator(projector)
+        scope = EvpnTopologyScope(org_id=ORG_ID, topology_id=TOPOLOGY_ID, for_site=False, site_id=None)
+        response = FakeResponse(data=topology_body(org_id=OTHER_ORG_ID, evpn_options={"unknown": SECRET_TEXT}))
+        with pytest.raises(EvpnDiscoveryError, match="org_id names a different organization"):
+            validator.validate(response, scope)
+        projector.assert_not_called()
 
 
 class TestDetailTransportFailure:

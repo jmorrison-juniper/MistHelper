@@ -8,14 +8,18 @@ with no write function, and it does not register a menu operation or a portal ro
 
 from __future__ import annotations
 
+import json  # Store a validated copy without mutable response objects
 import logging  # Record each composition step for operators
 from typing import Final
 
 from mistapi.api.v1.orgs import evpn_topologies as org_evpn_api  # Mist SDK organization calls, read-only
 from mistapi.api.v1.sites import evpn_topologies as site_evpn_api  # Mist SDK site calls, read-only
 
+from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsError, EvpnOptionsSchema
+
 from .discovery import EvpnTopologyDiscovery
 from .schemas.interfaces import EvpnGetFunction, EvpnListFunction, EvpnSiteGetFunction
+from .schemas.records.topology import EvpnOptionsProjection
 from .validation import TopologyDetailValidator, TopologyListValidator
 
 LOGGER = logging.getLogger(__name__)  # Module logger for composition steps
@@ -24,6 +28,23 @@ READ_ONLY_SDK_FUNCTIONS: Final = (
     "getOrgEvpnTopology",
     "getSiteEvpnTopology",
 )  # The only SDK calls that may run, and each one is a GET
+
+
+class EvpnOptionsProjector:
+    """Project supported options without recording unsupported response content."""
+
+    @staticmethod
+    def project(raw: object) -> EvpnOptionsProjection:
+        """Return immutable options or mark the field unsupported."""
+        LOGGER.info("Validating EVPN options for discovery.")  # Record the start without response content
+        try:
+            validated = EvpnOptionsSchema.validate(raw, "options")  # Exclude every unsupported field
+        except EvpnOptionsError:
+            LOGGER.error("EVPN options cannot be used for a preview.")  # Do not log response content
+            return EvpnOptionsProjection("unsupported", None)  # Preserve other valid topology information
+        encoded = json.dumps(validated, ensure_ascii=True, separators=(",", ":")).encode("ascii")  # Freeze the copy
+        LOGGER.debug("Validated EVPN options for an incomplete preview.")  # Do not report the configuration
+        return EvpnOptionsProjection("available", encoded)  # This projection cannot authorize a write
 
 
 class EvpnDiscoveryFactory:
@@ -47,7 +68,7 @@ class EvpnDiscoveryFactory:
     ) -> EvpnTopologyDiscovery:
         """Return a discovery that uses the given read functions and the package validators."""
         list_validator = TopologyListValidator()  # Validator for status, body, and list entries
-        detail_validator = TopologyDetailValidator()  # Validator for status, body, scope, and switch members
+        detail_validator = TopologyDetailValidator(EvpnOptionsProjector.project)  # Keep the schema at this boundary
         return EvpnTopologyDiscovery(
             list_function=list_function,
             get_function=get_function,
