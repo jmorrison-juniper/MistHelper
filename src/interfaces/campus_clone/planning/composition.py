@@ -6,6 +6,7 @@ This is the only module that names the concrete rebuilder, placer, and allocator
 from __future__ import annotations
 
 from src.interfaces.campus_clone.planning.addressing.allocator import LabAddressAllocator
+from src.interfaces.campus_clone.planning.addressing.placement.batch import BatchAddressMappingPlanner
 from src.interfaces.campus_clone.planning.addressing.placement.core import (
     CandidateVerifier,
     PlacementPreconditions,
@@ -29,3 +30,8 @@ class AddressPlanningComposition:
     def mapping_planner(cls) -> AddressMappingPlanner:
         """Return a mapping planner that uses a freshly composed allocator."""
         return AddressMappingPlanner(cls.allocator())
+
+    @classmethod
+    def batch_mapping_planner(cls) -> BatchAddressMappingPlanner:
+        """Return a batch planner that reserves each proposed destination."""
+        return BatchAddressMappingPlanner(cls.mapping_planner())

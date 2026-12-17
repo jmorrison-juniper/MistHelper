@@ -9,7 +9,7 @@ from src.interfaces.campus_clone.domain.addressing.address import (
 )
 from src.interfaces.campus_clone.domain.addressing.address_translation import AddressTranslation
 from src.interfaces.campus_clone.domain.addressing.mapping import AddressMapping, MappingError, MappingProvenance
-from src.interfaces.campus_clone.planning.addressing.rules import AddressPoolExhaustedError
+from src.interfaces.campus_clone.planning.addressing.rules import AddressPlanningError, AddressPoolExhaustedError
 from src.interfaces.campus_clone.planning.addressing.schemas import LabAddressRequest, ProtectedPrefix
 from src.interfaces.campus_clone.planning.composition import AddressPlanningComposition
 from src.interfaces.campus_clone.planning.routing.network import NetworkPreviewPlanner
@@ -100,6 +100,78 @@ def test_other_domain_does_not_exclude_source() -> None:
     mapping = AddressPlanningComposition.mapping_planner().plan(request, "evidence-1")
     assert mapping.destination == "192.0.2.64/26"
     assert mapping.provenance.exclusions == ("192.0.2.0/26",)
+
+
+def test_batch_planner_reserves_all_sources_and_prior_destinations() -> None:
+    """Keep both source prefixes and all earlier proposals outside each destination."""
+    requests = (
+        LabAddressRequest("192.0.2.0/26", "192.0.2.0/24", "lab-vrf", ()),
+        LabAddressRequest("192.0.2.64/26", "192.0.2.0/24", "lab-vrf", ()),
+    )
+    mappings = AddressPlanningComposition.batch_mapping_planner().plan(requests, "evidence-1")
+    assert tuple(mapping.destination for mapping in mappings) == ("192.0.2.128/26", "192.0.2.192/26")
+    assert mappings[0].provenance.exclusions == ("192.0.2.0/26", "192.0.2.64/26")
+    assert mappings[1].provenance.exclusions == ("192.0.2.0/26", "192.0.2.64/26", "192.0.2.128/26")
+    assert all(not mapping.write_authorized for mapping in mappings)
+    assert all(request.protected_prefixes == () for request in requests)
+
+
+def test_batch_exhaustion_does_not_return_partial_mappings() -> None:
+    """Fail the batch when the pool cannot hold all requested destinations."""
+    requests = (
+        LabAddressRequest("10.0.0.0/25", "192.0.2.0/25", "lab-vrf", ()),
+        LabAddressRequest("10.0.0.128/25", "192.0.2.0/25", "lab-vrf", ()),
+    )
+    with pytest.raises(AddressPoolExhaustedError):
+        AddressPlanningComposition.batch_mapping_planner().plan(requests, "evidence-1")
+
+
+def test_batch_planner_allocates_ipv6_prefixes() -> None:
+    """Reserve each IPv6 proposal before the next request."""
+    requests = (
+        LabAddressRequest("2001:db8:1::/64", "2001:db8:2::/63", "lab-vrf", ()),
+        LabAddressRequest("2001:db8:1:1::/64", "2001:db8:2::/63", "lab-vrf", ()),
+    )
+    mappings = AddressPlanningComposition.batch_mapping_planner().plan(requests, "evidence-1")
+    assert tuple(mapping.destination for mapping in mappings) == ("2001:db8:2::/64", "2001:db8:2:1::/64")
+
+
+@pytest.mark.parametrize(
+    "requests",
+    [
+        (),
+        (
+            LabAddressRequest("10.0.0.0/24", "192.0.2.0/24", "lab-vrf", ()),
+            LabAddressRequest("10.0.0.0/25", "192.0.2.0/24", "lab-vrf", ()),
+        ),
+        (
+            LabAddressRequest("10.0.0.0/25", "192.0.2.0/24", "lab-vrf", ()),
+            LabAddressRequest("10.0.0.128/25", "192.0.2.0/24", "other-vrf", ()),
+        ),
+        (
+            LabAddressRequest("10.0.0.0/25", "192.0.2.0/24", "lab-vrf", ()),
+            LabAddressRequest("10.0.0.128/25", "198.51.100.0/24", "lab-vrf", ()),
+        ),
+        (LabAddressRequest("2001:db8::/64", "192.0.2.0/24", "lab-vrf", ()),),
+        (
+            LabAddressRequest("10.0.0.0/25", "192.0.2.0/24", "lab-vrf", ()),
+            LabAddressRequest(
+                "10.0.0.128/25", "192.0.2.0/24", "lab-vrf", (ProtectedPrefix("192.0.2.0/25", "lab-vrf"),)
+            ),
+        ),
+    ],
+)
+def test_batch_rejects_ambiguous_source_or_inventory(requests: tuple[LabAddressRequest, ...]) -> None:
+    """Reject missing requests, overlapping sources, or inconsistent scope and inventory."""
+    with pytest.raises(AddressPlanningError):
+        AddressPlanningComposition.batch_mapping_planner().plan(requests, "evidence-1")
+
+
+def test_batch_rejects_excessive_requests() -> None:
+    """Reject an oversized batch before the planner starts allocation."""
+    request = LabAddressRequest("10.0.0.0/25", "192.0.2.0/24", "lab-vrf", ())
+    with pytest.raises(AddressPlanningError, match="bounded tuple"):
+        AddressPlanningComposition.batch_mapping_planner().plan((request,) * 1001, "evidence-1")
 
 
 def test_invalid_evidence_is_rejected_without_logging_configuration(caplog: pytest.LogCaptureFixture) -> None:
