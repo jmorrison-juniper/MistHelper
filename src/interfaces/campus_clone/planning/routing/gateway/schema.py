@@ -9,35 +9,38 @@ from src.interfaces.campus_clone.planning.routing.gateway.rules import GatewayAd
 class GatewayBgpSchema:
     """Validate every source field before any address translation begins."""
 
-    MAX_NEIGHBORS: ClassVar[int] = 10000  # Bound the neighbor map to a reviewable size
-    CONFIG_FIELDS: ClassVar[dict[str, str]] = {
-        "via": "via",  # Transport, required and limited to lan
-        "type": "type",  # Session type, required
-        "local_as": "local_as",  # Local AS, required
-        "bfd_minimum_interval": "bfd",  # Explicit BFD minimum interval, never defaulted
-        "bfd_multiplier": "multiplier",  # Explicit BFD multiplier, never defaulted
-        "disable_bfd": "bool",  # Explicit BFD disable flag, never defaulted
-        "hold_time": "hold",  # Session hold time timer
-        "graceful_restart_time": "graceful",  # Session graceful restart timer
-        "import": "label",  # Routing policy for imported routes
-        "export": "label",  # Routing policy for exported routes
-        "import_policy": "label",  # Default import policy
-        "export_policy": "label",  # Default export policy
-        "networks": "network_labels",  # Network names only, never IP addresses or prefixes
-        "extended_v4_nexthop": "bool",  # IPv4 next hop for IPv6 neighbors
-        "no_private_as": "bool",  # Withhold private AS numbers from the neighbor
-        "no_readvertise_to_overlay": "bool",  # Withhold learned routes from the overlay
-    }
-    CONFIG_REQUIRED: ClassVar[frozenset[str]] = frozenset({"via", "type", "local_as"})  # Fields required for via=lan
-    NEIGHBOR_FIELDS: ClassVar[dict[str, str]] = {
-        "neighbor_as": "asn",  # Neighbor AS, required
-        "disabled": "bool",  # Administrative shutdown flag for this neighbor
-        "hold_time": "hold",  # Neighbor hold time timer
-        "import_policy": "label",  # Neighbor import policy
-        "export_policy": "label",  # Neighbor export policy
-        "multihop_ttl": "ttl",  # Neighbor TTL for a non-directly connected peer
-    }
-    NEIGHBOR_REQUIRED: ClassVar[frozenset[str]] = frozenset({"neighbor_as"})  # Fields required for each neighbor
+    class Fields:
+        """Define the supported fields and the maximum neighbor count."""
+
+        MAX_NEIGHBORS: ClassVar[int] = 10000  # Bound the neighbor map to a reviewable size
+        CONFIG_FIELDS: ClassVar[dict[str, str]] = {
+            "via": "via",  # Transport, required and limited to lan
+            "type": "type",  # Session type, required
+            "local_as": "local_as",  # Local AS, required
+            "bfd_minimum_interval": "bfd",  # Explicit BFD minimum interval, never defaulted
+            "bfd_multiplier": "multiplier",  # Explicit BFD multiplier, never defaulted
+            "disable_bfd": "bool",  # Explicit BFD disable flag, never defaulted
+            "hold_time": "hold",  # Session hold time timer
+            "graceful_restart_time": "graceful",  # Session graceful restart timer
+            "import": "label",  # Routing policy for imported routes
+            "export": "label",  # Routing policy for exported routes
+            "import_policy": "label",  # Default import policy
+            "export_policy": "label",  # Default export policy
+            "networks": "network_labels",  # Network names only, never IP addresses or prefixes
+            "extended_v4_nexthop": "bool",  # IPv4 next hop for IPv6 neighbors
+            "no_private_as": "bool",  # Withhold private AS numbers from the neighbor
+            "no_readvertise_to_overlay": "bool",  # Withhold learned routes from the overlay
+        }
+        CONFIG_REQUIRED: ClassVar[frozenset[str]] = frozenset({"via", "type", "local_as"})  # Required for via=lan
+        NEIGHBOR_FIELDS: ClassVar[dict[str, str]] = {
+            "neighbor_as": "asn",  # Neighbor AS, required
+            "disabled": "bool",  # Administrative shutdown flag for this neighbor
+            "hold_time": "hold",  # Neighbor hold time timer
+            "import_policy": "label",  # Neighbor import policy
+            "export_policy": "label",  # Neighbor export policy
+            "multihop_ttl": "ttl",  # Neighbor TTL for a non-directly connected peer
+        }
+        NEIGHBOR_REQUIRED: ClassVar[frozenset[str]] = frozenset({"neighbor_as"})  # Required for each neighbor
 
     @classmethod
     def fields(cls, data: object, allowed: dict[str, str], required: frozenset[str]) -> dict[str, object]:
@@ -67,7 +70,7 @@ class GatewayBgpSchema:
         if not isinstance(raw, dict) or "neighbors" not in raw:  # Require a mapping that holds the neighbors
             raise GatewayBgpError.reject("Invalid gateway BGP configuration or missing neighbors.")
         config_source = {key: value for key, value in raw.items() if key != "neighbors"}  # Separate session fields
-        config = cls.fields(config_source, cls.CONFIG_FIELDS, cls.CONFIG_REQUIRED)  # Validate the session fields
+        config = cls.fields(config_source, cls.Fields.CONFIG_FIELDS, cls.Fields.CONFIG_REQUIRED)
         cls.check_bfd(config)  # Reject contradictory BFD settings before neighbor work
         neighbors = cls.neighbors(raw["neighbors"], config)  # Validate neighbors against the session type
         return config, neighbors
@@ -75,12 +78,12 @@ class GatewayBgpSchema:
     @classmethod
     def neighbors(cls, raw: object, config: dict[str, object]) -> dict[str, dict[str, object]]:
         """Validate neighbor addresses, neighbor settings, and the session AS relationship."""
-        if not isinstance(raw, dict) or not raw or len(raw) > cls.MAX_NEIGHBORS:  # Require a bounded, non-empty map
+        if not isinstance(raw, dict) or not raw or len(raw) > cls.Fields.MAX_NEIGHBORS:  # Bound the neighbor map
             raise GatewayBgpError.reject("Invalid gateway BGP neighbors.")
         result: dict[str, dict[str, object]] = {}  # Hold the validated neighbor map
         for address, settings in raw.items():  # Check each neighbor in turn
             GatewayAddress.address(address)  # Reject a malformed or scoped neighbor address
-            neighbor = cls.fields(settings, cls.NEIGHBOR_FIELDS, cls.NEIGHBOR_REQUIRED)  # Validate neighbor settings
+            neighbor = cls.fields(settings, cls.Fields.NEIGHBOR_FIELDS, cls.Fields.NEIGHBOR_REQUIRED)
             same_as = config["local_as"] == neighbor["neighbor_as"]  # Detect a same-AS peering for this neighbor
             if (config["type"] == "internal") != same_as:  # Reject a session type that does not match the AS pair
                 raise GatewayBgpError.reject("Gateway BGP neighbor AS does not match the session type.")
