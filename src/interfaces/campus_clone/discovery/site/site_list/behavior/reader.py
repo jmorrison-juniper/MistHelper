@@ -82,7 +82,7 @@ class SiteDiscovery:
         except (requests.RequestException, OSError) as error:  # Catch only transport failures, not every error
             failure_type = type(error).__name__  # Keep the type name for operators and drop the message text
             LOGGER.error("listOrgSites transport failure on page %d with error type %s", page_number, failure_type)
-            # Raise without a cause, so SDK exception text never reaches a traceback.
-            raise SiteDiscoveryError("site list request failed before a response") from None
-        LOGGER.debug("listOrgSites returned a response object for page %d", page_number)  # Log the arrival
-        return response
+        else:
+            LOGGER.debug("listOrgSites returned a response object for page %d", page_number)  # Log the arrival
+            return response
+        raise SiteDiscoveryError("site list request failed before a response")

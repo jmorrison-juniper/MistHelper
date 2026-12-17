@@ -11,7 +11,7 @@ from src.interfaces.campus_clone.cli.models import (
     SelectionOutcome,
     SelectionStatus,
 )
-from src.interfaces.campus_clone.cli.selector import CloneSelectionCli, DiscoveryProviders
+from src.interfaces.campus_clone.cli.selector import CloneSelectionCli, DiscoveryProviders, _StopSelection
 
 MSP_ID = "11111111-1111-1111-1111-111111111111"  # MSP that owns both organizations in these tests
 PROD_ORG = "22222222-2222-2222-2222-222222222222"  # Production organization for the source side
@@ -232,6 +232,17 @@ class TestCancellation:
 
 class TestFailClosed:
     """Missing identity, empty data, and failed reads stop the run before any choice is made."""
+
+    def test_provider_error_does_not_retain_private_exception_context(self) -> None:
+        """Do not retain a provider error inside the internal selection stop."""
+        selector = build_cli(ScriptedConsole([]), FakeReads())
+
+        def fail() -> object:
+            raise OSError("private-provider-marker")
+
+        with pytest.raises(_StopSelection) as error:
+            selector._read("organizations", fail)
+        assert error.value.__context__ is None
 
     @pytest.mark.parametrize("identity", [None, "  "])
     def test_missing_identity_fails_before_any_read(self, identity: object) -> None:

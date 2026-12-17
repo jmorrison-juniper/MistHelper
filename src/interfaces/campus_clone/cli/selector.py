@@ -211,10 +211,11 @@ class CloneSelectionCli:
             rows = action()  # Call the injected read function once
         except READ_FAILURES as error:  # Convert the failure without copying its message
             LOGGER.error("Reading %s failed with %s", label, type(error).__name__)  # Log the error type only
-            reason = f"The {label} could not be read. No selection was made."  # Operator-safe stop reason
-            raise _StopSelection(SelectionStatus.FAILED, reason) from None  # Drop the provider error from the chain
-        LOGGER.debug("Read returned a response for %s", label)  # Log after the provider call
-        return rows  # Hand the raw rows to the validator
+        else:
+            LOGGER.debug("Read returned a response for %s", label)  # Log after the provider call
+            return rows  # Hand the raw rows to the validator
+        reason = f"The {label} could not be read. No selection was made."  # Operator-safe stop reason
+        raise _StopSelection(SelectionStatus.FAILED, reason)
 
     def _validate(self, action: Callable[[], T]) -> T:
         """Run one validator call. A validation error becomes a FAILED stop with the validator's safe message."""
