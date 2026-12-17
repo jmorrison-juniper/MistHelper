@@ -43,8 +43,8 @@ SHARED_PREFIX = "jmorrison-juniper/misthelper-devtools/.github/workflows/"
 
 # A full commit cannot move. A branch or a tag can move without a change here.
 FULL_COMMIT = re.compile(r"@[0-9a-f]{40}$")
-# Blob 08870fcd is identical at d63a120 and 2239e7bd, so the verified behavior holds.
-VERIFIED_MERGE_RECOVERY_COMMIT = "2239e7bd468fd27e40c43f2b87fcd35a2e49672b"
+# Blob 08870fcd is identical at d63a120, 2239e7bd, and cf61e24, so the verified behavior holds.
+VERIFIED_MERGE_RECOVERY_COMMIT = "cf61e24b574e449c90b54a972a5946302b2eafec"
 
 
 def load_workflow(path: Path) -> dict[Any, Any]:
