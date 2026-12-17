@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import secrets
 import threading
 from collections.abc import Callable
@@ -47,6 +48,7 @@ class OperatorSessionStore:
         self._token_factory = token_factory  # Source of fresh browser tokens
         self._sessions: dict[str, OperatorSession] = {}  # Digest of token to session
         self._lock = threading.Lock()  # Guards the dict across request threads
+        self._owner_pid = os.getpid()  # Each session's worker handles belong to this process alone
 
     @property
     def ttl(self) -> timedelta:
@@ -56,6 +58,8 @@ class OperatorSessionStore:
     def open_session(self, identity: OperatorIdentity, api_session: Any) -> str:
         """Bind a verified identity and a fresh Mist client, and return the browser token."""
         logger.info("Opening an operator session for %s", identity.mist_user_id)  # Log before the state change
+        if os.getpid() != self._owner_pid:  # A session opened in another process has no usable worker here
+            raise RuntimeError("Operator sessions must be opened by the process that owns the store")  # Fail closed
         token = self._token_factory()  # New random token for this browser
         digest = _digest(token)  # Only the digest is stored
         with self._lock:  # Keep the check and the insert atomic
@@ -72,6 +76,9 @@ class OperatorSessionStore:
         """Return the live session for a token, or None when it is absent or expired."""
         if not token:  # A missing cookie resolves to nothing
             return None  # No session without a token
+        if os.getpid() != self._owner_pid:  # Another process cannot reach this process's worker handles
+            logger.info("Refused an operator session resolved in another process")  # Log the refusal only
+            return None  # Fail closed, so the caller sees an unknown session
         digest = _digest(token)  # Look up by digest, never by the raw value
         expired: OperatorSession | None = None  # Set only when this call removes an expired record
         with self._lock:  # Read and possibly delete under one lock
