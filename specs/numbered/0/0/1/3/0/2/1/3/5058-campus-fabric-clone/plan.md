@@ -119,6 +119,9 @@ variables, and any `disable_bfd` setting with an explicit BFD value. It adds no 
 does not prove dependency completeness, destination safety, or permission to write.
 The `planning/routing/network.py` module previews explicit network subnets and gateways. It receives
 subnet and address translators from the caller. It rejects unsupported fields and does not authorize writes.
+The `planning/routing/network_source.py` module projects a supported organization network record into
+preview fields. It receives the field validator from the caller and rejects unsupported fields.
+The projection does not prove inventory completeness or authorize writes.
 
 ## Implementation Sequence
 
