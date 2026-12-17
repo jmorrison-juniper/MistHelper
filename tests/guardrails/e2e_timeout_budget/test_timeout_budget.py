@@ -438,6 +438,50 @@ def test_teardown_budget_still_ends_an_overrun(tight_budget_run: PytestRunResult
     assert teardown_seconds < TEARDOWN_SLEEP_SECONDS, "The overrun ran the full teardown, so no bound fired."
 
 
+def assert_stop_point_matches_control(run: PytestRunResult, control: PytestRunResult) -> None:
+    """Fail when the stop point after the teardown start differs from the control run.
+
+    Why:
+        The execution clock includes the teardown, so a fixed bound equal to the
+        teardown cost leaves no margin under load. Comparing the stop point after
+        the teardown start with the control run keeps the check independent of
+        absolute machine speed. A startup cost counted in one clock and not the
+        other shifts the stop point by about the startup sleep.
+    """
+    stop_after_teardown = run.execution_seconds - run.teardown_offset_seconds()  # Stop point of the run under test.
+    control_after_teardown = control.execution_seconds - control.teardown_offset_seconds()  # Stop point of the control.
+    difference = stop_after_teardown - control_after_teardown  # Signed shift caused by the run under test.
+    assert abs(difference) < TEST_BUDGET_SECONDS / 2, f"The stop point moved by {difference:.2f} seconds."
+
+
+def test_stop_point_check_rejects_startup_counted_in_execution(tmp_path: Path) -> None:
+    """A startup cost counted in the execution clock only fails the check, and a clean run passes."""
+    control_root = tmp_path / "control"  # Markers for a run with no startup cost
+    control_root.mkdir()  # Create the synthetic project
+    (control_root / "execution-start.marker").write_text("100.0", encoding="ascii")  # Loop start
+    (control_root / "teardown-start.marker").write_text("103.5", encoding="ascii")  # Teardown 3.5 s later
+    control = PytestRunResult(
+        "control", 1, "", 9.0, control_root / "phase-trail.jsonl", 5.0
+    )  # Stop point 1.5 s after teardown
+
+    clean_root = tmp_path / "clean"  # Same timing, measured with the correct clock
+    clean_root.mkdir()  # Create the synthetic project
+    (clean_root / "execution-start.marker").write_text("100.0", encoding="ascii")  # Loop start
+    (clean_root / "teardown-start.marker").write_text("103.5", encoding="ascii")  # Teardown start
+    clean = PytestRunResult("clean", 1, "", 9.1, clean_root / "phase-trail.jsonl", 5.1)  # Within noise of the control
+    assert_stop_point_matches_control(clean, control)  # A correct measurement passes
+
+    startup_root = tmp_path / "startup"  # Same run, but the execution clock started at process spawn
+    startup_root.mkdir()  # Create the synthetic project
+    (startup_root / "execution-start.marker").write_text("100.0", encoding="ascii")  # Loop start, the offset clock
+    (startup_root / "teardown-start.marker").write_text("103.5", encoding="ascii")  # Teardown start
+    counted = PytestRunResult(
+        "counted", 1, "", 13.0, startup_root / "phase-trail.jsonl", 5.0 + TEST_BUDGET_SECONDS
+    )  # Adds 4 s startup
+    with pytest.raises(AssertionError, match="stop point moved"):  # The incorrect clock must fail the check
+        assert_stop_point_matches_control(counted, control)
+
+
 def test_phase_trail_survives_the_stop(shared_budget_run: PytestRunResult) -> None:
     """The durable phase records of the red case survive the process stop."""
     records = shared_budget_run.trail_records()  # Read the trail that the stopped run wrote.
@@ -465,16 +509,7 @@ def test_startup_does_not_consume_execution_budget(
     assert result.teardown_started(), "The delayed startup prevented the session teardown."
     assert not result.teardown_finished(), "The shared budget did not stop the session teardown."
     assert result.elapsed_seconds > TEARDOWN_SLEEP_SECONDS, "The control did not exceed the old wall-clock bound."
-    # Compare the stop point after the teardown start with the control run. Execution already includes the
-    # teardown, so a fixed bound equal to the teardown cost leaves no margin under load. A startup leak would
-    # shift this point by about the startup sleep, which is larger than the tolerance.
-    stop_after_teardown = result.execution_seconds - result.teardown_offset_seconds()  # Stop point, slow start.
-    control_after_teardown = (
-        shared_budget_run.execution_seconds - shared_budget_run.teardown_offset_seconds()
-    )  # Control.
-    assert (
-        abs(stop_after_teardown - control_after_teardown) < TEST_BUDGET_SECONDS / 2
-    ), f"Startup moved the stop point by {stop_after_teardown - control_after_teardown:.2f} seconds."
+    assert_stop_point_matches_control(result, shared_budget_run)
 
 
 def test_setup_still_consumes_execution_budget(tmp_path: Path, run_recorder: PytestRunRecorder) -> None:
