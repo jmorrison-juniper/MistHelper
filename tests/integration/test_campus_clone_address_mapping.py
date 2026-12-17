@@ -136,6 +136,18 @@ def test_batch_planner_allocates_ipv6_prefixes() -> None:
     assert tuple(mapping.destination for mapping in mappings) == ("2001:db8:2::/64", "2001:db8:2:1::/64")
 
 
+def test_batch_uses_request_order_when_a_different_order_can_fit() -> None:
+    """Report exhaustion for the requested order instead of changing that order."""
+    inventory = (ProtectedPrefix("192.0.2.128/26", "lab-vrf"),)
+    smaller = LabAddressRequest("10.0.0.0/26", "192.0.2.0/24", "lab-vrf", inventory)
+    larger = LabAddressRequest("10.0.1.0/25", "192.0.2.0/24", "lab-vrf", inventory)
+    planner = AddressPlanningComposition.batch_mapping_planner()
+    with pytest.raises(AddressPoolExhaustedError):
+        planner.plan((smaller, larger), "evidence-1")
+    mappings = planner.plan((larger, smaller), "evidence-1")
+    assert tuple(mapping.destination for mapping in mappings) == ("192.0.2.0/25", "192.0.2.192/26")
+
+
 @pytest.mark.parametrize(
     "requests",
     [
