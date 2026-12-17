@@ -20,6 +20,9 @@ The preview is always incomplete. It does not prove inventory completeness, dest
 or safe writes. Fabric nodes, networks, templates, policies, and device attachments remain outside
 the preview.
 
+The separate network preview translates explicit subnets and gateways in a limited field subset.
+It rejects unknown fields and does not establish a safe destination or authorize writes.
+
 1. Prepare the repository environment with the documented worktree bootstrap.
 2. Run the feature's focused unit, contract, integration, and browser tests when they exist.
 3. Use simulated organizations and sites. Confirm that planning sends zero writes.

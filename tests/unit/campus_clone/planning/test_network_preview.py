@@ -1,0 +1,126 @@
+"""Verify that network previews preserve address relationships without authorizing writes."""
+
+from copy import deepcopy
+
+import pytest
+
+from src.interfaces.campus_clone.domain.addressing.address_translation import AddressTranslation
+from src.interfaces.campus_clone.planning.routing.network import NetworkPreviewError, NetworkPreviewPlanner
+
+
+@pytest.mark.parametrize(
+    ("source", "expected", "source_pool", "destination_pool"),
+    [
+        (
+            {"name": "users", "vlan_id": 25, "subnet": "10.1.0.0/24", "gateway": "10.1.0.1"},
+            {"name": "users", "vlan_id": 25, "subnet": "192.0.2.0/24", "gateway": "192.0.2.1"},
+            "10.1.0.0/24",
+            "192.0.2.0/24",
+        ),
+        (
+            {"name": "users", "subnet6": "2001:db8:1::/64", "gateway6": "2001:db8:1::1"},
+            {"name": "users", "subnet6": "2001:db8:2::/64", "gateway6": "2001:db8:2::1"},
+            "2001:db8:1::/64",
+            "2001:db8:2::/64",
+        ),
+    ],
+)
+def test_preview_preserves_network_relationships(
+    source: dict[str, object], expected: dict[str, object], source_pool: str, destination_pool: str
+) -> None:
+    """Keep the original input and map the subnet and gateway to the same offsets."""
+    original = deepcopy(source)
+    mapping = AddressTranslation(source_pool, destination_pool)
+    preview = NetworkPreviewPlanner().preview(source, mapping.translate_subnet, mapping.translate_address)
+    assert preview.network == expected
+    assert source == original
+    assert preview.complete is False
+    assert preview.write_authorized is False
+    assert source_pool not in repr(preview)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        {"name": "users", "gateway": "10.1.0.1"},
+        {"name": "users", "subnet": "10.1.0.0/24", "gateway": "10.2.0.1"},
+        {"name": "users", "subnet": "10.1.0.1/24"},
+        {"name": "users", "subnet6": "10.1.0.0/24"},
+        {"name": "users", "vlan_id": True},
+        {"name": "users", "vlan_id": "{{ vlan }}"},
+        {"name": "users", "unknown": "private-value"},
+        {"name": "{{ site }}"},
+        {"name": ""},
+        {},
+    ],
+)
+def test_invalid_or_unsupported_input_fails_before_translation(source: dict[str, object]) -> None:
+    """Reject incomplete, ambiguous, or unsupported source fields before translation."""
+    calls: list[str] = []
+
+    def translate(value: str) -> str:
+        calls.append(value)
+        return value
+
+    with pytest.raises(NetworkPreviewError):
+        NetworkPreviewPlanner().preview(source, translate, translate)
+    assert calls == []
+
+
+def test_dual_stack_preview_translates_both_families() -> None:
+    """Translate both families without changing either gateway offset."""
+    ipv4 = AddressTranslation("10.1.0.0/24", "192.0.2.0/24")
+    ipv6 = AddressTranslation("2001:db8:1::/64", "2001:db8:2::/64")
+
+    def subnet(value: str) -> str:
+        return (ipv6 if ":" in value else ipv4).translate_subnet(value)
+
+    def address(value: str) -> str:
+        return (ipv6 if ":" in value else ipv4).translate_address(value)
+
+    source = {
+        "name": "users",
+        "subnet": "10.1.0.0/24",
+        "gateway": "10.1.0.1",
+        "subnet6": "2001:db8:1::/64",
+        "gateway6": "2001:db8:1::1",
+    }
+    preview = NetworkPreviewPlanner().preview(source, subnet, address)
+    assert preview.network == {
+        "name": "users",
+        "subnet": "192.0.2.0/24",
+        "gateway": "192.0.2.1",
+        "subnet6": "2001:db8:2::/64",
+        "gateway6": "2001:db8:2::1",
+    }
+    assert preview.write_authorized is False
+
+
+@pytest.mark.parametrize(
+    ("translated_subnet", "translated_gateway"),
+    [
+        ("10.1.0.0/24", "10.1.0.1"),
+        ("192.0.2.0/25", "192.0.2.1"),
+        ("2001:db8:2::/64", "2001:db8:2::1"),
+        ("192.0.2.0/24", "192.0.2.2"),
+        ("192.0.2.0/24", "192.0.3.1"),
+    ],
+)
+def test_invalid_translation_fails(translated_subnet: str, translated_gateway: str) -> None:
+    """Reject overlapping, resized, cross-family, and offset-changing translations."""
+    source = {"name": "users", "subnet": "10.1.0.0/24", "gateway": "10.1.0.1"}
+    with pytest.raises(NetworkPreviewError):
+        NetworkPreviewPlanner().preview(source, lambda _: translated_subnet, lambda _: translated_gateway)
+
+
+def test_translation_error_does_not_expose_private_details(caplog: pytest.LogCaptureFixture) -> None:
+    """Discard exception details from the injected address translator."""
+
+    def fail(_: str) -> str:
+        raise ValueError("private-configuration")
+
+    with pytest.raises(NetworkPreviewError) as raised:
+        NetworkPreviewPlanner().preview({"name": "users", "subnet": "10.1.0.0/24"}, fail, fail)
+    assert "private-configuration" not in str(raised.value)
+    assert raised.value.__context__ is None
+    assert "private-configuration" not in caplog.text
