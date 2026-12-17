@@ -65,15 +65,15 @@ def test_generator_calls_route_helper() -> None:
 def test_route_distinguishes_cloud_placeholders_from_links(tmp_path: Path, redirects: bool) -> None:
     """Accept nonredirecting cloud placeholders but reject directory links."""
     pwsh = shutil.which("pwsh")
-    assert pwsh is not None, "Install pwsh to verify directory ownership."
+    if pwsh is None:
+        pytest.fail("Install pwsh to verify directory ownership.")
     environment = dict(os.environ, ROUTE_ROOT=str(tmp_path), REDIRECTS=str(redirects).lower())
     command = (
         f". '{ROUTE_SCRIPT}'; "
         "function Get-Item { param($LiteralPath, [switch]$Force, $ErrorAction); "
-        "$entry = [pscustomobject]@{ PSIsContainer = $true; Attributes = [IO.FileAttributes]::ReparsePoint }; "
-        "$entry | Add-Member -MemberType ScriptMethod -Name ResolveLinkTarget -Value { "
-        "param($final); if ($env:REDIRECTS -eq 'true') { return [IO.DirectoryInfo]::new($env:ROUTE_ROOT) }; "
-        "return $null }; return $entry }; "
+        "$linkType = if ($env:REDIRECTS -eq 'true') { 'Junction' } else { $null }; "
+        "return [pscustomobject]@{ PSIsContainer = $true; "
+        "Attributes = [IO.FileAttributes]::ReparsePoint; LinkType = $linkType } }; "
         "Get-SpecDirectoryCount -Path $env:ROUTE_ROOT"
     )
     result = subprocess.run([pwsh, "-NoProfile", "-Command", command], env=environment, text=True, capture_output=True)
