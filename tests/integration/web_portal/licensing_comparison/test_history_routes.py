@@ -35,7 +35,12 @@ def mist_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setattr(
         msp_orgs_sdk,
         "listMspOrgs",
-        lambda _s, _m: _ok([{"id": ORG_A, "name": "Alpha"}, {"id": ORG_B, "name": "Beta"}]),
+        lambda _s, _m: SimpleNamespace(
+            status_code=200,
+            data=[{"id": ORG_A, "name": "Alpha"}, {"id": ORG_B, "name": "Beta"}],
+            next=None,
+            headers={"X-Page-Limit": "1000", "X-Page-Page": "1", "X-Page-Total": "2"},  # One complete two-row page.
+        ),
     )  # Discovery result for the portal.
 
     def summary(_session: object, org_id: str) -> SimpleNamespace:

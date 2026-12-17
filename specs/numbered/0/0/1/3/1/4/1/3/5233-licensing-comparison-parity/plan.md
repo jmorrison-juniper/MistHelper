@@ -90,7 +90,9 @@ tests/e2e/web_portal/licensing_comparison/
 
 **Structure Decision**: Edit existing feature modules without adding a direct production package child.
 Reuse existing integration and browser test modules.
-Do not edit campus worker authorization or files owned by the WAN pull request.
+Do not edit campus worker authorization or WAN runtime files.
+Issue #5240 permits only the reviewed unused-import removal entry and its negative test in the existing public-symbol guard.
+Preserve every existing registry entry and unrelated test.
 
 ## Complexity Tracking
 

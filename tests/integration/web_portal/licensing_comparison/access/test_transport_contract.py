@@ -5,6 +5,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from mistapi.__api_response import APIResponse
+from requests.structures import CaseInsensitiveDict
 
 import src.interfaces.portals.licensing_comparison.api as licensing_api
 from src.interfaces.portals.licensing_comparison.api import ApiOutcome, MistApiRequester, OrganizationAccess
@@ -71,9 +73,25 @@ MSP_ID = "msp-1"  # Synthetic MSP grant used by every discovery test.
 ORGS_PATH = f"/api/v1/msps/{MSP_ID}/orgs"  # The only continuation path that the portal accepts.
 
 
-def page(status: int, data: Any, next_link: str | None = None) -> SimpleNamespace:
+def paging(page_number: int, total: int, limit: int = 1000) -> dict[str, str]:
+    """Build the three SDK paging headers that Mist sends for one list page."""
+    return {"X-Page-Limit": str(limit), "X-Page-Page": str(page_number), "X-Page-Total": str(total)}
+
+
+def page(
+    status: int, data: Any, next_link: str | None = None, headers: dict[str, str] | None = None
+) -> SimpleNamespace:
     """Build a synthetic SDK response with the attributes that the portal reads."""
-    return SimpleNamespace(status_code=status, data=data, next=next_link)  # No credentials or raw network data.
+    if headers is None and isinstance(data, list):  # Default to the page shape that the fixture implies.
+        headers = paging(1, 2, 1) if next_link else paging(1, len(data))  # A link implies two rows, one per page.
+    raw_headers = CaseInsensitiveDict(headers or {})  # Match the case-insensitive headers that the SDK keeps.
+    return SimpleNamespace(status_code=status, data=data, next=next_link, headers=raw_headers)  # No raw network data.
+
+
+def sdk_page(status: int, data: Any, headers: dict[str, str]) -> APIResponse:
+    """Build a real mistapi response so the SDK derives its own next link from the paging headers."""
+    raw = SimpleNamespace(status_code=status, headers=CaseInsensitiveDict(headers), text="", json=lambda: data)
+    return APIResponse(raw, ORGS_PATH)  # The request path is the URL that the SDK splits for its next link.
 
 
 class PagedSession:
@@ -126,7 +144,9 @@ def org(org_id: str, name: str = "Name") -> dict[str, str]:
 
 def test_msp_discovery_accumulates_every_page(monkeypatch: pytest.MonkeyPatch, no_wait: list[float]) -> None:
     """Read all pages of one MSP and keep rows from each page."""
-    session = PagedSession({ORGS_PATH + "?page=2": [page(200, [org("org-b")])]})  # Serve page two through the SDK.
+    session = PagedSession(
+        {ORGS_PATH + "?page=2": [page(200, [org("org-b")], headers=paging(2, 2, 1))]}
+    )  # Serve page two.
     choices, errors = discover_msp(
         monkeypatch,
         session,
@@ -314,7 +334,7 @@ def test_continuation_429_retries_once_with_the_same_prior_response(
 ) -> None:
     """Retry a limited continuation once, using the same next link, then succeed."""
     session = PagedSession(
-        {ORGS_PATH + "?page=2": [page(429, {}), page(200, [org("org-b")])]},  # Limited once, then accepted.
+        {ORGS_PATH + "?page=2": [page(429, {}), page(200, [org("org-b")], headers=paging(2, 2, 1))]},  # Limited once.
     )
     choices, errors = discover_msp(
         monkeypatch,
@@ -339,3 +359,141 @@ def test_continuation_429_twice_stops_after_one_retry(monkeypatch: pytest.Monkey
     assert len(session.requested_uris) == 2  # Exactly one retry is sent.
     assert errors[0].status_code == 429  # Keep the rate-limit status for the operator.
     assert no_wait == [60]  # Only one wait is recorded.
+
+
+def test_sdk_list_without_paging_headers_is_refused(monkeypatch: pytest.MonkeyPatch, no_wait: list[float]) -> None:
+    """Refuse a real SDK list that has no paging headers, because the SDK leaves next unset."""
+    first = sdk_page(200, [org("org-a"), org("org-b")], {})  # Build the response that mistapi actually parses.
+    assert first.next is None  # Confirm that the SDK gives no continuation for this list.
+    choices, errors = discover_msp(monkeypatch, PagedSession({}), {MSP_ID: first})
+    assert choices == []  # The two rows may be a partial list, so none are accepted.
+    assert len(errors) == 1  # Report one explicit paging error.
+    assert "returned incomplete paging evidence" in (errors[0].error or "")  # Name the missing evidence.
+
+
+def test_sdk_malformed_total_header_is_refused(monkeypatch: pytest.MonkeyPatch, no_wait: list[float]) -> None:
+    """Refuse a real SDK list whose total header cannot be parsed, because the SDK leaves next unset."""
+    headers = {"X-Page-Limit": "1", "X-Page-Page": "1", "X-Page-Total": "abc"}  # A malformed total header.
+    first = sdk_page(200, [org("org-a")], headers)  # Build the response that mistapi actually parses.
+    assert first.next is None  # Confirm that the SDK gives no continuation for this header.
+    choices, errors = discover_msp(monkeypatch, PagedSession({}), {MSP_ID: first})
+    assert choices == []  # The one row may be a partial list, so it is not accepted.
+    assert len(errors) == 1  # Report one explicit paging error.
+
+
+def test_sdk_headers_derive_a_link_that_completes_the_snapshot(
+    monkeypatch: pytest.MonkeyPatch, no_wait: list[float]
+) -> None:
+    """Follow the SDK-derived link from real paging headers to a complete snapshot."""
+    first = sdk_page(200, [org("org-a")], paging(1, 2, 1))  # Headers say one more row follows.
+    assert first.next == ORGS_PATH + "?page=2"  # The SDK builds the continuation from the headers.
+    session = PagedSession({ORGS_PATH + "?page=2": [sdk_page(200, [org("org-b")], paging(2, 2, 1))]})
+    choices, errors = discover_msp(monkeypatch, session, {MSP_ID: first})
+    assert [choice["org_id"] for choice in choices] == ["org-a", "org-b"]  # Both rows are complete evidence.
+    assert errors == []  # The complete snapshot has no error.
+    assert session.requested_uris == [ORGS_PATH + "?page=2"]  # Exactly one validated continuation is requested.
+
+
+@pytest.mark.parametrize(
+    ("header", "value"),
+    [
+        ("X-Page-Total", "abc"),
+        ("X-Page-Total", "-1"),
+        ("X-Page-Total", "1.5"),
+        ("X-Page-Total", ""),
+        ("X-Page-Total", " 1"),
+        ("X-Page-Limit", "0"),
+        ("X-Page-Page", "0"),
+        ("X-Page-Page", "True"),
+        ("X-Page-Limit", "\u0661"),  # An Arabic-Indic digit is not an ASCII Mist header value.
+    ],
+    ids=[
+        "total-text",
+        "total-negative",
+        "total-decimal",
+        "total-empty",
+        "total-space",
+        "limit-zero",
+        "page-zero",
+        "page-word",
+        "limit-non-ascii",
+    ],
+)
+def test_malformed_paging_header_value_is_refused(
+    monkeypatch: pytest.MonkeyPatch, no_wait: list[float], header: str, value: str
+) -> None:
+    """Refuse every malformed paging header value, because a partial list cannot be proven complete."""
+    headers = paging(1, 1)  # Start from a valid one-row page.
+    headers[header] = value  # Replace one header with a malformed value.
+    choices, errors = discover_msp(monkeypatch, PagedSession({}), {MSP_ID: page(200, [org("org-a")], headers=headers)})
+    assert choices == []  # The malformed header makes the snapshot ambiguous.
+    assert len(errors) == 1  # Report one explicit paging error.
+
+
+def test_partly_absent_paging_headers_are_refused(monkeypatch: pytest.MonkeyPatch, no_wait: list[float]) -> None:
+    """Refuse a page that carries only one of the three paging headers."""
+    choices, errors = discover_msp(
+        monkeypatch,
+        PagedSession({}),
+        {MSP_ID: page(200, [org("org-a")], headers={"X-Page-Total": "1"})},
+    )
+    assert choices == []  # A single header cannot prove the page size or position.
+    assert len(errors) == 1  # Report one explicit paging error.
+
+
+def test_row_count_that_contradicts_the_headers_is_refused(
+    monkeypatch: pytest.MonkeyPatch, no_wait: list[float]
+) -> None:
+    """Refuse a page that holds fewer rows than its headers require."""
+    choices, errors = discover_msp(
+        monkeypatch,
+        PagedSession({}),
+        {MSP_ID: page(200, [org("org-a")], headers=paging(1, 3, 2))},  # Two rows are expected on page one.
+    )
+    assert choices == []  # The short page is not accepted as complete.
+    assert len(errors) == 1  # Report one explicit paging error.
+
+
+def test_headers_that_say_more_without_a_link_are_refused(
+    monkeypatch: pytest.MonkeyPatch, no_wait: list[float]
+) -> None:
+    """Refuse a page whose headers promise more rows when the SDK supplies no link."""
+    choices, errors = discover_msp(
+        monkeypatch,
+        PagedSession({}),
+        {MSP_ID: page(200, [org("org-a")], headers=paging(1, 2, 1))},  # Promise one more row with no link.
+    )
+    assert choices == []  # The missing link leaves the snapshot incomplete.
+    assert len(errors) == 1  # Report one explicit paging error.
+
+
+def test_link_that_contradicts_complete_headers_is_refused(
+    monkeypatch: pytest.MonkeyPatch, no_wait: list[float]
+) -> None:
+    """Refuse a page that supplies a link although its headers say the list is complete."""
+    session = PagedSession({})  # No continuation response is queued.
+    choices, errors = discover_msp(
+        monkeypatch,
+        session,
+        {MSP_ID: page(200, [org("org-a")], ORGS_PATH + "?page=2", headers=paging(1, 1, 1))},
+    )
+    assert choices == []  # The conflicting evidence is ambiguous, so nothing is accepted.
+    assert session.requested_uris == []  # The conflicting link is never requested.
+    assert len(errors) == 1  # Report one explicit paging error.
+
+
+def test_complete_empty_organization_list_is_preserved(monkeypatch: pytest.MonkeyPatch, no_wait: list[float]) -> None:
+    """Keep an MSP with no organizations complete when Mist reports a zero total."""
+    choices, errors = discover_msp(monkeypatch, PagedSession({}), {MSP_ID: page(200, [], headers=paging(1, 0))})
+    assert choices == []  # The MSP really has no organizations.
+    assert errors == []  # A proven empty list is not an error.
+
+
+def test_empty_organization_list_without_paging_headers_is_refused(
+    monkeypatch: pytest.MonkeyPatch, no_wait: list[float]
+) -> None:
+    """Refuse an empty list without paging headers, because it does not prove zero organizations."""
+    choices, errors = discover_msp(monkeypatch, PagedSession({}), {MSP_ID: page(200, [], headers={})})
+    assert choices == []  # Nothing is accepted from the unproven empty list.
+    assert len(errors) == 1  # Report one explicit paging error.
+    assert "returned incomplete paging evidence" in (errors[0].error or "")  # Name the missing evidence.

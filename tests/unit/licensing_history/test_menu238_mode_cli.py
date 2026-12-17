@@ -46,6 +46,12 @@ def _ok(data: Any) -> SimpleNamespace:
     return SimpleNamespace(status_code=200, data=data, next=None)
 
 
+def _orgs_page(rows: list[dict[str, str]]) -> SimpleNamespace:
+    """Build a successful organization list with one complete page of Mist paging evidence."""
+    paging = {"X-Page-Limit": "1000", "X-Page-Page": "1", "X-Page-Total": str(len(rows))}  # One complete page.
+    return SimpleNamespace(status_code=200, data=rows, next=None, headers=paging)
+
+
 @pytest.fixture
 def mist(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     """Serve a synthetic Mist session and record every license read by organization."""
@@ -60,7 +66,7 @@ def mist(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
 
     def list_msp_orgs(_session: object, msp_id: str) -> SimpleNamespace:
         """Return the organizations that one MSP grant exposes."""
-        return _ok([{"id": org_id, "name": name} for org_id, name in world.by_msp.get(msp_id, [])])
+        return _orgs_page([{"id": org_id, "name": name} for org_id, name in world.by_msp.get(msp_id, [])])
 
     def summary(_session: object, org_id: str) -> SimpleNamespace:
         """Record one organization summary read and return an empty valid root."""
@@ -286,7 +292,7 @@ class TestPreviewMatchesExport:
             rows = [(ORG_A, "Alpha"), (ORG_B, "Beta")]  # The organizations that the operator sees.
             if discovery_calls["count"] > 1:  # The export discovers again before it reads.
                 rows.append(("org-new", "Newly added"))  # An organization the operator never saw.
-            return _ok([{"id": org_id, "name": name} for org_id, name in rows])
+            return _orgs_page([{"id": org_id, "name": name} for org_id, name in rows])
 
         monkeypatch.setattr(msp_orgs_sdk, "listMspOrgs", changing_orgs)
         _script_prompts(
@@ -313,7 +319,7 @@ class TestPreviewMatchesExport:
             """Return both organizations for the preview, then only Alpha for the export."""
             discovery_calls["count"] += 1  # Each call is one discovery pass.
             rows = [(ORG_A, "Alpha"), (ORG_B, "Beta")] if discovery_calls["count"] == 1 else [(ORG_A, "Alpha")]
-            return _ok([{"id": org_id, "name": name} for org_id, name in rows])
+            return _orgs_page([{"id": org_id, "name": name} for org_id, name in rows])
 
         monkeypatch.setattr(msp_orgs_sdk, "listMspOrgs", shrinking_orgs)
         _script_prompts(

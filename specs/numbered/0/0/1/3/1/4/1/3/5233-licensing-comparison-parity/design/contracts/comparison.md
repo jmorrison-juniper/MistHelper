@@ -60,6 +60,14 @@ Continue with SDK `get_next` only after validating the continuation.
 Require the same MSP organization path.
 Reject external hosts, fragments, repeated links, malformed rows, invalid identifiers, and duplicate rows within one MSP snapshot.
 A later failure invalidates the snapshot rather than publishing an earlier partial page as complete.
+Require valid `X-Page-Limit`, `X-Page-Page`, and `X-Page-Total` evidence for each MSP list response.
+Require row counts and continuation links to agree with that evidence.
+Missing or malformed evidence refuses the snapshot, including an empty response.
+An unset SDK continuation alone does not prove completeness.
+
+The endpoint schema does not declare these headers.
+The installed SDK uses them for list pagination, but their presence on this exact live endpoint remains unverified.
+The implementation must refuse ambiguous completeness rather than assume that every organization was returned.
 
 ## Interface stability
 

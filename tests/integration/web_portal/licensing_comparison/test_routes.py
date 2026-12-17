@@ -56,7 +56,12 @@ def test_organization_route_returns_direct_and_msp_choices(monkeypatch: pytest.M
     monkeypatch.setattr(
         licensing_api.msp_orgs_api,
         "listMspOrgs",
-        lambda _session, _msp_id: SimpleNamespace(status_code=200, data=[{"id": "org-2", "name": "Managed"}]),
+        lambda _session, _msp_id: SimpleNamespace(
+            status_code=200,
+            data=[{"id": "org-2", "name": "Managed"}],
+            next=None,
+            headers={"X-Page-Limit": "1000", "X-Page-Page": "1", "X-Page-Total": "1"},  # One complete one-row page.
+        ),
     )  # Return the organizations from that grant.
     monkeypatch.setattr(
         licensing_api.RateLimitingUtils,

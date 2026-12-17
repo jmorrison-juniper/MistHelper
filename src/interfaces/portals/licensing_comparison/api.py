@@ -195,18 +195,13 @@ class OrganizationAccess:
             """Hold the state of one MSP organization read across its pages."""
 
             msp_id: str  # The MSP grant whose pages this read follows.
-            seen_targets: set[str]  # Every path and query already requested, including the initial URL.
+            seen_targets: set[str]  # Every continuation path and query already requested.
             seen_org_ids: set[str] = field(default_factory=set)  # Every organization ID in this snapshot.
             choices: list[dict[str, str]] = field(default_factory=list)  # Valid rows accumulated so far.
             page_number: int = 1  # The one-based page that the read is on.
 
         class ContinuationLinks:
             """Validate each continuation link before the SDK requests it."""
-
-            @staticmethod
-            def path(msp_id: str) -> str:
-                """Return the only URL path that lists organizations for one MSP."""
-                return f"/api/v1/msps/{msp_id}/orgs"
 
             @staticmethod
             def plain(next_link: Any) -> str | None:
@@ -229,9 +224,11 @@ class OrganizationAccess:
                     return None
                 if parts.scheme or parts.netloc or parts.fragment:  # Reject foreign schemes, hosts, and fragments.
                     return None
-                if parts.path != cls.path(msp_id):  # Require the exact orgs path of this MSP.
+                if (
+                    parts.path != f"/api/v1/msps/{msp_id}/orgs" or not parts.query
+                ):  # Require the exact orgs path and a query.
                     return None
-                return f"{parts.path}?{parts.query}" if parts.query else parts.path  # Key the link by path and query.
+                return f"{parts.path}?{parts.query}"  # Key the link by path and query.
 
             @staticmethod
             def failure(message: str, status_code: int | None = None) -> ApiOutcome:
@@ -239,6 +236,42 @@ class OrganizationAccess:
                 return ApiOutcome(
                     "listMspOrgs", status_code, error=f"{message} MSP organization data may be incomplete."
                 )
+
+            @staticmethod
+            def numbers(headers: Any) -> tuple[int, int, int]:
+                """Parse the limit, page, and total headers; -1 marks an absent header and -2 a malformed one."""
+                values: list[int] = []  # Collect the three parsed header values in order.
+                for name in ("X-Page-Limit", "X-Page-Page", "X-Page-Total"):  # Read each SDK paging header.
+                    text = headers.get(name)  # Take the raw header text, or None when Mist omitted it.
+                    values.append(
+                        -1
+                        if text is None
+                        else int(text) if isinstance(text, str) and text.isascii() and text.isdigit() else -2
+                    )
+                limit, page, total = values  # Unpack the parsed values for the zero check.
+                if limit == 0 or page == 0:  # A page size or page number of zero is not a valid header.
+                    return -2, -2, -2
+                return limit, page, total
+
+            @classmethod
+            def paging(cls, response: Any, page_rows: int, accepted_rows: int) -> str:
+                """Classify one list page as complete, continue, or refuse from the raw SDK paging evidence."""
+                headers = getattr(response, "headers", None) or {}  # Read the raw response headers, not the outcome.
+                has_next = bool(getattr(response, "next", None))  # Note whether the SDK supplied a link.
+                limit, page, total = cls.numbers(headers)  # Parse the three paging headers.
+                if (
+                    min(limit, page, total) < 0
+                ):  # Refuse a missing, partly absent, or malformed header, even when empty.
+                    return "refuse"
+                expected = max(0, min(limit, total - (page - 1) * limit))  # Rows that this page must hold.
+                if page_rows != expected:  # Refuse a page whose row count contradicts its headers.
+                    return "refuse"
+                more = page * limit < total  # The headers say whether rows remain after this page.
+                if more != has_next:  # Refuse a link that contradicts the headers, or missing evidence.
+                    return "refuse"
+                if more:  # Continue through the validated link.
+                    return "continue"
+                return "complete" if accepted_rows == total else "refuse"  # Accept only a full snapshot.
 
         def __init__(self, context: ServiceContext, requester: MistApiRequester) -> None:
             """Reuse the request-scoped session and API requester."""
@@ -250,22 +283,21 @@ class OrganizationAccess:
             if not OrganizationAccess.DiscoveryRows.is_identifier(msp_id):  # Reject a grant ID before any URL path.
                 return [], [ApiOutcome("listMspOrgs", None, error="The MSP grant has an invalid identifier.")]
             logger.info("Reading the first MSP organization page for %s.", msp_id)  # Log before the first request.
-            outcome, response = self.requester.request_with_response(
-                "listMspOrgs", msp_id, lambda: msp_orgs_api.listMspOrgs(self.context.api_session, msp_id)
-            )
+            first_call = partial(msp_orgs_api.listMspOrgs, self.context.api_session, msp_id)  # Name the SDK call.
+            outcome, response = self.requester.request_with_response("listMspOrgs", msp_id, first_call)
             if not outcome.succeeded:  # A failed first page has no rows to keep.
                 return [], [outcome]
-            walk = OrganizationAccess.MspPages.PageState(
-                msp_id, {self.ContinuationLinks.path(msp_id)}
-            )  # Record the first URL.
+            walk = OrganizationAccess.MspPages.PageState(msp_id, set())  # Start with no continuation link read.
             while True:
                 page_choices, problem = OrganizationAccess.DiscoveryRows.msp_page(outcome, walk.seen_org_ids)
                 if problem is not None:  # Discard every earlier page when this page is malformed.
                     return [], [problem]
                 walk.choices.extend(page_choices)  # Keep the valid rows from this page.
-                if not outcome.has_more:  # Stop only when Mist reports no further page.
-                    logger.debug("Read %d MSP organizations for %s.", len(walk.choices), msp_id)
+                verdict = self.ContinuationLinks.paging(response, len(page_choices), len(walk.choices))
+                if verdict == "complete":  # The SDK evidence proves that no row remains.
                     return walk.choices, []
+                if verdict == "refuse":  # Refuse ambiguous paging instead of returning a partial list.
+                    return [], [self.ContinuationLinks.failure("returned incomplete paging evidence.")]
                 outcome, response = self._next_page(walk, response)  # Request the next validated link.
                 if not outcome.succeeded:  # Fail the whole MSP snapshot instead of keeping earlier pages.
                     return [], [outcome]

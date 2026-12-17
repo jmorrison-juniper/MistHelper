@@ -2,7 +2,7 @@
 
 ## Scope and reference
 
-This record covers issues #5233 and #5235.
+This record covers issues #5233, #5235, #5240, #5246, and #5247.
 The source reference is `jmorrison-juniper/MistOrgLicensingComparison` revision `c1112220ea97653a250b433f6ddde23e7efcca80`.
 Four offline source tests passed before implementation.
 No live Mist account or production configuration write formed part of verification.
@@ -19,6 +19,8 @@ Final delivery evidence belongs in the pull request and issue comments because t
 | F1 | High | T005, T007, T010 | Constrained-field citations lacked exact field identities. The implementing tasks now cite their canonical data-model fields. |
 | F2 | Medium | T015 | The task named an obsolete export test path. It now names the focused access test file. |
 | F3 | Medium | T018 | Selection coverage lacked an explicit requirement reference. The task now includes FR-004. |
+| F4 | Medium | `plan.md`, Structure Decision | The shared-file rule conflicted with #5240. The plan now permits only the reviewed import removal entry and its negative test. |
+| C3 | High | SDK paging evidence | An unset SDK continuation could conceal missing headers. Validated headers and row counts now determine completeness, including empty responses. |
 
 No unresolved requirement ambiguity or duplicate requirement remains.
 Existing `ApiOutcome` structure and existing long methods predate this change.
@@ -88,6 +90,17 @@ Malformed rows, duplicate identifiers within one MSP snapshot, invalid links, an
 Any discovery error refuses comparison before selected organization reads.
 `searchMspOrgs` cannot replace this endpoint because it excludes organizations without claimed devices.
 
+Issue #5247 identifies a separate paging-evidence gap.
+The installed SDK can leave continuation unset when a nonempty response lacks valid paging headers.
+SDK-backed reproduction accepted two rows without headers and one row with a malformed total before the repair.
+An unset continuation therefore does not prove a complete MSP snapshot.
+The required contract now validates the paging headers, row count, and continuation together, including empty responses.
+The endpoint schema does not declare these headers. Their presence on this exact live endpoint remains unverified.
+The implementation must refuse an ambiguous result rather than report a complete snapshot.
+The transport suite verifies 61 cases, including real SDK responses and missing-header refusal.
+Existing parent fixtures now supply valid paging evidence without changing their original test purpose.
+The final combined regression selection passed after these fixture corrections.
+
 The operator worker enforces command deadlines of 60 seconds for discovery, 120 seconds for comparison, and 900 seconds for history.
 The parent permits 30 additional seconds for the reply.
 A timeout closes the account session, stops the worker, and removes private output.
@@ -100,7 +113,8 @@ No organization-count limit or silent truncation was added.
 
 ## Local verification
 
-The stable final run passed 746 tests, with one intentional skip, and reached 95.77 percent feature coverage.
+The final paging-evidence run passed 772 tests, with one intentional skip, and reached 95.84 percent feature coverage.
+The preceding stable run passed 746 tests, with one intentional skip, and reached 95.77 percent feature coverage.
 It included integration, Chromium, account isolation, CLI history, and all three history export formats.
 Chromium screenshots are retained under `test-artifacts/licensing-parity/`.
 Earlier feature tests passed 174 cases.
@@ -131,6 +145,14 @@ Issue #5240 records the resulting public-symbol guard failure.
 The existing reviewed-removal registry now records only that unused import.
 Each registry entry has a negative test that still detects an unapproved removal.
 No compatibility alias or unused import remains.
+
+The first protected CI run found two stale generated endpoint maps under #5246.
+Regeneration changed only the two caller names from `OrganizationAccess._msp_organizations` to `OrganizationAccess.MspPages.read`.
+The local check then reported 16 matching pages for 309 menu options.
+All checks, including CodeQL and the complete remote test shards, passed for `debedb5fc6618c0839782e44c3bb86c534525bda`.
+Merge remained paused because #5247 still required the additional paging-evidence repair.
+The complete local quality ratchet checked 1327 files and 384 baseline findings, with zero new findings.
+Two local candidate image builds passed. Neither candidate replaced the running application.
 
 ## Remaining delivery evidence
 

@@ -95,9 +95,12 @@ class StubMistApi:
         return response  # Reuse a single response for the method.
 
 
-def api_response(status: int, data: Any, next_page: str | None = None) -> Any:
+def api_response(status: int, data: Any, next_page: str | None = None, headers: dict[str, str] | None = None) -> Any:
+    """Build a synthetic SDK response with the paging headers that the portal reads."""
     """Build the small response shape used by the installed SDK."""
-    return SimpleNamespace(status_code=status, data=data, next=next_page)  # Model the SDK response fields.
+    return SimpleNamespace(
+        status_code=status, data=data, next=next_page, headers=headers or {}
+    )  # Model the SDK response fields.
 
 
 def direct_profile() -> Any:
@@ -149,7 +152,11 @@ def test_discovers_organizations_from_a_granted_msp(monkeypatch: pytest.MonkeyPa
         monkeypatch,
         {
             "getSelf": api_response(200, {"privileges": [{"scope": "msp", "msp_id": "msp-1"}]}),
-            "listMspOrgs": api_response(200, [{"id": "org-2", "name": "Managed"}]),
+            "listMspOrgs": api_response(
+                200,
+                [{"id": "org-2", "name": "Managed"}],
+                headers={"X-Page-Limit": "1000", "X-Page-Page": "1", "X-Page-Total": "1"},  # One complete one-row page.
+            ),
         },
     )  # Provide an explicit MSP grant and its organization list.
     choices, errors = service_for_test().discover_organizations()  # Discover direct and managed organizations.

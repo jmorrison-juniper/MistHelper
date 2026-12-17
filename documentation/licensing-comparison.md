@@ -111,6 +111,9 @@ It also retains manual rows after another comparison and derives consistent manu
 MSP discovery uses `listMspOrgs` and validated SDK continuation.
 Malformed rows, duplicate identifiers within one MSP snapshot, invalid links, and later-page failures refuse a complete result.
 The portal does not substitute `searchMspOrgs`, because that search excludes organizations without claimed devices.
+The portal also requires valid paging headers and matching row counts before it declares discovery complete.
+If Mist omits this evidence, discovery fails explicitly. An empty response has the same requirement.
+The exact live endpoint's header behavior remains unverified. Report a refusal to the administrator instead of treating it as zero organizations.
 
 ## Sign-in messages
 

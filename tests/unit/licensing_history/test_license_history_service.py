@@ -76,6 +76,12 @@ def _ok(data: Any) -> SimpleNamespace:
     return SimpleNamespace(status_code=200, data=data, next=None)
 
 
+def _orgs_page(rows: list[dict[str, str]]) -> SimpleNamespace:
+    """Build a successful organization list with one complete page of Mist paging evidence."""
+    paging = {"X-Page-Limit": "1000", "X-Page-Page": "1", "X-Page-Total": str(len(rows))}  # One complete page.
+    return SimpleNamespace(status_code=200, data=rows, next=None, headers=paging)
+
+
 @pytest.fixture
 def discovery(monkeypatch: pytest.MonkeyPatch) -> None:
     """Expose three MSP organizations through the real discovery code with no network."""
@@ -86,7 +92,7 @@ def discovery(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         msp_orgs_sdk,
         "listMspOrgs",
-        lambda _s, _m: _ok(
+        lambda _s, _m: _orgs_page(
             [
                 {"id": ORG_A["org_id"], "name": ORG_A["name"]},
                 {"id": ORG_B["org_id"], "name": ORG_B["name"]},
