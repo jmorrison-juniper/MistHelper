@@ -2,11 +2,11 @@
 (() => {
   const root = document.querySelector(".licensing-dashboard");
   const find = (selector) => root.querySelector(selector);
-  const stateKey = "misthelper.licensingComparison.v1";
+  const stateKey = "misthelper.licensingComparison.v2";
   const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content ?? "";
   const account = window.MistHelperOperatorAccount;  // Sign-in helpers from operator_sign_in.js, loaded first.
   const descriptions = {
-    "SUB-AI": "Mist AI bundle. Components use the current Mist catalog.",
+    "SUB-AI": "Comparison bundle: SUB-MAN, SUB-VNA, SUB-AST, SUB-ENG, and SUB-PMA.",
     "SUB-MAN": "Wireless Assurance: access point management.",
     "SUB-VNA": "Marvis Virtual Network Assistant for wireless networks.",
     "SUB-AST": "Asset visibility and location services.",
@@ -60,9 +60,8 @@
     return Array.isArray(value.selected) && value.selected.every((id) => typeof id === "string") &&
       Array.isArray(value.manual) && value.manual.every((row) => row &&
         typeof row.name === "string" && /^manual-[A-Za-z0-9_-]{1,64}$/.test(row.row_id) &&
-        countsValid(row.licenses) && countsValid(row.inventory)) &&
-      value.purchased && typeof value.purchased === "object" && !Array.isArray(value.purchased) &&
-      Object.values(value.purchased).every(countsValid);
+        countsValid(row.licenses) && countsValid(row.entitled) && countsValid(row.inventory)) &&
+      countsValid(value.purchased);
   }
 
   function saveState() {
@@ -111,45 +110,61 @@
     return Object.fromEntries(Object.entries(value).map(([key, amount]) => [normalize(key), count(amount)]));
   }
 
-  function outcomeData(outcome) {
-    return outcome && outcome.status_code >= 200 && outcome.status_code < 300 && !outcome.error ? outcome.data : null;
-  }
-
   function display(value) {
     return value === null || value === undefined ? "Unavailable" : value.toLocaleString();
   }
 
-  function total(values) {
+  /** Normalize reported values without converting absent responses into zeros. */
+  class LicenseCounts {
+  static outcomeData(outcome) {
+    return outcome && outcome.status_code >= 200 && outcome.status_code < 300 && !outcome.error ? outcome.data : null;
+  }
+
+  static total(values) {
     const known = values.filter((value) => value !== null);
     const sum = known.reduce((value, amount) => value + amount, 0);
+    if (!Number.isSafeInteger(sum)) return "Unavailable (overflow)";
     if (known.length === values.length) return display(sum);
     return known.length ? `${display(sum)} (incomplete)` : "Unavailable (incomplete)";
   }
 
-  function inventoryCounts(item) {
-    const data = outcomeData(item.inventory);
+  static inventoryCounts(item) {
+    const data = LicenseCounts.outcomeData(item.inventory);
     if (Array.isArray(data)) {
-      return [...inventoryNames.map((kind) => data.filter((device) => normalize(device?.type) === kind).length), data.length];
+      const values = inventoryNames.map((kind) => data.filter((device) => normalize(device?.type) === kind).length);
+      return [...values, values.reduce((sum, value) => sum + value, 0)];
     }
     if (data && typeof data === "object") {
       const counts = countMap(data);
-      const values = inventoryNames.map((kind) => counts[kind] ?? null);
-      return [...values, values.every((value) => value !== null) ? values.reduce((sum, value) => sum + value, 0) : null];
+      const values = inventoryNames.map((kind) => Object.hasOwn(counts, kind) ? counts[kind] : 0);
+      const sum = values.reduce((value, amount) => value + (amount ?? 0), 0);
+      return [...values, values.every((value) => value !== null) && Number.isSafeInteger(sum) ? sum : null];
     }
     return [null, null, null, null];
   }
 
-  function licenseTypes(rows) {
-    const names = new Set();
+  static licenseTypes(rows) {
+    const names = new Set(Object.keys(state.purchased));
+    if (Object.hasOwn(state.purchased, "SUB-AI")) PurchasePool.components.forEach((name) => names.add(name));
     rows.forEach((item) => {
-      const summary = outcomeData(item.license_summary);
+      const summary = LicenseCounts.outcomeData(item.license_summary);
       [summary?.summary, summary?.entitled].forEach((values) => Object.keys(countMap(values)).forEach((name) => names.add(name)));
       (Array.isArray(summary?.amendments) ? summary.amendments : []).forEach((record) => {
         if (typeof record.type === "string") names.add(normalize(record.type));
       });
-      if (rows.some((item) => outcomeData(item.license_summary) === null)) standardLicenses.forEach((name) => names.add(name));
+      if (rows.some((item) => LicenseCounts.outcomeData(item.license_summary) === null)) standardLicenses.forEach((name) => names.add(name));
     });
     return Array.from(names).sort();
+  }
+
+  static licensePair(item, type) {
+    const data = LicenseCounts.outcomeData(item.license_summary);
+    return [data?.summary, data?.entitled].map((values) => {
+      if (!values || typeof values !== "object" || Array.isArray(values)) return null;
+      const counts = countMap(values);
+      return Object.hasOwn(counts, type) ? counts[type] : 0;
+    });
+  }
   }
 
   function renderHeader(types) {
@@ -168,31 +183,29 @@
     find("#comparison-head").replaceChildren(row);
   }
 
-  function licensePair(item, type) {
-    const data = outcomeData(item.license_summary);
-    return [countMap(data?.summary)[type] ?? null, countMap(data?.entitled)[type] ?? null];
-  }
-
   function renderResult(item, types) {
     const row = node("tr");
     const name = node("th", item.name);
     name.scope = "row";
     row.append(name, node("td", item.request_status));
-    inventoryCounts(item).forEach((value) => row.append(node("td", display(value))));
-    types.forEach((type) => row.append(node("td", licensePair(item, type).map(display).join(" / "))));
+    LicenseCounts.inventoryCounts(item).forEach((value) => row.append(node("td", display(value))));
+    types.forEach((type) => row.append(node("td", LicenseCounts.licensePair(item, type).map(display).join(" / "))));
     const errors = ["license_summary", "license_use_by_site", "inventory"]
-      .filter((key) => outcomeData(item[key]) === null)
+      .filter((key) => LicenseCounts.outcomeData(item[key]) === null)
       .map((key) => `${key.replaceAll("_", " ")}: ${item[key]?.error ?? "Unavailable"}`);
-    if (errors.length) row.children[1].append(node("p", errors.join(". "), "licensing-errors"));
+    if (errors.length) {
+      row.children[1].title = errors.join(". ");
+      row.children[1].setAttribute("aria-label", `${item.request_status}. ${errors.join(". ")}`);
+    }
     return row;
   }
 
   function renderTotals(rows, types) {
     const row = node("tr");
     row.append(node("th", "TOTAL"), node("td", `${rows.length} organizations`));
-    [0, 1, 2, 3].forEach((index) => row.append(node("td", total(rows.map((item) => inventoryCounts(item)[index])))));
-    types.forEach((type) => row.append(node("td", [0, 1].map((index) => total(rows.map((item) => licensePair(item, type)[index]))).join(" / "))));
-    find("#comparison-totals").replaceChildren(row);
+    [0, 1, 2, 3].forEach((index) => row.append(node("td", LicenseCounts.total(rows.map((item) => LicenseCounts.inventoryCounts(item)[index])))));
+    types.forEach((type) => row.append(node("td", [0, 1].map((index) => LicenseCounts.total(rows.map((item) => LicenseCounts.licensePair(item, type)[index]))).join(" / "))));
+    find("#comparison-totals").replaceChildren(row, ReportSummary.remainingRow(rows, types));
     renderSummary(rows);
   }
 
@@ -201,7 +214,7 @@
     cards.replaceChildren();
     ["Total APs", "Total switches", "Total gateways", "Organizations"].forEach((label, index) => {
       const card = node("article");
-      const value = node("strong", index === 3 ? rows.length : total(rows.map((item) => inventoryCounts(item)[index])));
+      const value = node("strong", index === 3 ? rows.length : LicenseCounts.total(rows.map((item) => LicenseCounts.inventoryCounts(item)[index])));
       value.dataset.testid = ["summary-ap", "summary-switch", "summary-gateway", "summary-organizations"][index];
       card.append(value, node("span", label));
       cards.append(card);
@@ -209,26 +222,63 @@
     cards.hidden = false;
   }
 
-  function renderBalances(rows) {
+  /** Apply the source bundle convention without subtracting consumption. */
+  class PurchasePool {
+  static components = ["SUB-MAN", "SUB-VNA", "SUB-AST", "SUB-ENG", "SUB-PMA"];
+
+  static effective(type) {
+    const bundled = PurchasePool.components.includes(type) && Object.hasOwn(state.purchased, "SUB-AI");
+    const active = bundled || Object.hasOwn(state.purchased, type);
+    const purchased = count((state.purchased[type] ?? 0) + (bundled ? state.purchased["SUB-AI"] : 0));
+    return { active, purchased };
+  }
+
+  static calculate(rows, type) {
+    const { active, purchased } = PurchasePool.effective(type);
+    const values = rows.map((item) => LicenseCounts.licensePair(item, type)[1]);
+    const entitled = values.every((value) => value !== null) ? values.reduce((sum, value) => sum + value, 0) : null;
+    const remaining = entitled !== null && Number.isSafeInteger(purchased) && Number.isSafeInteger(entitled) ?
+      purchased - entitled : null;
+    return { active, purchased, entitled, remaining };
+  }
+  }
+
+  /** Keep the calculated summary aligned with the visible report columns. */
+  class ReportSummary {
+  static remainingRow(rows, types) {
+    const row = node("tr");
+    row.dataset.testid = "remaining-row";
+    row.append(node("th", "REMAINING"), node("td", "Purchased minus entitled"));
+    inventoryNames.concat(["TOTAL"]).forEach(() => row.append(node("td", "-")));
+    types.forEach((type) => {
+      const balance = PurchasePool.calculate(rows, type);
+      row.append(node("td", balance.active ? display(balance.remaining) : "-"));
+    });
+    row.hidden = !Object.keys(state.purchased).length;
+    return row;
+  }
+
+  static renderBalances(rows, types) {
     const container = find("#balance-results");
     container.replaceChildren();
-    rows.forEach((item) => (item.balances ?? []).forEach((balance) => {
+    types.forEach((type) => {
+      const balance = PurchasePool.calculate(rows, type);
+      if (!balance.active) return;
       const card = node("article", undefined, "licensing-balance-card");
-      card.append(node("h3", `${item.name}: ${balance.license_type}`));
-      [balance, ...(balance.bundle_components ?? [])].forEach((part) => {
-        card.append(node("p", `${part.license_type}: purchased ${display(part.purchased_count)}, used ${display(part.used_count)}, remaining ${display(part.remaining_count)}`));
-      });
+      card.append(node("h3", type));
+      card.append(node("p", `${type}: purchased ${display(balance.purchased)}, entitled ${display(balance.entitled)}, remaining ${display(balance.remaining)}`));
       container.append(card);
-    }));
+    });
+  }
   }
 
   function renderComparison() {
     const rows = comparison.results;
-    const types = licenseTypes(rows);
+    const types = LicenseCounts.licenseTypes(rows);
     renderHeader(types);
     find("#comparison-results").replaceChildren(...rows.map((item) => renderResult(item, types)));
     renderTotals(rows, types);
-    renderBalances(rows);
+    ReportSummary.renderBalances(rows, types);
     if (!rows.length) {
       const row = node("tr");
       row.append(node("td", "No comparison results are available."));
@@ -237,17 +287,13 @@
     find("#export-button").disabled = !rows.length;
   }
 
-  function selectedRows() {
-    const selected = organizations.filter((item) => state.selected.includes(item.org_id));
-    return [...selected, ...state.manual.map((item) => ({ org_id: item.row_id, name: item.name || "Manual organization" }))];
-  }
-
   function numericField(name, value, kind) {
     const label = node("label", name);
     const input = node("input");
     Object.assign(input, { type: "number", min: "0", step: "1", max: String(Number.MAX_SAFE_INTEGER), value: value ?? "" });
     input.dataset[kind] = name;
-    input.dataset.testid = kind === "inventory" ? "manual-inventory-count" : "license-count";
+    input.dataset.testid = kind === "inventory" ? "manual-inventory-count" :
+      kind === "entitled" ? "manual-entitlement-count" : "license-count";
     input.setAttribute("aria-label", name);
     label.append(input);
     return label;
@@ -273,28 +319,23 @@
       row_id: fieldset.dataset.rowId,
       name: fieldset.querySelector(".manual-name").value.trim(),
       licenses: readCounts(fieldset, "license"),
+      entitled: readCounts(fieldset, "entitled"),
       inventory: readCounts(fieldset, "inventory"),
     }));
-    const purchased = Object.fromEntries(Array.from(find("#purchased-inputs").querySelectorAll("fieldset"), (fieldset) =>
-      [fieldset.dataset.rowId, readCounts(fieldset, "license")]));
     state.manual = manual;
-    state.purchased = { ...state.purchased, ...purchased };
+    state.purchased = readCounts(find("#purchased-inputs"), "license");
     saveState();
   }
 
   function renderPurchasedInputs() {
     const container = find("#purchased-inputs");
     container.replaceChildren();
-    selectedRows().forEach((item) => {
-      const fieldset = node("fieldset", undefined, "purchase-input");
-      fieldset.dataset.rowId = item.org_id;
-      fieldset.append(node("legend", item.name));
-      const values = state.purchased[item.org_id] ?? {};
-      const types = comparison ? licenseTypes(comparison.results) : ["SUB-EX24", "SUB-MAN", "SUB-VNA", "SUB-WAN"];
-      fieldset.append(fieldsGrid(values, ["SUB-AI", ...types], "license"));
-      container.append(fieldset);
-    });
-    if (!container.children.length) container.append(node("p", "Select organizations or add a manual organization to enter purchased counts."));
+    const fieldset = node("fieldset", undefined, "purchase-input");
+    fieldset.dataset.rowId = "comparison";
+    fieldset.append(node("legend", "One purchase pool for all compared organizations"));
+    const types = comparison ? LicenseCounts.licenseTypes(comparison.results) : [];
+    fieldset.append(fieldsGrid(state.purchased, [...standardLicenses, ...types], "license"));
+    container.append(fieldset);
   }
 
   function renderManualRows() {
@@ -313,7 +354,9 @@
       remove.dataset.testid = "remove-manual-row";
       remove.addEventListener("click", () => removeManual(item.row_id));
       fieldset.append(node("legend", "Manual organization"), label,
-        fieldsGrid(item.inventory, inventoryNames, "inventory"), fieldsGrid(item.licenses, standardLicenses, "license"), remove);
+        fieldsGrid(item.inventory, inventoryNames, "inventory"),
+        node("h3", "License usage"), fieldsGrid(item.licenses, standardLicenses, "license"),
+        node("h3", "License entitlement"), fieldsGrid(item.entitled, standardLicenses, "entitled"), remove);
       container.append(fieldset);
     });
   }
@@ -321,7 +364,6 @@
   function removeManual(rowId) {
     captureInputs();
     state.manual = state.manual.filter((item) => item.row_id !== rowId);
-    delete state.purchased[rowId];
     saveState();
     invalidate();
     renderManualRows();
@@ -388,12 +430,11 @@
     captureInputs();
     const invalidName = Array.from(find("#manual-rows").querySelectorAll(".manual-name")).some((input) => !input.checkValidity() || !input.value.trim());
     if (invalidName) throw new Error("Enter a name for each manual organization.");
-    const purchases = Object.fromEntries(selectedRows().map((item) => [item.org_id, state.purchased[item.org_id] ?? {}]));
     setStatus("Reading licenses and inventory from Mist.");
     const response = await fetch("/api/license-comparison", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken },
-      body: JSON.stringify({ organization_ids: state.selected, manual_rows: state.manual, purchased_amounts: purchases }),
+      body: JSON.stringify({ organization_ids: state.selected, manual_rows: state.manual, purchased_amounts: {} }),
     });
     if (response.status === 401) {  // The Mist session ended before the comparison ran.
       endSession();  // Clear the page and show the sign-in panel.
@@ -410,11 +451,18 @@
 
   async function exportCsv() {
     if (!comparison) throw new Error("Compare organizations before exporting.");
+    const columns = Array.from(find("#comparison-head").querySelectorAll("th"), (cell) => cell.textContent);
+    const rows = Array.from(root.querySelectorAll("#comparison-results tr, #comparison-totals tr"))
+      .filter((row) => !row.hidden).map((row) => Array.from(row.children, (cell) => cell.textContent));
     const response = await fetch("/api/license-comparison/export", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken },
-      body: JSON.stringify(comparison),
+      body: JSON.stringify({ columns, rows }),
     });
+    if (response.status === 401) {
+      endSession();
+      return;
+    }
     if (!response.ok) throw new Error((await response.json()).error ?? "The CSV export failed.");
     const address = URL.createObjectURL(await response.blob());
     const link = node("a");
@@ -443,7 +491,12 @@
 
   function bindControls() {
     find("#compare-button").addEventListener("click", () => run(compare, true));
-    find("#calculate-button").addEventListener("click", () => run(compare, true));
+    find("#calculate-button").addEventListener("click", () => run(async () => {
+      captureInputs();
+      if (!comparison) return compare();
+      renderComparison();
+      setStatus("Remaining licenses use the current snapshot entitlement. Compare again to read fresh Mist values.");
+    }, true));
     find("#refresh-button").addEventListener("click", () => run(loadOrganizations, true));
     find("#export-button").addEventListener("click", () => run(exportCsv));
     find("#select-all-button").addEventListener("click", () => run(() => {
@@ -455,7 +508,7 @@
   function bindForms() {
     find("#add-row-button").addEventListener("click", () => run(() => {
       captureInputs();
-      state.manual.push({ row_id: `manual-${crypto.randomUUID()}`, name: "", licenses: {}, inventory: {} });
+      state.manual.push({ row_id: `manual-${crypto.randomUUID()}`, name: "", licenses: {}, entitled: {}, inventory: {} });
       saveState();
       invalidate();
       renderManualRows();
@@ -464,14 +517,22 @@
     find("#clear-purchases-button").addEventListener("click", () => {
       state.purchased = {};
       saveState();
-      invalidate();
       renderPurchasedInputs();
+      if (comparison) renderComparison();
     });
-    [find("#manual-rows"), find("#purchased-inputs")].forEach((container) => container.addEventListener("change", () => run(() => {
+    find("#manual-rows").addEventListener("change", () => run(() => {
       invalidate();
       captureInputs();
       setStatus("Values saved for this browser session. Compare again to update results.");
-    })));
+    }));
+    find("#purchased-inputs").addEventListener("change", () => run(() => {
+      const snapshot = comparison;
+      invalidate();
+      captureInputs();
+      comparison = snapshot;
+      if (comparison) renderComparison();
+      setStatus("Purchase values saved. Remaining licenses use aggregate entitlement from the current comparison.");
+    }));
   }
 
   renderHeader([]);

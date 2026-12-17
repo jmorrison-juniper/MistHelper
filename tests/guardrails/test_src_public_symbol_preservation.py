@@ -114,6 +114,9 @@ INTENTIONAL_SYMBOL_REMOVALS: dict[str, set[str]] = {
     # The route modules no longer use or expose Flask's rendering helper.
     "src/interfaces/portals/licensing_comparison/routes.py": {"render_template"},
     "src/interfaces/portals/licensing_comparison/export/history/routes.py": {"render_template"},
+    # Issue #5240 removes unused JSON envelope serialization from the visible-table CSV writer.
+    # No caller imports this standard-library name from the export package.
+    "src/interfaces/portals/licensing_comparison/export/__init__.py": {"json"},
 }  # Record each reviewed module-level removal, so the guard reports only an unapproved loss.
 
 
@@ -489,9 +492,9 @@ def test_module_symbols_reports_a_removed_name() -> None:
     assert lost_symbols == {"helper"}, f"Checked {len(base_symbols)} base symbols. Lost {sorted(lost_symbols)}."
 
 
-def test_intentional_removals_waive_only_a_listed_name() -> None:
+@pytest.mark.parametrize("waived_module", sorted(INTENTIONAL_SYMBOL_REMOVALS))
+def test_intentional_removals_waive_only_a_listed_name(waived_module: str) -> None:
     """Prove the waiver list hides a reviewed removal and keeps an unlisted removal visible."""
-    waived_module = "src/mist/intelligence/reports/client_fingerprint_census/client.py"
     allowed = INTENTIONAL_SYMBOL_REMOVALS[waived_module]  # Read the reviewed removal set for that module.
     old_symbols = allowed | {"unapproved"}  # Build a baseline that holds the waived names and one more name.
     new_symbols: set[str] = set()  # Model a module that lost every baseline name.

@@ -134,8 +134,10 @@ class SyntheticLicensingWorker:
         """Mock the SDK boundary, not the licensing services that the routes exercise."""
 
         def response(data: object) -> SimpleNamespace:
-            """Return the SDK response attributes used by the real requester."""
-            return SimpleNamespace(status_code=200, data=data, next=None)
+            """Return the SDK response attributes used by the real requester, with paging evidence for a list."""
+            total = len(data) if isinstance(data, list) else 0  # A non-list body has no page to count.
+            paging = {"X-Page-Limit": "1000", "X-Page-Page": "1", "X-Page-Total": str(total)}  # One complete page.
+            return SimpleNamespace(status_code=200, data=data, next=None, headers=paging)
 
         choices = {
             "first@example.invalid": [
@@ -415,7 +417,12 @@ class TestActiveExports:
         monkeypatch.setattr(
             licensing_api.msp_orgs_api,
             "listMspOrgs",
-            lambda *_args, **_kwargs: SimpleNamespace(status_code=200, data=[organization], next=None),
+            lambda *_args, **_kwargs: SimpleNamespace(
+                status_code=200,
+                data=[organization],
+                next=None,
+                headers={"X-Page-Limit": "1000", "X-Page-Page": "1", "X-Page-Total": "1"},  # One complete one-row page.
+            ),
         )
         first_worker, first_job, _choices = self.start(first, workers, "first@example.invalid")
         try:
@@ -488,7 +495,12 @@ class TestComparisonOwnership:
         assert comparison.get_json()["results"][0]["name"] == "First"
         assert second.post("/api/license-comparison", json=selection, base_url="https://localhost").status_code == 403
         with first.post(
-            "/api/license-comparison/export", json=comparison.get_json(), base_url="https://localhost"
+            "/api/license-comparison/export",
+            json={
+                "columns": ["Organization", "Status", "APs", "Switches", "Gateways", "Total devices"],
+                "rows": [[comparison.get_json()["results"][0]["name"], "success", "0", "0", "0", "0"]],
+            },
+            base_url="https://localhost",
         ) as download:
             assert download.status_code == 200
             assert "text/csv" in download.content_type

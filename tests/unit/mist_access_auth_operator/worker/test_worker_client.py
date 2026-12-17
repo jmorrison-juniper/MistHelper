@@ -523,9 +523,18 @@ def write_reply(line):  # One reply per request, flushed at once
     protocol_out.write(line + chr(10))
     protocol_out.flush()
 
+def _replies_from(canned):  # Each route is [status, body] or [status, body, paging headers]
+    replies = {}
+    for path, entry in canned.items():
+        reply = FakeHttpResponse(entry[0], entry[1])
+        if len(entry) > 2:
+            reply.headers = entry[2]  # Paging evidence that the parent route carries
+        replies[path] = reply
+    return replies
+
 with open(sys.argv[1], encoding="utf-8") as handle:  # Synthetic Mist replies only
     canned = json.load(handle)
-fake = FakeHttpSession({path: FakeHttpResponse(status, body) for path, (status, body) in canned.items()})
+fake = FakeHttpSession(_replies_from(canned))
 api = APISession(host="api.mist.com", show_cli_notif=False, console_log_level=0)
 api._new_session = lambda: fake
 sys.exit(run_stdio_worker(api, sys.stdin, write_reply, 20.0, Path(sys.argv[2])))
@@ -546,6 +555,7 @@ def _selection_routes(org_ids: list[str]) -> dict[str, list[Any]]:
         f"/api/v1/msps/{MSP_ID_SELECTION}/orgs": [
             200,
             [{"id": org_id, "name": f"org-{index}"} for index, org_id in enumerate(org_ids)],
+            {"X-Page-Limit": str(len(org_ids)), "X-Page-Page": "1", "X-Page-Total": str(len(org_ids))},  # One page
         ],  # The complete grant list
     }
     for org_id in org_ids:  # Each organization has a whole summary and a whole site usage read

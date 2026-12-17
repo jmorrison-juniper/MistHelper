@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import json
 import logging
+import re
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 from uuid import uuid4
 
 from flask import Response, send_file
@@ -23,12 +23,18 @@ SOURCE_ATTRIBUTION = (
 
 
 class ComparisonExportRows:
-    """Validate comparison rows and neutralize spreadsheet formulas."""
+    """Validate the visible report and neutralize spreadsheet formulas."""
+
+    _base_columns = ["Organization", "Status", "APs", "Switches", "Gateways", "Total devices"]
 
     @staticmethod
     def _safe_cell(value: Any) -> Any:
         """Neutralize formula markers in text cells before CSV export."""
         if not isinstance(value, str):
+            return value
+        if re.fullmatch(r"-(?:\d+|\d{1,3}(?:,\d{3})+)", value):
+            return " " + value
+        if value == "-":
             return value
         # Spreadsheet formula prefixes must remain inert when an operator opens the CSV.
         if value.lstrip(" \t\r\n").startswith(("=", "+", "-", "@")):
@@ -36,38 +42,42 @@ class ComparisonExportRows:
         return value
 
     @classmethod
-    def _json_cell(cls, value: Any) -> Any:
-        """Serialize nested values with stable keys and formula-safe text."""
-        return cls._safe_cell(json.dumps(value, ensure_ascii=True, sort_keys=True))
+    def _valid_columns(cls, columns: Any) -> TypeGuard[list[str]]:
+        """Accept only the visible inventory columns and unique license names."""
+        return (
+            isinstance(columns, list)
+            and columns[:6] == cls._base_columns
+            and all(isinstance(name, str) and re.fullmatch(r"[A-Z0-9_-]{1,32}", name) for name in columns[6:])
+            and len(columns) == len(set(columns))
+        )
 
     @classmethod
-    def _row(cls, result: Any) -> dict[str, Any] | None:
-        """Build one CSV row or reject a missing organization name."""
-        if not isinstance(result, dict) or not isinstance(result.get("name"), str):
+    def _row(cls, cells: Any, columns: list[str]) -> dict[str, Any] | None:
+        """Preserve text cells and license pairs without accepting nested objects."""
+        if not isinstance(cells, list) or len(cells) != len(columns):
             return None
-        return {
-            "organization": cls._safe_cell(result["name"]),
-            "organization_id": cls._safe_cell(result.get("org_id", "")),
-            "source": cls._safe_cell(result.get("source", "")),
-            "source_attribution": SOURCE_ATTRIBUTION,
-            "request_status": cls._safe_cell(result.get("request_status", "unavailable")),
-            "license_summary": cls._json_cell(result.get("license_summary", "")),
-            "license_use_by_site": cls._json_cell(result.get("license_use_by_site", "")),
-            "inventory": cls._json_cell(result.get("inventory", "")),
-            "balances": cls._json_cell(result.get("balances", "")),
+        if not all(isinstance(value, str) for value in cells) or not cells[0].strip():
+            return None
+        row = {
+            column: (" " if index >= 6 and "/" in value else "") + cls._safe_cell(value)
+            for index, (column, value) in enumerate(zip(columns, cells, strict=True))
         }
+        return {**row, "source_attribution": SOURCE_ATTRIBUTION}
 
     @classmethod
     def build(cls, payload: Any) -> tuple[list[dict[str, Any]], str | None]:
-        """Build CSV rows only from a non-empty comparison response."""
-        if not isinstance(payload, dict) or not isinstance(payload.get("results"), list) or not payload["results"]:
+        """Build CSV rows only from a validated, non-empty visible report."""
+        if not isinstance(payload, dict) or not isinstance(payload.get("rows"), list) or not payload["rows"]:
             return [], "The comparison has no exportable rows."
-        logger.info("Preparing %d licensing comparison rows for CSV export.", len(payload["results"]))
+        columns = payload.get("columns")
+        if not cls._valid_columns(columns):
+            return [], "The comparison columns are invalid."
+        logger.info("Preparing %d licensing comparison rows for CSV export.", len(payload["rows"]))
         rows: list[dict[str, Any]] = []
-        for result in payload["results"]:
-            row = cls._row(result)
+        for result in payload["rows"]:
+            row = cls._row(result, columns)
             if row is None:
-                return [], "Each comparison row must include an organization name."
+                return [], "Each comparison row must contain a name and one text cell for each column."
             rows.append(row)
         logger.debug("Prepared %d licensing comparison CSV rows.", len(rows))
         return rows, None
@@ -75,18 +85,6 @@ class ComparisonExportRows:
 
 class CsvExportService:
     """Write and resolve a CSV through the existing data services."""
-
-    _fieldnames = [
-        "organization",
-        "organization_id",
-        "source",
-        "source_attribution",
-        "request_status",
-        "license_summary",
-        "license_use_by_site",
-        "inventory",
-        "balances",
-    ]
 
     def __init__(self, data_dir: Path) -> None:
         """Keep all export paths inside the configured data directory."""
@@ -98,7 +96,7 @@ class CsvExportService:
             rows,
             str(target),
             api_function_name=None,  # type: ignore[arg-type]  # CSV-only output must not mirror session input to a database.
-            fieldnames=self._fieldnames,
+            fieldnames=list(rows[0]),
             backend_options=ExportBackendOptions(format_override="csv"),
         )
 

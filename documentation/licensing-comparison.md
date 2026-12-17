@@ -61,14 +61,59 @@ The shared data browser and operation output list exclude private licensing file
 
 Open `/license-comparison`. Select organizations, then select **Compare**.
 
-The page shows license use, site use, inventory, and request status. A failed request stays visible. It does not appear as zero use.
+The table shows usage, entitlement, inventory, and request status.
+License cells show `used / entitled`.
+A failed request stays visible. It does not appear as zero use.
+Valid sparse count maps use zero for an absent type. Missing maps remain unavailable.
+Total devices includes APs, switches, and gateways only.
 
-Use **Add manual organization** to add a local comparison row. Manual rows and purchased amounts stay in the current browser session.
+Use **Add manual organization** to add a local comparison row.
+Enter manual usage and entitlement in their separate fields.
+The portal derives manual total devices from the three inventory counts.
+Manual rows and purchased amounts stay in the current browser session.
 They are not sent to a database.
 
+Enter purchased licenses once for the complete comparison.
+Select **Calculate remaining** to subtract aggregate entitlement from the purchase pool.
+For example, purchases `4`, entitlement `5`, and usage `3` produce remaining `-1`.
+Usage does not change this calculation.
+
+For this comparison, each `SUB-AI` purchase contributes one `SUB-MAN`, `SUB-VNA`, `SUB-AST`, `SUB-ENG`, and `SUB-PMA` license.
+Direct purchases add to the matching component.
+The `SUB-AI` column remains independent.
+This convention matches the source comparison. It does not redefine Mist consumption or entitlement.
+
+After a comparison, purchase changes calculate against its existing snapshot without another Mist request.
+Select **Compare** to read current Mist values again.
+Changed selections or manual rows require another comparison before export.
+Unavailable entitlement produces unavailable remaining counts.
+An explicit zero purchase is valid. An empty purchase field does not calculate that type.
+
 Select **Export CSV** to save the comparison. Comparison export remains synchronous. History export uses background processing.
+The CSV contains the visible organization rows, `TOTAL`, and the calculated `REMAINING` row.
+It preserves readable inventory columns and license pairs rather than nested endpoint objects.
+The exporter validates the table, preserves quoted names, neutralizes formulas, and retains license pairs as text.
+The comparison is an operator-prepared report, not a signed record of cloud responses.
 
 The export includes the source attribution. Read [the attribution and license terms](licensing-comparison-attribution.md).
+
+The purchase workflow uses browser state version `misthelper.licensingComparison.v2`.
+Earlier version-one data remains in its previous storage entry.
+The portal does not silently combine previous per-organization purchases into a global pool.
+
+### Source parity and retained improvements
+
+The comparison reference is `jmorrison-juniper/MistOrgLicensingComparison` revision `c1112220ea97653a250b433f6ddde23e7efcca80`.
+Complete-data fixtures preserve its aggregate entitlement and five-component bundle convention.
+The target retains explicit failures, escaped text, formula protection, private exports, and isolated accounts.
+It also retains manual rows after another comparison and derives consistent manual device totals.
+
+MSP discovery uses `listMspOrgs` and validated SDK continuation.
+Malformed rows, duplicate identifiers within one MSP snapshot, invalid links, and later-page failures refuse a complete result.
+The portal does not substitute `searchMspOrgs`, because that search excludes organizations without claimed devices.
+The portal also requires valid paging headers and matching row counts before it declares discovery complete.
+If Mist omits this evidence, discovery fails explicitly. An empty response has the same requirement.
+The exact live endpoint's header behavior remains unverified. Report a refusal to the administrator instead of treating it as zero organizations.
 
 ## Sign-in messages
 

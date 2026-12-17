@@ -135,6 +135,12 @@ def _org(org_id: str, name: str = "synthetic-org") -> dict[str, Any]:
     return {"id": org_id, "name": name}
 
 
+def _paging_headers(total: int) -> dict[str, str]:
+    """Return the SDK paging headers for one complete page that holds every row."""
+    limit = total or 1000  # One page must hold every row, so the limit matches the total.
+    return {"X-Page-Limit": str(limit), "X-Page-Page": "1", "X-Page-Total": str(total)}  # Mist paging evidence.
+
+
 def _routes(listing: list[dict[str, Any]] | None = None, msp_ids: list[str] | None = None) -> dict[str, list[Any]]:
     """Return canned replies for login, the self read, and one grant list per MSP."""
     grants = msp_ids or [MSP_ID]  # One MSP unless the test names more
@@ -153,7 +159,11 @@ def _worker(
     """Log in one synthetic operator through the real worker, with the mocked HTTP session."""
     monkeypatch.delenv("MIST_APITOKEN", raising=False)  # No shared token in the environment
     monkeypatch.delenv("MIST_API_TOKEN", raising=False)  # Same for the alternate name
-    fake = FakeHttpSession({path: FakeHttpResponse(status, body) for path, (status, body) in routes.items()})
+    replies = {path: FakeHttpResponse(status, body) for path, (status, body) in routes.items()}
+    for path, reply in replies.items():  # Mist sends paging evidence with every complete organization list.
+        if path.endswith("/orgs") and reply.status_code == 200 and isinstance(reply.json(), list):
+            reply.headers = _paging_headers(len(reply.json()))  # One complete page for each synthetic grant.
+    fake = FakeHttpSession(replies)
     api = APISession(host="api.mist.com", show_cli_notif=False)  # No request is sent at construction
     monkeypatch.setattr(api, "_new_session", lambda: fake)  # Every SDK call goes to the fake
     worker = OperatorWorker(api, export_directory=export_directory)  # The worker under test
