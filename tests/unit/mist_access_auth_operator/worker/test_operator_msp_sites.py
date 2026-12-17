@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+import requests
 
 from src.interfaces.portals.licensing_comparison.api import ApiOutcome, MistApiRequester
 from src.interfaces.portals.licensing_comparison.service import LicensingComparisonService
@@ -119,3 +120,40 @@ def test_msp_site_read_uses_the_bounded_discovery_deadline(monkeypatch: pytest.M
     site_read = {"op": "read", "name": "org_sites", "args": {"org_id": ORG_A}}  # A discovery-dependent read.
     assert worker._deadline_for(site_read) == MSP_SITE_READ_TIMEOUT_SECONDS  # Permit discovery plus the site read.
     assert worker._deadline_for({"op": "read", "name": "self"}) == 20.0  # Other reads retain their deadline.
+
+
+@pytest.mark.parametrize("status", [403, 500])
+def test_msp_http_failure_never_reads_sites(monkeypatch: pytest.MonkeyPatch, status: int) -> None:
+    """HTTP 4xx and 5xx discovery failures cannot authorize an organization."""
+    monkeypatch.setattr(MistApiRequester, "_pace", lambda _self: None)  # Keep the test transport synthetic.
+    worker, fake = _msp_worker(monkeypatch)  # The worker needs MSP discovery for this organization.
+    path = f"/api/v1/msps/{MSP_ID}/orgs"  # Fail only the organization list.
+    fake.routes[path] = FakeHttpResponse(status, {})  # Simulate the selected upstream HTTP failure.
+    before = len(fake.calls)  # Exclude authentication from the request check.
+    reply = worker.handle({"op": "read", "name": "org_sites", "args": {"org_id": ORG_A}})
+    assert reply == {"ok": False, "reason": "msp_discovery_incomplete"}  # No error body reaches the caller.
+    assert fake.calls[before:] == [("GET", "/api/v1/self"), ("GET", path)]  # No organization site read occurs.
+
+
+@pytest.mark.parametrize("failure", [requests.ConnectionError, requests.Timeout])
+def test_msp_connection_failure_never_reads_sites(monkeypatch: pytest.MonkeyPatch, failure: type[Exception]) -> None:
+    """Connection errors and timeouts cannot authorize an organization."""
+    monkeypatch.setattr(MistApiRequester, "_pace", lambda _self: None)  # Keep the test transport synthetic.
+    worker, fake = _msp_worker(monkeypatch)  # The worker needs MSP discovery for this organization.
+    path = f"/api/v1/msps/{MSP_ID}/orgs"  # Fail only the organization list.
+    original_get = fake.get  # Preserve the successful synthetic self request.
+    failed_paths: list[str] = []  # Record the failed transport target without sending a request.
+
+    def fail_msp_get(url: str) -> FakeHttpResponse:
+        """Fail the MSP request and preserve every other synthetic response."""
+        if url.endswith(path):  # The selected MSP endpoint is the only failed operation.
+            failed_paths.append(path)  # Record the attempted organization discovery.
+            raise failure("Synthetic transport failure")  # Model a connection error or timeout.
+        return original_get(url)  # All other paths retain their synthetic response.
+
+    monkeypatch.setattr(fake, "get", fail_msp_get)  # Route SDK GET requests through the selected failure.
+    before = len(fake.calls)  # Exclude authentication from the request check.
+    reply = worker.handle({"op": "read", "name": "org_sites", "args": {"org_id": ORG_A}})
+    assert reply == {"ok": False, "reason": "msp_discovery_incomplete"}  # No exception text reaches the caller.
+    assert failed_paths == [path]  # The real SDK attempted the selected MSP read once.
+    assert fake.calls[before:] == [("GET", "/api/v1/self")]  # No organization site read occurs.
