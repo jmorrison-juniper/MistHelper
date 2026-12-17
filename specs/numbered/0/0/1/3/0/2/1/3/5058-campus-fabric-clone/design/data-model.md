@@ -98,6 +98,14 @@ It returns fresh lists and objects for each configuration.
 Its immutable field tuple does not prove inventory completeness or authorize a write.
 Its default representation omits configuration. Direct access and serialization still expose it.
 
+The separate network dependency preview starts with the supplied EVPN virtual-switch network names.
+It follows the supplied `routed_for_networks` references, reports missing names, and preserves cyclic links.
+It accepts at most 10,000 root references, network records, and network links in each category.
+It rejects unsupported fields, invalid names, and duplicate records or links.
+The caller supplies the records. The preview does not read Mist or prove inventory completeness.
+It does not prove the meaning of the links, destination safety, or write authorization.
+Its default representation omits the names. Direct access and serialization still expose them.
+
 The network inventory reader requires consistent page headers and an SDK continuation marker.
 It reads bounded pages through injected functions and does not follow the continuation URL.
 It returns supported projections and the identifiers of records that the projector rejects.
