@@ -10,6 +10,7 @@ from uuid import UUID
 
 import pytest
 
+from src.operations.execution.firmware_policy import sdk as sdk_module
 from src.operations.execution.firmware_policy.changes import FirmwarePolicy
 from src.operations.execution.firmware_policy.recovery.backup import PolicyBackup
 from src.operations.execution.firmware_policy.recovery.bundle import BundleFiles
@@ -187,8 +188,17 @@ def test_http_4xx_and_http_5xx_large_membership_failure_stops_before_settings_wr
     assert [uri for uri, query in session.reads].count(failed_uri) == 1
 
 
-def test_realistic_4001_site_policy_backup_restore_pipeline_has_complete_ordered_calls(tmp_path: Path) -> None:
+def test_realistic_4001_site_policy_backup_restore_pipeline_has_complete_ordered_calls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Restore the actual large policy recovery file with exact complete SDK call evidence."""
+    # Virtual wall clock: only sleeps advance it, so run length cannot add usage probes.
+    clock = SimpleNamespace(now=1_000_000.0)
+    # Replace only the SDK module's clock, so the 60-second refresh rule still applies to virtual time.
+    virtual_time = SimpleNamespace(
+        time=lambda: clock.now, sleep=lambda seconds: setattr(clock, "now", clock.now + seconds)
+    )
+    monkeypatch.setattr(sdk_module, "time", virtual_time)
     session = LargeSession(tmp_path, 4001)
     payload = "x" * 121856
     for uri, settings in session.settings.items():
