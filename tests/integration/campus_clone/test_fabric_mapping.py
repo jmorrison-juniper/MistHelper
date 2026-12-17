@@ -6,6 +6,7 @@ import pytest
 
 from src.interfaces.campus_clone.domain.addressing.address_translation import AddressTranslation
 from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsPlanner
+from src.interfaces.campus_clone.planning.routing.gateway.planner import GatewayBgpPlanner
 from src.interfaces.campus_clone.planning.routing.network import NetworkPreviewPlanner
 from src.interfaces.campus_clone.planning.routing.switch_bgp import SwitchBgpError, SwitchBgpPlanner
 
@@ -62,6 +63,41 @@ def test_network_gateway_and_bgp_neighbor_use_the_same_mapping() -> None:
     assert network_preview.write_authorized is False
     assert bgp_preview.complete is False
     assert bgp_preview.write_authorized is False
+
+
+def test_dual_gateway_previews_keep_peer_and_policy_relationships() -> None:
+    """Translate both gateway peers and preserve their BFD and policy settings."""
+    mapping = AddressTranslation("10.10.0.0/24", "192.0.2.0/24")
+    gateways = (
+        {
+            "via": "lan",
+            "type": "external",
+            "local_as": 65001,
+            "bfd_minimum_interval": 350,
+            "import_policy": "campus_in",
+            "neighbors": {"10.10.0.2": {"neighbor_as": 65002, "export_policy": "campus_out"}},
+        },
+        {
+            "via": "lan",
+            "type": "external",
+            "local_as": 65002,
+            "bfd_minimum_interval": 350,
+            "import_policy": "campus_in",
+            "neighbors": {"10.10.0.1": {"neighbor_as": 65001, "export_policy": "campus_out"}},
+        },
+    )
+    original = deepcopy(gateways)
+    previews = tuple(GatewayBgpPlanner().preview(gateway, mapping.translate_address) for gateway in gateways)
+    assert previews[0].configuration == {
+        **gateways[0],
+        "neighbors": {"192.0.2.2": {"neighbor_as": 65002, "export_policy": "campus_out"}},
+    }
+    assert previews[1].configuration == {
+        **gateways[1],
+        "neighbors": {"192.0.2.1": {"neighbor_as": 65001, "export_policy": "campus_out"}},
+    }
+    assert gateways == original
+    assert all(not preview.complete and not preview.write_authorized for preview in previews)
 
 
 def test_unmapped_bgp_peer_stops_the_switch_preview() -> None:
