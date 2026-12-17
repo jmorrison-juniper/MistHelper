@@ -61,8 +61,10 @@ Class `__module__` values: `SiteDiscovery` uses `...site_list.behavior.reader`, 
 exists. `SiteDiscoveryError`, `DiscoveryBounds`, `SiteRecord`, `PageMetadata`,
 `PageResult`, and `SiteDiscoveryResult` use the `...site_list.schema` modules `errors`, `inputs`, and `records`.
 The Protocols use `...site_list.schema.read_protocols` and `...site_list.schema.page_protocols`.
-`FieldRules`, `HeaderRules`, `PagingMath`, `PageShapeRules`, `ResponseStatusRules`, and `InventoryRules` use
-`...site_list.rules` modules `field_rules`, `headers`, `paging_math`, `page_shape`, and `inventory`.
+`FieldRules`, `PageShapeRules`, `ResponseStatusRules`, and `InventoryRules` use `...site_list.rules` modules
+`field_rules`, `page_shape`, and `inventory`. `HeaderRules` and `PagingMath` use
+`...site_list.rules.paging.headers` and `...site_list.rules.paging.paging_math`. Their previous module paths no
+longer exist. Neither module defines a logger.
 `SiteDiscoveryComposition` uses `...site_list.composition`.
 The MSP organization discovery module is split into the `src.interfaces.campus_clone.discovery.msp_orgs` package.
 This split covers the MSP organization portion of T037. The module file `discovery/msp_orgs.py` no longer exists,

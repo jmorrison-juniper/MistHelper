@@ -9,10 +9,10 @@ from mistapi.api.v1.orgs import sites as org_sites_api
 from src.interfaces.campus_clone.discovery.site.site_list.behavior.page_validator import SiteResponseValidator
 from src.interfaces.campus_clone.discovery.site.site_list.behavior.reader import SiteDiscovery
 from src.interfaces.campus_clone.discovery.site.site_list.rules.field_rules import FieldRules
-from src.interfaces.campus_clone.discovery.site.site_list.rules.headers import HeaderRules
 from src.interfaces.campus_clone.discovery.site.site_list.rules.inventory import InventoryRules
 from src.interfaces.campus_clone.discovery.site.site_list.rules.page_shape import PageShapeRules, ResponseStatusRules
-from src.interfaces.campus_clone.discovery.site.site_list.rules.paging_math import PagingMath
+from src.interfaces.campus_clone.discovery.site.site_list.rules.paging.headers import HeaderRules
+from src.interfaces.campus_clone.discovery.site.site_list.rules.paging.paging_math import PagingMath
 from src.interfaces.campus_clone.discovery.site.site_list.schema.read_protocols import SiteListFunction
 
 
