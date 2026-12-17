@@ -60,6 +60,15 @@ def test_windows_query_uses_fixed_script_literal_path_and_bounded_execution(
     assert len(calls) == 1
 
 
+def test_windows_owner_rights_rule_is_accepted_only_for_verified_owner(
+    tmp_path: Path, monkeypatch: Any, acl_document: dict[str, Any]
+) -> None:
+    """Accept the default OWNER RIGHTS (S-1-3-4) rule once the owner check has passed."""
+    acl_document["rules"].append({"sid": "S-1-3-4", "allowed": True, "rights": 2032127})
+    monkeypatch.setattr(BackupAccess, "windows_document", lambda path: acl_document)
+    BackupAccess.windows(tmp_path)  # OWNER RIGHTS applies only to the verified owner, not another account
+
+
 @pytest.mark.parametrize(
     "case", ["owner", "everyone", "users", "null", "missing", "sid", "rights", "allowed", "unknown"]
 )
