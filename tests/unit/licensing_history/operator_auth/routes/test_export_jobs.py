@@ -17,7 +17,9 @@ def test_export_submission_does_not_wait_and_hides_other_owners() -> None:
             "owner-a", 51, lambda: (release.wait(5), ExportTaskResult({"files": [{"filename": "owned.json"}]}, 200))[1]
         )
         assert error is None
-        assert submitted is not None
+        assert isinstance(submitted, dict)
+        assert submitted["status"] == "queued"
+        assert len(submitted["job_id"]) == 32
         identifier = submitted["job_id"]
         assert jobs.get("owner-b", identifier) is None
         assert jobs.get("owner-a", identifier)["status"] in ("queued", "running")
@@ -86,7 +88,9 @@ def test_global_capacity_rejects_work_before_the_queue_grows() -> None:
             submitted, error = jobs.submit(
                 f"owner-{number}", 1, lambda: (release.wait(5), ExportTaskResult({"files": []}, 500))[1]
             )
-            assert submitted is not None
+            assert isinstance(submitted, dict)
+            assert submitted["status"] == "queued"
+            assert jobs.get(f"owner-{number}", submitted["job_id"])["organization_count"] == 1
             assert error is None
         submitted, error = jobs.submit("another-owner", 1, lambda: ExportTaskResult({}, 200))
         assert submitted is None

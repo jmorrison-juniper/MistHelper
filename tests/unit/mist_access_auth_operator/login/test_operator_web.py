@@ -24,7 +24,10 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from src.mist.access.auth.operator.login.login_policy import (
     PENDING_COOKIE_NAME,
     AttemptOutcome,
+    AttemptTicket,
+    CodeAttempt,
     FixedWindowLoginThrottle,
+    PendingSignIn,
     PendingSignInStore,
     is_loopback_address,
     name_digest,
@@ -459,7 +462,8 @@ def test_an_attempt_that_raises_still_counts_as_a_failure() -> None:
     throttle = FixedWindowLoginThrottle(max_failures=1, window=timedelta(minutes=15))  # One failure allowed
     with pytest.raises(RuntimeError):  # The worker call fails unexpectedly
         with throttle.attempt("name-digest", "address-digest") as ticket:  # Reserved slot
-            assert ticket is not None  # The first attempt is admitted
+            assert isinstance(ticket, AttemptTicket)  # The first attempt is admitted with a ticket
+            assert (ticket.name_key, ticket.address_key) == ("name-digest", "address-digest")  # Keys of this request
             raise RuntimeError("synthetic worker error")  # Leaves the block without an outcome
     with throttle.attempt("name-digest", "address-digest") as ticket:  # Next attempt
         assert ticket is None  # The earlier failure reached the limit
@@ -494,11 +498,13 @@ def test_throttle_tables_stay_bounded_and_purge_ended_windows() -> None:
     )
     for index in range(150):  # More distinct names than the table holds
         with throttle.attempt(f"name-{index}", "address-shared") as ticket:  # One failure per name
-            assert ticket is not None  # Every name is admitted
+            assert isinstance(ticket, AttemptTicket)  # Every name is admitted with a ticket
+            assert ticket.name_key == f"name-{index}"  # The ticket belongs to this name, not another
     assert throttle.tracked_keys()[0] <= 100  # The oldest windows were evicted
     clock.advance(61)  # Every window has ended
     with throttle.attempt("name-new", "address-shared") as ticket:  # A new attempt runs the purge
-        assert ticket is not None  # Admitted
+        assert isinstance(ticket, AttemptTicket)  # Admitted with a ticket
+        assert ticket.name_key == "name-new" and ticket.address_key == "address-shared"  # Keys of the new attempt
         ticket.outcome = AttemptOutcome.SUCCESS  # Clears its own window on release
     assert throttle.tracked_keys() == (0, 0)  # Only ended and empty windows remain, so nothing is held
 
@@ -509,7 +515,9 @@ def test_pending_store_holds_at_most_one_hundred_records() -> None:
     tokens = [store.issue(name_digest(f"op{index}@example.com"), CLOUD) for index in range(105)]  # Five too many
     assert store.tracked_count() == 100  # The bound holds
     assert store.find(tokens[0]) is None  # The oldest record was removed
-    assert store.find(tokens[-1]) is not None  # The newest record is kept
+    newest = store.find(tokens[-1])  # The record for the last token issued
+    assert isinstance(newest, PendingSignIn)  # The newest record is kept as a pending sign-in
+    assert newest.name_digest == name_digest("op104@example.com") and newest.cloud == CLOUD  # Its own login and host
 
 
 def test_a_pending_record_expires_after_five_minutes() -> None:
@@ -518,10 +526,29 @@ def test_a_pending_record_expires_after_five_minutes() -> None:
     store = PendingSignInStore(clock=clock)  # Same clock for the record
     token = store.issue(name_digest(EMAIL_A), CLOUD)  # Created now
     clock.advance(FIVE_MINUTES - 1)  # One second before the end
-    assert store.find(token) is not None  # Still live
+    live = store.find(token)  # The record one second before its end
+    assert isinstance(live, PendingSignIn)  # Still live as a pending sign-in
+    assert live.name_digest == name_digest(EMAIL_A) and live.wrong_code_count == 0  # Fresh record for this login
     clock.advance(1)  # The lifetime ends
     assert store.find(token) is None  # Expired, and removed
     assert store.tracked_count() == 0  # Nothing is held
+
+
+def test_missing_or_empty_pending_token_matches_no_record_and_reserves_no_code_slot() -> None:
+    """A missing or empty pending cookie matches no record, so a code post cannot use a slot."""
+    store = PendingSignInStore()  # Real store with one live record
+    store.issue(name_digest(EMAIL_A), CLOUD)  # A live record that no empty token may reach
+    assert store.find(None) is None and store.find("") is None  # Neither missing nor empty token matches
+    with store.code_attempt("") as attempt:  # A code post with an empty pending cookie
+        assert attempt is None  # Refused before any code is counted
+    assert store.tracked_count() == 1  # The live record is untouched
+
+
+def test_an_empty_environment_has_no_peer_and_is_not_loopback() -> None:
+    """An empty request environment has no socket peer, so the loopback check fails closed."""
+    peer = socket_peer_address({})  # No REMOTE_ADDR and no proxy record
+    assert peer == ""  # The peer is empty text, not a guessed address
+    assert is_loopback_address(peer) is False  # An empty peer never counts as loopback
 
 
 def test_a_second_factor_code_slot_is_limited_while_attempts_run() -> None:
@@ -540,9 +567,11 @@ def test_the_third_wrong_code_ends_the_pending_sign_in_and_refuses_the_name() ->
     digest = name_digest(EMAIL_A)  # The login name
     token = store.issue(digest, CLOUD)  # One pending sign-in
     outcomes = []  # Whether each wrong code ended the sign-in
-    for _ in range(3):  # Three wrong codes in a row
+    for number in range(3):  # Three wrong codes in a row
+        record = store.find(token)  # The record before this code
+        assert isinstance(record, PendingSignIn) and record.wrong_code_count == number  # Count equals codes refused
         with store.code_attempt(token) as attempt:  # One code slot
-            assert attempt is not None  # Each code is admitted
+            assert isinstance(attempt, CodeAttempt)  # Each code is admitted with a slot
             attempt.wrong = True  # Mist refused the code
         outcomes.append(attempt.limit_reached)  # Read after the release
     assert outcomes == [False, False, True]  # Only the third ends it

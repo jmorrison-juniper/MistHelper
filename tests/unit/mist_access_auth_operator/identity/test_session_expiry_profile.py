@@ -13,6 +13,7 @@ import pytest
 from src.mist.access.auth.operator.identity.errors import OperatorAuthenticationError
 from src.mist.access.auth.operator.identity.identity import (
     identity_from_self_payload,
+    session_lifetime_from_profile,
     validated_session_lifetime_seconds,
 )
 
@@ -43,6 +44,19 @@ def test_malformed_session_expiry_refuses_the_identity(malformed: Any) -> None:
     with pytest.raises(OperatorAuthenticationError) as raised:  # Fail closed, not a default
         identity_from_self_payload(_payload_with(malformed))  # Malformed profile value
     assert str(raised.value) == "Mist self session_expiry is outside the verified range"  # Fixed text, no value
+
+
+@pytest.mark.parametrize("empty", ["", [], {}])
+def test_empty_session_expiry_values_refuse_the_identity(empty: Any) -> None:
+    """An empty text, list, or object is not a minute count, so the identity is refused with the fixed text."""
+    with pytest.raises(OperatorAuthenticationError) as raised:  # Fail closed, not a default lifetime
+        identity_from_self_payload(_payload_with(empty))  # Empty profile value
+    assert str(raised.value) == "Mist self session_expiry is outside the verified range"  # Fixed text, no value
+
+
+def test_an_empty_payload_has_no_profile_field_so_the_lifetime_is_unset() -> None:
+    """An empty payload carries no session_expiry, so the profile gives no lifetime cap."""
+    assert session_lifetime_from_profile({}) is None  # No profile field means the configured TTL applies
 
 
 @pytest.mark.parametrize(("seconds", "accepted"), [(600, True), (1209600, True), (599, False), (1209601, False)])

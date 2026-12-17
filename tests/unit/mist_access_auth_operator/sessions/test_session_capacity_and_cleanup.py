@@ -27,6 +27,7 @@ from src.mist.access.auth.operator.sessions.session_store import (
     OPERATOR_SESSIONS_MAX,
     OperatorCapacityError,
     OperatorCleanupError,
+    OperatorSession,
     OperatorSessionStore,
 )
 from src.mist.access.auth.operator.worker.licensing import LICENSING_COMMAND_DEADLINES
@@ -147,7 +148,10 @@ def test_store_refuses_the_eleventh_reservation_and_frees_one_on_release() -> No
     assert all(slot is not None for slot in held)  # Each of the ten succeeds
     assert store.reserve_slot() is None  # The eleventh is refused explicitly
     store.release_slot(held[0])  # One login ends without a session
-    assert store.reserve_slot() is not None  # The freed slot is usable again
+    freed = store.reserve_slot()  # Take back the slot that the release freed
+    assert (
+        freed in store._reservations and store.reserve_slot() is None
+    )  # The freed slot is held, and it is the only one
 
 
 def test_concurrent_reservations_never_exceed_the_limit() -> None:
@@ -327,7 +331,7 @@ def test_busy_gate_also_guards_organization_reads(tmp_path: Path) -> None:
     service, store, workers, _lock = _make_service(tmp_path)  # Plain fake workers
     token = service.open(EMAIL, PASSWORD).token  # One stored session
     session = store.resolve(token)  # The live session that owns the gate
-    assert session is not None  # Setup check
+    assert isinstance(session, OperatorSession) and session.identity.mist_user_id == "op-synthetic-1"  # Stored operator
     assert session.gate.acquire(blocking=False)  # Simulate a command in flight
     try:  # Always release the test's hold
         reply = service.read_org_sites(token, ORG_A)  # Read during the in-flight command

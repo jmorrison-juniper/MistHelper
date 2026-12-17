@@ -22,7 +22,7 @@ import pytest
 
 import src.mist.access.auth.operator.worker.worker_client as worker_client_module
 from src.mist.access.auth.operator.worker.licensing import HANDOFF_MAX_BYTES, HandoffWriter
-from src.mist.access.auth.operator.worker.worker import MAX_REQUEST_BYTES, OperatorWorker, serve_lines
+from src.mist.access.auth.operator.worker.worker import MAX_REQUEST_BYTES, OperatorWorker, run_stdio_worker, serve_lines
 from src.mist.access.auth.operator.worker.worker_client import REPO_ROOT, HandoffReader, WorkerClient
 from tests.unit.mist_access_auth_operator.worker.test_operator_worker import (
     CHILD_WORKER_SCRIPT,
@@ -191,6 +191,49 @@ def test_malformed_reply_ends_the_process(tmp_path: Path) -> None:
     reply = client.request(SESSION_ONE, {"op": "login", "credentials": SYNTHETIC_CREDENTIALS})  # Bad reply line
     assert reply == {"ok": False, "reason": "malformed_reply"}  # Fixed reason
     assert client._process is None  # The process was ended
+
+
+BAD_JSON_BYTES = b"bad json\n"  # Raw bytes that a worker can write when its reply is not JSON
+
+
+def test_bad_json_bytes_from_the_worker_end_the_process() -> None:
+    """Raw bad-JSON bytes on the worker output are refused as malformed_reply, and the process is ended."""
+    # The worker reads the login line, then writes the raw bytes
+    write_bad_bytes = (
+        "import sys; sys.stdin.readline(); " f"sys.stdout.buffer.write({BAD_JSON_BYTES!r}); sys.stdout.buffer.flush()"
+    )  # The worker reads the login line, then writes the raw bytes
+    client = WorkerClient(SESSION_ONE, command=[sys.executable, "-c", write_bad_bytes])  # Worker writes raw bytes
+    reply = client.request(SESSION_ONE, {"op": "login", "credentials": SYNTHETIC_CREDENTIALS})  # Bad bytes reply
+    assert reply == {"ok": False, "reason": "malformed_reply"}  # Fixed reason, no worker text
+    assert client._process is None  # The process was ended and forgotten
+    assert client.request(SESSION_ONE, {"op": "read", "name": "self"}) == {"ok": False, "reason": "worker_closed"}
+
+
+def test_empty_reply_bytes_from_the_worker_report_the_worker_exited() -> None:
+    """A worker that writes empty bytes and exits gives worker_exited, not a fabricated reply."""
+    write_empty_bytes = "import sys; sys.stdin.readline(); sys.stdout.buffer.write(b''); sys.stdout.buffer.flush()"
+    client = WorkerClient(SESSION_ONE, command=[sys.executable, "-c", write_empty_bytes])  # Worker writes nothing
+    reply = client.request(SESSION_ONE, {"op": "login", "credentials": SYNTHETIC_CREDENTIALS})  # Empty output
+    assert reply == {"ok": False, "reason": "worker_exited"}  # Output ended before any reply
+    assert client._process is None  # The exited process was cleaned up
+
+
+@pytest.mark.parametrize("session_id", [None, ""])
+def test_missing_or_empty_session_id_is_refused_before_any_process_starts(session_id: Any) -> None:
+    """A request with no session, or an empty one, never matches the bound operator, and no process starts."""
+    client = WorkerClient(SESSION_ONE)  # Never started by a refused request
+    reply = client.request(session_id, {"op": "login", "credentials": SYNTHETIC_CREDENTIALS})  # No bound session
+    assert reply == {"ok": False, "reason": "session_mismatch"}  # Refused by the session check
+    assert client._process is None  # Nothing was started for the refused request
+
+
+def test_empty_or_null_operation_is_refused_before_any_process_starts() -> None:
+    """An operation with no op field or with null command fields is refused, and no process starts."""
+    client = WorkerClient(SESSION_ONE)  # Never started by a refused request
+    empty = client.request(SESSION_ONE, {})  # No op field at all
+    null_fields = client.request(SESSION_ONE, {"op": None, "name": None})  # Null command fields
+    assert empty == null_fields == {"ok": False, "reason": "operation_not_allowed"}  # Refused by the allowlist
+    assert client._process is None  # No process was started
 
 
 def test_worker_stderr_is_never_kept_by_the_client(tmp_path: Path) -> None:
@@ -424,12 +467,16 @@ def test_licensing_commands_use_their_own_deadlines_for_reply_and_lock() -> None
     assert client._reply_deadline(history, 5.0) == 5.0  # A caller deadline is used as given
 
 
-HANGING_WORKER_SCRIPT = "import sys, time; sys.stdin.readline(); time.sleep(120)"  # Accepts a request, never replies
+HANGING_WORKER_SCRIPT = (
+    "import sys, time; from pathlib import Path; sys.stdin.readline(); "
+    "Path(sys.argv[1]).write_text('started', encoding='ascii'); time.sleep(120)"
+)  # The marker proves the child accepted the export before cancellation
 
 
-def test_close_interrupts_an_active_export_promptly() -> None:
+def test_close_interrupts_an_active_export_promptly(tmp_path: Path) -> None:
     """Closing the client during a running export ends the process at once, so the export is cancelled."""
-    client = WorkerClient(SESSION_ONE, command=[sys.executable, "-c", HANGING_WORKER_SCRIPT])  # Synthetic stub
+    marker = tmp_path / "export-started"  # Private evidence of the child accepting its request
+    client = WorkerClient(SESSION_ONE, command=[sys.executable, "-c", HANGING_WORKER_SCRIPT, str(marker)])
     replies: list[dict[str, Any]] = []  # Reply of the caller thread
     caller = threading.Thread(
         target=lambda: replies.append(
@@ -439,8 +486,9 @@ def test_close_interrupts_an_active_export_promptly() -> None:
     )  # The export runs under its 900 second deadline, which the test must not wait for
     caller.start()  # The export is now active
     wait_until = time.monotonic() + 15  # Bounded wait for the export to start
-    while time.monotonic() < wait_until and (client._process is None or not client._lock.locked()):
-        time.sleep(0.05)  # Poll until the worker is running and holds the request lock
+    while time.monotonic() < wait_until and not marker.exists():
+        time.sleep(0.05)  # Wait for the worker itself, not the Windows interpreter launcher
+    assert marker.read_text(encoding="ascii") == "started"  # The export started in the actual child
     assert client._process is not None and client._lock.locked(), "the export never started"  # Control
     started = time.monotonic()  # Start of the close
     client.close()  # Must not wait for the export lock or its deadline
@@ -515,7 +563,9 @@ def test_complete_selection_of_2001_organizations_round_trips_through_the_real_c
         "command": "history_export",
         "payload": {"selected_ids": org_ids, "formats": ["csv"]},
     }  # The complete selection, far above 4096 bytes
-    assert WorkerClient._encode(request) is not None  # The parent accepts the whole selection
+    encoded = WorkerClient._encode(request)  # The parent encoder output for the whole selection
+    assert isinstance(encoded, str)  # The parent accepts the whole selection as one text line
+    assert encoded.endswith("\n") and json.loads(encoded) == request  # One line that decodes to the same request
     routes_file = tmp_path / "selection-routes.json"  # Synthetic Mist replies for this one test
     routes_file.write_text(json.dumps(_selection_routes(org_ids)), encoding="utf-8")  # Written before the child
     exports = tmp_path / "exports"  # The private export directory of this session
@@ -559,3 +609,33 @@ def test_child_serve_lines_accepts_a_request_inside_the_byte_bound() -> None:
     replies: list[str] = []  # Every reply line the worker wrote
     serve_lines(OperatorWorker(object()), [line, json.dumps({"op": "shutdown"}) + "\n"], replies.append)  # No login
     assert json.loads(replies[0]) == {"ok": False, "reason": "not_authenticated"}  # Past the size check, at login
+
+
+SDK_SILENCER = "src.mist.access.auth.operator.worker.worker.silence_sdk_output"  # Patched in each entry-point test
+
+
+def test_empty_request_stream_writes_no_reply_and_exits_zero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A worker whose input ends at once writes nothing and returns exit code zero."""
+    monkeypatch.setattr(SDK_SILENCER, lambda: None)  # Keep the SDK logger state of this test process unchanged
+    replies: list[str] = []  # Every reply line the worker writes
+    exit_code = run_stdio_worker(object(), [], replies.append, export_directory=tmp_path)  # No request line at all
+    assert exit_code == 0 and replies == []  # Clean end of input, nothing written
+
+
+def test_absent_export_directory_still_answers_shutdown(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A worker with no export directory still answers shutdown, then exits with code zero."""
+    monkeypatch.setattr(SDK_SILENCER, lambda: None)  # Keep the SDK logger state of this test process unchanged
+    replies: list[str] = []  # Every reply line the worker writes
+    shutdown_line = json.dumps({"op": "shutdown"}) + "\n"  # One request, which needs no Mist call
+    exit_code = run_stdio_worker(object(), [shutdown_line], replies.append, export_directory=None)  # No directory
+    assert exit_code == 0  # The worker ended cleanly after shutdown
+    assert [json.loads(line) for line in replies] == [{"ok": True, "reason": "shutdown"}]  # Exactly one reply
+
+
+def test_bad_json_request_line_gets_the_fixed_malformed_reply() -> None:
+    """A request line that is not JSON gets a fixed reason, and its text is never echoed."""
+    bad_line = "bad json"  # Not JSON, so the worker must refuse it at the parse step
+    replies: list[str] = []  # Every reply line the worker writes
+    serve_lines(OperatorWorker(object()), [bad_line + "\n"], replies.append)  # Feed the bad line
+    assert [json.loads(line) for line in replies] == [{"ok": False, "reason": "malformed_request"}]  # Fixed reason
+    assert bad_line not in replies[0]  # The malformed text is never echoed back

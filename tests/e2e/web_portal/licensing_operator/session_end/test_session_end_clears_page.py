@@ -102,3 +102,6 @@ def test_a_signed_out_reload_shows_nothing_and_rediscovery_restores_export(
     page.goto(operator_portal.url + "/license-history")  # Fresh load runs discovery again.
     expect(page.get_by_test_id("history-org-checkbox")).to_have_count(2)  # Rediscovered organizations.
     expect(page.get_by_test_id("history-export-button")).to_be_enabled()  # Export returns only now.
+    assert page.get_by_test_id("history-org-checkbox").evaluate_all(
+        "(checkboxes) => checkboxes.filter((checkbox) => checkbox.checked).map((checkbox) => checkbox.dataset.orgId)"
+    ) == ["org-north", "org-south"]

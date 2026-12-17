@@ -24,6 +24,7 @@ from src.mist.access.auth.operator.sessions.operator_sessions import (
     REASON_NOT_VERIFIED,
     REASON_ORG_NOT_PERMITTED,
     REASON_SESSION_NOT_FOUND,
+    OpenedSession,
     OperatorSessionService,
 )
 from src.mist.access.auth.operator.sessions.session_store import OperatorSessionStore
@@ -193,6 +194,47 @@ def test_failed_login_stores_nothing_and_ends_the_worker(tmp_path: Path) -> None
     assert opened.ok is False and opened.reason == "login_rejected" and opened.token is None  # Fixed reason, no token
     assert len(harness.store._sessions) == 0  # Nothing was stored
     assert harness.clients[EMAIL_A]._process is None  # The worker was ended
+
+
+def _open_with_child_login_reply(
+    tmp_path: Path, child_body: bytes
+) -> tuple[OpenedSession, OperatorSessionStore, SpyClient]:
+    """Log in through a real worker whose child process writes the given reply bytes, then a newline."""
+    store = OperatorSessionStore()  # Fresh store, so any stored session would be visible
+    clients: list[SpyClient] = []  # The one real worker the factory starts
+
+    def factory(session_id: str, _email: str, export_directory: Path) -> WorkerClient:
+        """Start the real worker client against a child that reads the login line, then writes the body."""
+        script = (
+            f"import sys; sys.stdin.readline(); "
+            f"sys.stdout.buffer.write({child_body!r} + bytes([10])); sys.stdout.flush()"
+        )  # Read the login line, then write the reply bytes and one newline
+        child = [sys.executable, "-c", script]  # Reply bytes and one newline, as the transport delivers them
+        client = SpyClient(session_id, command=child, export_directory=export_directory)  # Real client, fake child
+        clients.append(client)  # Keep it for the assertions
+        return client
+
+    service = OperatorSessionService(store, factory, tmp_path)  # Service under test
+    opened = service.open(EMAIL_A, GOOD_PASSWORD)  # One login through the real reply path
+    return opened, store, clients[0]
+
+
+def test_empty_body_login_reply_fails_closed_and_stores_nothing(tmp_path: Path) -> None:
+    """A login reply with an empty body is refused with a fixed reason, stores nothing, and ends the worker."""
+    opened, store, worker = _open_with_child_login_reply(tmp_path, b"")  # Only the newline arrives
+    assert opened.ok is False and opened.reason == "malformed_reply" and opened.token is None  # Fixed refusal
+    assert len(store._sessions) == 0  # Nothing was stored
+    assert worker._process is None and worker._closed is True  # The worker was ended
+    assert not worker.export_directory.exists()  # Its private folder was removed
+
+
+def test_malformed_json_login_reply_fails_closed_and_stores_nothing(tmp_path: Path) -> None:
+    """A login reply that is not JSON is refused with a fixed reason, stores nothing, and ends the worker."""
+    opened, store, worker = _open_with_child_login_reply(tmp_path, b"bad json")  # Text that is not JSON
+    assert opened.ok is False and opened.reason == "malformed_reply" and opened.token is None  # Fixed refusal
+    assert len(store._sessions) == 0  # Nothing was stored
+    assert worker._process is None and worker._closed is True  # The worker was ended
+    assert not worker.export_directory.exists()  # Its private folder was removed
 
 
 def test_missing_msp_evidence_fails_closed_and_ends_the_worker(tmp_path: Path) -> None:
@@ -417,7 +459,8 @@ def test_failed_export_removes_only_the_files_it_wrote(tmp_path: Path) -> None:
     assert reply["reason"] == "export_refused"  # The fixed refusal is returned
     assert not (clients[0].export_directory / "partial.csv").exists()  # The partial file is gone
     assert (clients[0].export_directory / "earlier.csv").exists()  # The earlier file is kept
-    assert service.export_directory(opened.token) is not None  # The session stays open
+    assert service.export_directory(opened.token) == clients[0].export_directory  # The live session keeps its folder
+    assert clients[0].export_directory.is_dir()  # The kept folder still exists on disk
     service.close(opened.token)
 
 

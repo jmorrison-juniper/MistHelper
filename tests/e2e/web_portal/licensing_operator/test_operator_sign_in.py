@@ -105,7 +105,7 @@ def test_sign_in_worker_limit_shows_its_fixed_sentence(page: Any, operator_porta
     page.get_by_test_id("operator-sign-in-submit").click()  # Submit the form.
     expect(page.get_by_test_id("operator-sentence")).to_contain_text("Too many operator sessions")  # Fixed text
     expect(page.get_by_test_id("operator-sentence")).not_to_contain_text("could not be completed")  # Not generic
-    expect(page.get_by_test_id("operator-password")).to_have_value("")  # The password is cleared.
+    assert page.get_by_test_id("operator-password").input_value() == ""
 
 
 def test_sign_in_cleanup_failure_shows_its_fixed_sentence(page: Any, operator_portal: OperatorPortal) -> None:
@@ -122,6 +122,7 @@ def test_sign_in_cleanup_failure_shows_its_fixed_sentence(page: Any, operator_po
     expect(page.get_by_test_id("operator-sentence")).to_contain_text("could not finish cleaning up")  # Fixed text
     expect(page.get_by_test_id("operator-account-panel")).to_have_attribute("data-state", "signed_out")  # No session
     expect(page.get_by_test_id("operator-sign-in-form")).to_be_visible()  # The form is offered again
+    assert page.get_by_test_id("operator-password").input_value() == ""
 
 
 def test_logout_cleanup_failure_does_not_leave_the_page_signed_in(page: Any, operator_portal: OperatorPortal) -> None:

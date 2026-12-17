@@ -14,12 +14,13 @@ from web_portal.services.output_scan import OutputFileScanner
 
 
 @pytest.mark.parametrize("filename", ["snapshot.json", "snapshot.csv", "handoff_organizations_12345678.json"])
-def test_shared_data_browser_refuses_private_operator_exports(tmp_path: Path, filename: str) -> None:
+@pytest.mark.parametrize("content", [b"", b"bad json", b"{}"])
+def test_shared_data_browser_refuses_private_operator_exports(tmp_path: Path, filename: str, content: bytes) -> None:
     """The generic portal must not provide a second route around operator ownership."""
     relative = Path("operator_exports") / "private-worker" / filename
     target = tmp_path / relative
     target.parent.mkdir(parents=True)
-    target.write_text("{}", encoding="utf-8")
+    target.write_bytes(content)
     browser = DataBrowserService(str(tmp_path))
     assert browser.resolve_safe_path(str(relative)) is None
     assert browser.preview_file(str(relative), 1, 20, "") == {"error": "File not found"}

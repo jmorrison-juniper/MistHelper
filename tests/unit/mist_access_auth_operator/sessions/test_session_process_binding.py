@@ -7,7 +7,7 @@ import os
 import pytest
 
 from src.mist.access.auth.operator.identity.identity import OperatorIdentity
-from src.mist.access.auth.operator.sessions.session_store import OperatorSessionStore
+from src.mist.access.auth.operator.sessions.session_store import OperatorSession, OperatorSessionStore
 
 IDENTITY = OperatorIdentity(mist_user_id="aaaaaaaa-0000-0000-0000-00000000000a", email="op@example.com")  # Synthetic
 
@@ -16,7 +16,10 @@ def test_session_resolves_in_the_process_that_opened_it() -> None:
     """The owning process resolves its own session."""
     store = OperatorSessionStore()
     token = store.open_session(IDENTITY, object())
-    assert store.resolve(token) is not None  # Same process, so the session resolves
+    resolved = store.resolve(token)  # Session the owning process resolves for this browser token
+    assert (
+        isinstance(resolved, OperatorSession) and resolved.identity == IDENTITY
+    )  # Same process, and the operator that logged in
 
 
 def test_session_is_refused_in_another_process(monkeypatch: pytest.MonkeyPatch) -> None:

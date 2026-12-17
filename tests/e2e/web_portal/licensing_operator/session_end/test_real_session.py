@@ -77,4 +77,4 @@ def test_expired_csrf_shows_the_reload_instruction(page: Any, operator_portal: O
     page.get_by_test_id("operator-password").fill("synthetic-password")
     page.get_by_test_id("operator-sign-in-submit").click()
     expect(page.get_by_test_id("operator-sentence")).to_contain_text("The sign-in form expired.")
-    expect(page.get_by_test_id("operator-password")).to_have_value("")
+    assert page.get_by_test_id("operator-password").input_value() == ""

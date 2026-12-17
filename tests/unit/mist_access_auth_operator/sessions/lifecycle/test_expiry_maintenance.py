@@ -111,8 +111,9 @@ def test_idle_expired_session_is_purged_without_another_request(tmp_path: Path) 
     clock = MutableClock(NOW)  # Controlled time
     released: list[str] = []  # Digests the owner hook received
     service, workers = _build(tmp_path, clock, released)  # Real service
-    token = service.open(EMAIL, "synthetic-password").token  # One session, then no more requests
-    assert token is not None  # Login succeeded
+    opened = service.open(EMAIL, "synthetic-password")  # One login, then no more requests
+    token = opened.token  # Browser token used for the status and expiry checks
+    assert opened.ok is True and isinstance(token, str) and service.status(token)["signed_in"] is True  # Live token
     folder = workers[0].export_directory  # The private folder this session owns
     clock.advance(timedelta(hours=1))  # Expired, and nobody calls the service again
     maintenance = SessionExpiryMaintenance(service.purge_expired, interval_seconds=1.0)  # Manual sweep only
