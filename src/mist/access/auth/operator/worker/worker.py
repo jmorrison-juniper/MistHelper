@@ -13,6 +13,7 @@ import re
 import threading
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from src.mist.access.auth.operator.identity.authorization import require_org_access
@@ -20,6 +21,7 @@ from src.mist.access.auth.operator.identity.errors import OperatorAccessDenied, 
 from src.mist.access.auth.operator.identity.identity import OperatorIdentity
 from src.mist.access.auth.operator.identity.verifier import OperatorVerifier, build_self_fetcher
 from src.mist.access.auth.operator.login.sdk_login import REASON_AUTHENTICATED, login_operator_session
+from src.mist.access.auth.operator.worker.licensing import LICENSING_COMMAND_DEADLINES, LicensingCommands
 
 logger = logging.getLogger(__name__)  # Module logger, named after this file
 
@@ -75,13 +77,19 @@ def silence_sdk_output() -> None:
 class OperatorWorker:
     """Hold one operator's SDK client and answer requests for it."""
 
-    def __init__(self, api_session: Any, request_timeout_seconds: float = DEFAULT_REQUEST_TIMEOUT_SECONDS) -> None:
+    def __init__(
+        self,
+        api_session: Any,
+        request_timeout_seconds: float = DEFAULT_REQUEST_TIMEOUT_SECONDS,
+        export_directory: Path | None = None,
+    ) -> None:
         """Bind the worker to one SDK client. The client is never shared."""
         self._api = api_session  # Authenticated client owned by this worker alone
         self._identity: OperatorIdentity | None = None  # Set only after a verified login
         self._closed = False  # True after a failed login, a shutdown, or a timeout
         self._request_timeout = request_timeout_seconds  # Bound on one command and on the wait for the lock
         self._lock = threading.Lock()  # Serializes commands, so concurrent callers never share a request
+        self._licensing = LicensingCommands(api_session, export_directory)  # Fixed licensing commands
 
     @property
     def is_closed(self) -> bool:
@@ -117,12 +125,19 @@ class OperatorWorker:
                 finished.set()  # The reply is ready
 
         threading.Thread(target=run_command, daemon=True).start()  # A daemon thread cannot hold the process open
-        if not finished.wait(self._request_timeout):  # The command missed its deadline
+        if not finished.wait(self._deadline_for(request)):  # The command missed its deadline
             self._closed = True  # The worker stops, so the SDK call cannot be followed by another command
             logger.error("Operator worker command timed out and the worker was closed")  # Log without request data
             return _refusal("timeout")  # Fixed reason for the caller
         reply: dict[str, Any] = outcome["reply"]  # The command finished in time
         return reply  # The command's reply
+
+    def _deadline_for(self, request: dict[str, Any]) -> float:
+        """Return the command deadline: the licensing table for a licensing command, else the default."""
+        command = request.get("command") if request.get("op") == "licensing" else None  # Only licensing has its own
+        if isinstance(command, str) and command in LICENSING_COMMAND_DEADLINES:  # A fixed licensing command
+            return LICENSING_COMMAND_DEADLINES[command]  # Its own, longer deadline
+        return self._request_timeout  # Every other command keeps the short deadline
 
     def _dispatch(self, request: dict[str, Any]) -> dict[str, Any]:
         """Route one request to its handler and return the reply."""
@@ -133,7 +148,25 @@ class OperatorWorker:
             return self._login(request)  # Password and MFA path
         if operation == "read":  # Run an allowlisted read
             return self._read(request)  # Read path
+        if operation == "licensing":  # Run one fixed licensing command
+            return self._licensing_command(request)  # Licensing path
         return _refusal("unknown_command")  # Any other command is refused
+
+    def _licensing_command(self, request: dict[str, Any]) -> dict[str, Any]:
+        """Run one fixed licensing command for the verified operator, and bound its reply."""
+        if self._identity is None:  # Licensing commands need a verified login
+            return _refusal("not_authenticated")  # Refuse before any Mist call
+        command = request.get("command")  # Fixed command name chosen by the caller
+        if not isinstance(command, str) or command not in LICENSING_COMMAND_DEADLINES:  # Not on the table
+            return _refusal("command_not_allowed")  # Refuse before any Mist call
+        payload = request.get("payload")  # Command arguments, validated by each service
+        if not isinstance(payload, dict):  # The payload must be an object
+            return _refusal("malformed_request")  # Refuse before any Mist call
+        reply = self._licensing.run(command, payload)  # The existing service runs the command
+        if len(json.dumps(reply)) > MAX_RESPONSE_BYTES:  # Refuse a reply that the parent cannot carry
+            logger.info("Licensing reply exceeded the reply bound and was refused")  # Log the fact only
+            return _refusal("reply_too_large")  # Explicit refusal, never a truncated reply
+        return reply  # The bounded reply from the service
 
     def _shutdown(self) -> dict[str, Any]:
         """Close the worker and drop its reference to the client."""
@@ -267,6 +300,7 @@ def run_stdio_worker(
     lines: Iterable[str],
     write_line: Callable[[str], None],
     request_timeout_seconds: float = DEFAULT_REQUEST_TIMEOUT_SECONDS,
+    export_directory: Path | None = None,
 ) -> int:
     """Run the worker entry point for one process and return its exit code.
 
@@ -274,7 +308,9 @@ def run_stdio_worker(
     traceback that could carry request data never reaches stderr. A crash gets one fixed reply.
     """
     silence_sdk_output()  # Silence the SDK before any authentication in this process
-    worker = OperatorWorker(api_session, request_timeout_seconds=request_timeout_seconds)  # The one client
+    worker = OperatorWorker(  # The one client
+        api_session, request_timeout_seconds=request_timeout_seconds, export_directory=export_directory
+    )
     try:  # Every failure in the loop becomes a fixed reply
         serve_lines(worker, lines, write_line)  # Answer requests until shutdown or end of input
     except Exception as error:  # pylint: disable=broad-exception-caught  # Traceback text could carry request data

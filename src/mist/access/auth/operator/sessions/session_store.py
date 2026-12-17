@@ -46,9 +46,14 @@ class OperatorSessionStore:
         self._ttl = ttl  # Lifetime applied to each new session
         self._clock = clock  # Time source for expiry checks
         self._token_factory = token_factory  # Source of fresh browser tokens
+        self._release: Callable[[str, OperatorSession], None] = _release_client  # Cleanup for each removed session
         self._sessions: dict[str, OperatorSession] = {}  # Digest of token to session
         self._lock = threading.Lock()  # Guards the dict across request threads
         self._owner_pid = os.getpid()  # Each session's worker handles belong to this process alone
+
+    def set_release(self, release: Callable[[str, OperatorSession], None]) -> None:
+        """Install the owner cleanup that runs for every removed session, once, before the store is used."""
+        self._release = release  # Replaces the default client release
 
     @property
     def ttl(self) -> timedelta:
@@ -90,29 +95,43 @@ class OperatorSessionStore:
             del self._sessions[digest]  # Remove the expired record
             expired = session  # Keep it to release its client outside the lock
         logger.info("Operator session for %s expired", expired.identity.mist_user_id)  # Log the expiry
-        _release(expired.api_session)  # End the operator's client, such as its worker process
+        self._release(digest, expired)  # Owner cleanup ends the worker and its files
         return None  # An expired session does not resolve
 
     def close_session(self, token: str | None) -> None:
-        """Remove the session for a token and release its client. An unknown token does nothing."""
+        """Remove the session for a token and release it. An unknown token does nothing."""
         if not token:  # Nothing to close without a token
             return  # Stop early
+        digest = _digest(token)  # Key of the record to remove
         with self._lock:  # Remove under the lock
-            removed = self._sessions.pop(_digest(token), None)  # Delete when present
+            removed = self._sessions.pop(digest, None)  # Delete when present
         if removed is not None:  # Release only a real close
             logger.info("Closed the operator session for %s", removed.identity.mist_user_id)  # Log the close
-            _release(removed.api_session)  # End the operator's client outside the lock
+            self._release(digest, removed)  # Owner cleanup runs outside the lock
 
     def purge_expired(self) -> int:
-        """Delete every expired session, release each client, and return how many were removed."""
+        """Delete every expired session, release each one, and return how many were removed."""
         now = self._clock()  # One instant for the whole sweep
         with self._lock:  # Sweep under the lock
-            expired_digests = [digest for digest, session in self._sessions.items() if now >= session.expires_at]
-            expired = [self._sessions.pop(digest) for digest in expired_digests]  # Remove each expired record
-        for session in expired:  # Release the clients outside the lock
-            _release(session.api_session)  # End each operator's client
-        logger.debug("Purged %d expired operator sessions", len(expired))  # Log the count
-        return len(expired)  # Caller may report the sweep
+            expired_pairs = [
+                (digest, session) for digest, session in self._sessions.items() if now >= session.expires_at
+            ]
+            for digest, _session in expired_pairs:  # Remove each expired record
+                del self._sessions[digest]  # Delete under the lock
+        for digest, session in expired_pairs:  # Release the sessions outside the lock
+            self._release(digest, session)  # Owner cleanup for each session
+        logger.debug("Purged %d expired operator sessions", len(expired_pairs))  # Log the count
+        return len(expired_pairs)  # Caller may report the sweep
+
+    def close_all(self) -> int:
+        """Remove every session and release each one, for application shutdown. Return the count."""
+        with self._lock:  # Take every record under one lock
+            pairs = list(self._sessions.items())  # Snapshot the records
+            self._sessions.clear()  # Nothing resolves after this point
+        for digest, session in pairs:  # Release outside the lock
+            self._release(digest, session)  # Owner cleanup for each session
+        logger.info("Closed %d operator sessions at shutdown", len(pairs))  # Log the count only
+        return len(pairs)  # Caller may report the shutdown
 
     def _reject_shared_client(self, api_session: Any) -> None:
         """Raise when a live session already owns this Mist client object."""
@@ -121,9 +140,10 @@ class OperatorSessionStore:
                 raise ValueError("Mist client is already bound to another operator session")  # Fail closed
 
 
-def _release(api_session: Any) -> None:
+def _release_client(digest: str, session: OperatorSession) -> None:
     """End a client that owns an external resource, such as a worker process. Other clients have no close."""
-    close = getattr(api_session, "close", None)  # Only clients that offer close are ended
+    logger.debug("Releasing the client of session %s", digest[:8])  # Digest prefix only, never the token
+    close = getattr(session.api_session, "close", None)  # Only clients that offer close are ended
     if callable(close):  # A callable close releases the resource
         close()  # End the client, which terminates a worker process
 

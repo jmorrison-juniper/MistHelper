@@ -595,6 +595,13 @@ sys.exit(run_stdio_worker(api, lines(), write_reply))
 """
 
 
+def test_licensing_command_needs_a_verified_login_before_any_mist_call() -> None:
+    """A licensing command before login is refused, so no organization or export request is made."""
+    worker = OperatorWorker(RaisingSdkClient())  # The client raises if it is ever called
+    reply = worker.handle({"op": "licensing", "command": "organizations", "payload": {}})
+    assert reply == {"ok": False, "reason": "not_authenticated"}  # Refused before any Mist call
+
+
 def test_crash_in_the_child_gives_one_fixed_reply_and_no_traceback() -> None:
     """An uncaught failure in the entry point leaves no traceback on stderr, and the exit code is non-zero."""
     environment = {key: value for key, value in os.environ.items() if not key.startswith("MIST_")}  # Drop shared tokens

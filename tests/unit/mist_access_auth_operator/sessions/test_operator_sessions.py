@@ -7,9 +7,11 @@ an expiry, or a close ends the worker, and that no secret reaches a reply or a l
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import sys
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -17,6 +19,7 @@ from typing import Any
 import pytest
 
 from src.mist.access.auth.operator.sessions.operator_sessions import (
+    GRACE_SECONDS,
     REASON_MSP_EVIDENCE_MISSING,
     REASON_NOT_VERIFIED,
     REASON_ORG_NOT_PERMITTED,
@@ -24,6 +27,7 @@ from src.mist.access.auth.operator.sessions.operator_sessions import (
     OperatorSessionService,
 )
 from src.mist.access.auth.operator.sessions.session_store import OperatorSessionStore
+from src.mist.access.auth.operator.worker.licensing import LICENSING_COMMAND_DEADLINES
 from src.mist.access.auth.operator.worker.worker_client import WorkerClient
 from tests.unit.mist_access_auth_operator.worker.test_operator_worker import (
     CHILD_WORKER_SCRIPT,
@@ -69,31 +73,37 @@ class SpyClient(WorkerClient):
         super().__init__(*args, **kwargs)  # The real client behavior
         self.operations: list[dict[str, Any]] = []  # Every operation sent through request
 
-    def request(self, session_id: str, operation: dict[str, Any]) -> dict[str, Any]:
+    def request(
+        self, session_id: str, operation: dict[str, Any], timeout_seconds: float | None = None
+    ) -> dict[str, Any]:
         """Record the operation, then run it through the real client."""
         self.operations.append(operation)  # Keep the evidence before the call
-        return super().request(session_id, operation)  # Real request path
+        return super().request(session_id, operation, timeout_seconds)  # Real request path
 
 
 class Harness:
     """Builds a service whose workers run the mocked worker process, one routes file per login email."""
 
     def __init__(
-        self, tmp_path: Path, profiles: dict[str, dict[str, list[Any]]], store: OperatorSessionStore | None = None
+        self,
+        tmp_path: Path,
+        profiles: dict[str, dict[str, list[Any]]],
+        store: OperatorSessionStore | None = None,
+        on_close: Callable[[str], None] | None = None,
     ) -> None:
-        """Store the per-email replies and the session store the service uses."""
+        """Store the per-email replies, the session store, and the optional close hook."""
         self._tmp = tmp_path  # Where each synthetic routes file is written
         self._profiles = profiles  # Synthetic Mist replies keyed by login email
         self.clients: dict[str, SpyClient] = {}  # The worker created for each login email
         self.store = store or OperatorSessionStore()  # Session store shared by the service
-        self.service = OperatorSessionService(self.store, self._factory)  # The service under test
+        self.service = OperatorSessionService(self.store, self._factory, tmp_path, on_close=on_close)  # Under test
 
-    def _factory(self, session_id: str, email: str) -> WorkerClient:
+    def _factory(self, session_id: str, email: str, export_directory: Path) -> WorkerClient:
         """Start one mocked worker for one login, and remember it for the assertions."""
         routes_file = self._tmp / f"{session_id}-routes.json"  # Synthetic replies for this worker only
         routes_file.write_text(json.dumps(self._profiles.get(email, {})), encoding="utf-8")  # Written before start
         command = [sys.executable, "-c", CHILD_WORKER_SCRIPT, str(routes_file), "20"]  # Mocked worker
-        client = SpyClient(session_id, command=command)  # A real client with a spy on its requests
+        client = SpyClient(session_id, command=command, export_directory=export_directory)  # Spy on its requests
         self.clients[email] = client  # Keep the worker for the test to inspect
         return client  # The service binds this worker to its session
 
@@ -201,10 +211,13 @@ class IncompleteWorker:
     """A worker whose login reply lacks the identity fields the portal needs."""
 
     def __init__(self) -> None:
-        """Start with no close recorded."""
+        """Start with no close recorded and no export folder."""
         self.closed = False  # True once the service ends the worker
+        self.export_directory: Path | None = None  # No folder was created for this stub
 
-    def request(self, session_id: str, operation: dict[str, Any]) -> dict[str, Any]:
+    def request(
+        self, session_id: str, operation: dict[str, Any], timeout_seconds: float | None = None
+    ) -> dict[str, Any]:
         """Answer a login with a verified reason but no grant or MSP evidence."""
         return {"ok": True, "reason": "authenticated", "identity": {"mist_user_id": USER_A}}  # Incomplete evidence
 
@@ -213,10 +226,12 @@ class IncompleteWorker:
         self.closed = True  # The service must end it when evidence is incomplete
 
 
-def test_incomplete_identity_evidence_fails_closed() -> None:
+def test_incomplete_identity_evidence_fails_closed(tmp_path: Path) -> None:
     """A login reply without grants or the MSP flag stores nothing and ends the worker."""
     worker = IncompleteWorker()
-    service = OperatorSessionService(OperatorSessionStore(), lambda session_id, email: worker)  # type: ignore[arg-type,return-value]
+    service = OperatorSessionService(
+        OperatorSessionStore(), lambda session_id, email, directory: worker, tmp_path  # type: ignore[arg-type,return-value]
+    )
     opened = service.open(EMAIL_A, GOOD_PASSWORD)
     assert opened.ok is False and opened.reason == REASON_NOT_VERIFIED  # Fixed reason
     assert worker.closed is True  # The worker was ended
@@ -235,3 +250,165 @@ def test_no_secret_reaches_any_reply_or_log(tmp_path: Path, caplog: pytest.LogCa
         assert marker not in replies, f"Secret reached a reply: {marker}"  # Not in any reply
         assert marker not in logs, f"Secret reached a log: {marker}"  # Not in any log line
     harness.service.close(good.token)
+
+
+class ScriptedClient:
+    """A stand-in worker that answers login with a verified identity and licensing with a scripted handler."""
+
+    def __init__(
+        self,
+        session_id: str,
+        export_directory: Path,
+        handler: Callable[[dict[str, Any], Path], dict[str, Any]],
+    ) -> None:
+        """Bind the stand-in to its session and folder, and record each request it receives."""
+        self.session_id = session_id  # The one session this stand-in serves
+        self.export_directory = export_directory  # Private folder the service removes on close
+        self._handler = handler  # Scripted reply for each licensing command
+        self.requests: list[tuple[dict[str, Any], float | None]] = []  # Operation and deadline for each request
+        self.closed = False  # True once the service ends the stand-in
+
+    def request(
+        self, session_id: str, operation: dict[str, Any], timeout_seconds: float | None = None
+    ) -> dict[str, Any]:
+        """Answer login with a verified identity, and answer licensing with the scripted reply."""
+        self.requests.append((operation, timeout_seconds))  # Keep the evidence before the reply
+        if operation["op"] == "login":  # The verified MSP identity for one org
+            identity = {"mist_user_id": USER_A, "email": EMAIL_A, "org_roles": {ORG_A: "admin"}, "msp_operator": True}
+            return {"ok": True, "reason": "authenticated", "identity": identity}  # Complete evidence
+        return self._handler(operation, self.export_directory)  # The scripted licensing reply
+
+    def close(self) -> None:
+        """Record that the service ended this stand-in."""
+        self.closed = True  # The service must end the worker on every removal path
+
+
+def _scripted_service(
+    tmp_path: Path,
+    handler: Callable[[dict[str, Any], Path], dict[str, Any]],
+    on_close: Callable[[str], None] | None = None,
+) -> tuple[OperatorSessionService, OperatorSessionStore, list[ScriptedClient]]:
+    """Build a service whose every login gets a scripted stand-in and a private folder."""
+    clients: list[ScriptedClient] = []  # Every stand-in the factory created
+
+    def factory(session_id: str, email: str, directory: Path) -> WorkerClient:
+        """Create one stand-in for one login, with its own folder."""
+        client = ScriptedClient(session_id, directory, handler)  # One stand-in per login
+        clients.append(client)  # Keep it for the assertions
+        return client  # type: ignore[return-value]
+
+    store = OperatorSessionStore()  # Fresh store for each test
+    service = OperatorSessionService(store, factory, tmp_path, on_close=on_close)  # Service under test
+    return service, store, clients
+
+
+def _no_reply(operation: dict[str, Any], directory: Path) -> dict[str, Any]:
+    """Fail the test if a licensing command reaches a handler that the test did not expect."""
+    raise AssertionError(f"Unexpected licensing command {operation.get('command')} in {directory.name}")
+
+
+def test_close_runs_the_hook_before_the_worker_stops_and_the_folder_goes(tmp_path: Path) -> None:
+    """The close hook sees a live worker and its folder, and then both are removed in order."""
+    seen: list[tuple[str, bool, bool]] = []  # Digest, worker closed, folder present, at hook time
+    service, _store, clients = _scripted_service(
+        tmp_path,
+        _no_reply,
+        on_close=lambda digest: seen.append((digest, clients[0].closed, clients[0].export_directory.is_dir())),
+    )
+    opened = service.open(EMAIL_A, GOOD_PASSWORD)
+    service.close(opened.token)
+    digest, closed_at_hook, folder_at_hook = seen[0]
+    assert digest == hashlib.sha256(opened.token.encode("utf-8")).hexdigest()  # 64-character session digest
+    assert len(digest) == 64 and (closed_at_hook, folder_at_hook) == (False, True)  # Hook runs first
+    assert clients[0].closed is True and not clients[0].export_directory.exists()  # Then worker and folder go
+
+
+def test_export_directory_resolves_only_for_a_live_session(tmp_path: Path) -> None:
+    """The folder is returned for the live token, and nothing is returned after close or for a forgery."""
+    service, _store, clients = _scripted_service(tmp_path, _no_reply)
+    opened = service.open(EMAIL_A, GOOD_PASSWORD)
+    assert service.export_directory(opened.token) == clients[0].export_directory  # The live session's folder
+    assert service.export_directory("forged-token") is None  # A forged token resolves to nothing
+    assert service.export_directory(None) is None  # A missing token resolves to nothing
+    service.close(opened.token)
+    assert service.export_directory(opened.token) is None  # A closed session resolves to nothing
+
+
+def test_close_all_releases_every_session_and_folder(tmp_path: Path) -> None:
+    """Application shutdown ends each worker, removes each folder, and resolves nothing afterwards."""
+    service, store, clients = _scripted_service(tmp_path, _no_reply)
+    first = service.open(EMAIL_A, GOOD_PASSWORD)
+    second = service.open(EMAIL_B, GOOD_PASSWORD)
+    assert service.close_all() == 2  # Both sessions were ended
+    assert all(client.closed and not client.export_directory.exists() for client in clients)  # Every cleanup ran
+    assert service.export_directory(first.token) is None and service.export_directory(second.token) is None
+    assert store._sessions == {}  # Nothing remains in the store
+
+
+def test_run_licensing_refuses_unlisted_commands_and_bad_payloads_before_the_worker(tmp_path: Path) -> None:
+    """An unlisted command or a non-object payload is refused with no request to the worker."""
+    service, _store, clients = _scripted_service(tmp_path, _no_reply)
+    opened = service.open(EMAIL_A, GOOD_PASSWORD)
+    before = len(clients[0].requests)  # Only the login has been sent
+    assert service.run_licensing(opened.token, "delete_everything", {}) == {
+        "ok": False,
+        "reason": "command_not_allowed",
+    }
+    assert service.run_licensing(opened.token, "organizations", ["not", "a", "dict"]) == {
+        "ok": False,
+        "reason": "malformed_request",
+    }
+    assert service.run_licensing("forged-token", "organizations", {}) == {
+        "ok": False,
+        "reason": REASON_SESSION_NOT_FOUND,
+    }
+    assert len(clients[0].requests) == before  # No refusal reached the worker
+    service.close(opened.token)
+
+
+def test_run_licensing_uses_the_command_deadline_and_returns_metadata_only(tmp_path: Path) -> None:
+    """A history export runs under its own deadline, and its reply names files without any path."""
+
+    def handler(operation: dict[str, Any], directory: Path) -> dict[str, Any]:
+        """Return the metadata that the child writes for one complete export."""
+        return {"ok": True, "reason": "history_exported", "files": [{"format": "csv", "filename": "a.csv", "bytes": 9}]}
+
+    service, _store, clients = _scripted_service(tmp_path, handler)
+    opened = service.open(EMAIL_A, GOOD_PASSWORD)
+    reply = service.run_licensing(opened.token, "history_export", {"selected_ids": [ORG_A], "formats": ["csv"]})
+    _operation, deadline = clients[0].requests[-1]
+    assert deadline == LICENSING_COMMAND_DEADLINES["history_export"] + GRACE_SECONDS  # Its own, longer deadline
+    assert reply["files"] == [{"format": "csv", "filename": "a.csv", "bytes": 9}]  # Metadata only
+    assert str(tmp_path) not in json.dumps(reply)  # No absolute path reaches the caller
+    service.close(opened.token)
+
+
+def test_failed_export_removes_only_the_files_it_wrote(tmp_path: Path) -> None:
+    """A refused export deletes its own partial file, keeps earlier files, and leaves the session open."""
+
+    def handler(operation: dict[str, Any], directory: Path) -> dict[str, Any]:
+        """Write a partial file and refuse the export, as a real failed export would."""
+        (directory / "partial.csv").write_text("partial", encoding="utf-8")  # Written during the command
+        return {"ok": False, "reason": "export_refused", "status": 400, "error": "Refused."}
+
+    service, _store, clients = _scripted_service(tmp_path, handler)
+    opened = service.open(EMAIL_A, GOOD_PASSWORD)
+    (clients[0].export_directory / "earlier.csv").write_text("kept", encoding="utf-8")  # From an earlier command
+    reply = service.run_licensing(opened.token, "history_export", {"selected_ids": [ORG_A], "formats": ["csv"]})
+    assert reply["reason"] == "export_refused"  # The fixed refusal is returned
+    assert not (clients[0].export_directory / "partial.csv").exists()  # The partial file is gone
+    assert (clients[0].export_directory / "earlier.csv").exists()  # The earlier file is kept
+    assert service.export_directory(opened.token) is not None  # The session stays open
+    service.close(opened.token)
+
+
+def test_worker_timeout_ends_the_worker_and_the_session(tmp_path: Path) -> None:
+    """A timed-out command ends the worker, removes the session, and removes its folder."""
+    service, store, clients = _scripted_service(
+        tmp_path, lambda operation, directory: {"ok": False, "reason": "timeout"}
+    )
+    opened = service.open(EMAIL_A, GOOD_PASSWORD)
+    reply = service.run_licensing(opened.token, "comparison", {"organization_ids": [ORG_A]})
+    assert reply == {"ok": False, "reason": "timeout"}  # Only the fixed reason is returned
+    assert clients[0].closed is True and not clients[0].export_directory.exists()  # Worker and folder are gone
+    assert store._sessions == {} and service.export_directory(opened.token) is None  # The session is removed

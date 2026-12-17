@@ -196,6 +196,14 @@ def test_worker_stderr_is_never_kept_by_the_client(tmp_path: Path) -> None:
     assert "STDERR-MARKER-41aa" not in repr(vars(client))  # Nor any client attribute
 
 
+def test_unlisted_licensing_command_is_refused_before_any_process_starts() -> None:
+    """A licensing command outside the fixed table is refused, and no worker process is started."""
+    client = WorkerClient(SESSION_ONE)  # Default command, never started by a refused request
+    reply = client.request(SESSION_ONE, {"op": "licensing", "command": "write_everything", "payload": {}})
+    assert reply == {"ok": False, "reason": "operation_not_allowed"}  # Refused by the client allowlist
+    assert client._process is None  # No process was started
+
+
 def test_production_command_shuts_down_without_any_mist_call() -> None:
     """The production worker starts, answers shutdown, and exits, with no network use."""
     client = WorkerClient(SESSION_ONE)  # Default command: the production worker module

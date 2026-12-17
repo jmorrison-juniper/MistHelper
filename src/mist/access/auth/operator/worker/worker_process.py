@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
 from mistapi import APISession
 
@@ -25,6 +26,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--timeout", type=float, default=DEFAULT_REQUEST_TIMEOUT_SECONDS, help="Seconds allowed for one request"
     )  # Request deadline
+    parser.add_argument("--export-dir", default=None, help="Private directory for this session's exports")  # Trusted
     arguments = parser.parse_args(argv)  # Validated arguments
     protocol_out = sys.stdout  # Replies go to the real stdout, the only channel the parent reads
     sys.stdout = sys.stderr  # Anything printed during setup lands on stderr, never in the replies
@@ -34,8 +36,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         protocol_out.write(line + "\n")  # One reply per line
         protocol_out.flush()  # Deliver it now
 
+    export_directory = Path(arguments.export_dir) if arguments.export_dir else None  # Parent-chosen directory only
     api_session = APISession(host=arguments.host, show_cli_notif=False, console_log_level=0)  # No token is loaded
-    return run_stdio_worker(api_session, sys.stdin, write_reply, arguments.timeout)  # Serve until the worker closes
+    return run_stdio_worker(
+        api_session, sys.stdin, write_reply, arguments.timeout, export_directory
+    )  # Serve until the worker closes
 
 
 if __name__ == "__main__":

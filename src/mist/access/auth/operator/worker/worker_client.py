@@ -19,6 +19,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from src.mist.access.auth.operator.worker.licensing import LICENSING_COMMAND_DEADLINES
 from src.mist.access.auth.operator.worker.worker import READ_OPERATIONS
 
 logger = logging.getLogger(__name__)  # Module logger, named after this file
@@ -51,12 +52,14 @@ class WorkerClient:  # pylint: disable=too-many-instance-attributes  # Each attr
         command: Sequence[str] | None = None,
         request_timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         startup_timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+        export_directory: Path | None = None,
     ) -> None:
         """Bind the client to one operator session. The process starts on the first request."""
         if not session_id:  # An unbound client would serve anyone
             raise ValueError("session_id is required")  # Refuse to build an unbound client
         self._session_id = session_id  # The one session this worker serves
-        self._command = list(command) if command else [sys.executable, "-m", WORKER_MODULE]  # Worker command
+        self._export_directory = export_directory  # Private directory the parent deletes with the session
+        self._command = list(command) if command else self._default_command(export_directory)  # Worker command
         self._request_timeout = request_timeout_seconds  # Deadline for each later request
         self._startup_timeout = startup_timeout_seconds  # Deadline for the first reply of a new process
         self._lock = threading.Lock()  # One request at a time
@@ -66,12 +69,27 @@ class WorkerClient:  # pylint: disable=too-many-instance-attributes  # Each attr
         self._answered_once = False  # False until the first reply, which uses the startup deadline
         self._closed = False  # True once the process has been ended for any reason
 
+    @staticmethod
+    def _default_command(export_directory: Path | None) -> list[str]:
+        """Return the production command, with the trusted export directory when one is given."""
+        command = [sys.executable, "-m", WORKER_MODULE]  # The production worker module
+        if export_directory is not None:  # Only the parent-chosen directory reaches the worker
+            command += ["--export-dir", str(export_directory)]  # Passed as one argument, never a shell string
+        return command  # Fixed command list
+
     @property
     def session_id(self) -> str:
         """Return the operator session this client serves."""
         return self._session_id  # Read-only binding, set once at construction
 
-    def request(self, session_id: str, operation: dict[str, Any]) -> dict[str, Any]:
+    @property
+    def export_directory(self) -> Path | None:
+        """Return the private export directory of this session, or None when it has none."""
+        return self._export_directory  # Read-only, set once at construction
+
+    def request(
+        self, session_id: str, operation: dict[str, Any], timeout_seconds: float | None = None
+    ) -> dict[str, Any]:
         """Send one allowed operation and return its reply, or a fixed refusal."""
         if session_id != self._session_id:  # Another operator must not reach this worker
             logger.info("Refused a request for another operator session")  # Log the refusal only
@@ -87,7 +105,7 @@ class WorkerClient:  # pylint: disable=too-many-instance-attributes  # Each attr
         try:  # The lock is released on every path
             if self._closed:  # The worker closed while this request waited for the lock
                 return _refusal("worker_closed")  # Never restart a closed worker
-            return self._exchange(operation)  # One request and its reply
+            return self._exchange(operation, timeout_seconds)  # One request and its reply
         finally:  # Always release the lock for the next caller
             self._lock.release()  # Let the next request start
 
@@ -109,9 +127,11 @@ class WorkerClient:  # pylint: disable=too-many-instance-attributes  # Each attr
             return True  # Allowed
         if name == "read":  # Reads must name an allowlisted operation
             return operation.get("name") in READ_OPERATIONS  # Only the worker allowlist passes
+        if name == "licensing":  # Licensing runs only the fixed command table
+            return operation.get("command") in LICENSING_COMMAND_DEADLINES  # Unlisted commands are refused
         return False  # Writes and any other command are refused
 
-    def _exchange(self, operation: dict[str, Any]) -> dict[str, Any]:
+    def _exchange(self, operation: dict[str, Any], timeout_seconds: float | None = None) -> dict[str, Any]:
         """Start the process if needed, send one request, and wait for its reply under a deadline."""
         if self._process is None and not self._start():  # Start the worker on first use
             return _refusal("start_failed")  # The process could not start
@@ -119,8 +139,10 @@ class WorkerClient:  # pylint: disable=too-many-instance-attributes  # Each attr
         if line is None:  # The request is over the bound
             return _refusal("request_too_large")  # Nothing is sent
         timeout = (
-            self._request_timeout if self._answered_once else self._startup_timeout
-        )  # Startup gets its own deadline
+            timeout_seconds
+            if timeout_seconds is not None
+            else (self._request_timeout if self._answered_once else self._startup_timeout)
+        )  # A command deadline wins, otherwise startup and request deadlines apply
         if not self._send(line):  # The worker pipe is gone
             self._terminate(graceful=False)  # Clean up the dead process
             return _refusal("worker_exited")  # Report the exit only
