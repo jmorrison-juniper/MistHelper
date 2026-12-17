@@ -58,6 +58,10 @@ does not state its default. Do not claim that these calls return unresolved valu
 The installed SDK can log a JSON response body on an HTTP error. The derived template reader
 must not use a live SDK binding until the logging boundary prevents sensitive response disclosure.
 Issue #5143 tracks this boundary.
+The SDK uses different rules for its console and Python logger. A synthetic local check showed
+that `console_log_level=0` disables its console output. The SDK passes `logging_log_level=0`
+to `logger.setLevel`, where zero means `NOTSET`. The logger then inherits its parent level.
+Do not treat that setting as proof that SDK logging is disabled.
 One live GET for each derived endpoint returned HTTP 200 and a list of objects for one site.
 Each returned object had a nonempty `id` and `org_id`, but none had `site_id` or `template_id`.
 A second GET for each endpoint found unique UUID identifiers and matching organization identifiers
