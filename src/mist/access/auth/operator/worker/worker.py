@@ -18,7 +18,8 @@ from typing import Any
 import mistapi.__api_session as sdk_session  # The SDK module that holds the cloud catalog, read when called
 import mistapi.__logger as sdk_logging  # The SDK module that holds the console, changed only when called
 
-from src.mist.access.auth.operator.identity.authorization import require_org_access
+from src.interfaces.portals.licensing_comparison.api import ServiceContext
+from src.interfaces.portals.licensing_comparison.service import LicensingComparisonService
 from src.mist.access.auth.operator.identity.errors import OperatorAccessDenied, OperatorAuthenticationError
 from src.mist.access.auth.operator.identity.identity import OperatorIdentity
 from src.mist.access.auth.operator.identity.verifier import OperatorVerifier, build_self_fetcher
@@ -40,6 +41,7 @@ SDK_CLOUD_LITERAL_HOSTS = frozenset(
     {"api.mistsys.com", "api.ac99.mist.com", "api.gc1.mistsys.com", "api.us.mist-federal.com"}
 )  # Hosts that the SDK set_cloud method accepts outside its CLOUDS table
 DEFAULT_REQUEST_TIMEOUT_SECONDS = 20.0  # Longest time one command may run, and longest wait for the lock
+MSP_SITE_READ_TIMEOUT_SECONDS = LICENSING_COMMAND_DEADLINES["organizations"] + DEFAULT_REQUEST_TIMEOUT_SECONDS
 UUID_PATTERN = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )  # Org id shape
@@ -201,7 +203,22 @@ class OperatorWorker:
         command = request.get("command") if request.get("op") == "licensing" else None  # Only licensing has its own
         if isinstance(command, str) and command in LICENSING_COMMAND_DEADLINES:  # A fixed licensing command
             return LICENSING_COMMAND_DEADLINES[command]  # Its own, longer deadline
+        if self._needs_msp_discovery(request):  # Discovery and the site read need a longer shared deadline.
+            return MSP_SITE_READ_TIMEOUT_SECONDS  # Keep the operation bounded.
         return self._request_timeout  # Every other command keeps the short deadline
+
+    def _needs_msp_discovery(self, request: dict[str, Any]) -> bool:
+        """Return whether the requested site read needs an MSP authorization snapshot."""
+        args = request.get("args")  # Check the organization before assigning the discovery deadline.
+        return (
+            request.get("op") == "read"
+            and request.get("name") == "org_sites"
+            and isinstance(args, dict)
+            and isinstance(args.get("org_id"), str)
+            and self._identity is not None
+            and self._identity.msp_operator
+            and not self._identity.has_org(args["org_id"])
+        )  # Only foreign organizations need discovery.
 
     def _dispatch(self, request: dict[str, Any]) -> dict[str, Any]:
         """Route one request to its handler and return the reply."""
@@ -295,12 +312,9 @@ class OperatorWorker:
         spec = READ_OPERATIONS.get(name) if isinstance(name, str) else None  # Allowlist lookup, string names only
         if spec is None:  # The name is not on the allowlist
             return _refusal("operation_not_allowed")  # Refuse before any request
-        try:  # Validate the path arguments and the organization grant
-            path = self._build_path(spec, request.get("args"))  # Expand the path template
-        except ValueError:  # A malformed argument
-            return _refusal("invalid_arguments")  # Refuse before any request
-        except OperatorAccessDenied:  # The organization is not in the verified grants
-            return _refusal("org_not_permitted")  # Refuse before any request
+        path, reason = self._checked_path(spec, request.get("args"))  # Validate arguments and organization grants.
+        if path is None:  # A denied request never reaches the organization endpoint.
+            return _refusal(reason)  # Keep the specific refusal without response data.
         response = self._api.mist_get(path)  # One GET to the allowlisted path
         if response.proxy_error or response.status_code != 200:  # Mist did not return a usable reply
             return {"ok": False, "reason": "upstream_error", "status": response.status_code}  # Status only, no body
@@ -309,6 +323,17 @@ class OperatorWorker:
             return _refusal("pagination_incomplete")
         org_id = request["args"]["org_id"] if spec.requires_org else None  # The validated organization scope
         return _project(spec, response.data, org_id)  # Copy only the allowed fields, within bounds
+
+    def _checked_path(self, spec: ReadSpec, args: Any) -> tuple[str | None, str]:
+        """Return an authorized path or a fixed refusal reason."""
+        try:  # Preserve the reason for each authorization failure.
+            return self._build_path(spec, args), ""  # A validated path has no refusal.
+        except ValueError:  # A malformed argument cannot form a safe path.
+            return None, "invalid_arguments"
+        except OperatorAccessDenied:  # No verified grant names the organization.
+            return None, "org_not_permitted"
+        except OperatorAuthenticationError:  # Incomplete discovery cannot grant access.
+            return None, "msp_discovery_incomplete"
 
     def _build_path(self, spec: ReadSpec, args: Any) -> str:
         """Return the concrete path, or raise for a bad argument or an org the operator may not reach."""
@@ -321,8 +346,24 @@ class OperatorWorker:
             raise ValueError("org_id is not a UUID")  # Reject a malformed org id
         if self._identity is None:  # Defensive check, the caller already verified the login
             raise OperatorAccessDenied("no verified identity")  # Fail closed
-        require_org_access(self._identity, org_id)  # Raises when the org is not granted
+        if not self._identity.has_org(org_id):  # A direct grant does not need MSP discovery.
+            self._require_msp_org_access(org_id)  # Only a complete MSP snapshot can grant this read.
         return spec.path_template.format(org_id=org_id)  # Expanded path for the granted org
+
+    def _require_msp_org_access(self, org_id: str) -> None:
+        """Require complete discovery through the authenticated worker before a site read."""
+        if self._identity is None or not self._identity.msp_operator:  # An MSP flag alone never grants an org.
+            raise OperatorAccessDenied("No verified MSP grant")  # Refuse before discovery.
+        context = ServiceContext(
+            self._api, None, None, {}, verified_operator_id=self._identity.mist_user_id
+        )  # Bind discovery to the worker's verified identity.
+        logger.info("Checking the MSP organization grants before a site read.")  # Do not log account data.
+        organizations, errors = LicensingComparisonService(context).discover_organizations()  # Read-only discovery.
+        logger.debug("MSP discovery returned %d organizations and %d errors.", len(organizations), len(errors))
+        if errors:  # Partial discovery cannot prove access, even if it includes the selected organization.
+            raise OperatorAuthenticationError("MSP organization discovery is incomplete")  # No response body.
+        if not any(row.get("org_id") == org_id and row.get("source") == "msp" for row in organizations):
+            raise OperatorAccessDenied("Organization is not in the MSP grant")  # Refuse before a site read.
 
 
 def _scalar(value: Any) -> Any:

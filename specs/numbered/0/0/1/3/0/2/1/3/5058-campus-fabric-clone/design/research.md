@@ -94,12 +94,12 @@ The operator worker rejects an organization site list when a site UUID is invali
 It also rejects a site when `org_id` is absent or does not match the requested organization.
 The check examines every returned row before the output limit. It does not prove a complete inventory.
 
-An MSP-only operator cannot read organization sites through the current operator session.
-The session service and the worker each require a direct organization grant.
-Issue #5234 tracks the required MSP-to-organization authorization boundary.
-MSP discovery must reject inconsistent pages and malformed grants before it can support that boundary.
-Issues #5254 and #5255 track those discovery defects.
-The `org_sites` worker and client deadlines are 20 seconds. Complete MSP discovery may need more time.
+The operator worker checks complete MSP organization discovery before a site read without a direct grant.
+The discovery profile must identify the same operator as the verified worker session.
+An incomplete discovery refuses the site read. A complete list that omits the organization also refuses it.
+The MSP site read has an 80-second worker deadline and a 30-second parent reply allowance.
+Direct organization reads retain the existing request deadline. Issue #5234 tracks this boundary.
+MSP page consistency is not an atomic server snapshot. The live endpoint's pagination headers remain unverified.
 
 The local OpenAPI description for `createOrgEvpnTopology` specifies a POST body and response but does not document a conditional-create parameter or a uniqueness guarantee. Its `build_vpn_topology` guidance mentions `overwrite=true`. The clone must not call that mode. The local contract does not establish a safe attachment method for an existing site or device.
 
