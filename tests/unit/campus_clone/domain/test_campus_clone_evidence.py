@@ -1,4 +1,4 @@
-"""Verify that incomplete evidence cannot claim a safe clone."""
+"""Test that incomplete campus clone evidence cannot claim a safe clone."""
 
 import logging
 from collections.abc import Callable
