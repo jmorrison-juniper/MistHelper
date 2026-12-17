@@ -66,6 +66,8 @@ class TestSwitchBgpRejection:
             {"type": "external", "local_as": 65000, "bfd_minimum_interval": 255001},
             {"type": "external", "local_as": 65000, "networks": ["", "campus"]},
             {"type": "external", "local_as": 65000, "networks": ["campus", 1]},
+            {"type": "external", "local_as": 65000, "networks": ["{{network}}"]},
+            {"type": "external", "local_as": 65000, "import_policy": "{{policy}}"},
             {"type": "external", "local_as": 65000, "neighbors": {"10.0.0.1": {"neighbor_as": 65000}}},
             {"type": "internal", "local_as": 65000, "neighbors": {"10.0.0.1": {"neighbor_as": 65001}}},
             {"type": "external", "local_as": 65000, "neighbors": {"10.0.0.1": {"unknown": "SECRET-MARKER"}}},
