@@ -65,7 +65,7 @@ def _validate_collision_domain(collision_domain: object) -> str:
     return collision_domain
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)
 class ProtectedPrefix:
     """One existing or protected destination prefix that belongs to one collision domain."""
 
@@ -90,7 +90,7 @@ def _require_protected_collection(value: object) -> tuple[ProtectedPrefix, ...]:
     return tuple(value)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)
 class LabAddressRequest:
     """Input for one candidate: a source prefix, a destination pool, and the protected inventory."""
 
@@ -108,7 +108,7 @@ class LabAddressRequest:
         object.__setattr__(self, "protected_prefixes", protected)  # Freeze the inventory as a tuple
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)
 class LabAddressCandidate:
     """A planned destination prefix. It is a proposal only, and no system uses it yet."""
 
@@ -118,7 +118,7 @@ class LabAddressCandidate:
     collision_domain: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)
 class _ScopedNetwork:
     """A protected network rebuilt for one allocation, with its collision domain."""
 
@@ -126,7 +126,7 @@ class _ScopedNetwork:
     network: IPNetwork
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)
 class _PlanningInputs:
     """Networks rebuilt from text for one allocation. Each call builds a new instance."""
 

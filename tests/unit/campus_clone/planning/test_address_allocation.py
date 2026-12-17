@@ -35,6 +35,18 @@ def _plan(source: str, pool: str, protected: list[ProtectedPrefix], domain: str 
     return LabAddressAllocator().allocate(request).prefix  # Run the allocator and keep the prefix text
 
 
+def test_planning_record_representations_hide_configuration() -> None:
+    """Keep prefixes and routing domains out of automatic diagnostics."""
+    protected = _protected("198.51.100.0/25")
+    request = LabAddressRequest("192.0.2.0/25", "198.51.100.0/24", LAB, (protected,))
+    candidate = LabAddressAllocator().allocate(request)
+    for record in (protected, request, candidate):
+        text = repr(record)
+        assert "192.0.2." not in text
+        assert "198.51.100." not in text
+        assert LAB not in text
+
+
 @pytest.mark.parametrize(
     ("source", "pool", "protected", "expected"),
     [
