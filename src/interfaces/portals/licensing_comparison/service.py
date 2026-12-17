@@ -28,7 +28,10 @@ class ManualRowValidator:
     def _valid_count_map(cls, value: Any) -> bool:
         """Accept maps with supported names and non-negative whole counts."""
         return isinstance(value, dict) and all(
-            isinstance(key, str) and cls._number_pattern.fullmatch(key) and type(count) is int and count >= 0
+            isinstance(key, str)
+            and cls._number_pattern.fullmatch(key)
+            and type(count) is int
+            and 0 <= count <= 9007199254740991
             for key, count in value.items()
         )
 
@@ -65,7 +68,8 @@ class ManualRowValidator:
         if row_id is None or name is None:
             return {}, "Each manual row needs a valid identifier and name."
         licenses, inventory = row.get("licenses", {}), row.get("inventory", {})
-        if not cls._valid_count_map(licenses) or not cls._valid_count_map(inventory):
+        entitled = row.get("entitled", {})
+        if not all(cls._valid_count_map(values) for values in (licenses, inventory, entitled)):
             return {}, "Manual license and inventory counts must be non-negative whole numbers."
         row_ids.add(row_id)
         names.add(name.casefold())
@@ -74,6 +78,7 @@ class ManualRowValidator:
             "name": name,
             "source": "manual",
             "licenses": licenses,
+            "entitled": entitled,
             "inventory": inventory,
         }, None
 
@@ -129,6 +134,20 @@ class OrganizationIdValidator:
             return None, "The organization list contains duplicate IDs."
         return value, None
 
+    @staticmethod
+    def authorize(
+        identifiers: list[str], access: OrganizationAccess
+    ) -> tuple[dict[str, dict[str, str]], str | None, int]:
+        """Require complete discovery before accepting any organization identifier."""
+        choices, errors = access.discover()
+        if errors:
+            logger.error("Refusing a comparison with %d organization discovery errors.", len(errors))
+            return {}, "Organization discovery is incomplete. Refresh the organization list and try again.", 503
+        allowed = {choice["org_id"]: choice for choice in choices}
+        if any(identifier not in allowed for identifier in identifiers):
+            return {}, "The request includes an organization that this session cannot access.", 403
+        return allowed, None, 200
+
 
 @dataclass(frozen=True, slots=True)
 class PreparedComparison:
@@ -166,12 +185,10 @@ class ComparisonCoordinator:
         valid_ids, error = OrganizationIdValidator.validate(organization_ids)
         if valid_ids is None:
             return None, error or "Organization IDs must be a list of non-empty strings.", 400
-        choices, discovery_errors = self.access.discover()
-        allowed = {choice["org_id"]: choice for choice in choices}
-        # Never trust an organization ID that the active session did not discover.
-        if any(org_id not in allowed for org_id in valid_ids):
-            return None, "The request includes an organization that this session cannot access.", 403
-        clean_manual, error = ManualRowValidator.validate_manual_rows(manual_rows, choices)
+        allowed, error, status = OrganizationIdValidator.authorize(valid_ids, self.access)
+        if error:
+            return None, error, status
+        clean_manual, error = ManualRowValidator.validate_manual_rows(manual_rows, list(allowed.values()))
         if error:
             return None, error, 400
         row_ids = set(valid_ids) | {row["org_id"] for row in clean_manual}
@@ -179,7 +196,7 @@ class ComparisonCoordinator:
         if error:
             return None, error, 400
         selected = [allowed[org_id] for org_id in valid_ids]
-        prepared = PreparedComparison(selected, discovery_errors, clean_manual, clean_purchases)
+        prepared = PreparedComparison(selected, [], clean_manual, clean_purchases)
         return prepared, None, 200
 
     def _catalog_for_purchases(

@@ -149,7 +149,7 @@ class ComparisonRowBuilder:
             "license_summary": {
                 "operation": "manual",
                 "status_code": 200,
-                "data": {"summary": licenses},
+                "data": {"summary": licenses, "entitled": manual["entitled"]},
                 "error": None,
             },
             "license_use_by_site": {"operation": "manual", "status_code": 200, "data": [], "error": None},

@@ -1,36 +1,59 @@
-"""Test licensing comparison CSV rows and validation."""
+"""Test visible comparison reports without endpoint-object CSV cells."""
+
+from typing import Any
+
+import pytest
 
 from src.interfaces.portals.licensing_comparison.export import ComparisonExportRows
 
+COLUMNS = ["Organization", "Status", "APs", "Switches", "Gateways", "Total devices", "SUB-MAN"]
 
-def test_export_preserves_unavailable_data_and_license_attribution() -> None:
-    """Keep failed reads explicit in exported rows rather than writing false zeros."""
+
+def test_export_preserves_visible_values_and_license_attribution() -> None:
+    """Preserve readable cells and license pairs rather than raw endpoint objects."""
     payload = {
-        "results": [
-            {
-                "name": "Manual office",
-                "org_id": "manual-one",
-                "source": "manual",
-                "request_status": "partial",
-                "license_summary": {"status_code": 503, "data": None, "error": "unavailable"},
-                "license_use_by_site": {"status_code": 200, "data": []},
-                "inventory": {"status_code": 503, "data": None, "error": "unavailable"},
-                "balances": [],
-            }
-        ]
-    }  # Use only synthetic comparison values.
-    rows, error = ComparisonExportRows.build(payload)  # Build output with the production serializer.
-    assert error is None  # A named comparison row is exportable.
-    assert '"data": null' in rows[0]["inventory"]  # Keep unavailable inventory distinct from zero.
-    assert '"status_code": 503' in rows[0]["license_summary"]  # Preserve the failed HTTP status.
-    assert "CC BY-NC-SA 4.0" in rows[0]["source_attribution"]  # Keep license attribution in each report row.
+        "columns": COLUMNS,
+        "rows": [
+            ['Org "North", Inc', "partial", "Unavailable", "1", "0", "Unavailable", "8 / 10"],
+            ["TOTAL", "1 organizations", "Unavailable (incomplete)", "1", "0", "Unavailable", "8 / 10"],
+            ["REMAINING", "Purchased minus entitled", "-", "-", "-", "-", "-2"],
+        ],
+    }
+    rows, error = ComparisonExportRows.build(payload)
+    assert error is None
+    assert rows[0]["Organization"] == 'Org "North", Inc'
+    assert rows[0]["APs"] == "Unavailable"
+    assert rows[0]["SUB-MAN"] == " 8 / 10"
+    assert rows[1]["Organization"] == "TOTAL"
+    assert rows[2]["SUB-MAN"] == " -2"
+    assert "CC BY-NC-SA 4.0" in rows[0]["source_attribution"]
 
 
-def test_export_rejects_missing_and_malformed_rows() -> None:
-    """Reject empty reports and rows without an organization name."""
-    empty_rows, empty_error = ComparisonExportRows.build({"results": []})  # Submit no report rows.
-    invalid_rows, invalid_error = ComparisonExportRows.build({"results": [{}]})  # Omit the row name.
-    assert empty_rows == []  # Do not create a blank export.
-    assert empty_error == "The comparison has no exportable rows."  # Name the empty report error.
-    assert invalid_rows == []  # Do not export malformed rows.
-    assert invalid_error == "Each comparison row must include an organization name."  # Name the row error.
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"columns": COLUMNS, "rows": []},
+        {"columns": COLUMNS, "rows": [["Missing cells"]]},
+        {"columns": COLUMNS, "rows": [["Nested", {}, "0", "0", "0", "0", "0 / 0"]]},
+        {"columns": COLUMNS + ["SUB-MAN"], "rows": [["x"] * 8]},
+        {"columns": COLUMNS[:6] + ["=BAD"], "rows": [["x"] * 7]},
+        {"columns": COLUMNS, "rows": [[True, "ok", "0", "0", "0", "0", "0 / 0"]]},
+        {"results": [{"name": "Obsolete raw response"}]},
+    ],
+)
+def test_export_rejects_malformed_reports(payload: Any) -> None:
+    """Reject invalid dimensions, columns, and nested cells before file output."""
+    rows, error = ComparisonExportRows.build(payload)
+    assert rows == []
+    assert isinstance(error, str) and error != ""
+
+
+@pytest.mark.parametrize("name", ["=SUM(1,2)", "\t+SUM(1,2)", "-2+3", "@SUM(1,2)", " \r=1"])
+def test_export_neutralizes_formula_names(name: str) -> None:
+    """Preserve formula defense while allowing negative remaining text."""
+    rows, error = ComparisonExportRows.build(
+        {"columns": COLUMNS, "rows": [[name, "success", "0", "0", "0", "0", "0 / 0"]]}
+    )
+    assert error is None
+    assert rows[0]["Organization"] == "'" + name

@@ -17,6 +17,43 @@ from src.interfaces.portals.licensing_comparison.service import (
 API_SESSION = object()  # Use one test session marker to prove that the service shares it.
 
 
+@pytest.mark.parametrize("amount", [-1, 1.5, True, 9007199254740992])
+def test_manual_entitlement_rejects_invalid_counts(amount: Any) -> None:
+    """Reject entitlement values that cannot safely enter browser arithmetic."""
+    rows, error = ManualRowValidator.validate_manual_rows(
+        [{"row_id": "manual-one", "name": "Manual", "entitled": {"SUB-MAN": amount}}], []
+    )
+    assert rows == []
+    assert error == "Manual license and inventory counts must be non-negative whole numbers."
+
+
+def test_manual_usage_and_entitlement_remain_distinct(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Preserve independent operator values through the actual comparison service."""
+    api = StubMistApi(monkeypatch, {"getSelf": direct_profile()})
+    payload, error, status = service_for_test().compare(
+        [],
+        [{"row_id": "manual-one", "name": "Manual", "licenses": {"SUB-MAN": 3}, "entitled": {"SUB-MAN": 5}}],
+        {},
+    )
+    assert (error, status) == (None, 200)
+    assert payload["results"][0]["license_summary"]["data"] == {
+        "summary": {"SUB-MAN": 3},
+        "entitled": {"SUB-MAN": 5},
+    }
+    assert [call[0] for call in api.calls] == ["getSelf"]
+
+
+@pytest.mark.parametrize("failure_status", [403, 503])
+def test_comparison_refuses_incomplete_discovery(monkeypatch: pytest.MonkeyPatch, failure_status: int) -> None:
+    """Prevent a direct grant from concealing another failed discovery read."""
+    api = StubMistApi(monkeypatch, {"getSelf": api_response(failure_status, {})})
+    payload, error, status = service_for_test().compare(["org-1"], [], {})
+    assert payload is None
+    assert status == 503
+    assert error == "Organization discovery is incomplete. Refresh the organization list and try again."
+    assert [call[0] for call in api.calls] == ["getSelf"]
+
+
 class StubMistApi:
     """Replace Mist SDK calls with ordered response records."""
 

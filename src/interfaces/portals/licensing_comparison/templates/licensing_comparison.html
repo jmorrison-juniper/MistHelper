@@ -8,6 +8,7 @@
   <header class="licensing-header">
     <h1>Mist organization licensing comparison</h1>
     <p>Compare license use and inventory across organizations available to this Mist session.</p>
+    <p>Sign in with your Mist account. MSP access follows your account permissions in the selected cloud.</p>
     <p><a href="{{ url_for('licensing_comparison.history_page') }}" data-testid="license-history-link">Organization license history export</a></p>
   </header>
   {% include "operator_account.html" %}
@@ -58,7 +59,8 @@
       <button id="clear-purchases-button" class="licensing-secondary" type="button" data-testid="clear-purchases">Clear</button>
     </div>
     <div class="licensing-panel-body">
-      <p>Enter counts for each organization. Remaining = purchased minus used. Bundle components use the current Mist catalog.</p>
+      <p>Enter purchases once for all compared organizations. Remaining = purchased minus aggregate entitlement, not current usage.</p>
+      <p>For this comparison, each SUB-AI purchase contributes one SUB-MAN, SUB-VNA, SUB-AST, SUB-ENG, and SUB-PMA license.</p>
       <div id="purchased-inputs" class="licensing-purchased-inputs" data-testid="purchased-inputs"></div>
       <button id="calculate-button" type="button" data-testid="calculate-remaining" disabled>Calculate remaining</button>
       <div id="balance-results" class="licensing-balances" data-testid="balance-results"></div>

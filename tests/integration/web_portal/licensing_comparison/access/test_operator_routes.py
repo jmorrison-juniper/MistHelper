@@ -488,7 +488,12 @@ class TestComparisonOwnership:
         assert comparison.get_json()["results"][0]["name"] == "First"
         assert second.post("/api/license-comparison", json=selection, base_url="https://localhost").status_code == 403
         with first.post(
-            "/api/license-comparison/export", json=comparison.get_json(), base_url="https://localhost"
+            "/api/license-comparison/export",
+            json={
+                "columns": ["Organization", "Status", "APs", "Switches", "Gateways", "Total devices"],
+                "rows": [[comparison.get_json()["results"][0]["name"], "success", "0", "0", "0", "0"]],
+            },
+            base_url="https://localhost",
         ) as download:
             assert download.status_code == 200
             assert "text/csv" in download.content_type

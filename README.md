@@ -46,6 +46,7 @@ Use MistHelper for one of these tasks.
 
 The [licensing browser workflow](documentation/licensing-comparison.md) uses separate account sessions.
 `MISTHELPER_LICENSING_CREDENTIAL_MODE` selects operator mode or explicit shared environment mode.
+The comparison uses one purchase pool and exports the visible totals and remaining licenses.
 
 ## Run as a container
 

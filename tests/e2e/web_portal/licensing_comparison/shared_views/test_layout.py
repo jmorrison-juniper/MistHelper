@@ -1,5 +1,6 @@
 """Verify readable licensing comparisons and safe browser controls offline."""
 
+import csv
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +50,30 @@ class ComparisonFixture:
         page.goto(address + "/license-comparison")
         expect(page.get_by_test_id("organization-checkbox")).to_have_count(2)
 
+    @staticmethod
+    def capture_report(page: Any, width: int) -> tuple[list[str], list[list[str]]]:
+        """Retain the visible cells and a synthetic report screenshot."""
+        screenshot = (
+            Path(__file__).resolve().parents[5] / "test-artifacts" / "licensing-parity" / f"comparison-{width}.png"
+        )
+        screenshot.parent.mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=str(screenshot), full_page=True)
+        columns = page.locator("#comparison-head th").all_text_contents()
+        rows = [
+            row.locator("th, td").all_text_contents()
+            for row in page.locator("#comparison-results tr, #comparison-totals tr").all()
+            if row.is_visible()
+        ]
+        return columns, rows
+
+    @staticmethod
+    def download_csv(page: Any) -> list[dict[str, str]]:
+        """Read the actual downloaded file rather than the submitted JSON."""
+        with page.expect_download() as downloaded:
+            page.get_by_test_id("csv-export").click()
+        with Path(downloaded.value.path()).open(encoding="utf-8-sig", newline="") as stream:
+            return list(csv.DictReader(stream))
+
 
 def test_readable_comparison_and_responsive_source_palette(page: Any, licensing_portal_url: str) -> None:
     """Render shared navigation, numeric cells, totals, and scoped dark panels."""
@@ -92,7 +117,7 @@ def test_manual_purchases_bundles_and_csv_use_the_shared_services(page: Any, lic
     """Exercise numeric inputs through real feature routes with real CSRF."""
     page.goto(licensing_portal_url + "/license-comparison")
     page.get_by_test_id("organization-checkbox").check()
-    purchase = page.locator(".purchase-input[data-row-id='org-1'] input[data-license='SUB-AI']")
+    purchase = page.locator(".purchase-input input[data-license='SUB-AI']")
     purchase.fill("4")
     purchase.press("Tab")
     page.get_by_test_id("add-manual-row").click()
@@ -100,9 +125,10 @@ def test_manual_purchases_bundles_and_csv_use_the_shared_services(page: Any, lic
     for kind, value in (("AP", "3"), ("SWITCH", "1"), ("GATEWAY", "0")):
         page.locator(f".manual-row input[data-inventory='{kind}']").fill(value)
     page.locator(".manual-row input[data-license='SUB-MAN']").fill("2")
+    page.locator(".manual-row input[data-entitled='SUB-MAN']").fill("5")
     page.get_by_test_id("calculate-remaining").click()
-    expect(page.get_by_test_id("balance-results")).to_contain_text("SUB-AI: purchased 4, used 1, remaining 3")
-    expect(page.get_by_test_id("balance-results")).to_contain_text("SUB-MAN: purchased 4, used 2, remaining 2")
+    expect(page.get_by_test_id("balance-results")).to_contain_text("SUB-AI: purchased 4, entitled 3, remaining 1")
+    expect(page.get_by_test_id("balance-results")).to_contain_text("SUB-MAN: purchased 4, entitled 5, remaining -1")
     expect(page.get_by_test_id("summary-ap")).to_have_text("3")
     expect(page.get_by_test_id("summary-organizations")).to_have_text("2")
     with page.expect_download() as download:
@@ -119,7 +145,7 @@ def test_refresh_prunes_selections_and_purchases_before_comparison(page: Any, li
     """Never send purchases belonging to an organization removed by discovery."""
     ComparisonFixture.serve(page, licensing_portal_url, [ComparisonFixture.row("South")])
     page.get_by_test_id("select-all-organizations").click()
-    purchase = page.locator(".purchase-input[data-row-id='org-1'] input[data-license='SUB-AI']")
+    purchase = page.locator(".purchase-input input[data-license='SUB-AI']")
     purchase.fill("5")
     purchase.press("Tab")
     page.unroute("**/api/license-comparison/organizations")
@@ -138,7 +164,7 @@ def test_refresh_prunes_selections_and_purchases_before_comparison(page: Any, li
     with page.expect_request("**/api/license-comparison") as request:
         page.get_by_test_id("compare-button").click()
     assert request.value.post_data_json["organization_ids"] == ["org-2"]
-    assert request.value.post_data_json["purchased_amounts"] == {"org-2": {}}
+    assert request.value.post_data_json["purchased_amounts"] == {}
     assert request.value.headers["x-csrftoken"] != ""
 
 
@@ -152,7 +178,7 @@ def test_invalid_counts_stop_before_comparison(page: Any, licensing_portal_url: 
         "request",
         lambda request: calls.append(request.url) if request.url.endswith("/api/license-comparison") else None,
     )
-    field = page.locator(".purchase-input[data-row-id='org-1'] input[data-license='SUB-AI']")
+    field = page.locator(".purchase-input input[data-license='SUB-AI']")
     field.fill(invalid)
     field.press("Tab")
     page.get_by_test_id("compare-button").click()
@@ -215,24 +241,9 @@ def test_three_rows_unknown_license_and_missing_inventory(page: Any, licensing_p
     assert page.locator("#comparison-results tr").count() == 3
 
 
-def test_empty_comparison_and_clear_purchases(page: Any, licensing_portal_url: str) -> None:
-    """Keep empty results explicit and clear only the current purchase values."""
-    ComparisonFixture.serve(page, licensing_portal_url, [])
-    page.get_by_test_id("select-all-organizations").click()
-    field = page.locator(".purchase-input[data-row-id='org-1'] input[data-license='SUB-AI']")
-    field.fill("6")
-    field.press("Tab")
-    page.get_by_test_id("clear-purchases").click()
-    expect(field).to_have_value("")
-    page.get_by_test_id("compare-button").click()
-    expect(page.locator("#comparison-results")).to_have_text("No comparison results are available.")
-    expect(page.get_by_test_id("csv-export")).to_be_disabled()
-    assert page.locator("#comparison-results tr").count() == 1
-
-
 def test_invalid_saved_state_reports_error_without_breaking_controls(page: Any, licensing_portal_url: str) -> None:
     """Reject malformed session input and retain working organization controls."""
-    page.add_init_script("sessionStorage.setItem('misthelper.licensingComparison.v1', '{\"manual\":null}')")
+    page.add_init_script("sessionStorage.setItem('misthelper.licensingComparison.v2', '{\"manual\":null}')")
     page.goto(licensing_portal_url + "/license-comparison")
     expect(page.get_by_test_id("organization-checkbox")).to_have_count(1)
     expect(page.locator("#page-status")).to_contain_text("Browser session data is unavailable")
@@ -240,3 +251,101 @@ def test_invalid_saved_state_reports_error_without_breaking_controls(page: Any, 
     page.get_by_test_id("organization-checkbox").check()
     expect(page.get_by_test_id("compare-button")).to_be_enabled()
     assert page.locator(".manual-row").count() == 0
+
+
+class TestSourceParity:
+    """Verify source calculations and the matching report workflow."""
+
+    @staticmethod
+    def test_empty_comparison_and_clear_purchases(page: Any, licensing_portal_url: str) -> None:
+        """Keep empty results explicit and clear only the current purchase values."""
+        ComparisonFixture.serve(page, licensing_portal_url, [])
+        page.get_by_test_id("select-all-organizations").click()
+        field = page.locator(".purchase-input input[data-license='SUB-AI']")
+        field.fill("6")
+        field.press("Tab")
+        page.get_by_test_id("clear-purchases").click()
+        expect(field).to_have_value("")
+        page.get_by_test_id("compare-button").click()
+        expect(page.locator("#comparison-results")).to_have_text("No comparison results are available.")
+        expect(page.get_by_test_id("csv-export")).to_be_disabled()
+        assert page.locator("#comparison-results tr").count() == 1
+
+    @staticmethod
+    def test_source_purchase_fixture_matches_without_another_mist_read(page: Any, licensing_portal_url: str) -> None:
+        """Apply the pinned source bundle convention to aggregate entitlement."""
+        row = ComparisonFixture.row()
+        row["license_summary"] = ComparisonFixture.outcome(
+            {"summary": {"SUB-MAN": 3, "SUB-VNA": 9}, "entitled": {"SUB-MAN": 7, "SUB-VNA": 12}}
+        )
+        ComparisonFixture.serve(page, licensing_portal_url, [row])
+        page.get_by_test_id("select-all-organizations").click()
+        page.get_by_test_id("compare-button").click()
+        requests: list[str] = []
+        page.on("request", lambda request: requests.append(request.url))
+        for license_name, value in (("SUB-AI", "10"), ("SUB-MAN", "2"), ("SUB-EX24", "3")):
+            page.locator(f"#purchased-inputs input[data-license='{license_name}']").fill(value)
+        page.get_by_test_id("calculate-remaining").click()
+        headers = page.locator("#comparison-head th").all_text_contents()
+        cells = page.get_by_test_id("remaining-row").locator("th, td").all_text_contents()
+        values = dict(zip(headers, cells, strict=True))
+        names = ("SUB-MAN", "SUB-VNA", "SUB-AST", "SUB-ENG", "SUB-PMA", "SUB-EX24")
+        assert [values[name] for name in names] == ["5", "-2", "10", "10", "10", "3"]
+        assert page.locator("#purchased-inputs input[data-license='SUB-AI']").count() == 1
+        assert not any(url.endswith("/api/license-comparison") for url in requests)
+
+    @staticmethod
+    def test_sparse_maps_are_zero_but_missing_maps_are_unavailable(page: Any, licensing_portal_url: str) -> None:
+        """Treat absent valid-map keys as zero without inventing failed-read counts."""
+        row = ComparisonFixture.row()
+        row["license_summary"] = ComparisonFixture.outcome({"summary": {}, "entitled": {"SUB-MAN": 5}})
+        row["inventory"] = ComparisonFixture.outcome([{"type": "ap"}, {"type": "mxedge"}])
+        ComparisonFixture.serve(page, licensing_portal_url, [row])
+        page.get_by_test_id("select-all-organizations").click()
+        page.get_by_test_id("compare-button").click()
+        expect(page.locator("#comparison-results tr")).to_contain_text("0 / 5")
+        assert page.locator("#comparison-results tr td").all_text_contents()[1:5] == ["1", "0", "0", "1"]
+
+    @staticmethod
+    @pytest.mark.parametrize(
+        ("entitled", "bundle", "expected"),
+        [({"SUB-MAN": 5}, "", "-5"), (None, "", "Unavailable"), ({"SUB-MAN": 5}, "9007199254740991", "Unavailable")],
+    )
+    def test_zero_unknown_and_overflow_purchase_balances(
+        page: Any, licensing_portal_url: str, entitled: Any, bundle: str, expected: str
+    ) -> None:
+        """Keep explicit zero valid and refuse unknown or unsafe arithmetic."""
+        row = ComparisonFixture.row()
+        row["license_summary"] = ComparisonFixture.outcome({"summary": {"SUB-MAN": 3}, "entitled": entitled})
+        ComparisonFixture.serve(page, licensing_portal_url, [row])
+        page.get_by_test_id("select-all-organizations").click()
+        page.get_by_test_id("compare-button").click()
+        page.locator("#purchased-inputs input[data-license='SUB-MAN']").fill("1" if bundle else "0")
+        if bundle:
+            page.locator("#purchased-inputs input[data-license='SUB-AI']").fill(bundle)
+        page.get_by_test_id("calculate-remaining").click()
+        headers = page.locator("#comparison-head th").all_text_contents()
+        cells = page.get_by_test_id("remaining-row").locator("th, td").all_text_contents()
+        assert dict(zip(headers, cells, strict=True))["SUB-MAN"] == expected
+
+    @staticmethod
+    @pytest.mark.parametrize("width", [1440, 390])
+    def test_csv_matches_every_visible_report_cell(page: Any, licensing_portal_url: str, width: int) -> None:
+        """Keep organization, manual, total, and remaining cells equal in the downloaded report."""
+        page.set_viewport_size({"width": width, "height": 900})
+        manual = ComparisonFixture.row('Manual "West", Inc')
+        manual["source"] = "manual"
+        manual["request_status"] = "manual"
+        rows = [ComparisonFixture.row(), ComparisonFixture.row("South"), manual]
+        ComparisonFixture.serve(page, licensing_portal_url, rows)
+        page.get_by_test_id("select-all-organizations").click()
+        page.get_by_test_id("compare-button").click()
+        page.locator("#purchased-inputs input[data-license='SUB-MAN']").fill("4")
+        page.get_by_test_id("calculate-remaining").click()
+        columns, visible = ComparisonFixture.capture_report(page, width)
+        exported = ComparisonFixture.download_csv(page)
+        assert len(exported) == 5
+        for expected, actual in zip(visible, exported, strict=True):
+            assert [actual[column].removeprefix(" ") for column in columns] == expected
+        assert exported[-1]["SUB-MAN"] == " -17"
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth") is True
