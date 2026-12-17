@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -22,6 +23,22 @@ START_SCRIPT = Path(__file__).resolve().parents[2] / "container" / "scripts" / "
 
 class TestSnmpBaseOidDefaults:
     """Check the defaults and the canonical shell override without networking."""
+
+    @staticmethod
+    def _bash_executable() -> str:
+        """Return a POSIX-compatible bash, or fail when none exists."""
+        if os.name != "nt":  # POSIX hosts ship bash on PATH or at /bin/bash
+            found = shutil.which("bash") or ("/bin/bash" if os.path.exists("/bin/bash") else None)
+            LOGGER.debug("Resolved POSIX bash executable: %s", found)
+            assert found, "bash is required to evaluate the container SNMP base OID assignment."
+            return found
+        # On Windows, PATH may resolve the WSL launcher in System32, so use the Git for Windows bash instead
+        git_path = shutil.which("git")  # Locate Git to find its install root
+        assert git_path, "Git for Windows is required to evaluate the container SNMP base OID assignment."
+        git_bash = Path(git_path).resolve().parents[1] / "bin" / "bash.exe"  # Git\cmd\git.exe -> Git\bin\bash.exe
+        LOGGER.debug("Resolved Git for Windows bash candidate: %s", git_bash)
+        assert git_bash.is_file(), f"Git for Windows bash was not found at {git_bash}."
+        return str(git_bash)
 
     @staticmethod
     def _assignment() -> re.Match[str]:
@@ -92,7 +109,11 @@ class TestSnmpBaseOidDefaults:
                 environment[name] = value
         LOGGER.info("Evaluating 1 restricted SNMP base OID assignment")
         result = subprocess.run(
-            ["/bin/bash", "-c", f'METRICS_SNMP_BASE_OID="{assignment}"\nprintf "%s" "$METRICS_SNMP_BASE_OID"'],
+            [
+                self._bash_executable(),
+                "-c",
+                f'METRICS_SNMP_BASE_OID="{assignment}"\nprintf "%s" "$METRICS_SNMP_BASE_OID"',
+            ],
             env=environment,
             capture_output=True,
             text=True,
