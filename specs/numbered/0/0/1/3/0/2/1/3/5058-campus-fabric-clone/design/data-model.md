@@ -79,6 +79,14 @@ fields. It rejects unsupported fields and validator output that changes a field 
 Its immutable field tuple does not prove inventory completeness or authorize a write.
 Its default representation omits configuration. Direct access and serialization still expose it.
 
+The network inventory reader requires consistent page headers and an SDK continuation marker.
+It reads bounded pages through injected functions and does not follow the continuation URL.
+It returns supported projections and the identifiers of records that the projector rejects.
+A malformed identity, an inconsistent page, or a read failure rejects the full result.
+The local network response contract does not document these headers. The reader is not wired to
+the SDK. Its result does not prove a consistent snapshot, complete dependencies, or write safety.
+The default representation omits network identifiers. Direct access and serialization expose them.
+
 ## Approval
 
 `Approval.operator`, `Approval.destination`, and `Approval.plan_fingerprint` bind the authorization to one plan. `Approval.confirmation` must equal `CONFIRM`. Approval is single use.
