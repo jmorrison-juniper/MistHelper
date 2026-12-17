@@ -85,6 +85,10 @@ establish required fields for every response. See issue #5113.
 
 The local OpenAPI 3.1 file identifies an array response for `listMspOrgs` and specifies no page parameters for that operation. It identifies page and limit parameters for `listOrgSites`. Its `site` schema includes `id` and `org_id`, but does not require either field. A site ownership check must reject a response that omits either identifier. These contracts do not establish that a list is a consistent snapshot.
 
+The operator worker rejects an organization site list when a site UUID is invalid or duplicated.
+It also rejects a site when `org_id` is absent or does not match the requested organization.
+The check examines every returned row before the output limit. It does not prove a complete inventory.
+
 The local OpenAPI description for `createOrgEvpnTopology` specifies a POST body and response but does not document a conditional-create parameter or a uniqueness guarantee. Its `build_vpn_topology` guidance mentions `overwrite=true`. The clone must not call that mode. The local contract does not establish a safe attachment method for an existing site or device.
 
 The local `createSiteEvpnTopology` example also contains `overwrite=true`. The site settings endpoint uses PUT for changes. Neither contract documents an atomic, create-only attachment that preserves existing connectivity. Keep both paths blocked until their behavior is verified.

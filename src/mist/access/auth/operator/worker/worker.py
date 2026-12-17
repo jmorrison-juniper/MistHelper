@@ -283,7 +283,8 @@ class OperatorWorker:
         if response.next:  # Mist has more pages, so this read is only part of the list
             logger.info("Read refused: Mist returned a next page")  # Fact only, no link
             return _refusal("pagination_incomplete")  # Never report a partial read as complete
-        return _project(spec, response.data)  # Copy only the allowed fields, within bounds
+        org_id = request["args"]["org_id"] if spec.requires_org else None  # The validated organization scope
+        return _project(spec, response.data, org_id)  # Copy only the allowed fields, within bounds
 
     def _build_path(self, spec: ReadSpec, args: Any) -> str:
         """Return the concrete path, or raise for a bad argument or an org the operator may not reach."""
@@ -292,7 +293,7 @@ class OperatorWorker:
         if not isinstance(args, dict) or not isinstance(args.get("org_id"), str):  # The org id must be a string
             raise ValueError("org_id is required")  # Reject a missing org id
         org_id = args["org_id"]  # Organization UUID supplied by the caller
-        if not UUID_PATTERN.match(org_id):  # Reject anything that is not a UUID, such as a path fragment
+        if not UUID_PATTERN.fullmatch(org_id):  # Reject anything that is not a UUID, such as a path fragment
             raise ValueError("org_id is not a UUID")  # Reject a malformed org id
         if self._identity is None:  # Defensive check, the caller already verified the login
             raise OperatorAccessDenied("no verified identity")  # Fail closed
@@ -307,24 +308,31 @@ def _scalar(value: Any) -> Any:
     return None  # Drop nested structures, so no nested Mist data leaves the worker
 
 
-def _valid_site_fields(rows: list[Any]) -> bool:
-    """Reject site records that cannot identify a site to the operator."""
+def _valid_site_fields(rows: list[Any], org_id: str) -> bool:
+    """Reject invalid, duplicate, or foreign sites before the output limit."""
+    seen: set[str] = set()  # Each site must appear only once
     for row in rows:  # Check the whole source before applying the output limit
-        for field in ("id", "name"):  # Both fields are necessary for site selection
-            value = row.get(field)  # The caller has already checked that every row is an object
-            if not isinstance(value, str) or not value.strip():  # Missing or blank values cannot identify a site
-                return False  # Refuse the full list rather than return an incomplete selection
+        site_id, site_org, name = row.get("id"), row.get("org_id"), row.get("name")  # Read required evidence
+        if not isinstance(site_id, str) or not UUID_PATTERN.fullmatch(site_id):  # The site ID must be a UUID
+            return False  # No malformed site can enter a selection
+        if not isinstance(site_org, str) or site_org.lower() != org_id.lower():  # The site must belong to this org
+            return False  # Missing or foreign organization evidence refuses the full list
+        if not isinstance(name, str) or not name.strip() or site_id.lower() in seen:  # Name and unique ID required
+            return False  # Refuse missing names and duplicate IDs
+        seen.add(site_id.lower())  # UUID letter case cannot hide a duplicate
     return True  # Every site has both required text fields
 
 
-def _valid_list_rows(spec: ReadSpec, rows: list[Any]) -> bool:
+def _valid_list_rows(spec: ReadSpec, rows: list[Any], org_id: str | None) -> bool:
     """Validate all list rows before returning any projected data."""
     if any(not isinstance(row, dict) for row in rows):  # A non-object would lose data during projection
         return False  # Refuse the full list
-    return spec != READ_OPERATIONS["org_sites"] or _valid_site_fields(rows)  # Site rows need both text fields
+    if spec == READ_OPERATIONS["org_sites"]:  # Site rows need verified organization scope
+        return org_id is not None and _valid_site_fields(rows, org_id)  # Refuse without the requested scope
+    return True  # Other list operations retain their existing row validation
 
 
-def _project(spec: ReadSpec, data: Any) -> dict[str, Any]:
+def _project(spec: ReadSpec, data: Any, org_id: str | None = None) -> dict[str, Any]:
     """Copy the allowed fields of a Mist result, limit the row count, and check the size."""
     if not spec.is_list:  # One object, such as the self read
         if not isinstance(data, dict):  # Any other shape is refused
@@ -334,7 +342,7 @@ def _project(spec: ReadSpec, data: Any) -> dict[str, Any]:
     else:  # A list, such as the site list
         if not isinstance(data, list):  # Any other shape is refused
             return _refusal("unexpected_shape")  # Do not guess a shape
-        if not _valid_list_rows(spec, data):  # Check every source row, including those beyond the output limit
+        if not _valid_list_rows(spec, data, org_id):  # Check every source row, including those beyond the output limit
             logger.info("Read refused: a list row has invalid fields")  # Do not log site data
             return _refusal("unexpected_shape")  # Refuse the full list
         rows = [
