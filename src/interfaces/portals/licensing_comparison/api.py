@@ -137,21 +137,22 @@ class OrganizationAccess:
                 return None
             return {"org_id": org_id, "name": name if isinstance(name, str) and name else org_id, "source": source}
 
-        @staticmethod
-        def granted_msp_ids(privileges: Any) -> list[str] | None:
-            """Return valid MSP grants or report an invalid grant shape."""
-            if not isinstance(privileges, list):
+        @classmethod
+        def granted_msp_ids(cls, privileges: Any) -> list[str] | None:
+            """Return every MSP grant identifier, or None when any row or MSP grant is malformed."""
+            if not isinstance(privileges, list):  # A profile without a privilege list cannot prove its grants.
                 return None
-            return sorted(
-                {
-                    row["msp_id"]
-                    for row in privileges
-                    if isinstance(row, dict)
-                    and row.get("scope") == "msp"
-                    and isinstance(row.get("msp_id"), str)
-                    and row["msp_id"]
-                }
-            )
+            msp_ids: set[str] = set()  # Collect each valid MSP identifier once.
+            for row in privileges:
+                if not isinstance(row, dict):  # A row without an object shape cannot prove its scope.
+                    return None
+                if row.get("scope") != "msp":  # Other scopes are outside this MSP read.
+                    continue
+                msp_id = row.get("msp_id")  # The identifier that the MSP grant claims.
+                if not cls.is_identifier(msp_id):  # Refuse a malformed MSP grant rather than skip it.
+                    return None
+                msp_ids.add(msp_id)  # Keep the identifier once for the read.
+            return sorted(msp_ids)
 
         @classmethod
         def msp_choice(cls, row: Any, seen_org_ids: set[str]) -> dict[str, str] | None:
@@ -167,9 +168,10 @@ class OrganizationAccess:
 
         @classmethod
         def msp_page(
-            cls, outcome: ApiOutcome, seen_org_ids: set[str]
+            cls, outcome: ApiOutcome, accepted: list[dict[str, str]]
         ) -> tuple[list[dict[str, str]], ApiOutcome | None]:
-            """Validate one MSP page and return its choices, or one explicit error for the whole page."""
+            """Validate one MSP page against the rows already accepted, or return one explicit error."""
+            seen_org_ids = {choice["org_id"] for choice in accepted}  # Identifiers accepted before this page.
             rows = outcome.data
             if not isinstance(rows, list):  # Require a list of organization rows.
                 return [], ApiOutcome(
@@ -195,38 +197,30 @@ class OrganizationAccess:
             """Hold the state of one MSP organization read across its pages."""
 
             msp_id: str  # The MSP grant whose pages this read follows.
-            seen_targets: set[str]  # Every continuation path and query already requested.
-            seen_org_ids: set[str] = field(default_factory=set)  # Every organization ID in this snapshot.
+            seen_targets: set[str]  # Every continuation link already requested.
             choices: list[dict[str, str]] = field(default_factory=list)  # Valid rows accumulated so far.
             page_number: int = 1  # The one-based page that the read is on.
+            frame: tuple[int, int] | None = None  # The stable (limit, total) pair that the first page declared.
 
         class ContinuationLinks:
-            """Validate each continuation link before the SDK requests it."""
+            """Validate each continuation link and the cross-page invariants before the SDK requests it."""
 
             @staticmethod
-            def plain(next_link: Any) -> str | None:
-                """Return a continuation link that is printable ASCII without spaces, or None."""
-                if not isinstance(next_link, str) or not next_link.isascii() or not next_link.isprintable():
-                    return None  # Reject empty, non-ASCII, and control-character links.
-                if " " in next_link:  # Reject spaces because a valid Mist link never contains one.
-                    return None
-                return next_link
-
-            @classmethod
-            def target(cls, msp_id: str, next_link: Any) -> str | None:
-                """Return the path and query of a same-MSP continuation link, or None when unsafe."""
-                plain_link = cls.plain(next_link)  # Screen the characters before any parsing.
-                if plain_link is None:
+            def target(msp_id: str, next_link: Any) -> str | None:
+                """Return a same-MSP continuation link, or None when any part is unsafe."""
+                if not isinstance(next_link, str) or re.fullmatch(r"[\x21-\x7e]+", next_link) is None:
                     return None
                 try:
-                    parts = urlsplit(plain_link)  # Split the link locally without sending a request.
+                    parts = urlsplit(next_link)  # Parse only a string with printable ASCII characters and no spaces.
                 except ValueError:  # Refuse a malformed link such as an invalid bracketed host.
                     return None
-                if parts.scheme or parts.netloc or parts.fragment:  # Reject foreign schemes, hosts, and fragments.
-                    return None
                 if (
-                    parts.path != f"/api/v1/msps/{msp_id}/orgs" or not parts.query
-                ):  # Require the exact orgs path and a query.
+                    parts.scheme
+                    or parts.netloc
+                    or parts.fragment
+                    or parts.path != f"/api/v1/msps/{msp_id}/orgs"
+                    or not parts.query
+                ):  # Reject foreign schemes, hosts, fragments, other paths, and a bare path.
                     return None
                 return f"{parts.path}?{parts.query}"  # Key the link by path and query.
 
@@ -254,7 +248,7 @@ class OrganizationAccess:
                 return limit, page, total
 
             @classmethod
-            def paging(cls, response: Any, page_rows: int, accepted_rows: int) -> str:
+            def paging(cls, response: Any, page_rows: int, walk: OrganizationAccess.MspPages.PageState) -> str:
                 """Classify one list page as complete, continue, or refuse from the raw SDK paging evidence."""
                 headers = getattr(response, "headers", None) or {}  # Read the raw response headers, not the outcome.
                 has_next = bool(getattr(response, "next", None))  # Note whether the SDK supplied a link.
@@ -262,6 +256,8 @@ class OrganizationAccess:
                 if (
                     min(limit, page, total) < 0
                 ):  # Refuse a missing, partly absent, or malformed header, even when empty.
+                    return "refuse"
+                if not cls.snapshot(walk, limit, page, total):  # Refuse a page that breaks a cross-page invariant.
                     return "refuse"
                 expected = max(0, min(limit, total - (page - 1) * limit))  # Rows that this page must hold.
                 if page_rows != expected:  # Refuse a page whose row count contradicts its headers.
@@ -271,7 +267,16 @@ class OrganizationAccess:
                     return "refuse"
                 if more:  # Continue through the validated link.
                     return "continue"
-                return "complete" if accepted_rows == total else "refuse"  # Accept only a full snapshot.
+                return "complete" if len(walk.choices) == total else "refuse"  # Accept only a full snapshot.
+
+            @staticmethod
+            def snapshot(walk: OrganizationAccess.MspPages.PageState, limit: int, page: int, total: int) -> bool:
+                """Check page order and the stable limit and total, and never exceed the declared total."""
+                if page != walk.page_number:  # Pages must arrive in exact order, starting at page one.
+                    return False
+                if walk.frame is None:  # The first valid page fixes the stable limit and total.
+                    walk.frame = (limit, total)  # Record the pair that later pages must repeat.
+                return walk.frame == (limit, total) and len(walk.choices) <= total  # Refuse any drift or overflow.
 
         def __init__(self, context: ServiceContext, requester: MistApiRequester) -> None:
             """Reuse the request-scoped session and API requester."""
@@ -289,11 +294,11 @@ class OrganizationAccess:
                 return [], [outcome]
             walk = OrganizationAccess.MspPages.PageState(msp_id, set())  # Start with no continuation link read.
             while True:
-                page_choices, problem = OrganizationAccess.DiscoveryRows.msp_page(outcome, walk.seen_org_ids)
+                page_choices, problem = OrganizationAccess.DiscoveryRows.msp_page(outcome, walk.choices)
                 if problem is not None:  # Discard every earlier page when this page is malformed.
                     return [], [problem]
                 walk.choices.extend(page_choices)  # Keep the valid rows from this page.
-                verdict = self.ContinuationLinks.paging(response, len(page_choices), len(walk.choices))
+                verdict = self.ContinuationLinks.paging(response, len(page_choices), walk)
                 if verdict == "complete":  # The SDK evidence proves that no row remains.
                     return walk.choices, []
                 if verdict == "refuse":  # Refuse ambiguous paging instead of returning a partial list.

@@ -115,6 +115,24 @@ The portal also requires valid paging headers and matching row counts before it 
 If Mist omits this evidence, discovery fails explicitly. An empty response has the same requirement.
 The exact live endpoint's header behavior remains unverified. Report a refusal to the administrator instead of treating it as zero organizations.
 
+### MSP organization completeness
+
+The portal reads each MSP grant one page at a time. A read succeeds only when its pages form one complete sequence.
+
+- The first page must be page 1. Each later page must be the next page number.
+- The limit and total must stay the same on every page.
+- The rows from all pages must add up to the total at completion.
+- A profile grant with a malformed identifier stops discovery. The portal does not skip that grant.
+
+When any rule fails, the portal refuses the grant read.
+It shows an error and lists no organizations from that grant.
+The comparison stops before any license read when discovery reports an error.
+History exports retain discovery errors and refuse selections absent from the returned choices.
+
+These checks prove that the received pages agree with one another. They do not prove an atomic Mist snapshot. A change that Mist makes during the read can still produce pages that no single server state produced.
+
+The portal does not claim that Mist sends paging headers on the MSP organization list. The installed OpenAPI specification does not document those headers. A list without the headers is refused, including an empty list.
+
 ## Sign-in messages
 
 The portal shows a plain-language message for each reason. Use this table to identify the required action.
