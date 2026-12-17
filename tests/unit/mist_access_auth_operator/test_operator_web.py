@@ -6,6 +6,7 @@ expiry, read-only routes, cache headers, and redaction. No test sends a live Mis
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -13,11 +14,15 @@ from typing import Any
 
 import pytest
 from flask import Flask
-from flask_wtf.csrf import CSRFProtect, generate_csrf
+from flask_wtf.csrf import generate_csrf
 
 from src.mist.access.auth.operator.operator_sessions import OperatorSessionService
 from src.mist.access.auth.operator.session_store import SESSION_COOKIE_NAME, OperatorSessionStore
-from src.mist.access.auth.operator.web import create_operator_blueprint
+from src.mist.access.auth.operator.web import (
+    FixedWindowLoginThrottle,
+    RegistrationBlocked,
+    create_operator_blueprint,
+)
 from tests.unit.mist_access_auth_operator.test_operator_sessions import (
     EMAIL_A,
     EMAIL_B,
@@ -30,24 +35,27 @@ from tests.unit.mist_access_auth_operator.test_operator_sessions import (
     _profiles,
 )
 from tests.unit.mist_access_auth_operator.test_operator_worker import RAW_MARKER
+from web_portal.services.config import SecurityMiddleware
 
 SYNTHETIC_SECRET_KEY = "synthetic-test-key-not-real"  # Flask signing key for the test app only
+LOOPBACK_NETWORK = ipaddress.ip_network("127.0.0.0/8")  # The allowlist entry the test client's address falls in
 
 
-def _app(service: OperatorSessionService, secure_cookie: bool = True, max_age: int = 8 * 60 * 60) -> Flask:
-    """Build a Flask app with the same CSRF protection the portal uses, and the operator blueprint."""
+def _app(service: OperatorSessionService, throttle: Any = None) -> Flask:
+    """Build a Flask app with the portal's real SecurityMiddleware, then register the operator blueprint."""
     app = Flask(__name__)  # A plain app, which the portal owner would register later
-    app.config.update(SECRET_KEY=SYNTHETIC_SECRET_KEY, WTF_CSRF_ENABLED=True, TESTING=True)  # CSRF on
-    CSRFProtect(app)  # The same protection SecurityMiddleware applies to the portal
+    app.config.update(SECRET_KEY=SYNTHETIC_SECRET_KEY, TESTING=True)  # Flask settings for the test app only
+    SecurityMiddleware().apply(app, allowed_ips=[LOOPBACK_NETWORK])  # The portal's own CSRF and IP allowlist
 
     @app.get("/csrf")
     def csrf_token() -> str:
         """Hand the test client a CSRF token for its form posts."""
         return generate_csrf()  # Token bound to the test client's session
 
+    limiter = throttle or FixedWindowLoginThrottle(max_failures=5, window=timedelta(minutes=15))  # Default limit
     app.register_blueprint(
-        create_operator_blueprint(service, secure_cookie=secure_cookie, cookie_max_age_seconds=max_age)
-    )
+        create_operator_blueprint(service, throttle=limiter)
+    )  # Operator routes, unregistered upstream
     return app
 
 
@@ -84,7 +92,7 @@ def test_post_without_a_csrf_token_is_rejected_and_starts_no_worker(tmp_path: Pa
 def test_successful_login_sets_a_strict_secure_http_only_cookie_with_only_the_token(tmp_path: Path) -> None:
     """The cookie carries the opaque token, with the protective flags, and the body carries no identity."""
     harness = Harness(tmp_path, _profiles())
-    client = _app(harness.service, secure_cookie=True).test_client()
+    client = _app(harness.service).test_client()
     response = _login(client, EMAIL_A, GOOD_PASSWORD)
     assert response.status_code == 200 and response.get_json() == {"ok": True, "reason": "authenticated"}  # Body
     cookie = _cookie_header(response)
@@ -170,7 +178,7 @@ def test_expired_session_is_unauthorized_and_ends_the_worker(tmp_path: Path) -> 
     clock_now = [datetime(2026, 1, 1, tzinfo=UTC)]  # Mutable clock for the test
     store = OperatorSessionStore(ttl=timedelta(hours=1), clock=lambda: clock_now[0])  # One-hour lifetime
     harness = Harness(tmp_path, _profiles(), store=store)
-    client = _app(harness.service, max_age=3600).test_client()
+    client = _app(harness.service).test_client()
     _login(client, EMAIL_A, GOOD_PASSWORD)
     worker = harness.clients[EMAIL_A]
     clock_now[0] = clock_now[0] + timedelta(hours=2)  # Move past the lifetime
@@ -209,3 +217,49 @@ def test_one_operator_cookie_cannot_read_another_operators_org(tmp_path: Path) -
     assert second.get(f"/operator/orgs/{ORG_A}/sites").status_code == 403  # Two cannot reach one's org
     assert first.get(f"/operator/orgs/{ORG_A}/sites").status_code == 200  # Each still reads its own
     assert second.get(f"/operator/orgs/{ORG_B}/sites").status_code == 200
+
+
+def test_registration_is_blocked_without_a_login_throttle(tmp_path: Path) -> None:
+    """The blueprint refuses to build its routes until login throttling is supplied."""
+    harness = Harness(tmp_path, _profiles())
+    with pytest.raises(RegistrationBlocked):  # No throttle means no limit on password guessing
+        create_operator_blueprint(harness.service, throttle=None)
+
+
+def test_cookie_lifetime_is_the_store_lifetime(tmp_path: Path) -> None:
+    """The cookie's Max-Age equals the store's absolute lifetime, and the cookie is always Secure."""
+    store = OperatorSessionStore(ttl=timedelta(seconds=3600))
+    harness = Harness(tmp_path, _profiles(), store=store)
+    response = _login(_app(harness.service).test_client(), EMAIL_A, GOOD_PASSWORD)
+    cookie = _cookie_header(response)
+    assert "Max-Age=3600" in cookie  # The browser drops the cookie when the store expires the session
+    assert "Secure" in cookie and "HttpOnly" in cookie and "SameSite=Strict" in cookie  # Protective flags
+
+
+def test_throttle_refuses_after_repeated_failures_before_any_worker_starts(tmp_path: Path) -> None:
+    """After the failure limit, a login name is refused with 429 and no worker is started for it."""
+    harness = Harness(tmp_path, _profiles(password_ok=False))
+    starts: list[str] = []  # Each login the service actually started
+    original_open = harness.service.open
+
+    def counting_open(email: str, password: str, two_factor: str | None = None) -> Any:
+        """Record the start, then run the real login."""
+        starts.append(email)  # Evidence that a worker was started
+        return original_open(email, password, two_factor)  # The real path
+
+    harness.service.open = counting_open  # type: ignore[method-assign]  # Spy on the real service for this test
+    throttle = FixedWindowLoginThrottle(max_failures=2, window=timedelta(minutes=15))
+    client = _app(harness.service, throttle=throttle).test_client()
+    responses = [_login(client, EMAIL_A, WRONG_PASSWORD) for _ in range(3)]
+    assert [response.status_code for response in responses] == [401, 401, 429]  # Third attempt refused
+    assert responses[2].get_json() == {"ok": False, "reason": "rate_limited"}  # Fixed reason
+    assert len(starts) == 2  # The refused attempt never reached the worker
+
+
+def test_portal_ip_allowlist_refuses_other_addresses_before_any_worker(tmp_path: Path) -> None:
+    """The portal's own allowlist refuses an address outside the allowed networks, with no worker started."""
+    harness = Harness(tmp_path, _profiles())
+    client = _app(harness.service).test_client()
+    response = client.get(f"/operator/orgs/{ORG_A}/sites", environ_base={"REMOTE_ADDR": "203.0.113.9"})
+    assert response.status_code == 403  # The IP allowlist answered before the route ran
+    assert harness.clients == {}  # No worker was started for the refused address

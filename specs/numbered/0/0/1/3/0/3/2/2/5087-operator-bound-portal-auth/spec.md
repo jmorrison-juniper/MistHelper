@@ -164,6 +164,15 @@ Out of scope:
   `secure_cookie=False` on plain HTTP, and the module does not refuse that. The cookie lifetime must
   match the store TTL, and the module does not check it. No login rate limit exists. The production
   worker factory and the cloud host are not wired. Registration needs the owner of `web_portal/app.py`.
+- **Cookie, CSRF, throttle, and worker evidence (this change).** The cookie lifetime now comes from the
+  store TTL (`OperatorSessionService.session_ttl_seconds`), so `Max-Age` matches the absolute expiry.
+  The cookie is always `Secure`, and no insecure option exists. The portal's CSRF is applied by
+  `SecurityMiddleware` through `CSRFProtect.init_app`, and the blueprint tests use that real middleware
+  with its IP allowlist. The portal has no login rate limit, so `create_operator_blueprint` requires a
+  `LoginThrottle`. `FixedWindowLoginThrottle` is provided, but it is not wired to the portal. The portal
+  runs `gunicorn --workers 1 --worker-class gthread` (`container/scripts/start.sh`). Sessions live in one
+  process's memory, so more than one worker process would break session routing. Registration stays
+  blocked until the portal owner wires a throttle and keeps one worker process.
   Memory left after a kill. Real Mist timing and response shapes. Protection against a debugger or a
   same-user process that reads child memory.
 - **Logging boundary (#5143, mocked).** The only supported entry point is `run_stdio_worker`. It

@@ -48,6 +48,11 @@ class OperatorSessionStore:
         self._sessions: dict[str, OperatorSession] = {}  # Digest of token to session
         self._lock = threading.Lock()  # Guards the dict across request threads
 
+    @property
+    def ttl(self) -> timedelta:
+        """Return the absolute lifetime of every session, measured from its login."""
+        return self._ttl  # The same value that sets each session's expiry instant
+
     def open_session(self, identity: OperatorIdentity, api_session: Any) -> str:
         """Bind a verified identity and a fresh Mist client, and return the browser token."""
         logger.info("Opening an operator session for %s", identity.mist_user_id)  # Log before the state change

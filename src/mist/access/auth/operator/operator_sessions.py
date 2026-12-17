@@ -71,6 +71,11 @@ class OperatorSessionService:
         self._store = store  # Holds the operator sessions and their workers
         self._worker_factory = worker_factory  # Builds one worker for one login, from its session id and email
 
+    @property
+    def session_ttl_seconds(self) -> int:
+        """Return the store lifetime in whole seconds, the value the browser cookie must match."""
+        return int(self._store.ttl.total_seconds())  # Same absolute lifetime the store enforces
+
     def open(self, email: str, password: str, two_factor: str | None = None) -> OpenedSession:
         """Log in one operator. Failure ends the worker and stores nothing."""
         session_id = secrets.token_urlsafe(16)  # Random worker session id, unrelated to the browser token
