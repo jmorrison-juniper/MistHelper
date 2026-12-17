@@ -8,6 +8,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
+from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
+
 LOGGER = logging.getLogger(__name__)
 
 
@@ -39,14 +41,21 @@ class NetworkFields:
             "gateway6",
             "isolation",
             "disallow_mist_services",
+            "routed_for_networks",
         }
         if not isinstance(source, dict) or set(source) - allowed:
             raise NetworkPreviewError("The network contains unsupported fields")
         cls._identity(source)
         cls._booleans(source)
+        result = dict(source)
+        if "routed_for_networks" in source:
+            references = source["routed_for_networks"]
+            if not isinstance(references, list) or not NetworkReferenceNames.network_labels(references):
+                raise NetworkPreviewError("The network routing references are invalid")
+            result["routed_for_networks"] = references.copy()
         for subnet, gateway, version in (("subnet", "gateway", 4), ("subnet6", "gateway6", 6)):
             cls._family(source, (subnet, gateway, version))
-        return dict(source)
+        return result
 
     @staticmethod
     def _identity(source: dict[str, object]) -> None:

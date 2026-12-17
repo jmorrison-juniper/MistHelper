@@ -120,6 +120,9 @@ does not prove dependency completeness, destination safety, or permission to wri
 The `planning/routing/network.py` module previews explicit network subnets and gateways. It receives
 subnet and address translators from the caller. It rejects unsupported fields and does not authorize writes.
 It preserves the explicit `isolation` and `disallow_mist_services` Boolean fields without defaults.
+It also preserves `routed_for_networks` names without resolving their dependencies.
+The shared `planning/routing/schema.py` validates network names for both network and gateway previews.
+The gateway value class no longer defines its own name validation methods.
 The `planning/routing/network_source.py` module projects a supported organization network record into
 preview fields. It receives the field validator from the caller and rejects unsupported fields.
 The projection does not prove inventory completeness or authorize writes.

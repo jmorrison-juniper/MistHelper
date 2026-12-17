@@ -28,7 +28,10 @@ class NetworkSource:
 
     def configuration(self) -> dict[str, object]:
         """Return a fresh copy for the network preview."""
-        return dict(self.fields)
+        return {
+            key: list(value) if key == "routed_for_networks" and isinstance(value, tuple) else value
+            for key, value in self.fields
+        }
 
 
 class NetworkSourceProjector:
@@ -67,6 +70,7 @@ class NetworkSourceProjector:
             "gateway6",
             "isolation",
             "disallow_mist_services",
+            "routed_for_networks",
         }
         if set(record) - allowed:
             raise NetworkSourceError("The network record contains unsupported fields")
@@ -80,22 +84,43 @@ class NetworkSourceProjector:
             key: value for key, value in record.items() if key not in {"id", "org_id", "created_time", "modified_time"}
         }
         checked = self._configuration(config)
-        return NetworkSource(org_id, resource_id, tuple(sorted(checked.items())))
+        return NetworkSource(org_id, resource_id, checked)
 
-    def _configuration(self, config: dict[str, object]) -> dict[str, object]:
-        """Reject mutable values and ensure the validator retains every field."""
-        if any(type(value) not in (str, int, bool) for value in config.values()):
-            raise NetworkSourceError("The network configuration contains unsupported values")
+    def _configuration(self, config: dict[str, object]) -> tuple[tuple[str, object], ...]:
+        """Freeze the input and reject a validator that changes its fields."""
+        expected = self._freeze(config)
+        provided = {
+            key: list(value) if key == "routed_for_networks" and isinstance(value, tuple) else value
+            for key, value in expected
+        }
         validated = None
         try:
-            validated = self._validate(dict(config))
+            validated = self._validate(provided)
         except ValueError:
             validated = None
-        if not isinstance(validated, dict) or validated != config:
+        if not isinstance(validated, dict) or validated.keys() != config.keys():
             raise NetworkSourceError("The network configuration is invalid")
-        if any(type(validated[key]) is not type(value) for key, value in config.items()):
+        actual = self._freeze(validated)
+        if actual != expected or any(
+            type(left[1]) is not type(right[1]) for left, right in zip(actual, expected, strict=True)
+        ):
             raise NetworkSourceError("The network configuration is invalid")
-        return validated
+        return expected
+
+    @staticmethod
+    def _freeze(config: dict[str, object]) -> tuple[tuple[str, object], ...]:
+        """Copy the supported list into an immutable snapshot."""
+        frozen: list[tuple[str, object]] = []
+        for key, value in config.items():
+            if key == "routed_for_networks":
+                if not isinstance(value, list) or not all(type(item) is str for item in value):
+                    raise NetworkSourceError("The network routing references are invalid")
+                frozen.append((key, tuple(value)))
+            elif type(value) in (str, int, bool):
+                frozen.append((key, value))
+            else:
+                raise NetworkSourceError("The network configuration contains unsupported values")
+        return tuple(sorted(frozen))
 
     @staticmethod
     def _uuid(value: object) -> str:

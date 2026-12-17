@@ -27,6 +27,7 @@ def test_projected_network_can_enter_preview_without_source_metadata() -> None:
         "gateway": "10.1.0.1",
         "isolation": True,
         "disallow_mist_services": False,
+        "routed_for_networks": ["campus", "services"],
     }
     original = deepcopy(record)
     projection = NetworkSourceProjector(NetworkFields.validate).project(record, ORG)
@@ -42,9 +43,14 @@ def test_projected_network_can_enter_preview_without_source_metadata() -> None:
         "gateway": "192.0.2.1",
         "isolation": True,
         "disallow_mist_services": False,
+        "routed_for_networks": ["campus", "services"],
     }
     configuration["name"] = "changed"
+    references = configuration["routed_for_networks"]
+    assert isinstance(references, list)
+    references.append("changed")
     assert projection.configuration()["name"] == "users"
+    assert projection.configuration()["routed_for_networks"] == ["campus", "services"]
     assert projection.resource_id == NETWORK
     assert projection.org_id == ORG
     assert projection.complete is False
@@ -101,3 +107,19 @@ def test_validator_cannot_remove_or_change_field_type(validated: dict[str, objec
     record = {"id": NETWORK, "org_id": ORG, "name": "users", "vlan_id": 1}
     with pytest.raises(NetworkSourceError):
         NetworkSourceProjector(Mock(return_value=validated)).project(record, ORG)
+
+
+def test_validator_cannot_change_routing_references_in_place() -> None:
+    """Reject validator mutations without changing the source record."""
+    record = {"id": NETWORK, "org_id": ORG, "name": "users", "routed_for_networks": ["campus"]}
+
+    def mutate(configuration: object) -> dict[str, object]:
+        assert isinstance(configuration, dict)
+        references = configuration["routed_for_networks"]
+        assert isinstance(references, list)
+        references.append("changed")
+        return configuration
+
+    with pytest.raises(NetworkSourceError):
+        NetworkSourceProjector(mutate).project(record, ORG)
+    assert record["routed_for_networks"] == ["campus"]
