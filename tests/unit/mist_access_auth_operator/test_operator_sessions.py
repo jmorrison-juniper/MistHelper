@@ -30,6 +30,7 @@ from tests.unit.mist_access_auth_operator.test_operator_worker import CHILD_WORK
 USER_A = "aaaaaaaa-0000-0000-0000-00000000000a"  # Synthetic operator one
 USER_B = "bbbbbbbb-0000-0000-0000-00000000000b"  # Synthetic operator two
 USER_C = "cccccccc-0000-0000-0000-00000000000c"  # Synthetic operator without MSP evidence
+MSP_ID = "dddddddd-0000-0000-0000-00000000000d"  # Synthetic MSP that the MSP-scoped privilege names
 ORG_A = "11111111-1111-1111-1111-111111111111"  # Organization granted to operator one
 ORG_B = "22222222-2222-2222-2222-222222222222"  # Organization granted to operator two
 EMAIL_A, EMAIL_B, EMAIL_C = "op-a@example.com", "op-b@example.com", "op-c@example.com"  # Synthetic logins
@@ -41,12 +42,14 @@ def _operator_routes(
     user_id: str, email: str, org_id: str, msp: bool, password_ok: bool = True
 ) -> dict[str, list[Any]]:
     """Return canned Mist replies for one synthetic operator."""
-    scope = "msp" if msp else "org"  # MSP evidence is present only for MSP operators
+    privileges: list[dict[str, Any]] = [{"org_id": org_id, "role": "admin", "scope": "org"}]  # The org grant
+    if msp:  # An MSP operator also carries the MSP-scoped privilege that names the MSP
+        privileges.append({"msp_id": MSP_ID, "role": "admin", "scope": "msp"})  # MSP evidence with its msp_id
     self_body = {  # The self body carries a field the worker must never return
         "id": user_id,
         "email": email,
         "two_factor_required": False,
-        "privileges": [{"org_id": org_id, "role": "admin", "scope": scope}],
+        "privileges": privileges,
         "private_note": RAW_MARKER,
     }
     sites = [{"id": f"site-{user_id[:4]}", "name": f"name-{user_id[:4]}", "nested": {"secret": RAW_MARKER}}]

@@ -46,18 +46,24 @@ def identity_from_self_payload(payload: dict[str, Any]) -> OperatorIdentity:
 
 
 def _has_msp_scope(privileges: list[Any]) -> bool:
-    """Return True when a privilege entry carries the MSP scope. The field name is unverified against live Mist."""
+    """Return True when a privilege has scope "msp" and a non-blank msp_id, as the Mist admin schema requires."""
     return any(
-        isinstance(entry, dict) and entry.get("scope") == "msp" for entry in privileges
-    )  # One MSP entry is enough
+        isinstance(entry, dict)
+        and entry.get("scope") == "msp"
+        and isinstance(entry.get("msp_id"), str)
+        and bool(entry["msp_id"].strip())
+        for entry in privileges
+    )  # One complete MSP entry is enough
 
 
 def _collect_org_roles(privileges: list[Any]) -> dict[str, str]:
-    """Map each usable ``org_id`` in a privilege list to its role."""
+    """Map each organization grant to its role. Only entries with scope "org" name an organization."""
     org_roles: dict[str, str] = {}  # Result map, filled from valid entries only
     for entry in privileges:  # Visit each privilege record once
         if not isinstance(entry, dict):  # Skip a record that is not an object
             continue  # Ignore the malformed entry
+        if entry.get("scope") != "org":  # MSP, site, and group scopes do not name one organization
+            continue  # Ignored, so these scopes grant no org read here (fail closed)
         org_id = entry.get("org_id")  # Organization UUID the privilege applies to
         if not isinstance(org_id, str) or not org_id:  # Skip entries without a usable org id
             continue  # Ignore the entry, so it grants nothing

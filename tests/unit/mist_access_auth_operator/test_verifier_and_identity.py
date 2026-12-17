@@ -47,7 +47,7 @@ def _self_payload(**overrides: Any) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "id": "aaaaaaaa-0000-0000-0000-000000000001",  # Operator user id
         "email": "operator@example.com",  # Operator login email
-        "privileges": [{"org_id": ORG_A, "role": "admin"}],  # One org grant
+        "privileges": [{"org_id": ORG_A, "role": "admin", "scope": "org"}],  # One org grant
     }
     payload.update(overrides)  # Apply the test-specific change
     return payload
@@ -56,7 +56,12 @@ def _self_payload(**overrides: Any) -> dict[str, Any]:
 def test_identity_collects_org_roles_and_skips_malformed_entries() -> None:
     """Valid org grants are kept while malformed privilege entries grant nothing."""
     payload = _self_payload(
-        privileges=[{"org_id": ORG_A, "role": "admin"}, "junk", {"org_id": ""}, {"role": "x"}]
+        privileges=[
+            {"org_id": ORG_A, "role": "admin", "scope": "org"},
+            "junk",
+            {"org_id": "", "scope": "org"},
+            {"role": "x", "scope": "org"},
+        ]
     )  # Mixed list
     identity = identity_from_self_payload(payload)  # Parse the mixed list
     assert identity.org_roles == {ORG_A: "admin"}  # Only the valid grant survives
