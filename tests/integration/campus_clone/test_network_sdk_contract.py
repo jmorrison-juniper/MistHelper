@@ -1,11 +1,13 @@
 """Verify the network inventory reader against the Mist SDK GET interface."""
 
+import json
 from types import SimpleNamespace
 from unittest.mock import Mock, call
 
 import pytest
 import requests
 from mistapi import APISession
+from mistapi.__api_response import APIResponse
 from mistapi.api.v1.orgs import networks as network_api
 
 from src.interfaces.campus_clone.discovery.inventory_pages.network import NetworkInventory, NetworkInventoryError
@@ -18,23 +20,24 @@ FIRST = "22222222-2222-4222-8222-222222222222"
 SECOND = "33333333-3333-4333-8333-333333333333"
 
 
+def sdk_page(identifier: str, number: int, setting: dict[str, bool]) -> APIResponse:
+    """Build a real SDK response from a synthetic HTTP response."""
+    response = requests.Response()
+    response.status_code = 200
+    response.headers.update({"X-Page-Total": "2", "X-Page-Limit": "1", "X-Page-Page": str(number)})
+    response._content = json.dumps([{"id": identifier, "org_id": ORG, "name": "users", **setting}]).encode("utf-8")
+    url = f"https://api.mist.com/api/v1/orgs/{ORG}/networks?limit=1&page={number}"
+    return APIResponse(response, url)
+
+
 def test_sdk_network_inventory_uses_only_get_requests() -> None:
     """Pass explicit page parameters to the SDK and never invoke a write."""
     session = Mock(spec=APISession)
-    session.mist_get.side_effect = [
-        SimpleNamespace(
-            status_code=200,
-            data=[{"id": FIRST, "org_id": ORG, "name": "users", "isolation": True}],
-            headers={"X-Page-Total": "2", "X-Page-Limit": "1", "X-Page-Page": "1"},
-            next="untrusted-url",
-        ),
-        SimpleNamespace(
-            status_code=200,
-            data=[{"id": SECOND, "org_id": ORG, "name": "users", "disallow_mist_services": False}],
-            headers={"X-Page-Total": "2", "X-Page-Limit": "1", "X-Page-Page": "2"},
-            next=None,
-        ),
-    ]
+    first = sdk_page(FIRST, 1, {"isolation": True})
+    last = sdk_page(SECOND, 2, {"disallow_mist_services": False})
+    assert first.next == f"/api/v1/orgs/{ORG}/networks?limit=1&page=2"
+    assert last.next is None
+    session.mist_get.side_effect = [first, last]
     projector = NetworkSourceProjector(NetworkFields.validate)
 
     def read(org_id: str, size: int, number: int) -> object:
