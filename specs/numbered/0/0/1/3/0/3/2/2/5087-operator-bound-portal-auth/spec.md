@@ -122,6 +122,16 @@ Out of scope:
 - **Forced termination (mocked).** A parent that kills a child during a hung SDK call gets a dead
   process, and its stderr reader ends. An in-process hung command leaves one daemon thread until its
   SDK call returns, and then that thread ends.
+- **Parent-side lifecycle (`worker_client.py`, `worker_process.py`, mocked).** `WorkerClient` is bound
+  to one operator session. Every request names its session, and a mismatch is refused before any
+  process starts. The client allows only login, shutdown, and the two allowlisted reads, so no write
+  command can pass. Requests run one at a time under a deadline. A reply that is late, malformed,
+  oversized, or missing ends the process. A failed login ends the process at once. A shutdown waits
+  briefly, then ends it. The client drains stderr into nothing, so no child text persists. The
+  production entry point `worker_process` starts with no `MIST_*` variable and writes no reply
+  unless it is asked. Tests cover each rule above, a silent process at the startup deadline, a
+  serialized late caller that must never restart a closed worker, and an exit code of 0 after shutdown.
+  Integration gap: no portal code creates or closes a `WorkerClient`. Writes stay disabled.
 - **Still unproven.** Concurrent callers across separate processes. A hung call that is never released.
   Memory left after a kill. Real Mist timing and response shapes. Protection against a debugger or a
   same-user process that reads child memory.
