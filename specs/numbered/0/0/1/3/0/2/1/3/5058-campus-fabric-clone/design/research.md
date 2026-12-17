@@ -95,6 +95,11 @@ The local site settings schema includes management credentials, SSH keys, arbitr
 
 The available API index does not prove atomic create-if-absent behavior, name uniqueness, or isolation from existing sites. A recheck alone cannot prevent an external concurrent write. Each resource adapter must prove a server-side guarantee or remain disabled. Local locking alone cannot protect against other clients.
 
+The local OpenAPI 3.1 file lists only the `org_id` path parameter for the create operations for
+EVPN topologies, gateway templates, networks, and network templates. None documents a conditional
+header. The check included parameters referenced from `components.parameters`. This absence does
+not prove how the server handles concurrent requests.
+
 An existing destination site or device may need a write to attach a fabric. Such a write conflicts with the requested prohibition on modifying existing resources. A safe create-only attachment must be proven before that path is enabled.
 
 ## Reference designs

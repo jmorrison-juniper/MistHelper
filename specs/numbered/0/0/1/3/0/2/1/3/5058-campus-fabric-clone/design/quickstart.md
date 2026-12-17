@@ -1,7 +1,9 @@
 # Validation Guide: Campus Fabric Clone
 
 The CLI and portal workflows are not implemented. The read-only selection components verify both
-site organizations and allow a device or device-type selection. They are not connected to a menu.
+site organizations and allow a device or device-type selection. They also collect requested
+component categories. A request does not establish support or identify dependencies.
+These components are not connected to a menu.
 The current modules do not write to Mist.
 The destination write guarantees remain unresolved in issue #5065.
 Do not expose SDK-backed selection to operators until issue #5143 resolves SDK response logging.
