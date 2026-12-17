@@ -88,6 +88,8 @@ def test_transport_error_does_not_expose_private_text(caplog: pytest.LogCaptureF
     with pytest.raises(DerivedTemplateError) as error:
         reader.read(SITE, ORG)
     assert PRIVATE not in str(error.value)
+    assert error.value.__cause__ is None
+    assert error.value.__context__ is None
     assert PRIVATE not in caplog.text
 
 
@@ -95,8 +97,11 @@ def test_bad_input_makes_no_request() -> None:
     """Invalid path identifiers cannot reach either injected lookup."""
     gateway = Mock()
     network = Mock()
-    with pytest.raises(DerivedTemplateError):
-        DerivedTemplateDiscovery(gateway, network).read("invalid", ORG)
+    with pytest.raises(DerivedTemplateError) as error:
+        DerivedTemplateDiscovery(gateway, network).read(PRIVATE, ORG)
+    assert PRIVATE not in str(error.value)
+    assert error.value.__cause__ is None
+    assert error.value.__context__ is None
     gateway.assert_not_called()
     network.assert_not_called()
 
