@@ -83,8 +83,8 @@
 - [X] T013 Compare `pyproject.toml`, `requirements-dev.txt`, and `.github/workflows/auto-merge.yml` on the roll-up branch with PRs #5037 and #5038 before closing either source pull request.
 - [X] T014 Restore `.specify/feature.json` to `specs/numbered/0/0/1/3/0/1/1/0/5030-msp-picker` before publishing the branch.
 - [X] T015 Rebase the roll-up branch on current `main` and verify `.github/workflows/auto-merge.yml` retains the tested commit.
-- [ ] T016 Push the rebased branch with the changes to `pyproject.toml`, `uv.lock`, `requirements-dev.txt`, `.github/workflows/auto-merge.yml`, and `tests/guardrails/test_auto_merge_issue_close.py`.
-- [ ] T017 Open one pull request for issue #5182 using `.github/PULL_REQUEST_TEMPLATE.md`.
+- [X] T016 Push the rebased branch with the changes to `pyproject.toml`, `uv.lock`, `requirements-dev.txt`, `.github/workflows/auto-merge.yml`, and `tests/guardrails/test_auto_merge_issue_close.py`.
+- [X] T017 Open one pull request for issue #5182 using `.github/PULL_REQUEST_TEMPLATE.md`.
 - [ ] T018 Wait for required checks, then close source PRs #5037 and #5038 with preservation notes for `.github/workflows/auto-merge.yml`, `pyproject.toml`, and `requirements-dev.txt`.
 - [ ] T019 Enable automatic merge after required checks pass, if repository policy permits the change to `.github/workflows/auto-merge.yml`.
 
