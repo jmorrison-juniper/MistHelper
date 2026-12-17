@@ -6,7 +6,7 @@ This is the only module that names the concrete rebuilder, placer, and allocator
 from __future__ import annotations
 
 from src.interfaces.campus_clone.planning.addressing.allocator import LabAddressAllocator
-from src.interfaces.campus_clone.planning.addressing.placement import (
+from src.interfaces.campus_clone.planning.addressing.placement.core import (
     CandidateVerifier,
     PlacementPreconditions,
     SlotLayout,

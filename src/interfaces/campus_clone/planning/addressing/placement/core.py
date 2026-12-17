@@ -9,12 +9,11 @@ from __future__ import annotations
 import ipaddress
 import logging
 
+from src.interfaces.campus_clone.planning.addressing.placement.network import NetworkType
 from src.interfaces.campus_clone.planning.addressing.rules import AddressPlanningError, AddressPoolExhaustedError
 from src.interfaces.campus_clone.planning.addressing.schemas import PlanningInputs, ScopedNetwork
 
 logger = logging.getLogger(__name__)  # Slot numbers only, never configuration values
-
-NetworkType = ipaddress.IPv4Network | ipaddress.IPv6Network
 
 
 class PlacementPreconditions:
