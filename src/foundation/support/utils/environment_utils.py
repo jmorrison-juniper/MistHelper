@@ -92,13 +92,20 @@ class EnvironmentUtils:
                 "Container detection: pwd module unavailable"
             )  # WHY: record why this optional detector was skipped.
             return False  # WHY: without pwd, this detector cannot confirm the image user.
-        getuid = getattr(os, "getuid", None)  # WHY: protect Windows type stubs from a Unix-only attribute access.
-        getpwuid = getattr(pwd_module, "getpwuid", None)  # WHY: avoid static access to a Windows-incomplete pwd stub.
-        if not callable(getuid) or not callable(getpwuid):  # WHY: nonstandard runtimes can omit either required lookup.
+        uid_name, account_name = "getuid", "getpwuid"  # WHY: resolve by name at runtime, avoiding a None default.
+        try:
+            getuid = getattr(os, uid_name)  # WHY: fetch the Unix-only UID lookup; raises AttributeError on Windows.
+            getpwuid = getattr(pwd_module, account_name)  # WHY: fetch the account lookup from the pwd module.
+        except AttributeError:  # WHY: nonstandard runtimes can omit either required lookup.
             logger.debug(
                 "Container detection: UID account lookup unavailable"
             )  # WHY: trace why the optional detector was skipped.
             return False  # WHY: without both lookups, account resolution is not possible.
+        if not callable(getuid) or not callable(getpwuid):  # WHY: reject a non-callable attribute on an odd runtime.
+            logger.debug(
+                "Container detection: UID account lookup is not callable"
+            )  # WHY: trace the rejected non-callable lookup.
+            return False  # WHY: a non-callable lookup cannot resolve the account.
         try:
             current_user_name = getpwuid(
                 getuid()
