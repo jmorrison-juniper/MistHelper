@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -40,6 +41,15 @@ class TestSnmpBaseOidDefaults:
         return matches[0]
 
     @staticmethod
+    def _bash_executable() -> str:
+        """Resolve bash on the PATH, because Windows has no /bin/bash path."""
+        LOGGER.info("Resolving the bash executable for the SNMP base OID check")
+        bash_path = shutil.which("bash")  # Find bash on PATH; Windows has no /bin/bash
+        assert bash_path is not None, "bash was not found on PATH. Install Git Bash or a POSIX shell."
+        LOGGER.debug("Resolved bash executable for the SNMP base OID check")
+        return bash_path
+
+    @staticmethod
     def _compare_defaults(container_default: str, responder_default: str) -> None:
         """Report the measured count before rejecting different defaults."""
         LOGGER.info("Comparing 2 SNMP base OID defaults")
@@ -68,6 +78,12 @@ class TestSnmpBaseOidDefaults:
         with pytest.raises(AssertionError, match="Compared 2 SNMP base OID defaults"):
             self._compare_defaults(container_default, responder_default)
 
+    def test_missing_bash_fails(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A missing bash must fail the guard, not skip it or report a false pass."""
+        monkeypatch.setattr(shutil, "which", lambda _name: None)  # Simulate a host with no bash on PATH
+        with pytest.raises(AssertionError, match="bash was not found on PATH"):
+            self._bash_executable()
+
     @pytest.mark.parametrize(
         ("snmp_override", "metrics_override", "expected"),
         [
@@ -91,8 +107,10 @@ class TestSnmpBaseOidDefaults:
             if value is not None:
                 environment[name] = value
         LOGGER.info("Evaluating 1 restricted SNMP base OID assignment")
+        # Shell script sets the restricted assignment, then prints the value
+        bash_command = f'METRICS_SNMP_BASE_OID="{assignment}"\nprintf "%s" "$METRICS_SNMP_BASE_OID"'
         result = subprocess.run(
-            ["/bin/bash", "-c", f'METRICS_SNMP_BASE_OID="{assignment}"\nprintf "%s" "$METRICS_SNMP_BASE_OID"'],
+            [self._bash_executable(), "-c", bash_command],
             env=environment,
             capture_output=True,
             text=True,
