@@ -45,6 +45,9 @@ pages or sites follow the same contract.
 The installed SDK has list and detail methods for networks and gateway, site, and network templates.
 The local `site` schema names `routertemplate_id` and other template identifiers. No installed
 organization module name contains `routertemplate`. Router template discovery remains unverified.
+The installed site and organization SDK modules with `router` or `template` in their names expose
+no function with both terms in its name. The local OpenAPI paths and operation identifiers have
+no `routertemplate` match. These name checks do not exclude an operation with a different name.
 The installed `getOrgTemplate` documentation identifies a WLAN template, not a router template.
 The local API schema describes `routertemplate_id` and
 `gatewaytemplate_id` as separate site fields used by gateways. Do not treat them as equivalent.

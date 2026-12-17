@@ -101,6 +101,20 @@ The lab address planner uses the package `src.interfaces.campus_clone.planning.a
 The `placement` module is now a package. Its placement classes use `...addressing.placement.core`.
 The `NetworkType` alias uses `...addressing.placement.network`.
 The placement logger changes from `...addressing.placement` to `...addressing.placement.core`.
+The BGP preview modules use the package `src.interfaces.campus_clone.planning.routing`. The file
+`planning/switch_bgp.py` moved to `planning/routing/switch_bgp.py` with no content change. Its class names
+are kept, and no compatibility import remains. Its logger name changes from
+`src.interfaces.campus_clone.planning.switch_bgp` to `src.interfaces.campus_clone.planning.routing.switch_bgp`.
+The gateway preview is the package `planning/routing/gateway/`. It previews gateway BGP for `via=lan` only.
+Its modules are `errors` (`GatewayBgpError`, logger `...routing.gateway.errors`), `rules` (`GatewayBgpValue` and
+`GatewayAddress`), `schema` (`GatewayBgpSchema`), and `planner` (`GatewayBgpPreview` and `GatewayBgpPlanner`,
+logger `...routing.gateway.planner`). The `__init__` module holds only a docstring. The preview rejects network
+entries that are IP addresses or prefixes because it does not translate networks.
+The two routing modules do not import each other. Each keeps its own validation, and the address translation
+is injected through a callable. The gateway preview accepts only the fields that the local `bgp_config` and
+`bgp_config_neighbors` schemas define for `via=lan`. It rejects `auth_key`, other `via` values, unresolved
+variables, and any `disable_bfd` setting with an explicit BFD value. It adds no schema default. Its preview
+does not prove dependency completeness, destination safety, or permission to write.
 
 ## Implementation Sequence
 

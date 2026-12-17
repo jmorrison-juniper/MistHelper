@@ -3,7 +3,7 @@
 import pytest
 
 from src.interfaces.campus_clone.domain.addressing.address_translation import AddressTranslation
-from src.interfaces.campus_clone.planning.switch_bgp import SwitchBgpError, SwitchBgpPlanner
+from src.interfaces.campus_clone.planning.routing.switch_bgp import SwitchBgpError, SwitchBgpPlanner
 
 
 class TestSwitchBgpPreview:
