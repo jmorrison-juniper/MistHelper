@@ -83,6 +83,7 @@ Its default representation omits configuration. Direct access and serialization 
 The network inventory reader requires consistent page headers and an SDK continuation marker.
 It reads bounded pages through injected functions and does not follow the continuation URL.
 It returns supported projections and the identifiers of records that the projector rejects.
+Each supported projection supplies a fresh configuration for the network preview.
 A malformed identity, an inconsistent page, or a read failure rejects the full result.
 The local network response contract does not document these headers. The reader is not wired to
 the SDK. Its result does not prove a consistent snapshot, complete dependencies, or write safety.

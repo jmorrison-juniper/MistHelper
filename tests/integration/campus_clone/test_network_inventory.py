@@ -8,7 +8,8 @@ import requests
 
 from src.interfaces.campus_clone.discovery.inventory_pages.network import NetworkInventory, NetworkInventoryError
 from src.interfaces.campus_clone.discovery.site.site_list.rules.paging.headers import HeaderRules
-from src.interfaces.campus_clone.planning.routing.network import NetworkFields
+from src.interfaces.campus_clone.domain.addressing.address_translation import AddressTranslation
+from src.interfaces.campus_clone.planning.routing.network import NetworkFields, NetworkPreviewPlanner
 from src.interfaces.campus_clone.planning.routing.network_source import NetworkSourceProjector
 
 ORG = "11111111-1111-4111-8111-111111111111"
@@ -49,6 +50,21 @@ def test_discovery_reports_unsupported_network_and_continues() -> None:
     assert result.write_authorized is False
     assert PRIVATE not in repr(result)
     assert read.call_args_list == [call(ORG, 1, 1), call(ORG, 1, 2)]
+
+
+def test_discovered_network_enters_translated_preview() -> None:
+    """Translate a supported network without authorizing any destination write."""
+    read = Mock(return_value=page([record(FIRST, subnet="10.1.0.0/24", gateway="10.1.0.1")], 1, 1, 1))
+    projector = NetworkSourceProjector(NetworkFields.validate)
+    inventory = NetworkInventory(read, projector.project, HeaderRules.read_metadata).discover(ORG, 1, 3, 10)
+    translation = AddressTranslation("10.1.0.0/24", "192.0.2.0/24")
+    preview = NetworkPreviewPlanner().preview(
+        inventory.networks[0].configuration(), translation.translate_subnet, translation.translate_address
+    )
+    assert preview.network == {"name": "users", "subnet": "192.0.2.0/24", "gateway": "192.0.2.1"}
+    assert inventory.blocked_network_ids == ()
+    assert inventory.complete is False
+    assert preview.write_authorized is False
 
 
 @pytest.mark.parametrize("status", [401, 403, 429, 500])
