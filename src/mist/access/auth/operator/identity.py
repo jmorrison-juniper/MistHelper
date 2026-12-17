@@ -19,6 +19,7 @@ class OperatorIdentity:
     mist_user_id: str  # Stable Mist user UUID, the key for audit and ownership
     email: str  # Login email reported by Mist, shown to the operator
     org_roles: dict[str, str] = field(default_factory=dict)  # Maps each permitted org_id to its role
+    msp_operator: bool = False  # True only when Mist reports an MSP-scoped privilege for this account
 
     def has_org(self, org_id: str) -> bool:
         """Return True when the verified privileges include ``org_id``."""
@@ -40,7 +41,15 @@ def identity_from_self_payload(payload: dict[str, Any]) -> OperatorIdentity:
         mist_user_id=user_id.strip(),  # Trim stray whitespace from the id
         email=email.strip(),  # Trim stray whitespace from the email
         org_roles=_collect_org_roles(privileges),  # Keep only the usable org entries
+        msp_operator=_has_msp_scope(privileges),  # MSP evidence, false unless Mist reports it
     )
+
+
+def _has_msp_scope(privileges: list[Any]) -> bool:
+    """Return True when a privilege entry carries the MSP scope. The field name is unverified against live Mist."""
+    return any(
+        isinstance(entry, dict) and entry.get("scope") == "msp" for entry in privileges
+    )  # One MSP entry is enough
 
 
 def _collect_org_roles(privileges: list[Any]) -> dict[str, str]:

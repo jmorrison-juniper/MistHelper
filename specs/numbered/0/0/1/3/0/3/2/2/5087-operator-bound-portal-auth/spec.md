@@ -132,6 +132,14 @@ Out of scope:
   unless it is asked. Tests cover each rule above, a silent process at the startup deadline, a
   serialized late caller that must never restart a closed worker, and an exit code of 0 after shutdown.
   Integration gap: no portal code creates or closes a `WorkerClient`. Writes stay disabled.
+- **Session binding (`operator_sessions.py`, mocked).** `OperatorSessionService` starts one worker per
+  login and stores the session with its worker in `OperatorSessionStore`. The identity comes from the
+  worker reply, which now carries org grants and an MSP flag. The MSP flag is set only when Mist reports
+  a privilege with `scope` equal to `msp`. That field name is unverified against live Mist, so a live
+  account without it fails closed. The store releases the worker on close and on expiry. Tests cover
+  separate workers per operator, token isolation, authorization before any worker read, forged tokens,
+  failed login, missing MSP evidence, incomplete identity, expiry, close, and absence of secrets in
+  replies and logs. Integration gap: no portal route calls this service, and writes stay disabled.
 - **Still unproven.** Concurrent callers across separate processes. A hung call that is never released.
   Memory left after a kill. Real Mist timing and response shapes. Protection against a debugger or a
   same-user process that reads child memory.

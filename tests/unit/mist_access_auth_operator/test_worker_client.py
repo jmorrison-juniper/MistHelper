@@ -62,7 +62,7 @@ def test_login_then_reads_return_projected_data_for_the_bound_session(tmp_path: 
     client = _client(tmp_path, _login_routes())
     try:  # Always end the worker
         login = client.request(SESSION_ONE, {"op": "login", "credentials": SYNTHETIC_CREDENTIALS})  # Password path
-        assert login == {"ok": True, "reason": "authenticated", "identity": {"mist_user_id": OPERATOR_A_USER}}
+        assert login["ok"] is True and login["identity"]["mist_user_id"] == OPERATOR_A_USER  # Verified identity
         self_read = client.request(SESSION_ONE, {"op": "read", "name": "self"})  # Allowlisted self read
         assert self_read["data"]["id"] == OPERATOR_A_USER  # The bound operator's own identity
         sites = client.request(SESSION_ONE, {"op": "read", "name": "org_sites", "args": {"org_id": ORG_A}})

@@ -68,34 +68,37 @@ class OperatorSessionStore:
         if not token:  # A missing cookie resolves to nothing
             return None  # No session without a token
         digest = _digest(token)  # Look up by digest, never by the raw value
+        expired: OperatorSession | None = None  # Set only when this call removes an expired record
         with self._lock:  # Read and possibly delete under one lock
             session = self._sessions.get(digest)  # Find the stored record
             if session is None:  # Unknown token, so no session
                 return None  # Nothing to resolve
-            if self._clock() >= session.expires_at:  # The lifetime has ended
-                del self._sessions[digest]  # Remove the expired record
-                logger.info("Operator session for %s expired", session.identity.mist_user_id)  # Log the expiry
-                return None  # An expired session does not resolve
-            return session  # Live session owned by the caller
+            if self._clock() < session.expires_at:  # The lifetime has not ended
+                return session  # Live session owned by the caller
+            del self._sessions[digest]  # Remove the expired record
+            expired = session  # Keep it to release its client outside the lock
+        logger.info("Operator session for %s expired", expired.identity.mist_user_id)  # Log the expiry
+        _release(expired.api_session)  # End the operator's client, such as its worker process
+        return None  # An expired session does not resolve
 
     def close_session(self, token: str | None) -> None:
-        """Remove the session for a token. An unknown token does nothing."""
+        """Remove the session for a token and release its client. An unknown token does nothing."""
         if not token:  # Nothing to close without a token
             return  # Stop early
         with self._lock:  # Remove under the lock
             removed = self._sessions.pop(_digest(token), None)  # Delete when present
-        if removed is not None:  # Log only a real close
+        if removed is not None:  # Release only a real close
             logger.info("Closed the operator session for %s", removed.identity.mist_user_id)  # Log the close
+            _release(removed.api_session)  # End the operator's client outside the lock
 
     def purge_expired(self) -> int:
-        """Delete every expired session and return how many were removed."""
+        """Delete every expired session, release each client, and return how many were removed."""
         now = self._clock()  # One instant for the whole sweep
         with self._lock:  # Sweep under the lock
-            expired = [
-                digest for digest, session in self._sessions.items() if now >= session.expires_at
-            ]  # Collect expired digests
-            for digest in expired:  # Remove each expired record
-                del self._sessions[digest]  # Delete the record
+            expired_digests = [digest for digest, session in self._sessions.items() if now >= session.expires_at]
+            expired = [self._sessions.pop(digest) for digest in expired_digests]  # Remove each expired record
+        for session in expired:  # Release the clients outside the lock
+            _release(session.api_session)  # End each operator's client
         logger.debug("Purged %d expired operator sessions", len(expired))  # Log the count
         return len(expired)  # Caller may report the sweep
 
@@ -104,6 +107,13 @@ class OperatorSessionStore:
         for session in self._sessions.values():  # Compare with every live session
             if session.api_session is api_session:  # Same object means shared state
                 raise ValueError("Mist client is already bound to another operator session")  # Fail closed
+
+
+def _release(api_session: Any) -> None:
+    """End a client that owns an external resource, such as a worker process. Other clients have no close."""
+    close = getattr(api_session, "close", None)  # Only clients that offer close are ended
+    if callable(close):  # A callable close releases the resource
+        close()  # End the client, which terminates a worker process
 
 
 def _digest(token: str) -> str:
