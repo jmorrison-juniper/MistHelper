@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes  # Call the Windows file API only in the Windows-only open path
 import hashlib
 import json
 import logging
@@ -41,19 +42,16 @@ class BackupProof:
             if self.consumed or self.records != records or self.binding != binding:
                 raise PolicyError("The recovery proof is consumed or belongs to another plan.")
             try:
-                before = self.identity(self.path.lstat())
+                before = BackupAccess.handle_identity(
+                    self.path
+                )  # Read change time from a handle, because path reports can lag
                 backup.verify(self.path, records)  # Recheck private durable recovery before consumption.
-                self.fingerprint = self.identity(self.path.lstat())
+                self.fingerprint = BackupAccess.handle_identity(self.path)  # Keep the handle-based change time
             except OSError:
                 raise PolicyError("The recovery backup could not be verified.") from None
             if before != self.fingerprint:
                 raise PolicyError("The recovery backup changed during verification.")
             self.consumed = True  # Never reuse a proof after the apply boundary.
-
-    @staticmethod
-    def identity(status: os.stat_result) -> tuple[int, ...]:
-        """Retain file identity and change time for constant-time recovery freshness."""
-        return (status.st_dev, status.st_ino, status.st_size, status.st_mtime_ns, status.st_ctime_ns)
 
     def ensure(self, backup: PolicyBackup) -> None:
         """Require the verified complete recovery file to remain private before each write."""
@@ -61,17 +59,31 @@ class BackupProof:
             BackupAccess.verify(backup.root, directory=True)
             status = self.path.lstat()
             BackupAccess.verify(self.path, status=status)
-            if not self.consumed or self.identity(status) != self.fingerprint:
+            if not self.consumed or BackupAccess.handle_identity(self.path) != self.fingerprint:
                 raise PolicyError("The verified recovery backup changed. Changes can remain.")
         except OSError:
             raise PolicyError("The verified recovery backup is unavailable. Changes can remain.") from None
 
 
 BACKUP_DIRECTORY = ".firmware-policy-backups"
+FILE_ATTRIBUTE_REPARSE_POINT = 0x400  # Windows attribute bit that marks a link or junction
+FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000  # Open the reparse point itself, not its target
+FILE_FLAG_BACKUP_SEMANTICS = 0x02000000  # Allow the open to succeed for a directory, which verification then refuses
+GENERIC_READ = 0x80000000  # Request read access only
+FILE_SHARE_READ = 0x1  # Let other readers keep reading the backup
+FILE_SHARE_WRITE = 0x2  # Keep the sharing mode of the earlier Python open
+OPEN_EXISTING = 3  # Open only an existing name, never create one
+INVALID_HANDLE_VALUE = (1 << (ctypes.sizeof(ctypes.c_void_p) * 8)) - 1  # Windows value for a failed open
 WINDOWS_ACL_QUERY = """
 $ErrorActionPreference = 'Stop'
 $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$acl = Get-Acl -LiteralPath $env:MISTHELPER_BACKUP_ACL_PATH
+# Read the ACL through .NET because Get-Acl cannot autoload when Python starts Windows PowerShell 5.1.
+$path = $env:MISTHELPER_BACKUP_ACL_PATH
+if ([System.IO.Directory]::Exists($path)) {
+    $acl = [System.IO.Directory]::GetAccessControl($path)
+} else {
+    $acl = [System.IO.File]::GetAccessControl($path)
+}
 $raw = [System.Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
 $rules = @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) |
     ForEach-Object { @{sid=$_.IdentityReference.Value;
@@ -85,6 +97,81 @@ $rules = @($acl.GetAccessRules($true, $true, [System.Security.Principal.Security
 
 class BackupAccess:
     """Prove platform-specific ownership and private access without changing permissions."""
+
+    @staticmethod
+    def identity(status: os.stat_result) -> tuple[int, ...]:
+        """Compare file index, size, times, and change time, taken only from one source of stat values."""
+        return (status.st_dev, status.st_ino, status.st_size, status.st_mtime_ns, status.st_ctime_ns)
+
+    @staticmethod
+    def open_bound(path: Path, validated: os.stat_result) -> int:
+        """Open a descriptor that must still be the validated regular file with one link."""
+        descriptor = BackupAccess.open_no_follow(path)  # Open the name without following any link
+        try:
+            opened = os.fstat(descriptor)  # Status of the handle that the caller will use
+            if getattr(opened, "st_file_attributes", 0) & FILE_ATTRIBUTE_REPARSE_POINT:
+                raise PolicyError("Windows backup access requires verified attributes without reparse points.")
+            if (opened.st_dev, opened.st_ino) != (validated.st_dev, validated.st_ino):
+                raise PolicyError(
+                    "The backup path changed while it was opened."
+                )  # A swapped name is not the validated file
+            if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1:
+                raise PolicyError("The backup must be a private regular file with one link.")  # Same rule as verify
+        except BaseException:
+            os.close(descriptor)  # Never leak a handle that failed the binding check
+            raise
+        return descriptor
+
+    @staticmethod
+    def open_no_follow(path: Path) -> int:
+        """Open the name itself, refusing to follow a symbolic link or a reparse point."""
+        if sys.platform == "win32":
+            return BackupAccess.open_windows_reparse_point(path)  # Open the reparse point, not its target
+        if not hasattr(os, "O_NOFOLLOW"):
+            raise PolicyError("This platform cannot open a backup without following links. No backup is read.")
+        flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0)  # Refuse links and never block on a FIFO
+        return os.open(path, flags)  # Read-only open of the checked name
+
+    @staticmethod
+    def open_windows_reparse_point(path: Path) -> int:
+        """Return a CRT descriptor for the reparse point itself, so the caller can refuse it."""
+        if sys.platform != "win32":
+            raise PolicyError("The Windows reparse-point open is unavailable on this platform.")
+        import msvcrt  # Convert the Windows handle to a descriptor only on Windows
+        from ctypes import wintypes  # Declare Windows handle types only on Windows
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)  # Call the documented Windows file API
+        kernel.CreateFileW.argtypes = [
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            ctypes.c_void_p,
+        ]  # Declare each argument so the handle is not truncated
+        kernel.CreateFileW.restype = ctypes.c_void_p  # Return the handle as a pointer-sized value
+        flags = FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS  # Open the link itself
+        handle = kernel.CreateFileW(
+            str(path), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, flags, None
+        )  # Read-only open that never follows a reparse point
+        if handle in (None, INVALID_HANDLE_VALUE):
+            raise ctypes.WinError(ctypes.get_last_error())  # Surface the Windows error as an OSError
+        try:
+            return msvcrt.open_osfhandle(handle, os.O_RDONLY)  # Hand the same handle to the descriptor API
+        except OSError:
+            kernel.CloseHandle(handle)  # Release the handle when conversion fails
+            raise
+
+    @staticmethod
+    def handle_identity(path: Path) -> tuple[int, ...]:
+        """Read the identity from a descriptor bound to the validated file, so the change time is handle-based."""
+        validated = path.lstat()  # Path status that the handle must match
+        descriptor = BackupAccess.open_bound(path, validated)  # Refuse a swapped, linked, or non-regular name
+        try:
+            return BackupAccess.identity(os.fstat(descriptor))  # Compare handle values only with handle values
+        finally:
+            os.close(descriptor)  # Release the handle before the caller continues
 
     @staticmethod
     def windows_document(path: Path) -> dict[str, Any]:
@@ -115,7 +202,7 @@ class BackupAccess:
 
     @staticmethod
     def windows(path: Path) -> None:
-        """Permit only the current owner, SYSTEM, and the local Administrators group."""
+        """Permit only the current owner, SYSTEM, the local Administrators group, and OWNER RIGHTS."""
         logger.info("Verify Windows private backup ownership and access")
         document = BackupAccess.windows_document(path)
         current = BackupAccess.sid(document.get("current"))
@@ -124,8 +211,9 @@ class BackupAccess:
         rules = document.get("rules")
         if not isinstance(rules, list) or not 1 <= len(rules) <= 4096:
             raise PolicyError("The Windows backup access rules are unavailable or invalid.")
+        # OWNER RIGHTS (S-1-3-4) applies only to the owner, which the check above proves is the current account.
         for rule in rules:
-            BackupAccess.windows_rule(rule, {current, "S-1-5-18", "S-1-5-32-544"})
+            BackupAccess.windows_rule(rule, {current, "S-1-5-18", "S-1-5-32-544", "S-1-3-4"})
         logger.debug("Verified %s Windows private backup access rules", len(rules))
 
     @staticmethod
