@@ -4,15 +4,29 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+from typing import Protocol
 
 from src.interfaces.campus_clone.domain.addressing.mapping import AddressMapping, MappingError, MappingProvenance
-from src.interfaces.campus_clone.planning.addressing import AddressPlanningError, LabAddressAllocator, LabAddressRequest
+from src.interfaces.campus_clone.planning.addressing.rules import AddressPlanningError
+from src.interfaces.campus_clone.planning.addressing.schemas import LabAddressCandidate, LabAddressRequest
 
 LOGGER = logging.getLogger(__name__)
 
 
+class CandidateAllocating(Protocol):
+    """Return one lab candidate for a validated request. The planner depends on this contract only."""
+
+    def allocate(self, request: LabAddressRequest) -> LabAddressCandidate:
+        """Return the candidate, or raise AddressPlanningError when no candidate is free."""
+        ...
+
+
 class AddressMappingPlanner:
     """Build a proposed mapping from the supplied pool and protected inventory."""
+
+    def __init__(self, allocator: CandidateAllocating) -> None:
+        """Store the injected allocator that chooses each candidate."""
+        self._allocator = allocator
 
     def plan(self, request: LabAddressRequest, evidence: str) -> AddressMapping:
         """Allocate one candidate and preserve the applicable caller-supplied evidence."""
@@ -25,10 +39,9 @@ class AddressMappingPlanner:
         LOGGER.debug("Planned one address mapping with %d applicable exclusions", len(mapping.provenance.exclusions))
         return mapping
 
-    @staticmethod
-    def _plan(request: LabAddressRequest, evidence: str) -> AddressMapping:
+    def _plan(self, request: LabAddressRequest, evidence: str) -> AddressMapping:
         """Allocate and record a candidate without assuming that evidence is verified."""
-        candidate = LabAddressAllocator().allocate(request)
+        candidate = self._allocator.allocate(request)
         family = ipaddress.ip_network(candidate.pool_prefix).version
         exclusions = tuple(
             item.cidr
