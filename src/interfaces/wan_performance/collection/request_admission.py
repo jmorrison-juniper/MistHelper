@@ -78,7 +78,10 @@ return 1"""  # Reserve all matching quotas in one atomic operation.
         authentication = request.headers.get("Authorization") or request.headers.get("Cookie")  # Read auth locally.
         if not authentication:  # Anonymous requests cannot share a safe identity key.
             raise ConnectionError("Shared API admission requires configured authentication.")  # Fail closed.
-        fingerprint = hashlib.sha256(authentication.encode()).hexdigest()  # Store only a one-way credential key.
+        credential_bytes = (
+            authentication if isinstance(authentication, bytes) else authentication.encode()
+        )  # Hash bytes.
+        fingerprint = hashlib.sha256(credential_bytes).hexdigest()  # Store only a one-way credential key.
         keys = [f"misthelper:api:v1:requests:{fingerprint}"]  # Count attempts for this credential.
         org_id = self._organization(request)  # Resolve the tenant bucket before reservation.
         if org_id:  # Include cross-credential organization control when known.
