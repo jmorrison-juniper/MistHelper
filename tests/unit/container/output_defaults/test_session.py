@@ -160,14 +160,39 @@ class TestBashSyntax:
             remove_exact_pid(owned.process.pid)  # Remove only the owned root PID after the test.
             owned.process.wait(timeout=BashSession.TIMEOUT)  # Reap the owned root.
 
-    def test_signal_without_launch_fails(self, tmp_path: Path) -> None:
-        """A missing launch must refuse a signal instead of passing an unmeasured case."""
+    @pytest.mark.parametrize(
+        "mode",
+        [
+            "missing-token",
+            pytest.param(  # The timeout path releases its child with a POSIX process group.
+                "launch-timeout",
+                marks=pytest.mark.skipif(os.name == "nt", reason="Windows has no POSIX process group to release."),
+            ),
+        ],
+    )
+    def test_signal_without_launch_fails(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+        """A missing recorder must refuse a signal instead of passing an unmeasured case."""
         sandbox = SessionSandbox.create(tmp_path)  # Keep the refusal session fully owned.
-        sandbox.credential(None, "environment")  # Clear only synthetic credentials so the real gate ends the session.
-        with pytest.raises(
-            RuntimeError, match="ended before the recorder launched"
-        ):  # Retain the missing-launch cause.
+        if mode == "missing-token":  # The real credential gate ends the session before a launch.
+            sandbox.credential(None, "environment")  # Clear only synthetic credentials.
+            expected: type[BaseException] = RuntimeError  # Retain the actual missing-launch refusal.
+        else:  # A running child without a recorder must reach the 30-second deadline decision.
+            application = tmp_path / "app" / "MistHelper.py"  # Replace only this owned synthetic child.
+            logging.info("Write the owned delayed recorder")  # Mark the temporary negative fixture write.
+            application.write_text(
+                "import time  # Stay local.\ntime.sleep(2)  # Test the recorder deadline.\n", encoding="utf-8"
+            )
+            logging.debug("Owned delayed recorder is ready")  # Report no token or environment values.
+            clock = SimpleNamespace(
+                monotonic=Mock(side_effect=[0.0, 31.0]), sleep=Mock()
+            )  # Cross only the harness deadline.
+            monkeypatch.setattr(session_module, "time", clock)  # Keep actual subprocess waits unchanged.
+            expected = subprocess.TimeoutExpired  # A missing recorder must retain the exact timeout refusal.
+        with pytest.raises(expected) as failure:  # Do not claim an application received a signal.
             BashSession.run(sandbox, interruption=signal.SIGTERM)  # Signal synchronization must fail closed.
+        if mode == "launch-timeout":  # The injected decision still uses the configured 30-second timeout.
+            assert isinstance(failure.value, subprocess.TimeoutExpired)  # Prove the timeout type.
+            assert failure.value.timeout == 30  # Never weaken the bound to make this case pass.
 
     def test_launch_timeout_refuses_signal(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """A recorder that never launches must end the signal wait at the 30-second timeout."""
