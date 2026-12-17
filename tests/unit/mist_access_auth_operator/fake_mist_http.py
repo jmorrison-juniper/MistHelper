@@ -1,8 +1,28 @@
-"""Fake HTTP objects shared by the mocked mistapi login tests. No test uses the network."""
+"""Fake HTTP objects and a fail-closed network guard for the mocked mistapi login tests."""
 
 from __future__ import annotations
 
+import socket
 from typing import Any
+
+
+def _refuse_network(*args: Any, **kwargs: Any) -> None:
+    """Fail any socket use, so a mocked test that reaches the network stops at once."""
+    raise AssertionError("Unexpected network access in a mocked mistapi test")
+
+
+def block_network(monkeypatch: Any) -> None:
+    """Patch the socket entry points for one test, and restore them after the test."""
+    monkeypatch.setattr(socket.socket, "connect", _refuse_network)  # Direct connections
+    monkeypatch.setattr(socket, "create_connection", _refuse_network)  # Library connections, such as requests
+    monkeypatch.setattr(socket, "getaddrinfo", _refuse_network)  # Name lookups before any connection
+
+
+def install_network_block() -> None:
+    """Patch the socket entry points for the life of a child process."""
+    socket.socket.connect = _refuse_network  # type: ignore[method-assign]  # Child processes have no monkeypatch
+    socket.create_connection = _refuse_network  # type: ignore[assignment]  # Same guard in the child
+    socket.getaddrinfo = _refuse_network  # type: ignore[assignment]  # Same guard in the child
 
 
 class FakeHttpResponse:

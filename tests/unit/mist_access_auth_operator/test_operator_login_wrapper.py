@@ -27,7 +27,7 @@ from src.mist.access.auth.operator.sdk_login import (
     REASON_NOT_VERIFIED,
     login_operator_session,
 )
-from tests.unit.mist_access_auth_operator.fake_mist_http import FakeHttpResponse, FakeHttpSession
+from tests.unit.mist_access_auth_operator.fake_mist_http import FakeHttpResponse, FakeHttpSession, block_network
 
 REPO_ROOT = Path(__file__).resolve().parents[3]  # Repository root, so the child process can import src and tests
 RAW_MARKER = "RAW-MIST-BODY-MARKER-7f3a"  # Synthetic text that must never reach the parent-visible result
@@ -198,9 +198,12 @@ def test_unreadable_self_response_fails_closed(monkeypatch: pytest.MonkeyPatch) 
 
 CHILD_SCRIPT = """
 import json, sys
+from tests.unit.mist_access_auth_operator.fake_mist_http import (
+    FakeHttpResponse, FakeHttpSession, install_network_block,
+)
+install_network_block()  # Any socket use in the child fails at once
 from mistapi import APISession
 from src.mist.access.auth.operator.sdk_login import login_operator_session
-from tests.unit.mist_access_auth_operator.fake_mist_http import FakeHttpResponse, FakeHttpSession
 
 payload = json.loads(sys.stdin.read())  # Synthetic inputs arrive on stdin, not on the command line
 routes = {path: FakeHttpResponse(status, body) for path, (status, body) in payload["routes"].items()}
@@ -209,6 +212,7 @@ session = APISession(host="api.mist.com", show_cli_notif=False)
 session._new_session = lambda: fake
 outcome = login_operator_session(session, payload["email"], payload["password"], payload.get("two_factor"))
 print("RESULT " + json.dumps({"authenticated": outcome.authenticated, "reason": outcome.reason}), flush=True)
+# The script ends here. The interpreter exits, and the in-memory HTTP session ends with it.
 """
 
 
@@ -228,7 +232,30 @@ def _run_child(payload: dict[str, Any]) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_child_process_returns_only_the_reason_code() -> None:
+def test_network_guard_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Any socket use in a mocked test raises, so an unmocked request cannot pass silently."""
+    import socket  # Local import keeps the guard check self-contained
+
+    block_network(monkeypatch)  # Re-apply the guard so this test proves the mechanism itself
+    with pytest.raises(AssertionError, match="Unexpected network access"):  # The guard must raise
+        socket.create_connection(("api.mist.com", 443), timeout=1)  # A real connection attempt is refused
+
+
+def test_child_exits_after_returning_the_result() -> None:
+    """The child prints one result and exits, so no authenticated session outlives the call."""
+    payload = {
+        "email": SYNTHETIC_EMAIL,
+        "password": SYNTHETIC_PASSWORD,
+        "routes": {
+            "/api/v1/login": [200, {}],  # Password accepted inside the child
+            "/api/v1/self": [200, {"id": "u1", "two_factor_required": False}],  # No MFA
+        },
+    }
+    completed = _run_child(payload)  # subprocess.run returns only after the child interpreter exits
+    assert completed.returncode == 0, completed.stderr  # The child ended normally
+    result_lines = [line for line in completed.stdout.splitlines() if line.startswith("RESULT ")]
+    assert result_lines == ['RESULT {"authenticated": true, "reason": "authenticated"}']  # One result, no session data
+
     """The parent sees the reason code. The child console may show Mist detail, but never the result."""
     payload = {
         "email": SYNTHETIC_EMAIL,
