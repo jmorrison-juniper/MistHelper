@@ -1,0 +1,55 @@
+"""Check compatible read-only fabric previews against one address mapping."""
+
+from copy import deepcopy
+
+import pytest
+
+from src.interfaces.campus_clone.domain.addressing.address_translation import AddressTranslation
+from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsPlanner
+from src.interfaces.campus_clone.planning.switch_bgp import SwitchBgpError, SwitchBgpPlanner
+
+
+def test_fabric_previews_keep_two_switch_peers_and_policy_names() -> None:
+    """Translate a shared underlay and retain both peer relationships without authorizing writes."""
+    fabric = {"underlay": {"subnet": "10.10.0.0/24", "as_base": 65000}}
+    switches = (
+        {
+            "type": "external",
+            "local_as": 65001,
+            "bfd_minimum_interval": 350,
+            "import_policy": "campus_in",
+            "neighbors": {"10.10.0.2": {"neighbor_as": 65002, "export_policy": "campus_out"}},
+        },
+        {
+            "type": "external",
+            "local_as": 65002,
+            "bfd_minimum_interval": 350,
+            "import_policy": "campus_in",
+            "neighbors": {"10.10.0.1": {"neighbor_as": 65001, "export_policy": "campus_out"}},
+        },
+    )
+    original = deepcopy((fabric, switches))
+    mapping = AddressTranslation("10.10.0.0/24", "192.0.2.0/24")
+    fabric_preview = EvpnOptionsPlanner().preview(fabric, mapping.translate_subnet)
+    switch_previews = tuple(SwitchBgpPlanner().preview(item, mapping.translate_address) for item in switches)
+
+    assert fabric_preview.options == {"underlay": {"subnet": "192.0.2.0/24", "as_base": 65000}}
+    assert switch_previews[0].configuration == {
+        **switches[0],
+        "neighbors": {"192.0.2.2": {"neighbor_as": 65002, "export_policy": "campus_out"}},
+    }
+    assert switch_previews[1].configuration == {
+        **switches[1],
+        "neighbors": {"192.0.2.1": {"neighbor_as": 65001, "export_policy": "campus_out"}},
+    }
+    assert (fabric, switches) == original
+    assert fabric_preview.complete is False
+    assert all(not preview.complete and not preview.write_authorized for preview in switch_previews)
+
+
+def test_unmapped_bgp_peer_stops_the_switch_preview() -> None:
+    """Reject an incomplete mapping rather than retain the production peer."""
+    mapping = AddressTranslation("10.10.0.0/24", "192.0.2.0/24")
+    source = {"type": "external", "local_as": 65001, "neighbors": {"10.11.0.1": {"neighbor_as": 65002}}}
+    with pytest.raises(SwitchBgpError):
+        SwitchBgpPlanner().preview(source, mapping.translate_address)
