@@ -40,3 +40,24 @@ class NetworkReferenceNames:
         except ValueError:
             return False
         return True
+
+
+class NetworkAccessFields:
+    """Validate only address-free access settings for incomplete previews."""
+
+    @staticmethod
+    def valid(source: dict[str, object]) -> bool:
+        """Reject unknown fields and implicit conversions in access objects."""
+        allowed = {
+            "internal_access": {"enabled"},
+            "internet_access": {"enabled", "restricted", "create_simple_service_policy"},
+        }
+        for key, fields in allowed.items():
+            if key not in source:
+                continue
+            value = source[key]
+            if not isinstance(value, dict) or set(value) - fields:
+                return False
+            if any(type(setting) is not bool for setting in value.values()):
+                return False
+        return True

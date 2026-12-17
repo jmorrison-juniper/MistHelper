@@ -71,6 +71,8 @@ The network preview accepts a name, a numeric VLAN, and explicit IPv4 and IPv6 s
 fields. It also preserves explicit `isolation` and `disallow_mist_services` Boolean fields.
 It preserves a bounded `routed_for_networks` list of network names without resolving those names.
 It rejects addresses, prefixes, and unresolved variables in that list.
+It preserves `internal_access.enabled` and the `internet_access` Boolean settings without defaults.
+It rejects NAT rules and does not resolve service policy dependencies.
 It preserves each gateway offset in a disjoint translated subnet. It rejects unresolved
 variables and all other fields. It does not check network dependencies, protected addresses,
 destination conflicts, or permissions. Its output is incomplete and does not authorize a write.
@@ -79,7 +81,8 @@ Its default representation omits configuration. Direct access and serialization 
 The network source projection validates the network and organization UUIDs and the supplied
 timestamps. It removes only `id`, `org_id`, `created_time`, and `modified_time` from the preview
 fields. It rejects unsupported fields and validator output that changes a field or its type.
-The projection freezes the network reference list and returns a fresh list for each configuration.
+The projection freezes the network references and access settings.
+It returns fresh lists and objects for each configuration.
 Its immutable field tuple does not prove inventory completeness or authorize a write.
 Its default representation omits configuration. Direct access and serialization still expose it.
 

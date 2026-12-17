@@ -28,6 +28,8 @@ def test_projected_network_can_enter_preview_without_source_metadata() -> None:
         "isolation": True,
         "disallow_mist_services": False,
         "routed_for_networks": ["campus", "services"],
+        "internal_access": {"enabled": False},
+        "internet_access": {"enabled": True, "restricted": False},
     }
     original = deepcopy(record)
     projection = NetworkSourceProjector(NetworkFields.validate).project(record, ORG)
@@ -44,13 +46,19 @@ def test_projected_network_can_enter_preview_without_source_metadata() -> None:
         "isolation": True,
         "disallow_mist_services": False,
         "routed_for_networks": ["campus", "services"],
+        "internal_access": {"enabled": False},
+        "internet_access": {"enabled": True, "restricted": False},
     }
     configuration["name"] = "changed"
     references = configuration["routed_for_networks"]
     assert isinstance(references, list)
     references.append("changed")
+    access = configuration["internal_access"]
+    assert isinstance(access, dict)
+    access["enabled"] = True
     assert projection.configuration()["name"] == "users"
     assert projection.configuration()["routed_for_networks"] == ["campus", "services"]
+    assert projection.configuration()["internal_access"] == {"enabled": False}
     assert projection.resource_id == NETWORK
     assert projection.org_id == ORG
     assert projection.complete is False
@@ -70,6 +78,10 @@ def test_projected_network_can_enter_preview_without_source_metadata() -> None:
         {"modified_time": True},
         {"created_time": float("inf")},
         {"hosts": {"private": "must not be discarded"}},
+        {"internet_access": {"nat": {"enabled": True}}},
+        {"internet_access": {"destination_nat": {}}},
+        {"internet_access": {"static_nat": {}}},
+        {"internal_access": {"enabled": 1}},
         {"name": "{{ variable }}"},
     ],
 )
@@ -123,3 +135,19 @@ def test_validator_cannot_change_routing_references_in_place() -> None:
     with pytest.raises(NetworkSourceError):
         NetworkSourceProjector(mutate).project(record, ORG)
     assert record["routed_for_networks"] == ["campus"]
+
+
+def test_validator_cannot_change_access_settings_in_place() -> None:
+    """Reject changes to nested flags without changing the source record."""
+    record = {"id": NETWORK, "org_id": ORG, "name": "users", "internal_access": {"enabled": True}}
+
+    def mutate(configuration: object) -> dict[str, object]:
+        assert isinstance(configuration, dict)
+        access = configuration["internal_access"]
+        assert isinstance(access, dict)
+        access["enabled"] = False
+        return configuration
+
+    with pytest.raises(NetworkSourceError):
+        NetworkSourceProjector(mutate).project(record, ORG)
+    assert record["internal_access"] == {"enabled": True}
