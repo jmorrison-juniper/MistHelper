@@ -65,13 +65,10 @@ class TestBashSyntax:
         owned.__exit__(None, None, None)  # Unstarted cleanup must leave every unrelated process alone.
         assert owned.process is None and owned.handle is None  # No resource may leak after the refusal.
 
-    @pytest.mark.skipif(  # Windows has no POSIX process group to release.
-        os.name == "nt", reason="Windows has no POSIX process group, so owned descendant cleanup is POSIX-only."
-    )
     def test_owned_cleanup_after_timeout(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """A failed 30-second wait must release only its owned process group."""
+        """A failed 30-second wait must release only its owned process tree."""
         sandbox = SessionSandbox.create(tmp_path, ((0, 2.0),))  # Keep the actual child alive for the refusal decision.
-        with OwnedProcess(sandbox, BashSession.SCRIPT) as owned:  # Own the exact group before injecting a wait failure.
+        with OwnedProcess(sandbox, BashSession.SCRIPT) as owned:  # Own the exact tree before injecting a wait failure.
             assert isinstance(owned.process, subprocess.Popen)
             assert owned.process.pid > 0
             with monkeypatch.context() as patcher:  # Restore the real wait before the context performs cleanup.
@@ -79,17 +76,16 @@ class TestBashSyntax:
                 with pytest.raises(subprocess.TimeoutExpired) as failure:  # Keep the 30-second refusal explicit.
                     owned.wait()  # Inject a harness wait failure, not a production script change.
                 assert failure.value.timeout == 30  # The harness timeout must stay at the required value.
-        assert owned.process.returncode == -signal.SIGKILL
+        assert owned.process.poll() is not None  # The owned child must be reaped on every platform.
+        if os.name != "nt":  # POSIX reports the signal that the cleanup sent to the process group.
+            assert owned.process.returncode == -signal.SIGKILL
         assert owned.handle.closed is True
 
     @pytest.mark.parametrize(
         "mode",
         [
             "missing-token",
-            pytest.param(  # The timeout path releases its child with a POSIX process group.
-                "launch-timeout",
-                marks=pytest.mark.skipif(os.name == "nt", reason="Windows has no POSIX process group to release."),
-            ),
+            "launch-timeout",
         ],
     )
     def test_signal_without_launch_fails(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
@@ -257,6 +253,10 @@ issue4531_clock() {
     esac
 }
 trap 'issue4531_clock "$BASH_COMMAND"' DEBUG
+# Record each requested restart delay without waiting, so the Windows test budget covers only real work.
+sleep() {
+    printf '[TEST CLOCK] sleep=%s\\n' "$1"
+}
 """  # Change only clock inputs through the existing owned configuration reader.
 
     @staticmethod

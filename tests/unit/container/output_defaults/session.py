@@ -271,12 +271,25 @@ class OwnedProcess:
     ) -> None:
         """Stop only this context's unfinished descendants and close its log."""
         if self.process is not None and self.process.poll() is None:  # A timeout must not leave this child running.
-            logging.info("Stop unfinished owned process group %s", self.process.pid)  # Mark exact owned cleanup.
-            os.killpg(self.process.pid, signal.SIGKILL)  # The new session contains only this harness's descendants.
+            logging.info("Stop unfinished owned process tree %s", self.process.pid)  # Mark exact owned cleanup.
+            self.stop_tree()  # Kill only this PID and its descendants on every platform.
             self.process.wait(timeout=BashSession.TIMEOUT)  # Reap the exact owned child.
-            logging.debug("Stopped owned process group %s", self.process.pid)  # Report the completed cleanup.
+            logging.debug("Stopped owned process tree %s", self.process.pid)  # Report the completed cleanup.
         if self.handle is not None:  # Context setup may fail before an output handle opens.
             self.handle.close()  # Release the owned output file on success and failure.
+
+    def stop_tree(self) -> None:
+        """Kill the owned PID and its descendants without matching any process name."""
+        assert self.process is not None  # A stop must never target an absent or unrelated PID.
+        if sys.platform == "win32":  # Windows has no process group signal, so walk the owned PID tree.
+            subprocess.run(  # Kill by PID and tree only, because an image name can match another process.
+                ["taskkill", "/PID", str(self.process.pid), "/T", "/F"],  # Target this harness's PID only.
+                capture_output=True,  # Keep taskkill output out of the test log.
+                check=False,  # A process that already exited must not raise here.
+            )
+            self.process.kill()  # Backstop the owned PID if taskkill could not stop it.
+        else:
+            os.killpg(self.process.pid, signal.SIGKILL)  # The new session contains only this harness's descendants.
 
 
 class BashSession:
