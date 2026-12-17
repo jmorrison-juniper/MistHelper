@@ -188,6 +188,8 @@ def test_http_4xx_and_http_5xx_large_membership_failure_stops_before_settings_wr
     assert [uri for uri, query in session.reads].count(failed_uri) == 1
 
 
+# Measured 189 to 239 s on Windows, over the 120 s default; 360 s bounds this one scale case.
+@pytest.mark.timeout(360)
 def test_realistic_4001_site_policy_backup_restore_pipeline_has_complete_ordered_calls(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
