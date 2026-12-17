@@ -7,6 +7,7 @@ import logging
 from mistapi import APISession
 from mistapi.api.v1.sites import sites as site_api
 
+from src.interfaces.campus_clone.cli.component_selection import ComponentSelectionCli
 from src.interfaces.campus_clone.cli.device_selection import DeviceSelectionCli
 from src.interfaces.campus_clone.cli.models import CloneSelection, OperatorContext, SelectionOutcome, SelectionStatus
 from src.interfaces.campus_clone.cli.selector import CloneSelectionCli, DiscoveryProviders, SelectionConsole
@@ -117,9 +118,13 @@ class ReadOnlyDeviceSelection:
         outcome = DeviceSelectionCli(self._console, DeviceSelector().resolve).run(
             selection.source_site.scope_id, devices
         )
+        if outcome.status is not SelectionStatus.SELECTED:
+            return SelectionOutcome(status=outcome.status, reason=outcome.reason)
+        components = ComponentSelectionCli(self._console).run()
         return SelectionOutcome(
-            status=outcome.status,
-            reason=outcome.reason,
-            selection=selection if outcome.status is SelectionStatus.SELECTED else None,
-            selected_devices=outcome.device_ids,
+            status=components.status,
+            reason=components.reason,
+            selection=selection if components.status is SelectionStatus.SELECTED else None,
+            selected_devices=outcome.device_ids if components.status is SelectionStatus.SELECTED else (),
+            selected_components=components.components,
         )

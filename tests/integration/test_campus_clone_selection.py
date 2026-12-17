@@ -24,7 +24,7 @@ class Console:
 
     def __init__(self) -> None:
         """Store the choices and start an empty output record."""
-        self.answers = iter(["1", "1", "1", "2", "1", "type:switch"])
+        self.answers = iter(["1", "1", "1", "2", "1", "type:switch", "1,5,6"])
         self.lines: list[str] = []
 
     def ask(self, prompt: str) -> str:
@@ -75,6 +75,7 @@ def test_selects_scopes_from_real_discovery_records() -> None:
     )
     assert outcome.write_authorized is False
     assert outcome.selected_devices == (DEVICE_ID,)
+    assert outcome.selected_components == ("fabric_topology", "networks", "routing")
     assert [call.kwargs["uri"] for call in session.mist_get.call_args_list] == [
         "/api/v1/self",
         f"/api/v1/msps/{MSP}/orgs",
@@ -86,6 +87,21 @@ def test_selects_scopes_from_real_discovery_records() -> None:
     ]
     assert [call[0] for call in session.method_calls] == ["mist_get"] * 7
     assert any("Cloning is not available" in line for line in console.lines)
+
+
+def test_component_cancellation_discards_scope_and_devices() -> None:
+    """A cancelled component request does not return a partial selection."""
+    session = Mock(spec=APISession)
+    session.mist_get.side_effect = sdk_response
+    console = Console()
+    console.answers = iter(["1", "1", "1", "2", "1", "type:switch", "q"])
+    outcome = ReadOnlySelection(session, console).run()
+    assert outcome.status is SelectionStatus.CANCELLED
+    assert outcome.selection is None
+    assert outcome.selected_devices == ()
+    assert outcome.selected_components == ()
+    assert outcome.write_authorized is False
+    assert all(call[0] == "mist_get" for call in session.method_calls)
 
 
 @pytest.mark.parametrize("failed_site", [SOURCE_SITE, DEST_SITE])

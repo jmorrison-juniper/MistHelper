@@ -4,6 +4,10 @@
 
 `Selection.operator` identifies the authenticated operator. `Selection.source` and `Selection.destination` hold distinct organization and site identifiers. `Selection.components`, `Selection.devices`, and `Selection.device_types` record explicit choices. At least one device identifier or supported device type is required. When the operator selects both, the selected devices are the union of the explicit devices and the devices of the selected types. The system must show the resolved device list before confirmation.
 
+The disconnected CLI selection records requested component categories after device selection.
+Those requests do not prove component support, dependency coverage, or write authorization.
+Cancellation discards the scope, devices, and component requests from the final outcome.
+
 ## Evidence
 
 `Evidence.scope` identifies the observed organization and site. `Evidence.observed_at` records UTC time. `Evidence.complete` is true only after every required page and dependency is read. `Evidence.fingerprint` binds normalized evidence to the plan.

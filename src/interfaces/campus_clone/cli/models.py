@@ -9,7 +9,8 @@ UNAVAILABLE_NOTICE: tuple[str, ...] = (
     "Cloning is not available in this increment.",  # The clone step is not built yet
     "The full clone plan is not available in this increment.",  # The plan step is not built yet
     "Scope selection alone does not select devices.",  # A separate device selection is necessary
-    "Component selection is not available in this increment.",  # Component choice is not built yet
+    "Scope selection alone does not select components.",  # A separate component selection is necessary
+    "Component choices do not establish clone support or resolve dependencies.",
     "Confirmation is not available in this increment.",  # No confirmation step exists yet
     "Writes are not available in this increment.",  # No write path exists in this package
     "This selection does not authorize any write.",  # Operators must not read a selection as write approval
@@ -70,6 +71,7 @@ class SelectionOutcome:
     reason: str  # Operator-safe sentence that explains the status
     selection: CloneSelection | None = None  # Chosen scopes, present only when the status is SELECTED
     selected_devices: tuple[str, ...] = ()  # Candidate IDs selected after the scope checks
+    selected_components: tuple[str, ...] = ()  # Requested categories do not establish clone support
     unavailable: tuple[str, ...] = UNAVAILABLE_NOTICE  # Features that this increment does not provide
     unverified: tuple[str, ...] = UNVERIFIED_CLAIMS  # Caller-supplied inputs that this increment does not verify
     not_proven: tuple[str, ...] = NOT_PROVEN_LIMITS  # Claims that the caller must not treat as proven
