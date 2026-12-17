@@ -103,7 +103,7 @@ def test_failed_discovery_is_an_error_not_an_empty_account(page: Any, licensing_
     expect(page.get_by_test_id("history-discovery-errors")).to_contain_text("listMspOrgs returned HTTP 403.")
     expect(page.get_by_test_id("history-org-checkbox")).to_have_count(0)  # Nothing is offered for export.
     expect(page.get_by_test_id("history-export-button")).to_be_disabled()
-    expect(page.get_by_test_id("history-status")).not_to_contain_text("No accessible organization")
+    assert "No accessible organization" not in page.get_by_test_id("history-status").inner_text()
 
 
 def test_partial_discovery_keeps_the_organizations_and_warns(page: Any, licensing_portal_url: str) -> None:
@@ -123,7 +123,7 @@ def test_partial_discovery_keeps_the_organizations_and_warns(page: Any, licensin
     expect(page.get_by_test_id("history-status")).not_to_contain_text(
         "Choose organizations"
     )  # No claim of completeness.
-    expect(page.get_by_test_id("history-discovery-errors")).to_contain_text("HTTP 500")
+    assert "HTTP 500" in page.get_by_test_id("history-discovery-errors").inner_text()
 
 
 def test_non_json_export_failure_restores_controls_and_hides_old_links(page: Any, licensing_portal_url: str) -> None:
@@ -140,7 +140,7 @@ def test_non_json_export_failure_restores_controls_and_hides_old_links(page: Any
     expect(page.get_by_test_id("history-status")).to_have_attribute("data-tone", "error")
     expect(page.get_by_test_id("history-status")).to_contain_text("The export failed (HTTP 500).")
     expect(page.get_by_test_id("history-download-link")).to_have_count(0)  # Old links are gone.
-    expect(page.get_by_test_id("history-export-button")).to_be_enabled()  # The operator can try again.
+    assert page.get_by_test_id("history-export-button").is_enabled()  # The operator can try again.
 
 
 def test_network_failure_during_export_restores_controls(page: Any, licensing_portal_url: str) -> None:
@@ -151,4 +151,4 @@ def test_network_failure_during_export_restores_controls(page: Any, licensing_po
     expect(page.get_by_test_id("history-status")).to_have_attribute("data-tone", "error")
     expect(page.get_by_test_id("history-status")).to_contain_text("could not reach the portal")
     expect(page.get_by_test_id("history-download-link")).to_have_count(0)
-    expect(page.get_by_test_id("history-export-button")).to_be_enabled()
+    assert page.get_by_test_id("history-export-button").is_enabled()
