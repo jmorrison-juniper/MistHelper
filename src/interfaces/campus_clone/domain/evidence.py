@@ -44,7 +44,7 @@ class Evidence:
     observed_at: datetime
     normalized: InitVar[bytes]
     complete: bool = field(init=False, default=False)
-    fingerprint: str = field(init=False)
+    fingerprint: str = field(init=False, repr=False)
 
     def __post_init__(self, normalized: bytes) -> None:
         """Validate the record and discard its input after calculating the digest."""

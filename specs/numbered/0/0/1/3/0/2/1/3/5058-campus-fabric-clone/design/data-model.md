@@ -11,6 +11,7 @@
 The current evidence record permits incomplete records only. It stores a digest, not raw content.
 The record does not prove inventory completeness or authorize a write.
 The digest covers caller-supplied bytes. Treat the digest as sensitive configuration.
+The default representation omits the fingerprint. Direct access and serialization still expose it.
 
 ## AddressMapping
 
