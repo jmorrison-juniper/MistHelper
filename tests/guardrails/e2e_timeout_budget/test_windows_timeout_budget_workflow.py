@@ -90,13 +90,13 @@ class TimeoutBudgetWorkflowPolicy:
             "python -m pytest -q",
             "--junitxml=",
             "tests/guardrails/e2e_timeout_budget/test_timeout_budget.py",
-            "total == 7",
+            "total == 8",
             "skipped == 0",
             "failures == 0",
             "errors == 0",
         )  # Require the full module and exact result counts.
         if not all(token in test_run for token in required):  # Check the result policy.
-            findings.append("Seven tests must pass without skips, failures, or errors.")  # Name result failure.
+            findings.append("Eight tests must pass without skips, failures, or errors.")  # Name result failure.
         return findings  # Return every acceptance execution error.
 
     @staticmethod
@@ -216,16 +216,17 @@ class TestWindowsTimeoutBudgetWorkflow:
     @pytest.mark.parametrize(
         ("xml_content", "expected_return_code"),
         [
-            ('<testsuites><testsuite tests="7" skipped="0" failures="0" errors="0"/></testsuites>', 0),
+            ('<testsuites><testsuite tests="8" skipped="0" failures="0" errors="0"/></testsuites>', 0),
             ('<testsuites><testsuite skipped="0" failures="0" errors="0"/></testsuites>', 1),
-            ('<testsuites><testsuite tests="7" failures="0" errors="0"/></testsuites>', 1),
-            ('<testsuites><testsuite tests="7" skipped="0" errors="0"/></testsuites>', 1),
-            ('<testsuites><testsuite tests="7" skipped="0" failures="0"/></testsuites>', 1),
+            ('<testsuites><testsuite tests="8" failures="0" errors="0"/></testsuites>', 1),
+            ('<testsuites><testsuite tests="8" skipped="0" errors="0"/></testsuites>', 1),
+            ('<testsuites><testsuite tests="8" skipped="0" failures="0"/></testsuites>', 1),
             ('<testsuites><testsuite tests="0" skipped="0" failures="0" errors="0"/></testsuites>', 1),
-            ('<testsuites><testsuite tests="6" skipped="0" failures="0" errors="0"/></testsuites>', 1),
-            ('<testsuites><testsuite tests="7" skipped="1" failures="0" errors="0"/></testsuites>', 1),
-            ('<testsuites><testsuite tests="7" skipped="0" failures="1" errors="0"/></testsuites>', 1),
-            ('<testsuites><testsuite tests="7" skipped="0" failures="0" errors="1"/></testsuites>', 1),
+            ('<testsuites><testsuite tests="7" skipped="0" failures="0" errors="0"/></testsuites>', 1),
+            ('<testsuites><testsuite tests="9" skipped="0" failures="0" errors="0"/></testsuites>', 1),
+            ('<testsuites><testsuite tests="8" skipped="1" failures="0" errors="0"/></testsuites>', 1),
+            ('<testsuites><testsuite tests="8" skipped="0" failures="1" errors="0"/></testsuites>', 1),
+            ('<testsuites><testsuite tests="8" skipped="0" failures="0" errors="1"/></testsuites>', 1),
             (None, 1),
             ("<testsuites>", 1),
         ],
@@ -237,6 +238,7 @@ class TestWindowsTimeoutBudgetWorkflow:
             "missing-errors",
             "zero-tests",
             "wrong-count",
+            "extra-test",
             "skipped",
             "failed",
             "errored",
