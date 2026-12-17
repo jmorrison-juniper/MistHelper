@@ -70,6 +70,16 @@ Out of scope:
   Destination writes stay disabled until integration and a verified MSP operator check exist.
 - **Personal API token only.** The spec requires a verified MSP operator. A personal
   token does not prove the MSP role. The MSP login flow is not built.
+- **Password and MFA login contract (mocked, `tests/unit/mist_access_auth_operator/test_sdk_login_contract.py`).**
+  `APISession.login_with_return` does not prompt when the password is absent. It returns
+  `credentials are missing`. It refuses an MFA account when no code is sent, and it returns the raw
+  `/api/v1/self` body as `error`. A correct code completes the login. A rejected code stops before
+  `/api/v1/self`. The login already set the Mist HTTP cookies before the MFA check, so the portal must
+  discard the SDK client whenever `authenticated` is false. The method `login()` calls `_getself`, which
+  prompts on stdin, so the portal must not call it. A set `MIST_APITOKEN` takes the token branch and
+  ignores the password, so the portal must build its client with no environment token.
+  Console output: a failed login prints the Mist `detail` through `CONSOLE.error`. The portal must not
+  enable debug console logging.
 - **SDK response logging (issue #5143).** `mistapi.APIResponse.__init__` prints the full
   response body with `console.debug` on an HTTP status of 400 or more, or when the body has an
   `error` field. `mist_get("/api/v1/self")` uses that path. The module cannot suppress that
