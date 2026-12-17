@@ -5,12 +5,12 @@ from typing import Any
 
 import pytest
 
-from src.interfaces.campus_clone.discovery.inventory_pages import (
+from src.interfaces.campus_clone.discovery.inventory_pages.schemas import (
     InventoryEvidenceError,
     InventoryPage,
-    InventoryPageValidator,
     InventoryRecord,
 )
+from src.interfaces.campus_clone.discovery.inventory_pages.validator import InventoryPageValidator
 
 SCOPE = "site:site-prod"  # Explicit resource scope that every test page shares
 PAGE_SIZE = 5  # Small page size so multi-page cases stay short
