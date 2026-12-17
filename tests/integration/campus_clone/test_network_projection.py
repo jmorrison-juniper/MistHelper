@@ -1,0 +1,99 @@
+"""Verify that supported network records can enter a read-only preview."""
+
+from copy import deepcopy
+from unittest.mock import Mock
+
+import pytest
+
+from src.interfaces.campus_clone.domain.addressing.address_translation import AddressTranslation
+from src.interfaces.campus_clone.planning.routing.network import NetworkFields, NetworkPreviewPlanner
+from src.interfaces.campus_clone.planning.routing.network_source import NetworkSourceError, NetworkSourceProjector
+
+ORG = "11111111-1111-4111-8111-111111111111"
+NETWORK = "22222222-2222-4222-8222-222222222222"
+OTHER = "33333333-3333-4333-8333-333333333333"
+
+
+def test_projected_network_can_enter_preview_without_source_metadata() -> None:
+    """Keep source metadata outside the translated configuration."""
+    record = {
+        "id": NETWORK,
+        "org_id": ORG,
+        "created_time": 1,
+        "modified_time": 2.5,
+        "name": "users",
+        "vlan_id": 25,
+        "subnet": "10.1.0.0/24",
+        "gateway": "10.1.0.1",
+    }
+    original = deepcopy(record)
+    projection = NetworkSourceProjector(NetworkFields.validate).project(record, ORG)
+    translation = AddressTranslation("10.1.0.0/24", "192.0.2.0/24")
+    configuration = projection.configuration()
+    preview = NetworkPreviewPlanner().preview(
+        configuration, translation.translate_subnet, translation.translate_address
+    )
+    assert preview.network == {
+        "name": "users",
+        "vlan_id": 25,
+        "subnet": "192.0.2.0/24",
+        "gateway": "192.0.2.1",
+    }
+    configuration["name"] = "changed"
+    assert projection.configuration()["name"] == "users"
+    assert projection.resource_id == NETWORK
+    assert projection.org_id == ORG
+    assert projection.complete is False
+    assert projection.write_authorized is False
+    assert NETWORK not in repr(projection)
+    assert "users" not in repr(projection)
+    assert record == original
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"org_id": OTHER},
+        {"org_id": None},
+        {"id": "invalid"},
+        {"created_time": -1},
+        {"modified_time": True},
+        {"created_time": float("inf")},
+        {"hosts": {"private": "must not be discarded"}},
+        {"name": "{{ variable }}"},
+    ],
+)
+def test_unverified_or_unsupported_network_is_rejected(change: dict[str, object]) -> None:
+    """Do not discard unsupported configuration or accept invalid scope metadata."""
+    record: dict[str, object] = {"id": NETWORK, "org_id": ORG, "name": "users"}
+    record.update(change)
+    with pytest.raises(NetworkSourceError) as error:
+        NetworkSourceProjector(NetworkFields.validate).project(record, ORG)
+    assert "must not be discarded" not in str(error.value)
+    assert error.value.__context__ is None
+
+
+def test_invalid_scope_is_rejected_before_field_validation() -> None:
+    """A bad expected organization cannot reach the injected validator."""
+    validate = Mock()
+    with pytest.raises(NetworkSourceError):
+        NetworkSourceProjector(validate).project({"id": NETWORK, "org_id": ORG, "name": "users"}, "invalid")
+    validate.assert_not_called()
+
+
+def test_invalid_configuration_does_not_expose_callback_error(caplog: pytest.LogCaptureFixture) -> None:
+    """Drop private configuration from the validator exception and logs."""
+    validate = Mock(side_effect=ValueError("private-configuration"))
+    with pytest.raises(NetworkSourceError) as error:
+        NetworkSourceProjector(validate).project({"id": NETWORK, "org_id": ORG, "name": "users"}, ORG)
+    assert "private-configuration" not in str(error.value)
+    assert error.value.__context__ is None
+    assert "private-configuration" not in caplog.text
+
+
+@pytest.mark.parametrize("validated", [{"name": "users"}, {"name": "users", "vlan_id": True}])
+def test_validator_cannot_remove_or_change_field_type(validated: dict[str, object]) -> None:
+    """Reject a validator that changes a field or removes it from the projection."""
+    record = {"id": NETWORK, "org_id": ORG, "name": "users", "vlan_id": 1}
+    with pytest.raises(NetworkSourceError):
+        NetworkSourceProjector(Mock(return_value=validated)).project(record, ORG)

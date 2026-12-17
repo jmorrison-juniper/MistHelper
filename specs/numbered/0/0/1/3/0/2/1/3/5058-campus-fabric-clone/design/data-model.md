@@ -73,6 +73,12 @@ variables and all other fields. It does not check network dependencies, protecte
 destination conflicts, or permissions. Its output is incomplete and does not authorize a write.
 Its default representation omits configuration. Direct access and serialization still expose it.
 
+The network source projection validates the network and organization UUIDs and the supplied
+timestamps. It removes only `id`, `org_id`, `created_time`, and `modified_time` from the preview
+fields. It rejects unsupported fields and validator output that changes a field or its type.
+Its immutable field tuple does not prove inventory completeness or authorize a write.
+Its default representation omits configuration. Direct access and serialization still expose it.
+
 ## Approval
 
 `Approval.operator`, `Approval.destination`, and `Approval.plan_fingerprint` bind the authorization to one plan. `Approval.confirmation` must equal `CONFIRM`. Approval is single use.
