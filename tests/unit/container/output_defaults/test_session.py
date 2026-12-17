@@ -107,17 +107,6 @@ class TestBashSyntax:
             assert owned.process.returncode == -signal.SIGKILL
         assert owned.handle.closed is True
 
-    def test_named_survivor_refuses_cleanup(self, tmp_path: Path) -> None:
-        """A taskkill-named PID that still runs must refuse the cleanup, even after a nonzero exit."""
-        sandbox = SessionSandbox.create(tmp_path, ((0, 0.0),))  # Keep this refusal fully owned.
-        owned = OwnedProcess(sandbox, BashSession.SCRIPT)  # Own a stop decision without starting Bash.
-        owned.process = SimpleNamespace(pid=os.getpid())  # Use this live test PID as the owned root.
-        refusal = subprocess.CompletedProcess(  # Simulate taskkill naming this live PID as failed.
-            ["taskkill"], 128, "", f"ERROR: The process with PID {os.getpid()} could not be terminated."
-        )
-        with pytest.raises(RuntimeError, match="still running PIDs"):  # A live named PID must refuse cleanup.
-            owned.require_named_exit(refusal)  # Judge the refusal through the real decision path.
-
     def test_descendant_probe_fails_closed(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A failed process query must raise instead of reporting a live descendant as exited."""
         refusal = subprocess.CompletedProcess(["query"], 1, "", "synthetic query refusal")  # Simulate a refused query.
@@ -171,42 +160,32 @@ class TestBashSyntax:
             remove_exact_pid(owned.process.pid)  # Remove only the owned root PID after the test.
             owned.process.wait(timeout=BashSession.TIMEOUT)  # Reap the owned root.
 
-    @pytest.mark.parametrize(
-        "mode",
-        [
-            "missing-token",
-            pytest.param(  # Git Bash trees can resist taskkill, so this Windows case stays a recorded platform limit.
-                "launch-timeout",
-                marks=pytest.mark.skipif(
-                    os.name == "nt",
-                    reason="Windows Git Bash trees can resist taskkill by PID; this case needs its own harness.",
-                ),
-            ),
-        ],
-    )
-    def test_signal_without_launch_fails(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
-        """A missing recorder must refuse a signal instead of passing an unmeasured case."""
+    def test_signal_without_launch_fails(self, tmp_path: Path) -> None:
+        """A missing launch must refuse a signal instead of passing an unmeasured case."""
         sandbox = SessionSandbox.create(tmp_path)  # Keep the refusal session fully owned.
-        if mode == "missing-token":  # The real credential gate ends the session before a launch.
-            sandbox.credential(None, "environment")  # Clear only synthetic credentials.
-            expected: type[BaseException] = RuntimeError  # Retain the actual missing-launch refusal.
-        else:  # A running child without a recorder must reach the 30-second deadline decision.
-            application = tmp_path / "app" / "MistHelper.py"  # Replace only this owned synthetic child.
-            logging.info("Write the owned delayed recorder")  # Mark the temporary negative fixture write.
-            application.write_text(
-                "import time  # Stay local.\ntime.sleep(2)  # Test the recorder deadline.\n", encoding="utf-8"
-            )
-            logging.debug("Owned delayed recorder is ready")  # Report no token or environment values.
-            clock = SimpleNamespace(
-                monotonic=Mock(side_effect=[0.0, 31.0]), sleep=Mock()
-            )  # Cross only the harness deadline.
-            monkeypatch.setattr(session_module, "time", clock)  # Keep actual subprocess waits unchanged.
-            expected = subprocess.TimeoutExpired  # A missing recorder must retain the exact timeout refusal.
-        with pytest.raises(expected) as failure:  # Do not claim an application received a signal.
+        sandbox.credential(None, "environment")  # Clear only synthetic credentials so the real gate ends the session.
+        with pytest.raises(
+            RuntimeError, match="ended before the recorder launched"
+        ):  # Retain the missing-launch cause.
             BashSession.run(sandbox, interruption=signal.SIGTERM)  # Signal synchronization must fail closed.
-        if mode == "launch-timeout":  # The injected decision still uses the configured 30-second timeout.
-            assert isinstance(failure.value, subprocess.TimeoutExpired)  # Prove the timeout type.
+
+    def test_launch_timeout_refuses_signal(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A recorder that never launches must end the signal wait at the 30-second timeout."""
+        sandbox = SessionSandbox.create(tmp_path, ((0, 0.0),))  # Keep the never-launching tree owned.
+        clock = SimpleNamespace(
+            monotonic=Mock(side_effect=[0.0, 31.0]), sleep=Mock()
+        )  # Cross only the harness deadline.
+        command = [
+            sys.executable,
+            "-c",
+            "import time; time.sleep(120)",
+        ]  # A Python tree that never writes a launch record.
+        with OwnedProcess(sandbox, BashSession.SCRIPT, command=command) as owned:  # Own the tree for the signal wait.
+            monkeypatch.setattr(session_module, "time", clock)  # Keep actual subprocess waits unchanged.
+            with pytest.raises(subprocess.TimeoutExpired) as failure:  # The missing launch must refuse the signal.
+                owned.interrupt(signal.SIGTERM)  # Wait only for this owned recorder, which never appears.
             assert failure.value.timeout == 30  # Never weaken the bound to make this case pass.
+        assert owned.process.poll() is not None  # The owned tree must be reaped after the refusal.
 
 
 @pytest.mark.timeout(30)

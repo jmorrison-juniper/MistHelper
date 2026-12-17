@@ -240,17 +240,6 @@ def pid_alive_by_signal(pid: int, detail: str) -> bool:
     raise RuntimeError(f"ps query failed for live PID {pid}: {detail}")  # Refuse an unproven state.
 
 
-def process_image(pid: int) -> str:
-    """Return the image name of one PID for diagnostics on Windows, or unknown."""
-    if os.name != "nt":  # Image names come from tasklist, which exists on Windows only.
-        return "unknown"
-    result = subprocess.run(  # Ask for this PID only, never by name.
-        ["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True, check=False
-    )
-    fields = result.stdout.split()  # The first column is the image name.
-    return fields[0] if result.returncode == 0 and fields else "unknown"
-
-
 class OwnedProcess:
     """Own one isolated process group and release it on every exit path."""
 
@@ -340,36 +329,14 @@ class OwnedProcess:
             logging.debug(  # Report the taskkill exit code for this owned PID.
                 "taskkill returned %s for owned PID %s", result.returncode, self.process.pid
             )
-            if result.returncode != 0:  # A nonzero stop is unproven until every named PID is gone.
-                self.require_named_exit(result)  # Raise when any named or root PID still runs.
-        else:
-            os.killpg(self.process.pid, signal.SIGKILL)  # The new session contains only this harness's descendants.
-
-    def require_named_exit(self, result: subprocess.CompletedProcess[str]) -> None:
-        """Raise unless taskkill named PIDs and every one of them, with the root, has exited."""
-        assert self.process is not None  # A check must never run for an absent or unrelated PID.
-        detail = (result.stderr or result.stdout).strip()  # Keep the diagnostic text for the operator.
-        named = {int(pid) for pid in re.findall(r"PID (\d+)", result.stderr + result.stdout)}  # Read the failed PIDs.
-        if not named:  # Without a named PID, no evidence proves the tree exited.
-            raise RuntimeError(
-                f"owned process tree {self.process.pid} cleanup failed with taskkill exit "
-                f"{result.returncode}: {detail}"
-            )  # Refuse an unexplained failure instead of passing it.
-        deadline = time.monotonic() + 10  # Allow a PID that is exiting to leave the process table, within a bound.
-        while True:  # Re-probe until no named PID runs or the bound expires.
-            survivors = sorted(
-                pid for pid in named | {self.process.pid} if pid_alive(pid)
-            )  # Probe each PID by PID only.
-            if not survivors:  # Every named PID and the root have exited.
-                break
-            if time.monotonic() >= deadline:  # A PID still runs after the bound, so the tree is unproven.
-                names = [f"{pid} ({process_image(pid)})" for pid in survivors]  # Name each survivor for the operator.
+            if result.returncode != 0:  # Every nonzero stop is unproven, so refuse it without exception.
+                detail = (result.stderr or result.stdout).strip()  # Keep taskkill diagnostics for the operator.
                 raise RuntimeError(
                     f"owned process tree {self.process.pid} cleanup failed with taskkill exit "
-                    f"{result.returncode}: {detail}; still running PIDs {names}"
-                )  # Surface each survivor for the operator.
-            time.sleep(0.2)  # Pause briefly before the next probe.
-        logging.info("Named owned PIDs exited after taskkill exit %s", result.returncode)  # Record the race outcome.
+                    f"{result.returncode}: {detail}"
+                )  # Surface the failed cleanup instead of passing it.
+        else:
+            os.killpg(self.process.pid, signal.SIGKILL)  # The new session contains only this harness's descendants.
 
 
 class BashSession:
