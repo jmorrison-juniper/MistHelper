@@ -5,7 +5,11 @@ from types import SimpleNamespace
 import pytest
 import requests
 
-from src.interfaces.campus_clone.discovery.identity import IdentityDiscovery, IdentityDiscoveryError, MspGrant
+from src.interfaces.campus_clone.discovery.identity.behavior.reader import IdentityDiscovery
+from src.interfaces.campus_clone.discovery.identity.composition import IdentityDiscoveryComposition
+from src.interfaces.campus_clone.discovery.identity.schema.errors import IdentityDiscoveryError
+from src.interfaces.campus_clone.discovery.identity.schema.read_protocols import SelfReader
+from src.interfaces.campus_clone.discovery.identity.schema.records import MspGrant
 
 ADMIN_ID = "11111111-1111-1111-1111-111111111111"
 MSP_ID = "abcdefab-2222-2222-2222-222222222222"
@@ -14,6 +18,11 @@ MSP_ID = "abcdefab-2222-2222-2222-222222222222"
 def response(data: object, status: object = 200) -> SimpleNamespace:
     """Build an SDK-shaped response for the injected reader."""
     return SimpleNamespace(status_code=status, data=data)
+
+
+def build(reader: SelfReader) -> IdentityDiscovery:
+    """Compose the identity reader around one injected read function."""
+    return IdentityDiscoveryComposition(reader).discovery()
 
 
 def test_reads_identity_and_preserves_only_reported_msp_grants() -> None:
@@ -34,7 +43,7 @@ def test_reads_identity_and_preserves_only_reported_msp_grants() -> None:
             }
         )
 
-    result = IdentityDiscovery(read).discover(session)
+    result = build(read).discover(session)
     assert calls == [session]
     assert result.admin_id == ADMIN_ID
     assert result.grants == (MspGrant(MSP_ID, "read", None),)
@@ -47,7 +56,7 @@ def test_reads_identity_and_preserves_only_reported_msp_grants() -> None:
 def test_rejects_non_success_status(status: object) -> None:
     """Do not interpret a failed or invalid HTTP status as an identity."""
     with pytest.raises(IdentityDiscoveryError, match="HTTP 200"):
-        IdentityDiscovery(lambda _: response({}, status)).discover(object())
+        build(lambda _: response({}, status)).discover(object())
 
 
 @pytest.mark.parametrize(
@@ -67,7 +76,7 @@ def test_rejects_non_success_status(status: object) -> None:
 def test_rejects_missing_or_malformed_identity(data: object) -> None:
     """Reject missing identity evidence and malformed MSP grants."""
     with pytest.raises(IdentityDiscoveryError):
-        IdentityDiscovery(lambda _: response(data)).discover(object())
+        build(lambda _: response(data)).discover(object())
 
 
 def test_rejects_duplicate_grants_without_case_dependence() -> None:
@@ -76,12 +85,12 @@ def test_rejects_duplicate_grants_without_case_dependence() -> None:
     duplicate = {"scope": "msp", "msp_id": MSP_ID.upper(), "role": "read"}
     identity = {"admin_id": ADMIN_ID, "privileges": [grant, duplicate]}
     with pytest.raises(IdentityDiscoveryError, match="duplicate"):
-        IdentityDiscovery(lambda _: response(identity)).discover(object())
+        build(lambda _: response(identity)).discover(object())
 
 
 def test_empty_privileges_are_not_a_failed_read() -> None:
     """Keep an explicitly empty privilege list distinct from a missing list."""
-    result = IdentityDiscovery(lambda _: response({"admin_id": ADMIN_ID, "privileges": []})).discover(object())
+    result = build(lambda _: response({"admin_id": ADMIN_ID, "privileges": []})).discover(object())
     assert result.grants == ()
 
 
@@ -94,7 +103,7 @@ def test_transport_error_does_not_expose_exception_context(failure: type[Excepti
         raise failure("private transport detail")
 
     with pytest.raises(IdentityDiscoveryError) as captured:
-        IdentityDiscovery(read).discover(object())
+        build(read).discover(object())
     assert "private transport detail" not in str(captured.value)
     assert captured.value.__context__ is None
     assert captured.value.__cause__ is None
@@ -104,5 +113,5 @@ def test_missing_session_does_not_call_reader() -> None:
     """Stop before a request when no session exists."""
     calls: list[object] = []
     with pytest.raises(IdentityDiscoveryError, match="session is missing"):
-        IdentityDiscovery(lambda session: calls.append(session)).discover(None)
+        build(lambda session: calls.append(session)).discover(None)
     assert calls == []

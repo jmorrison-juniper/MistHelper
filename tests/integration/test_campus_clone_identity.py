@@ -5,7 +5,8 @@ from types import SimpleNamespace
 import pytest
 import requests
 
-from src.interfaces.campus_clone.discovery.identity import IdentityDiscovery, IdentityDiscoveryError
+from src.interfaces.campus_clone.discovery.identity.composition import IdentityDiscoveryComposition
+from src.interfaces.campus_clone.discovery.identity.schema.errors import IdentityDiscoveryError
 
 ADMIN_ID = "11111111-1111-1111-1111-111111111111"
 MSP_ID = "22222222-2222-2222-2222-222222222222"
@@ -29,7 +30,7 @@ class ReadOnlySession:
 def test_installed_sdk_uses_only_the_self_read_endpoint() -> None:
     """The actual SDK reader sends one GET and returns the reported identity."""
     session = ReadOnlySession(200)
-    result = IdentityDiscovery().discover(session)
+    result = IdentityDiscoveryComposition().discovery().discover(session)
     assert session.requests == [("/api/v1/self", {})]
     assert result.admin_id == ADMIN_ID
     assert result.grants[0].msp_id == MSP_ID
@@ -41,7 +42,7 @@ def test_installed_sdk_failure_does_not_authorize_an_identity(status: int) -> No
     """A failed SDK response raises instead of returning identity evidence."""
     session = ReadOnlySession(status)
     with pytest.raises(IdentityDiscoveryError, match="HTTP 200"):
-        IdentityDiscovery().discover(session)
+        IdentityDiscoveryComposition().discovery().discover(session)
     assert session.requests == [("/api/v1/self", {})]
 
 
@@ -57,6 +58,6 @@ def test_installed_sdk_transport_failure_is_redacted(failure: type[Exception]) -
             raise failure("private transport detail")
 
     with pytest.raises(IdentityDiscoveryError) as captured:
-        IdentityDiscovery().discover(FailedSession())
+        IdentityDiscoveryComposition().discovery().discover(FailedSession())
     assert "private transport detail" not in str(captured.value)
     assert captured.value.__context__ is None

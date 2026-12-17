@@ -10,7 +10,9 @@ from mistapi.api.v1.sites import sites as site_api
 from src.interfaces.campus_clone.cli.device_selection import DeviceSelectionCli
 from src.interfaces.campus_clone.cli.models import CloneSelection, OperatorContext, SelectionOutcome, SelectionStatus
 from src.interfaces.campus_clone.cli.selector import CloneSelectionCli, DiscoveryProviders, SelectionConsole
-from src.interfaces.campus_clone.discovery.identity import IdentityDiscovery, IdentityDiscoveryError, MspGrant
+from src.interfaces.campus_clone.discovery.identity.composition import IdentityDiscoveryComposition
+from src.interfaces.campus_clone.discovery.identity.schema.errors import IdentityDiscoveryError
+from src.interfaces.campus_clone.discovery.identity.schema.records import MspGrant
 from src.interfaces.campus_clone.discovery.msp_orgs.composition import MspOrgDiscoveryComposition
 from src.interfaces.campus_clone.discovery.site.devices.schema.errors import SiteDeviceInventoryError
 from src.interfaces.campus_clone.discovery.site.devices.schema.inputs import DeviceInventoryBounds
@@ -34,7 +36,7 @@ class ReadOnlySelection:
         """Read identity evidence, then select scopes through read-only SDK calls."""
         LOGGER.info("Starting read-only identity and scope discovery")
         try:
-            identity = IdentityDiscovery().discover(self._session)
+            identity = IdentityDiscoveryComposition().discovery().discover(self._session)
             msps = self._msp_rows(identity.grants)
         except IdentityDiscoveryError:
             LOGGER.error("Identity evidence could not be validated")
