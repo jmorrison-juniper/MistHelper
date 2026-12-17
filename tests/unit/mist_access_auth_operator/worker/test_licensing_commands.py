@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mistapi import APISession
+import requests
 
 from src.interfaces.portals.licensing_comparison.api import ApiOutcome
 from src.interfaces.portals.licensing_comparison.export.history.collection import (
@@ -30,6 +30,7 @@ from src.mist.access.auth.operator.worker.licensing import (
     LicensingCommands,
 )
 from src.mist.access.auth.operator.worker.worker import OperatorWorker
+from src.mist.access.auth.operator.worker.worker_process import OperatorApiSession
 from tests.unit.mist_access_auth_operator.worker.fake_mist_http import FakeHttpResponse, FakeHttpSession
 
 ORG_ID = "11111111-1111-1111-1111-111111111111"  # Synthetic organization that discovery returns
@@ -164,7 +165,7 @@ def _worker(
         if path.endswith("/orgs") and reply.status_code == 200 and isinstance(reply.json(), list):
             reply.headers = _paging_headers(len(reply.json()))  # One complete page for each synthetic grant.
     fake = FakeHttpSession(replies)
-    api = APISession(host="api.mist.com", show_cli_notif=False)  # No request is sent at construction
+    api = OperatorApiSession(host="api.mist.com", show_cli_notif=False)  # Use the production operator session.
     monkeypatch.setattr(api, "_new_session", lambda: fake)  # Every SDK call goes to the fake
     worker = OperatorWorker(api, export_directory=export_directory)  # The worker under test
     login = worker.handle(
@@ -185,6 +186,36 @@ def _command(worker: OperatorWorker, command: str, payload: dict[str, Any] | Non
 def _uuid_for(index: int) -> str:
     """Return a synthetic organization ID for one index."""
     return f"{index:08x}-0000-0000-0000-000000000000"  # Unique, UUID-shaped, synthetic
+
+
+def test_discovery_timeout_is_refused_without_the_raw_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A Mist request that times out during discovery returns a refusal and never echoes the raw error text."""
+    worker, fake = _worker(monkeypatch, _routes([_org(ORG_OTHER)]), tmp_path)  # Login succeeds first
+
+    def raise_timeout(url: str) -> FakeHttpResponse:
+        """Simulate a Mist request that never answers before the deadline."""
+        raise requests.exceptions.Timeout(RAW_MIST_TEXT)  # Planted text that must not reach the reply
+
+    monkeypatch.setattr(fake, "get", raise_timeout)  # Every later read times out
+    reply = _command(worker, "organizations")  # Discovery runs the timed-out read
+    assert reply["ok"] is False  # The worker refuses the read
+    assert RAW_MIST_TEXT not in json.dumps(reply)  # The raw Mist error never leaves the worker
+
+
+def test_discovery_connection_error_is_refused_without_the_raw_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A dropped Mist connection during discovery returns a refusal and never echoes the raw error text."""
+    worker, fake = _worker(monkeypatch, _routes([_org(ORG_OTHER)]), tmp_path)  # Login succeeds first
+
+    def raise_connection_error(url: str) -> FakeHttpResponse:
+        """Simulate a Mist connection that drops before any reply."""
+        raise requests.exceptions.ConnectionError(RAW_MIST_TEXT)  # Planted text that must not reach the reply
+
+    monkeypatch.setattr(fake, "get", raise_connection_error)  # Every later read loses its connection
+    reply = _command(worker, "organizations")  # Discovery runs the dropped read
+    assert reply["ok"] is False  # The worker refuses the read
+    assert RAW_MIST_TEXT not in json.dumps(reply)  # The raw Mist error never leaves the worker
 
 
 def test_discovery_above_the_inline_bound_is_handed_off_whole(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

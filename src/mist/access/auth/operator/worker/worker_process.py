@@ -24,6 +24,20 @@ from src.mist.access.auth.operator.worker.worker import (
 DEFAULT_HOST = "api.mist.com"  # Mist cloud host used when the parent names none
 
 
+class OperatorApiSession(APISession):  # type: ignore[misc]  # The SDK does not provide type information.
+    """Keep the mistapi 0.64 retry path usable for a password session.
+
+    The private hook reports an empty token list as RuntimeError, which the
+    SDK retry handler expects. Recheck this contract when the SDK changes.
+    """
+
+    def _next_apitoken(self) -> None:
+        """Report an empty token list as the condition the SDK retry handler expects."""
+        if not self._apitoken:  # Password sessions have no token to rotate after HTTP 429.
+            raise RuntimeError("The operator session has no API token to rotate")
+        super()._next_apitoken()  # Preserve the SDK rotation behavior when tokens exist.
+
+
 def clear_shared_environment() -> int:
     """Remove every MIST_* variable from this process, so the SDK loads no shared token or host.
 
@@ -56,7 +70,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     clear_shared_environment()  # Inherited MIST_* settings must not reach the SDK client
     export_directory = Path(arguments.export_dir) if arguments.export_dir else None  # Parent-chosen directory only
-    api_session = APISession(host=arguments.host, show_cli_notif=False, console_log_level=0)  # No token is loaded
+    api_session = OperatorApiSession(
+        host=arguments.host, show_cli_notif=False, console_log_level=0
+    )  # No token is loaded.
     return run_stdio_worker(
         api_session, sys.stdin, write_reply, arguments.timeout, export_directory
     )  # Serve until the worker closes

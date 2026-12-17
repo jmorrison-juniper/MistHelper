@@ -6,6 +6,8 @@ import socket
 import threading
 from typing import Any
 
+import requests
+
 
 def _refuse_network(*args: Any, **kwargs: Any) -> None:
     """Fail any socket use, so a mocked test that reaches the network stops at once."""
@@ -26,15 +28,16 @@ def install_network_block() -> None:
     socket.getaddrinfo = _refuse_network  # type: ignore[assignment]  # Same guard in the child
 
 
-class FakeHttpResponse:
+class FakeHttpResponse(requests.Response):
     """Minimal stand-in for a requests response."""
 
     def __init__(self, status_code: int, body: Any) -> None:
         """Store the status and the JSON body."""
+        super().__init__()  # Supply the requests response behavior that the SDK expects.
         self.status_code = status_code  # HTTP status returned by the fake
         self._body = body  # JSON body returned by the fake
-        self.headers: dict[str, str] = {}  # No pagination link
-        self.text = str(body)  # Raw text used by the SDK response parser
+        self._content = str(body).encode("utf-8")  # Give the SDK a synthetic response body.
+        self.request = requests.Request("GET", "https://api.mist.com/").prepare()  # Supply safe request headers.
 
     def json(self) -> Any:
         """Return the stored JSON body."""

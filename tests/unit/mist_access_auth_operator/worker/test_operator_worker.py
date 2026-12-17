@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import requests
 from mistapi import APISession
 
 from src.mist.access.auth.operator.worker.worker import (
@@ -29,7 +30,7 @@ from src.mist.access.auth.operator.worker.worker import (
     session_lifetime_seconds,
     validated_cloud_host,
 )
-from src.mist.access.auth.operator.worker.worker_process import clear_shared_environment
+from src.mist.access.auth.operator.worker.worker_process import OperatorApiSession, clear_shared_environment
 from tests.unit.mist_access_auth_operator.worker.fake_mist_http import HANG_STATUS, FakeHttpResponse, FakeHttpSession
 
 REPO_ROOT = Path(__file__).resolve().parents[4]  # Repository root, so child processes can import src and tests
@@ -98,6 +99,51 @@ def _login(worker: OperatorWorker) -> dict[str, Any]:
             },
         }
     )
+
+
+def test_synthetic_response_matches_sdk_status_and_header_contract(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The SDK reads synthetic request headers and handles HTTP errors without fixture exceptions."""
+    worker, fake = _in_process_worker(monkeypatch, _operator_routes(OPERATOR_A_USER, ORG_A, _sites(1)))
+    with caplog.at_level(logging.ERROR, logger="mistapi"):  # Detect exceptions that the SDK would otherwise catch.
+        reply = _login(worker)  # Exercise the real SDK against the synthetic HTTP session.
+    assert reply["ok"] is True  # Successful synthetic responses must authenticate.
+    assert fake.calls.count(("GET", "/api/v1/self")) >= 1  # The SDK exercised its response handler.
+    assert not [record for record in caplog.records if record.name == "mistapi" and record.levelno >= logging.ERROR]
+    with pytest.raises(requests.HTTPError) as error:  # Failed HTTP responses must follow requests semantics.
+        FakeHttpResponse(403, {}).raise_for_status()
+    assert error.value.response is not None and error.value.response.status_code == 403
+
+
+def test_password_session_preserves_http_429_after_sdk_retries(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A password session reports HTTP 429 after bounded retries without rotating a missing token."""
+    monkeypatch.delenv("MIST_APITOKEN", raising=False)  # Prevent an unrelated token from changing the login path.
+    monkeypatch.delenv("MIST_API_TOKEN", raising=False)  # Clear the alternate token variable for this test.
+    routes = _operator_routes(OPERATOR_A_USER, ORG_A, _sites(1))  # Use only synthetic HTTP responses.
+    routes[f"/api/v1/orgs/{ORG_A}/sites"] = [429, {"detail": RAW_MARKER}]  # Rate limit the site read.
+    fake = FakeHttpSession(
+        {path: FakeHttpResponse(status, body) for path, (status, body) in routes.items()}
+    )  # Record every SDK request.
+    api = OperatorApiSession(host="api.mist.com", show_cli_notif=False)  # Use the production session type.
+    monkeypatch.setattr(api, "_new_session", lambda: fake)  # Send no real network requests.
+    monkeypatch.setattr(api, "_handle_rate_limit", lambda _response, _attempt: None)  # Avoid real retry waits.
+    worker = OperatorWorker(api)  # Bind the session to one operator.
+    assert _login(worker)["ok"] is True  # Authenticate before the restricted read.
+    before = len(fake.calls)  # Exclude login requests from the retry count.
+    reply = worker.handle({"op": "read", "name": "org_sites", "args": {"org_id": ORG_A}})
+    assert reply == {"ok": False, "reason": "upstream_error", "status": 429}  # Preserve the final status.
+    assert fake.calls[before:] == [("GET", f"/api/v1/orgs/{ORG_A}/sites")] * 4  # SDK retry limit remains in force
+
+
+def test_operator_session_preserves_sdk_token_rotation(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A session with a token retains the SDK token rotation behavior."""
+    api = OperatorApiSession(host="api.mist.com", show_cli_notif=False)  # No network request is made.
+    api._apitoken = ["synthetic-token"]  # Supply an in-memory token solely for this test.
+    delegated: list[bool] = []  # Record whether the SDK implementation receives the call.
+    monkeypatch.setattr(APISession, "_next_apitoken", lambda _session: delegated.append(True))
+    api._next_apitoken()  # A nonempty token list must use the original SDK behavior.
+    assert delegated == [True]  # The worker does not replace token rotation
 
 
 def test_read_before_login_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
