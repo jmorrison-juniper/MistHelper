@@ -185,7 +185,8 @@ class OperatorSessionService:
         directory = self._create_private_directory(session_id)  # Private export folder for this login only
         try:  # A failed worker start must not leave its folder behind
             client = self._worker_factory(session_id, email, directory)  # One worker for this login only
-        except BaseException:  # Re-raised below after the folder is removed
+        except BaseException as error:  # Interrupts must also release the private folder.
+            logger.error("Operator worker creation failed with %s", type(error).__name__)
             self._remove_after_failure(directory)  # Cleanup failure is logged, the original error still raises
             raise  # The caller sees the original error
         credentials: dict[str, Any] = {"email": email, "password": password}  # Credentials for the worker only
@@ -195,7 +196,8 @@ class OperatorSessionService:
             credentials["cloud_host"] = cloud_host  # Host only, no secret
         try:  # The worker is ended on every error path
             reply = client.request(session_id, {"op": "login", "credentials": credentials})  # The one login request
-        except BaseException:  # Re-raised below after the worker is stopped
+        except BaseException as error:  # Interrupts must also stop the unbound worker.
+            logger.error("Operator worker sign-in failed with %s", type(error).__name__)
             self._discard_after_failure(client)  # Stop the worker and remove its folder
             raise  # The caller sees the original error
         if reply.get("ok") is not True:  # Mist or the worker refused the login
@@ -292,7 +294,8 @@ class OperatorSessionService:
             return self._refuse_unbound(client, REASON_MSP_EVIDENCE_MISSING)  # Fixed reason, folder removed
         try:  # The worker is ended if the session cannot be stored
             token = self._store.open_session(identity, client, reservation)  # Store with the held slot
-        except BaseException:  # Re-raised below after the worker is stopped
+        except BaseException as error:  # A failed bind must not leave an authenticated worker.
+            logger.error("Operator session storage failed with %s", type(error).__name__)
             self._discard_after_failure(client)  # Stop the worker and remove its folder
             raise  # The caller sees the original error
         logger.info("Operator session opened.")

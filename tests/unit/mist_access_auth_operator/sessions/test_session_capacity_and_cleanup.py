@@ -220,19 +220,21 @@ def test_identity_evidence_failure_releases_its_slot(tmp_path: Path) -> None:
     assert list(_export_root(tmp_path).iterdir()) == []  # Folder removed
 
 
-def test_worker_start_failure_releases_its_slot_and_folder(tmp_path: Path) -> None:
+def test_worker_start_failure_releases_its_slot_and_folder(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     """A worker factory that raises releases the slot, removes the folder, and re-raises the original error."""
     store = OperatorSessionStore()  # Real store
 
     def broken_factory(_session_id: str, _email: str, _directory: Path) -> FakeWorker:
         """Fail the way a missing interpreter would."""
-        raise OSError("worker could not start")  # Original error, re-raised by the service
+        raise OSError("synthetic-secret-provider-detail")
 
     service = OperatorSessionService(store, broken_factory, tmp_path)  # Service with a broken factory
-    with pytest.raises(OSError):  # The original error reaches the caller
+    with pytest.raises(OSError, match="synthetic-secret-provider-detail"):
         service.open(EMAIL, PASSWORD)  # One login attempt
     assert store._reservations == set()  # Slot released on the error path
     assert list(_export_root(tmp_path).iterdir()) == []  # Folder removed on the error path
+    assert "Operator worker creation failed with OSError" in caplog.text
+    assert "synthetic-secret-provider-detail" not in caplog.text
 
 
 def test_pending_logins_hold_slots_so_an_extra_login_is_refused(tmp_path: Path) -> None:
