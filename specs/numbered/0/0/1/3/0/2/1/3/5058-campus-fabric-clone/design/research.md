@@ -100,7 +100,8 @@ An incomplete discovery refuses the site read. A complete list that omits the or
 The MSP site read has an 80-second worker deadline and a 30-second parent reply allowance.
 Direct organization reads retain the existing request deadline. Issue #5234 tracks this boundary.
 MSP page consistency is not an atomic server snapshot. The live endpoint's pagination headers remain unverified.
-The site-read command checks all verified MSP grants. It does not bind an organization to one selected MSP.
+For an MSP-only site read, the command checks all verified MSP grants.
+It does not bind an organization to one selected MSP.
 The clone selection must establish that binding before it uses the site list as selection evidence.
 
 The local OpenAPI description for `createOrgEvpnTopology` specifies a POST body and response but does not document a conditional-create parameter or a uniqueness guarantee. Its `build_vpn_topology` guidance mentions `overwrite=true`. The clone must not call that mode. The local contract does not establish a safe attachment method for an existing site or device.
