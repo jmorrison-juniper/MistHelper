@@ -71,6 +71,22 @@ def _sites(count: int, name_length: int = 8, org_id: str = ORG_A) -> list[dict[s
     ]
 
 
+def _http_responses(routes: dict[str, list[Any]]) -> dict[str, FakeHttpResponse]:
+    """Give synthetic site lists explicit single-page evidence."""
+    responses = {path: FakeHttpResponse(route[0], route[1]) for path, route in routes.items()}
+    for path, route in routes.items():
+        body = route[1]
+        if path.endswith("/sites") and isinstance(body, list):
+            responses[path].headers = {
+                "X-Page-Total": str(len(body)),
+                "X-Page-Limit": str(max(1, len(body))),
+                "X-Page-Page": "1",
+            }
+        if len(route) == 3:
+            responses[path].headers = route[2]
+    return responses
+
+
 def _in_process_worker(
     monkeypatch: pytest.MonkeyPatch,
     routes: dict[str, list[Any]],
@@ -80,9 +96,7 @@ def _in_process_worker(
     """Build a worker with a real SDK client whose HTTP goes to the fake."""
     monkeypatch.delenv("MIST_APITOKEN", raising=False)  # No shared token in the environment
     monkeypatch.delenv("MIST_API_TOKEN", raising=False)  # Same for the alternate name
-    fake = session_class(
-        {path: FakeHttpResponse(status, body) for path, (status, body) in routes.items()}
-    )  # Canned HTTP
+    fake = session_class(_http_responses(routes))  # Canned HTTP
     api = APISession(host="api.mist.com", show_cli_notif=False)  # No request is sent at construction
     monkeypatch.setattr(api, "_new_session", lambda: fake)  # Login builds its client through this hook
     return (
@@ -259,8 +273,9 @@ import json, sys
 protocol_out = sys.stdout  # Replies go to the real stdout, the only channel the parent reads
 sys.stdout = sys.stderr  # Any stray print lands on stderr, so it cannot corrupt the reply stream
 from tests.unit.mist_access_auth_operator.worker.fake_mist_http import (
-    FakeHttpResponse, FakeHttpSession, install_network_block,
+    FakeHttpSession, install_network_block,
 )
+from tests.unit.mist_access_auth_operator.worker.test_operator_worker import _http_responses
 install_network_block()  # Any socket use in the worker fails at once
 from mistapi import APISession
 from src.mist.access.auth.operator.worker.worker import OperatorWorker, run_stdio_worker, serve_lines
@@ -271,7 +286,7 @@ def write_reply(line):  # One reply per request, flushed at once
 
 with open(sys.argv[1], encoding="utf-8") as handle:  # Synthetic Mist replies for this one operator
     canned = json.load(handle)
-fake = FakeHttpSession({path: FakeHttpResponse(status, body) for path, (status, body) in canned.items()})
+fake = FakeHttpSession(_http_responses(canned))
 api = APISession(host="api.mist.com", show_cli_notif=False, console_log_level=0)
 api._new_session = lambda: fake
 timeout = float(sys.argv[2])  # Deadline for each command, set by the parent
@@ -392,6 +407,21 @@ def test_child_workers_hold_separate_sessions_and_terminate(tmp_path: Path) -> N
     finally:
         child_a.stop()  # Never leave a worker process running after the test
         child_b.stop()  # Same cleanup for the second worker
+
+
+def test_child_worker_refuses_missing_site_paging_headers(tmp_path: Path) -> None:
+    """Keep the pagination refusal across the worker process boundary."""
+    routes = _operator_routes(OPERATOR_A_USER, ORG_A, _sites(1))
+    routes[f"/api/v1/orgs/{ORG_A}/sites"].append({})
+    child = ChildWorker(tmp_path, "missing-paging", routes)
+    try:
+        assert _login_with_secret(child)["ok"] is True
+        assert child.send({"op": "read", "name": "org_sites", "args": {"org_id": ORG_A}}) == {
+            "ok": False,
+            "reason": "pagination_incomplete",
+        }
+    finally:
+        child.stop()
 
 
 def test_child_worker_exits_when_its_input_ends(tmp_path: Path) -> None:
@@ -755,6 +785,39 @@ def _read_org_sites(monkeypatch: pytest.MonkeyPatch, body: Any) -> dict[str, Any
     worker, _ = _in_process_worker(monkeypatch, _operator_routes(OPERATOR_A_USER, ORG_A, body))  # Canned body
     assert _login(worker)["ok"] is True  # The read needs a verified login
     return worker.handle({"op": "read", "name": "org_sites", "args": {"org_id": ORG_A}})  # The read under test
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},
+        {"X-Page-Total": "1", "X-Page-Limit": "1"},
+        {"X-Page-Total": "bad", "X-Page-Limit": "1", "X-Page-Page": "1"},
+        {"X-Page-Total": "2", "X-Page-Limit": "100", "X-Page-Page": "1"},
+        {"X-Page-Total": "1", "X-Page-Limit": "1", "X-Page-Page": "2"},
+        {"X-Page-Total": "1", "X-Page-Limit": "0", "X-Page-Page": "1"},
+        {"X-Page-Total": " 1", "X-Page-Limit": "1", "X-Page-Page": "1"},
+        {"X-Page-Total": "1", "X-Page-Limit": "1", "X-Page-Page": "0"},
+        {"X-Page-Total": "0", "X-Page-Limit": "1", "X-Page-Page": "1"},
+        {"X-Page-Total": "١", "X-Page-Limit": "1", "X-Page-Page": "1"},
+        {"X-Page-Total": "0000000001", "X-Page-Limit": "1", "X-Page-Page": "1"},
+        {"X-Page-Total": "2", "X-Page-Limit": "1", "X-Page-Page": "1"},
+    ],
+)
+def test_sites_refuse_unproven_pagination(monkeypatch: pytest.MonkeyPatch, headers: dict[str, str]) -> None:
+    """Refuse a site list when its paging evidence is absent or inconsistent."""
+    worker, fake = _in_process_worker(monkeypatch, _operator_routes(OPERATOR_A_USER, ORG_A, _sites(1)))
+    fake.routes[f"/api/v1/orgs/{ORG_A}/sites"].headers = headers
+    assert _login(worker)["ok"] is True
+    assert worker.handle({"op": "read", "name": "org_sites", "args": {"org_id": ORG_A}}) == {
+        "ok": False,
+        "reason": "pagination_incomplete",
+    }
+
+
+def test_empty_site_page_with_valid_headers_is_complete(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An empty first page with a zero total is a complete site list."""
+    assert _read_org_sites(monkeypatch, []) == {"ok": True, "reason": "read", "data": [], "truncated": False}
 
 
 @pytest.mark.parametrize(
