@@ -53,7 +53,7 @@ def login_operator_session(
         logger.info("Operator password login succeeded")  # Log the success without any identity data
         return LoginOutcome(True, REASON_AUTHENTICATED)  # Caller still runs the identity check
     reason = _classify_failure(result.get("error"))  # Map the raw SDK error to a fixed code
-    logger.info("Operator login did not authenticate: reason %s", reason)  # Log the reason only
+    logger.info("Operator login did not authenticate")
     return LoginOutcome(False, reason)  # The raw error value is dropped here
 
 

@@ -8,6 +8,7 @@ child process, so the parent sees only the reason code and the console is isolat
 from __future__ import annotations
 
 import json
+import logging
 import os
 import subprocess  # nosec B404 - The test runs the current interpreter with a fixed argument list.
 import sys
@@ -75,9 +76,12 @@ def test_password_login_is_authenticated(monkeypatch: pytest.MonkeyPatch) -> Non
     assert outcome.authenticated is True and outcome.reason == REASON_AUTHENTICATED  # Login accepted
 
 
-def test_wrong_password_returns_fixed_reason_without_mist_detail(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_wrong_password_returns_fixed_reason_without_mist_detail(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     """A rejected password gives login_rejected, and the Mist detail is dropped."""
     _refuse_prompts(monkeypatch)  # No prompt is allowed
+    caplog.set_level(logging.INFO, logger="src.mist.access.auth.operator.login.sdk_login")
     session, fake = _make_session(
         monkeypatch,
         {"/api/v1/login": FakeHttpResponse(401, {"detail": RAW_MARKER})},  # Mist echoes detail text
@@ -86,6 +90,9 @@ def test_wrong_password_returns_fixed_reason_without_mist_detail(monkeypatch: py
     assert outcome.authenticated is False and outcome.reason == REASON_LOGIN_REJECTED  # Fixed reason
     assert RAW_MARKER not in repr(outcome)  # Raw detail never leaves the wrapper
     assert fake.calls == [("POST", "/api/v1/login")]  # No self request after a rejected password
+    records = [record for record in caplog.records if record.name.endswith(".sdk_login")]
+    assert (records[-1].msg, records[-1].args) == ("Operator login did not authenticate", ())
+    assert all(RAW_MARKER not in record.getMessage() for record in records)
 
 
 def test_mfa_account_without_code_returns_mfa_required(monkeypatch: pytest.MonkeyPatch) -> None:

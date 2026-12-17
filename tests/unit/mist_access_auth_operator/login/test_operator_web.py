@@ -366,6 +366,12 @@ def test_the_selected_catalog_host_is_passed_explicitly_to_the_service(cloud: st
         (EMAIL_A, "", "credentials_missing"),  # Empty password
         ("x" * 400 + "@example.com", GOOD_PASSWORD, "invalid_input"),  # Oversized email
         ("no-at-sign.example.com", GOOD_PASSWORD, "invalid_input"),  # Not an email shape
+        ("a@@b.c", GOOD_PASSWORD, "invalid_input"),
+        ("a@.b", GOOD_PASSWORD, "invalid_input"),
+        ("a@b.", GOOD_PASSWORD, "invalid_input"),
+        ("a b@c.d", GOOD_PASSWORD, "invalid_input"),
+        ("a@b\u00a0.c", GOOD_PASSWORD, "invalid_input"),
+        ("a@" + "!" * 318, GOOD_PASSWORD, "invalid_input"),
         (EMAIL_A, "p" * 1025, "invalid_input"),  # Oversized password
     ],
 )
@@ -375,6 +381,18 @@ def test_invalid_login_input_is_rejected_before_any_worker(email: str, password:
     response = _login(_app(service).test_client(), email=email, password=password)  # Bad field
     assert response.status_code == 400 and response.get_json() == {"ok": False, "reason": reason}  # Fixed reason
     assert service.calls == []  # No worker was started for bad input
+
+
+@pytest.mark.parametrize(
+    "email",
+    [" a@b.c ", "a@..b", "a@b..", "a!@b!.c!", "\u00fc@\u4f8b.\u6d4b\u8bd5", "a@" + "!" * 315 + ".xx"],
+)
+def test_linear_email_validation_preserves_existing_accepted_shapes(email: str) -> None:
+    """Keep accepted shapes and the 320-character boundary unchanged without pattern backtracking."""
+    service = ScriptedService(_mist(mfa_code=None))
+    response = _login(_app(service).test_client(), email=email)
+    assert response.status_code == 200 and response.get_json()["reason"] == "authenticated"
+    assert len(service.calls) == 1 and service.calls[0]["email"] == email.strip()
 
 
 @pytest.mark.parametrize("two_factor", ["12", "12ab34", "1" * 17])

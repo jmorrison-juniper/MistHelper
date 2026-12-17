@@ -42,8 +42,8 @@ Test files live under `tests/unit/licensing_history/operator_auth/` (layout in `
 | V-7 | `listMspOrgs` returns HTTP 403 for one grant | Discovery `refused`, reply `grant_list_refused`. No organization list shown. | `routes/test_discovery.py` |
 | V-8 | Zero MSP grants and no direct organization | `empty`, reason `no_managed_organizations`, not an error. | `routes/test_discovery.py` |
 | V-9 | Three MSP grants, all readable | `complete`, three organizations, each with name and id, duplicates removed. | `routes/test_discovery.py` |
-| V-10 | Export of two selected organizations, one fails to read | `export_incomplete` (502). No file kept. | `tests/integration/web_portal/licensing_comparison/access/test_export.py` |
-| V-11 | Export of two selected organizations, both read | Three formats written under the session directory. Download link works for that session. | `tests/integration/web_portal/licensing_comparison/access/test_export.py` |
+| V-10 | Export of two selected organizations, one fails to read | `export_incomplete` (502). No file kept. | `tests/unit/mist_access_auth_operator/worker/test_licensing_commands.py` |
+| V-11 | Export of two selected organizations, both read | Three formats written under the session directory. Download link works for that session. | `tests/integration/web_portal/licensing_comparison/access/test_operator_routes.py` |
 | V-12 | Two browsers, two synthetic accounts | Each browser sees only its own organizations. Browser B cannot download A's file (404). | `isolation/test_two_browsers.py` |
 | V-13 | Logout of browser A, then A requests a license route. B stays signed in. | A sees sign-in state. `APISESSION` sentinel never touched. B works. | `isolation/test_two_browsers.py` |
 | V-14 | Session past `expires_at` | `session_not_found` (401). Worker closed. Export directory deleted. Evidence: `tests/unit/mist_access_auth_operator/sessions/lifecycle/test_expiry_maintenance.py::test_idle_expired_session_is_purged_without_another_request`; request-time reason mapping is pending (T075). |

@@ -37,7 +37,7 @@ Exact constraints for each field. A value outside its constraint is refused befo
 
 | Field | Type | Required | Constraint | Refusal |
 |---|---|---|---|---|
-| `email` | text | yes | Trimmed. 3 to 320 characters. Matches `^[^@\s]+@[^@\s]+\.[^@\s]+$`. Lowercased for the throttle key only. | `invalid_input` (400) |
+| `email` | text | yes | Trimmed. 3 to 320 characters. Matches the shape `^[^@\s]+@[^@\s]+\.[^@\s]+$`. Linear string checks enforce this shape without pattern backtracking. Lowercased for the throttle key only. | `invalid_input` (400) |
 | `password` | text | yes | 1 to 1024 characters. Not trimmed. Never logged, stored, or returned. | `credentials_missing` (400) when empty. `invalid_input` when over length. |
 | `two_factor` | text | no | Absent or empty means no code. When present: `^[0-9]{4,16}$`. | `invalid_input` (400) |
 | `cloud` | text | yes | Exactly one of DM-C6. | `cloud_rejected` (400) |

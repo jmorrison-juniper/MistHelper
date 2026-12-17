@@ -12,7 +12,7 @@ credential, a token, an email, or a Mist body.
 from __future__ import annotations
 
 import logging  # Module logger for the sign-in decisions
-import re  # Fixed patterns for the email and the second-factor code (DM-F1)
+import re
 from contextlib import AbstractContextManager  # Type of the throttle attempt context
 from dataclasses import dataclass
 from typing import Protocol
@@ -61,7 +61,6 @@ logger = logging.getLogger(__name__)  # Module logger, named after this file
 MIN_EMAIL_LENGTH = 3  # Shortest login email after trimming (DM-F1)
 MAX_EMAIL_LENGTH = 320  # Longest login email after trimming (DM-F1)
 MAX_PASSWORD_LENGTH = 1024  # Longest password, which is never trimmed (DM-F1)
-EMAIL_PATTERN = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")  # Shape of the login email (DM-F1)
 TWO_FACTOR_PATTERN = re.compile(r"[0-9]{4,16}")  # Shape of the second-factor code (DM-F1)
 REASON_AUTHENTICATED = "authenticated"  # Mist accepted the login and the identity check passed
 REASON_LOGGED_OUT = "logged_out"  # The session was ended on request
@@ -133,12 +132,24 @@ class _Reply:
     clear_pending: bool = False  # True when the pending cookie must be deleted
 
 
+def _email_shape_is_valid(email: str) -> bool:
+    """Check the existing email shape with linear scans instead of an ambiguous pattern."""
+    local, separator, domain = email.partition("@")
+    return bool(
+        local
+        and separator
+        and "@" not in domain
+        and "." in domain[1:-1]
+        and not any(character.isspace() for character in email)
+    )
+
+
 def _form_refusal(email: str, password: str, two_factor: str | None) -> str | None:
     """Return the refusal reason for the form fields, or None when every field is valid."""
     trimmed = email.strip()  # The email is trimmed before every check
     if not trimmed or not password:  # Empty email or password is a missing credential
         return REASON_CREDENTIALS_MISSING  # Refused before any Mist call
-    if not MIN_EMAIL_LENGTH <= len(trimmed) <= MAX_EMAIL_LENGTH or not EMAIL_PATTERN.fullmatch(trimmed):  # Shape
+    if not MIN_EMAIL_LENGTH <= len(trimmed) <= MAX_EMAIL_LENGTH or not _email_shape_is_valid(trimmed):
         return REASON_INVALID_INPUT  # Email is not a valid login name
     if len(password) > MAX_PASSWORD_LENGTH:  # Oversized password is refused before the worker
         return REASON_INVALID_INPUT  # Length only, no value echoed
