@@ -115,6 +115,8 @@ is injected through a callable. The gateway preview accepts only the fields that
 `bgp_config_neighbors` schemas define for `via=lan`. It rejects `auth_key`, other `via` values, unresolved
 variables, and any `disable_bfd` setting with an explicit BFD value. It adds no schema default. Its preview
 does not prove dependency completeness, destination safety, or permission to write.
+The `planning/routing/network.py` module previews explicit network subnets and gateways. It receives
+subnet and address translators from the caller. It rejects unsupported fields and does not authorize writes.
 
 ## Implementation Sequence
 
