@@ -68,7 +68,7 @@ class EvpnOptionsSchema:
     def scalar(value: object, kind: str) -> bool:
         """Check each scalar without adding a missing schema default."""
         if kind == "bool":
-            return type(value) is bool
+            return isinstance(value, bool)
         if kind == "asn":
             return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 65535
         if kind == "tier":
