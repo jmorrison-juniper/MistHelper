@@ -237,13 +237,16 @@ def test_two_operator_sessions_stay_isolated(monkeypatch: pytest.MonkeyPatch) ->
 CHILD_WORKER_SCRIPT = """
 import json, sys
 protocol_out = sys.stdout  # Replies go to the real stdout, the only channel the parent reads
-sys.stdout = sys.stderr  # SDK console output lands on stderr, so it cannot corrupt the reply stream
+sys.stdout = sys.stderr  # Any stray print lands on stderr, so it cannot corrupt the reply stream
 from tests.unit.mist_access_auth_operator.fake_mist_http import (
     FakeHttpResponse, FakeHttpSession, install_network_block,
 )
 install_network_block()  # Any socket use in the worker fails at once
 from mistapi import APISession
-from src.mist.access.auth.operator.worker import OperatorWorker, serve_lines
+from src.mist.access.auth.operator.worker import OperatorWorker, serve_lines, silence_sdk_output
+
+if "--no-silence" not in sys.argv:  # Negative control: the flag keeps the SDK output for a comparison test
+    silence_sdk_output()  # Silence the SDK console and logger before any authentication
 
 def write_reply(line):  # One reply per request, flushed at once
     protocol_out.write(line + chr(10))  # Newline terminates one reply line
@@ -252,7 +255,7 @@ def write_reply(line):  # One reply per request, flushed at once
 with open(sys.argv[1], encoding="utf-8") as handle:  # Synthetic Mist replies for this one operator
     canned = json.load(handle)
 fake = FakeHttpSession({path: FakeHttpResponse(status, body) for path, (status, body) in canned.items()})
-api = APISession(host="api.mist.com", show_cli_notif=False)
+api = APISession(host="api.mist.com", show_cli_notif=False, console_log_level=0)
 api._new_session = lambda: fake
 worker = OperatorWorker(api, request_timeout_seconds=float(sys.argv[2]))  # Deadline for each command, set by the parent
 serve_lines(worker, sys.stdin, write_reply)  # Answer until shutdown or end of input
@@ -260,27 +263,48 @@ serve_lines(worker, sys.stdin, write_reply)  # Answer until shutdown or end of i
 
 
 class ChildWorker:
-    """Parent-side handle for one worker process, talking JSON lines over its pipes."""
+    """Parent-side handle for one worker process. Its stderr is drained into memory, never a file."""
 
-    def __init__(self, tmp_path: Path, name: str, routes: dict[str, list[Any]], timeout_seconds: float = 20.0) -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        name: str,
+        routes: dict[str, list[Any]],
+        timeout_seconds: float = 20.0,
+        silence: bool = True,
+    ) -> None:
         """Start a worker process whose only canned data is the synthetic routes file."""
-        routes_file = tmp_path / f"{name}-routes.json"  # Synthetic replies for this operator
+        routes_file = tmp_path / f"{name}-routes.json"  # Synthetic replies for this operator, the test input
         routes_file.write_text(json.dumps(routes), encoding="utf-8")  # Written before the child starts
-        self.stderr_path = tmp_path / f"{name}-stderr.log"  # Where the SDK console output lands
-        self._stderr = self.stderr_path.open("w", encoding="utf-8")  # A file cannot block the child
+        self._stderr_chunks: list[str] = []  # Everything the child wrote to stderr, held in memory only
         environment = {
             key: value for key, value in os.environ.items() if not key.startswith("MIST_")
         }  # Drop shared tokens
         environment["PYTHONPATH"] = str(REPO_ROOT)  # Let the child import src and tests
+        arguments = [sys.executable, "-c", CHILD_WORKER_SCRIPT, str(routes_file), str(timeout_seconds)]  # Child command
+        if not silence:  # Negative control for the containment test
+            arguments.append("--no-silence")  # Keep the SDK console and logger on in the child
         self.process = subprocess.Popen(  # Fixed argument list, requests arrive only on stdin
-            [sys.executable, "-c", CHILD_WORKER_SCRIPT, str(routes_file), str(timeout_seconds)],
+            arguments,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=self._stderr,
+            stderr=subprocess.PIPE,
             text=True,
             cwd=str(REPO_ROOT),
             env=environment,
         )
+        self._drain = threading.Thread(target=self._drain_stderr, daemon=True)  # Keeps the pipe from filling
+        self._drain.start()  # Start draining before the child can block on stderr
+
+    def _drain_stderr(self) -> None:
+        """Read stderr until the child closes it, and keep each line in memory."""
+        assert self.process.stderr is not None  # The pipe is open
+        for line in iter(self.process.stderr.readline, ""):  # Stop at end of file
+            self._stderr_chunks.append(line)  # Keep the line for the containment check
+
+    def stderr_text(self) -> str:
+        """Return everything the child wrote to stderr so far."""
+        return "".join(self._stderr_chunks)  # Joined in arrival order
 
     def send(self, request: dict[str, Any]) -> dict[str, Any]:
         """Send one request and return the one reply line."""
@@ -295,11 +319,14 @@ class ChildWorker:
         self.process.stdin.close()  # The worker sees end of input
 
     def stop(self) -> None:
-        """Kill the process if it is still running, then release its log file."""
+        """Kill the process if it is still running, close its pipes, and join the stderr reader."""
         if self.process.poll() is None:  # A worker still alive after a failure
             self.process.kill()  # Terminate it
             self.process.wait(timeout=30)  # Reap the process
-        self._stderr.close()  # Release the log file
+        for pipe in (self.process.stdin, self.process.stdout, self.process.stderr):  # Release every pipe
+            if pipe is not None and not pipe.closed:  # Skip a pipe that is already closed
+                pipe.close()  # Close it
+        self._drain.join(timeout=30)  # The reader ends once stderr is closed
 
 
 def test_child_workers_hold_separate_sessions_and_terminate(tmp_path: Path) -> None:
@@ -423,23 +450,89 @@ def test_child_worker_times_out_and_exits(tmp_path: Path) -> None:
         child.stop()  # Kill and reap it if it is still alive
 
 
-def test_sdk_console_output_stays_out_of_replies_and_worker_logs(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    """The SDK writes the Mist detail to its console file only, never to a reply or to worker logs."""
-    caplog.set_level(logging.DEBUG)  # Capture every level the worker and the SDK emit
-    child = ChildWorker(tmp_path, "console", {"/api/v1/login": [401, {"detail": RAW_MARKER}]})  # Password rejected
+SECRET_MARKER = "SECRET-PASSWORD-MARKER-5e1d"  # Synthetic password text that must never reach any output
+
+
+def _login_with_secret(child: ChildWorker) -> dict[str, Any]:
+    """Send a failing login that carries the synthetic secret, and return the reply."""
+    return child.send({"op": "login", "credentials": {"email": "a@example.com", "password": SECRET_MARKER}})
+
+
+def _files_under(root: Path) -> list[Path]:
+    """Return every file under a directory, excluding the test input file of each child."""
+    return [path for path in root.rglob("*") if path.is_file() and not path.name.endswith("-routes.json")]
+
+
+def test_silenced_child_leaks_no_secret_to_any_output(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """With the SDK silenced, the Mist detail and the password appear on no channel, file, or parent log."""
+    caplog.set_level(logging.DEBUG)  # Capture every parent log level
+    child = ChildWorker(tmp_path, "silent", {"/api/v1/login": [401, {"detail": RAW_MARKER}]})  # Password rejected
     try:  # Always clean up the child
-        reply = child.send({"op": "login", "credentials": {"email": "a@example.com", "password": "wrong-synthetic"}})
+        reply = _login_with_secret(child)  # Failing login with the synthetic secret
         assert reply == {"ok": False, "reason": "login_rejected"}  # Fixed reason only
-        assert RAW_MARKER not in json.dumps(reply)  # The parent never sees the detail in a reply
-    finally:  # Stop the child before reading its console file
+        child.process.wait(timeout=30)  # The closed worker ends the loop and the child exits
+        remaining_stdout = child.process.stdout.read()  # Everything left on stdout after the reply
+    finally:  # Stop the child before the checks
         child.stop()  # Kill and reap it if it is still alive
-    assert RAW_MARKER in child.stderr_path.read_text(
-        encoding="utf-8"
-    )  # Evidence: the SDK console kept the detail in its file
-    worker_records = [record.getMessage() for record in caplog.records if record.name.startswith("src.mist.access")]
-    assert all(RAW_MARKER not in message for message in worker_records)  # Worker logs stay clean
+    markers = (RAW_MARKER, SECRET_MARKER)  # Every secret the test planted
+    channels = {"reply": json.dumps(reply), "stdout": remaining_stdout, "stderr": child.stderr_text()}  # Child channels
+    channels.update({str(path): path.read_text(encoding="utf-8") for path in _files_under(tmp_path)})  # Output files
+    parent_logs = " ".join(record.getMessage() for record in caplog.records)  # Parent log text
+    for name, text in channels.items():  # Check each channel in turn
+        assert not any(marker in text for marker in markers), f"Secret reached {name}"  # No marker may appear
+    assert not any(marker in parent_logs for marker in markers), "Secret reached parent logs"  # Parent logs stay clean
+
+
+def test_negative_control_unsilenced_child_leaks_the_detail_to_stderr(tmp_path: Path) -> None:
+    """Without silencing, the SDK prints the Mist detail to stderr. This proves the containment test can fail."""
+    child = ChildWorker(tmp_path, "loud", {"/api/v1/login": [401, {"detail": RAW_MARKER}]}, silence=False)
+    try:  # Always clean up the child
+        _login_with_secret(child)  # Failing login with the SDK console on
+        child.process.wait(timeout=30)  # The child exits after the closed worker
+    finally:  # Stop the child before the check
+        child.stop()  # Kill and reap it if it is still alive
+    assert RAW_MARKER in child.stderr_text(), "The SDK console did not print the detail, so the control is invalid"
+
+
+def test_forced_kill_during_a_hung_call_cleans_up(tmp_path: Path) -> None:
+    """A parent that kills a child in a hung SDK call gets a dead process, and its readers stop."""
+    routes = _operator_routes(OPERATOR_A_USER, ORG_A, _sites(1))  # Login and self are valid
+    routes[f"/api/v1/orgs/{ORG_A}/sites"] = [HANG_STATUS, None]  # The site read never answers
+    child = ChildWorker(tmp_path, "forced", routes, timeout_seconds=60.0)  # A deadline longer than the test
+    try:  # Always clean up the child
+        child.send(
+            {"op": "login", "credentials": {"email": "a@example.com", "password": SYNTHETIC_PASSWORD}}
+        )  # Verified
+        assert child.process.stdin is not None  # The request pipe is open
+        child.process.stdin.write(  # Send the hanging read without waiting for its reply
+            json.dumps({"op": "read", "name": "org_sites", "args": {"org_id": ORG_A}}) + "\n"
+        )
+        child.process.stdin.flush()  # Deliver it now
+        time.sleep(1.0)  # Give the child time to enter the stalled SDK call
+        assert child.process.poll() is None  # The child is still inside the hung call
+        child.process.kill()  # Force termination while the call is stalled
+        child.process.wait(timeout=30)  # Reap the killed process
+        assert child.process.returncode != 0  # A killed process never reports success
+    finally:  # Release the pipes and join the reader
+        child.stop()  # Close every pipe and join the stderr reader
+    assert not child._drain.is_alive()  # The stderr reader ended, so nothing is left running
+
+
+def test_hung_sdk_call_thread_is_released_after_the_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A hung command leaves one daemon thread until its SDK call returns, then the thread ends."""
+    routes = _operator_routes(OPERATOR_A_USER, ORG_A, _sites(1))  # Login and self are valid
+    routes[f"/api/v1/orgs/{ORG_A}/sites"] = [HANG_STATUS, None]  # The site read never answers
+    worker, fake = _in_process_worker(monkeypatch, routes, request_timeout_seconds=1.0)
+    _login(worker)  # Verified operator
+    baseline = threading.active_count()  # Threads running before the hung command
+    reply = worker.handle({"op": "read", "name": "org_sites", "args": {"org_id": ORG_A}})  # Hangs, then times out
+    assert reply == {"ok": False, "reason": "timeout"}  # The caller got a bounded answer
+    assert threading.active_count() > baseline  # The stalled SDK call still holds its thread
+    fake.release.set()  # The SDK call returns now
+    deadline = time.monotonic() + 10  # Bounded wait for the thread to end
+    while threading.active_count() > baseline and time.monotonic() < deadline:  # Poll until it ends
+        time.sleep(0.05)  # Short pause between checks
+    assert threading.active_count() <= baseline, "The stalled thread did not end after the SDK call returned"
 
 
 def test_in_process_sdk_logger_records_the_detail_documented_limit(

@@ -6,6 +6,7 @@ reply holds a fixed reason code and bounded, projected data. It never holds a ra
 
 from __future__ import annotations
 
+import importlib
 import json
 import logging
 import re
@@ -52,6 +53,23 @@ READ_OPERATIONS: dict[str, ReadSpec] = {
 def _refusal(reason: str) -> dict[str, Any]:
     """Return a reply that carries only a fixed reason code."""
     return {"ok": False, "reason": reason}  # No Mist text is included
+
+
+SDK_LOGGER_NAME = "mistapi"  # Logger that the SDK writes its records to
+
+
+def silence_sdk_output() -> None:
+    """Stop the SDK console and the SDK logger in this process only.
+
+    Call it before authentication in a worker process. The SDK console prints the Mist
+    detail on a failed login, and the SDK logger records response data. The parent process
+    keeps its own logging, because this function changes only the current interpreter.
+    """
+    sdk_console = importlib.import_module("mistapi.__logger").console  # The SDK console object
+    sdk_console.level = 0  # Level 0 makes every console print a no-op
+    sdk_logger = logging.getLogger(SDK_LOGGER_NAME)  # The SDK logger
+    sdk_logger.disabled = True  # Drop every SDK log record in this process
+    logger.info("SDK console and SDK logger are silenced in this worker process")  # Log only our own line
 
 
 class OperatorWorker:
