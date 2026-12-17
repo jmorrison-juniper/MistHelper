@@ -12,6 +12,7 @@ from src.interfaces.campus_clone.cli.models import (
     SelectionStatus,
 )
 from src.interfaces.campus_clone.cli.selector import CloneSelectionCli, DiscoveryProviders, _StopSelection
+from src.interfaces.campus_clone.cli.validation import SelectionValidationError
 
 MSP_ID = "11111111-1111-1111-1111-111111111111"  # MSP that owns both organizations in these tests
 PROD_ORG = "22222222-2222-2222-2222-222222222222"  # Production organization for the source side
@@ -205,6 +206,15 @@ class TestRejectedChoices:
 class TestCancellation:
     """End of input, interrupts, and an explicit quit all end the run as CANCELLED with no selection."""
 
+    @pytest.mark.parametrize("event", [EOFError("private-input"), KeyboardInterrupt("private-input")])
+    def test_cancellation_does_not_retain_input_exception(self, event: BaseException) -> None:
+        """Do not keep a private input exception in the internal selection stop."""
+        selector = build_cli(ScriptedConsole([event]), FakeReads())
+        with pytest.raises(_StopSelection) as error:
+            selector._ask("Choose one.")
+        assert error.value.__cause__ is None
+        assert error.value.__context__ is None
+
     def test_end_of_input_at_first_prompt_cancels_without_reads(self) -> None:
         """EOF before any choice cancels the run and makes no provider call."""
         outcome, _, reads = run_selection([])
@@ -242,6 +252,18 @@ class TestFailClosed:
 
         with pytest.raises(_StopSelection) as error:
             selector._read("organizations", fail)
+        assert error.value.__context__ is None
+
+    def test_validation_does_not_retain_validator_traceback(self) -> None:
+        """Do not retain a validator traceback inside the internal selection stop."""
+        selector = build_cli(ScriptedConsole([]), FakeReads())
+
+        def fail() -> object:
+            raise SelectionValidationError("Invalid input.")
+
+        with pytest.raises(_StopSelection) as error:
+            selector._validate(fail)
+        assert error.value.__cause__ is None
         assert error.value.__context__ is None
 
     @pytest.mark.parametrize("identity", [None, "  "])

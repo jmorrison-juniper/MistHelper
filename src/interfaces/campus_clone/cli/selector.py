@@ -195,14 +195,15 @@ class CloneSelectionCli:
         """Read one line. End of input or an interrupt stops the selection as CANCELLED."""
         try:
             answer = self._console.ask(prompt)  # Read one operator line
-        except EOFError as error:  # Input ended, so no selection can be completed
-            raise _StopSelection(SelectionStatus.CANCELLED, "Input ended. No selection was made.") from error
-        except KeyboardInterrupt as error:  # Operator pressed Ctrl+C, so stop safely
-            interrupted = "The selection was interrupted. Nothing was selected."  # Operator-safe stop reason
-            raise _StopSelection(SelectionStatus.CANCELLED, interrupted) from error
-        if answer.strip().lower() in CANCEL_WORDS:  # Operator asked to stop
-            raise _StopSelection(SelectionStatus.CANCELLED, "The operator cancelled the selection.")
-        return answer  # Pass the raw line to the menu check
+        except EOFError:  # Input ended, so no selection can be completed
+            reason = "Input ended. No selection was made."
+        except KeyboardInterrupt:  # Operator pressed Ctrl+C, so stop safely
+            reason = "The selection was interrupted. Nothing was selected."
+        else:
+            if answer.strip().lower() in CANCEL_WORDS:  # Operator asked to stop
+                raise _StopSelection(SelectionStatus.CANCELLED, "The operator cancelled the selection.")
+            return answer  # Pass the raw line to the menu check
+        raise _StopSelection(SelectionStatus.CANCELLED, reason)
 
     def _read(self, label: str, action: Callable[[], object]) -> object:
         """Run one read-only provider call. A provider error becomes a FAILED stop without its message."""
@@ -223,7 +224,8 @@ class CloneSelectionCli:
             return action()  # Return the validated value
         except SelectionValidationError as error:  # Fail closed on any invalid input
             LOGGER.error("Validation failed: %s", error)  # Log the operator-safe message
-            raise _StopSelection(SelectionStatus.FAILED, str(error)) from error
+            reason = str(error)
+        raise _StopSelection(SelectionStatus.FAILED, reason)
 
     def _show_menu(self, title: str, choices: Sequence[ScopeChoice]) -> None:
         """Print the title and one line for each choice with its name and ID."""
