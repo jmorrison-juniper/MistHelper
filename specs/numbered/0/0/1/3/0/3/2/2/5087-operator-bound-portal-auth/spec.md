@@ -90,7 +90,23 @@ Out of scope:
   process test proves this (`test_child_process_returns_only_the_reason_code`). A per-operator child
   process isolates the SDK global console and logger from the portal process. The parent must forward
   only the reason code and never the child stdout or stderr.
-- **Evidence limit.** All login tests use mocked HTTP and synthetic credentials. No test checks the
+- **Long-lived worker (`src/mist/access/auth/operator/worker.py`).** One worker process holds one SDK
+  client. It reads JSON lines on stdin and writes one JSON reply line on stdout. Its SDK console output
+  goes to stderr, so it cannot corrupt the reply stream. Guarantees, proved with mocked HTTP only in
+  `tests/unit/mist_access_auth_operator/test_operator_worker.py`:
+  - Reads need a verified login. A read before login sends no request.
+  - Only the allowlisted names `self` and `org_sites` run. Any other name sends no request.
+  - `org_sites` needs a UUID org id that the verified grant includes. Other ids send no request.
+  - A failed login closes the worker. A shutdown closes the worker. A closed worker refuses every command.
+  - Replies carry scalar fields only, at most 100 rows, and at most 64 KB. An oversized reply is refused.
+  - A Mist error returns the HTTP status only, never the body.
+  - Two worker processes answer only for their own operator, and each exits on shutdown or end of input.
+- **Unproven.** The worker runs as the same OS user as the portal, so an operator with local access can
+  read its memory. Input is trusted to come from the parent process only. The protocol has no
+  authentication, no timeout, and no rate limit. A Mist call that hangs blocks the worker. The
+  worker does not restart after a crash. Real Mist response shapes and status codes are untested.
+  Concurrent callers are not tested, because the worker handles one request at a time.
+ All login tests use mocked HTTP and synthetic credentials. No test checks the
   live Mist response shape for an MFA success.
  `mistapi.APIResponse.__init__` prints the full
   response body with `console.debug` on an HTTP status of 400 or more, or when the body has an
