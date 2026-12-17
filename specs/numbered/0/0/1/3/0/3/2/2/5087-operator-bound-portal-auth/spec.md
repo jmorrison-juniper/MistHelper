@@ -140,7 +140,20 @@ Out of scope:
   separate workers per operator, token isolation, authorization before any worker read, forged tokens,
   failed login, missing MSP evidence, incomplete identity, expiry, close, and absence of secrets in
   replies and logs. Integration gap: no portal route calls this service, and writes stay disabled.
-- **Still unproven.** Concurrent callers across separate processes. A hung call that is never released.
+- **MSP and grant contract (checked against the local OpenAPI and SDK).** `GET /api/v1/self` returns
+  the `Admin` response, whose `privileges` field is a list of `admin_privilege` entries. The schema
+  gives `scope` values `msp`, `org`, `orggroup`, `site`, and `sitegroup`. It requires `msp_id` for
+  `msp` and `org_id` for `org`. The SDK reads `scope == "msp"` together with `msp_id`. The parser now
+  grants an organization only for scope `org`, and it counts MSP evidence only for scope `msp` with a
+  non-blank `msp_id`. Gaps that remain: an MSP-wide grant gives no per-organization read here, so the
+  operator is denied, and site, site-group, and org-group grants are denied too. The schema documents
+  the fields but not Mist's runtime response for a real MSP account, so live evidence is still missing.
+- **Portal integration path (read only, no portal file edited).** The only supported registration point
+  is `WebPortalApp._register_blueprints` in `web_portal/app.py`. That file belongs to #4208. A new
+  blueprint for operator login and reads needs one registration line there. `web_portal/routes/operations.py`
+  is owned by open PR #5173, so it must not change without a handover. The path is: a new blueprint
+  module outside those files, with `OperatorSessionService` for login and reads and the store cookie
+  from `session_cookie_attributes`, plus a single registration line that the owner of #4208 applies.
   Memory left after a kill. Real Mist timing and response shapes. Protection against a debugger or a
   same-user process that reads child memory.
 - **Logging boundary (#5143, mocked).** The only supported entry point is `run_stdio_worker`. It

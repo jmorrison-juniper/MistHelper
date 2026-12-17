@@ -43,7 +43,7 @@ def _operator_routes(user_id: str, org_id: str, sites: Any) -> dict[str, list[An
         "id": user_id,
         "email": f"{user_id[:8]}@example.com",
         "two_factor_required": False,
-        "privileges": [{"org_id": org_id, "role": "admin"}],
+        "privileges": [{"org_id": org_id, "role": "admin", "scope": "org"}],
         "private_note": RAW_MARKER,
     }
     return {
