@@ -35,12 +35,12 @@ class FakeApiSession:
         """Store the response that ``mist_get`` will return."""
         self.response = response  # Canned Mist reply
         self.get_uris: list[str] = []  # Every URI requested through mist_get
-        self.get_queries: list[dict[str, str]] = []  # Every query passed with a GET
+        self.get_queries: list[dict[str, str] | None] = []  # Preserve an omitted query for the regression check.
 
     def mist_get(self, uri: str, query: dict[str, str] | None = None) -> FakeResponse:
         """Record the URI and query, then return the canned reply, as the SDK signature does."""
         self.get_uris.append(uri)  # Track the read for the assertion
-        self.get_queries.append(query or {})  # Track the query the SDK sends
+        self.get_queries.append(query)  # Distinguish the SDK query from the previous direct transport call.
         return self.response  # Canned reply
 
 
