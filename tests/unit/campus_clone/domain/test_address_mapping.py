@@ -116,3 +116,37 @@ def test_malformed_cidr_does_not_expose_input_in_traceback() -> None:
 def test_find_overlaps_rejects_items_that_are_not_address_blocks() -> None:
     with pytest.raises(AddressValidationError):
         AddressOverlapValidator().find_overlaps(cast(list[AddressBlock], ["10.0.0.0/8"]))
+
+
+def test_require_disjoint_rejects_items_that_are_not_address_blocks() -> None:
+    """Reject an invalid batch before the disjoint check."""
+    with pytest.raises(AddressValidationError, match="AddressBlock"):
+        AddressOverlapValidator().require_disjoint(cast(list[AddressBlock], ["10.0.0.0/8"]))
+
+
+def test_require_disjoint_checks_sorted_nested_blocks() -> None:
+    """Reject nested blocks even when input order differs from address order."""
+    batch = [block("10.2.0.0/16"), block("10.0.0.0/8"), block("10.1.0.0/16")]
+    with pytest.raises(AddressValidationError, match="overlap"):
+        AddressOverlapValidator().require_disjoint(batch)
+
+
+@pytest.mark.parametrize(
+    "batch",
+    [
+        [],
+        [block("10.0.0.0/8"), block("10.0.0.0/8", PROD)],
+        [block("0.0.0.0/0"), block("::/0")],
+        [block("10.0.0.0/16"), block("10.0.1.0/24")],
+        [block("2001:db8::/32"), block("2001:db8:1::/48")],
+        [block("10.0.0.0/24"), block("10.0.0.0/24")],
+    ],
+)
+def test_disjoint_decision_matches_all_pairs(batch: list[AddressBlock]) -> None:
+    """Keep the disjoint decision consistent with the complete overlap report."""
+    validator = AddressOverlapValidator()
+    if validator.find_overlaps(batch):
+        with pytest.raises(AddressValidationError, match="overlap"):
+            validator.require_disjoint(batch)
+    else:
+        assert validator.require_disjoint(batch) is None
