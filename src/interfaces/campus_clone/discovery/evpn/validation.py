@@ -8,7 +8,7 @@ from the response, so untrusted text cannot reach an operator log through an err
 from __future__ import annotations
 
 import logging  # Record each validation step for operators
-from collections.abc import Mapping  # Read entries without trusting their exact type
+from collections.abc import Callable, Mapping  # Accept a projection behavior without a planning dependency
 
 from .schemas.checks.identifiers import IdentifierRules
 from .schemas.checks.mac import MacRules
@@ -17,7 +17,7 @@ from .schemas.foundation.codes import HTTP_AUTH_FAILURES, HTTP_OK
 from .schemas.foundation.errors import EvpnDiscoveryError
 from .schemas.foundation.limits import MAX_POD, MAX_SWITCHES
 from .schemas.records.scope import EvpnTopologyScope
-from .schemas.records.topology import EvpnSwitchMember, EvpnTopologyDetail, EvpnTopologySummary
+from .schemas.records.topology import EvpnOptionsProjection, EvpnSwitchMember, EvpnTopologyDetail, EvpnTopologySummary
 
 LOGGER = logging.getLogger(__name__)  # Module logger for validation progress
 
@@ -136,6 +136,10 @@ class TopologyListValidator:
 class TopologyDetailValidator:
     """Validate one detail response against its scope and convert its switch members into records."""
 
+    def __init__(self, project_options: Callable[[object], EvpnOptionsProjection]) -> None:
+        """Receive the options projection without importing its implementation."""
+        self._project_options = project_options  # Keep the planning dependency at the composition boundary
+
     def validate(self, response: object, scope: EvpnTopologyScope) -> EvpnTopologyDetail:
         """Return the detail record. Raise EvpnDiscoveryError when the body names another topology or site."""
         LOGGER.info("Validating EVPN topology detail %s", scope.topology_id)  # Log before the checks run
@@ -151,6 +155,11 @@ class TopologyDetailValidator:
             name=FieldRules.optional_text("topology name", body.get("name")),  # Keep a name when given
             site_id=self._require_site_match(body.get("site_id"), scope),  # Site must match the scope
             switches=self._parse_switches(body.get("switches")),  # Switch members are required
+            options=(
+                self._project_options(body["evpn_options"])
+                if "evpn_options" in body
+                else EvpnOptionsProjection("absent", None)
+            ),  # A missing field is not evidence of an empty configuration
         )
         LOGGER.debug("Validated EVPN topology detail with %d switch members", len(detail.switches))  # Log the count
         return detail

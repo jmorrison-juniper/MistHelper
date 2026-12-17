@@ -45,6 +45,14 @@ class EvpnSwitchMember:
 
 
 @dataclass(frozen=True)
+class EvpnOptionsProjection:
+    """Keep supported options without exposing their contents in a representation."""
+
+    status: Literal["absent", "unsupported", "available"]  # An omitted field is not an empty configuration
+    configuration: bytes | None = field(repr=False)  # Immutable JSON is present only for available options
+
+
+@dataclass(frozen=True)
 class EvpnTopologyDetail:
     """One topology read with its switch members, plus the claims that one read cannot prove."""
 
@@ -53,4 +61,5 @@ class EvpnTopologyDetail:
     name: str | None  # Display name, or None when the response omitted it
     site_id: str | None  # Site identifier, or None when the response omitted it
     switches: tuple[EvpnSwitchMember, ...]  # Switch members in response order, with each MAC unique
+    options: EvpnOptionsProjection  # Unsupported options cannot be used for a preview
     not_proven: tuple[str, ...] = DETAIL_NOT_PROVEN  # Limits that the caller must not treat as proven

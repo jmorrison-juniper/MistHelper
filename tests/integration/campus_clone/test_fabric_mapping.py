@@ -1,14 +1,43 @@
 """Check compatible read-only fabric previews against one address mapping."""
 
+import json
 from copy import deepcopy
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
+from src.interfaces.campus_clone.discovery.evpn.factory import EvpnDiscoveryFactory
+from src.interfaces.campus_clone.discovery.evpn.schemas.records.scope import EvpnTopologyScope
 from src.interfaces.campus_clone.domain.addressing.address_translation import AddressTranslation
 from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsPlanner
 from src.interfaces.campus_clone.planning.routing.gateway.planner import GatewayBgpPlanner
 from src.interfaces.campus_clone.planning.routing.network import NetworkPreviewPlanner
 from src.interfaces.campus_clone.planning.routing.switch_bgp import SwitchBgpError, SwitchBgpPlanner
+
+
+def test_discovered_topology_options_feed_the_incomplete_preview() -> None:
+    """Translate supported options from the validated topology response without writes."""
+    org_id = "11111111-2222-4333-8444-555555555555"
+    topology_id = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+    source = {"underlay": {"subnet": "10.10.0.0/24"}, "vs_instances": {"guest": {"networks": ["guest"]}}}
+    response = SimpleNamespace(
+        status_code=200,
+        data={"id": topology_id, "org_id": org_id, "switches": [], "evpn_options": source},
+    )
+    read = Mock(return_value=response)
+    discovery = EvpnDiscoveryFactory.build(Mock(), read, Mock())
+    detail = discovery.read_detail(object(), EvpnTopologyScope(org_id, topology_id, False, None))
+    assert detail.options.status == "available"
+    assert detail.options.configuration is not None
+    mapping = AddressTranslation("10.10.0.0/24", "192.0.2.0/24")
+    preview = EvpnOptionsPlanner().preview(json.loads(detail.options.configuration), mapping.translate_subnet)
+    assert preview.options == {
+        "underlay": {"subnet": "192.0.2.0/24"},
+        "vs_instances": {"guest": {"networks": ["guest"]}},
+    }
+    assert preview.complete is False
+    assert read.call_count == 1
 
 
 def test_fabric_previews_keep_two_switch_peers_and_policy_names() -> None:
