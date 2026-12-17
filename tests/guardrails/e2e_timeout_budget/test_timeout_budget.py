@@ -450,8 +450,10 @@ def test_phase_trail_survives_the_stop(shared_budget_run: PytestRunResult) -> No
     assert str(failed[0]["timestamp_utc"]).endswith("+00:00"), "The timestamp is not UTC ISO 8601."
 
 
-def test_startup_does_not_consume_execution_budget(tmp_path: Path, run_recorder: PytestRunRecorder) -> None:
-    """A slow session start must not consume the bound for test execution."""
+def test_startup_does_not_consume_execution_budget(
+    tmp_path: Path, run_recorder: PytestRunRecorder, shared_budget_run: PytestRunResult
+) -> None:
+    """A slow session start must not move the point where the item budget stops the teardown."""
     root = build_project(tmp_path, with_repair=False)  # Keep the original shared-budget failure.
     conftest = root / "conftest.py"  # Delay a phase before pytest arms any item timer.
     source = conftest.read_text(encoding="ascii")  # Retain the real hooks and the synthetic fixtures.
@@ -463,7 +465,16 @@ def test_startup_does_not_consume_execution_budget(tmp_path: Path, run_recorder:
     assert result.teardown_started(), "The delayed startup prevented the session teardown."
     assert not result.teardown_finished(), "The shared budget did not stop the session teardown."
     assert result.elapsed_seconds > TEARDOWN_SLEEP_SECONDS, "The control did not exceed the old wall-clock bound."
-    assert result.execution_seconds < TEARDOWN_SLEEP_SECONDS, "Startup consumed the execution bound."
+    # Compare the stop point after the teardown start with the control run. Execution already includes the
+    # teardown, so a fixed bound equal to the teardown cost leaves no margin under load. A startup leak would
+    # shift this point by about the startup sleep, which is larger than the tolerance.
+    stop_after_teardown = result.execution_seconds - result.teardown_offset_seconds()  # Stop point, slow start.
+    control_after_teardown = (
+        shared_budget_run.execution_seconds - shared_budget_run.teardown_offset_seconds()
+    )  # Control.
+    assert (
+        abs(stop_after_teardown - control_after_teardown) < TEST_BUDGET_SECONDS / 2
+    ), f"Startup moved the stop point by {stop_after_teardown - control_after_teardown:.2f} seconds."
 
 
 def test_setup_still_consumes_execution_budget(tmp_path: Path, run_recorder: PytestRunRecorder) -> None:
