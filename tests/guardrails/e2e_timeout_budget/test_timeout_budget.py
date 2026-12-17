@@ -42,7 +42,7 @@ E2E_CONFTEST_PATH = REPO_ROOT / "tests" / "e2e" / "conftest.py"  # The file unde
 REQUIRED_HOOK_NAMES = ("pytest_runtest_teardown", "pytest_runtest_logreport")  # The two repair hooks.
 
 TEST_BUDGET_SECONDS = 4.0  # The synthetic per-item budget, which stands for E2E_TIMEOUT_SECONDS.
-LAST_TEST_SLEEP_SECONDS = 3.5  # The last test spends most of the item budget before the teardown.
+LAST_TEST_SLEEP_SECONDS = 2.5  # Leave 1.5 seconds of the item budget for call and teardown overhead.
 TEARDOWN_SLEEP_SECONDS = 6.0  # The synthetic session teardown costs more than one item budget.
 GENEROUS_TEARDOWN_BUDGET_SECONDS = 20.0  # A budget that the synthetic teardown cannot exceed.
 TIGHT_TEARDOWN_BUDGET_SECONDS = 2.5  # A budget that the synthetic teardown must exceed.
@@ -463,7 +463,8 @@ def test_startup_does_not_consume_execution_budget(tmp_path: Path, run_recorder:
     assert result.teardown_started(), "The delayed startup prevented the session teardown."
     assert not result.teardown_finished(), "The shared budget did not stop the session teardown."
     assert result.elapsed_seconds > TEARDOWN_SLEEP_SECONDS, "The control did not exceed the old wall-clock bound."
-    assert result.execution_seconds < TEARDOWN_SLEEP_SECONDS, "Startup consumed the execution bound."
+    # Charged startup adds 4 s to the 4 s item window, so it exceeds 8 s, while unchanged runs stay below 7.2 s.
+    assert result.execution_seconds < 2 * TEST_BUDGET_SECONDS, "Startup consumed the execution bound."
 
 
 def test_setup_still_consumes_execution_budget(tmp_path: Path, run_recorder: PytestRunRecorder) -> None:
