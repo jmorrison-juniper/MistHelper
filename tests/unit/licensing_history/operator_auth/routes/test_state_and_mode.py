@@ -75,7 +75,9 @@ def test_shared_pages_label_the_server_account_without_operator_services(tmp_pat
         with app.test_client() as client:
             response = client.get("/license-history")
             assert response.status_code == (200 if available else 503)
-            assert "Shared environment session." in response.get_data(as_text=True)
+            html = response.get_data(as_text=True)
+            assert "Shared environment session." in html
+            assert ('data-testid="history-missing-session"' in html) is (not available)
             assert client.post("/operator/login").status_code == 404
             state = client.get("/license-history/state").json
             assert state["data_source"] == "shared_environment"
