@@ -105,6 +105,16 @@ def test_transport_error_is_redacted_and_does_not_return_partial_inventory(
     assert PRIVATE not in caplog.text
 
 
+def test_connection_error_does_not_expose_private_details(caplog: pytest.LogCaptureFixture) -> None:
+    """Reject a connection failure without exposing the transport message."""
+    read = Mock(side_effect=requests.ConnectionError(PRIVATE))
+    projector = NetworkSourceProjector(NetworkFields.validate)
+    with pytest.raises(NetworkInventoryError) as error:
+        NetworkInventory(read, projector.project, HeaderRules.read_metadata).discover(ORG, 1, 3, 10)
+    assert PRIVATE not in str(error.value)
+    assert PRIVATE not in caplog.text
+
+
 def test_changed_total_after_first_page_is_rejected() -> None:
     """Do not return records when the inventory changes between pages."""
     read = Mock(side_effect=[page([record(FIRST)], 2, 1, 1), page([], 1, 2, 1)])

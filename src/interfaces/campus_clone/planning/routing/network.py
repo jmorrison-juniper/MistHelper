@@ -30,10 +30,20 @@ class NetworkFields:
     @classmethod
     def validate(cls, source: object) -> dict[str, object]:
         """Reject unknown fields and address relationships that cannot be translated."""
-        allowed = {"name", "vlan_id", "subnet", "gateway", "subnet6", "gateway6"}
+        allowed = {
+            "name",
+            "vlan_id",
+            "subnet",
+            "gateway",
+            "subnet6",
+            "gateway6",
+            "isolation",
+            "disallow_mist_services",
+        }
         if not isinstance(source, dict) or set(source) - allowed:
             raise NetworkPreviewError("The network contains unsupported fields")
         cls._identity(source)
+        cls._booleans(source)
         for subnet, gateway, version in (("subnet", "gateway", 4), ("subnet6", "gateway6", 6)):
             cls._family(source, (subnet, gateway, version))
         return dict(source)
@@ -49,6 +59,13 @@ class NetworkFields:
         vlan = source.get("vlan_id")
         if "vlan_id" in source and (type(vlan) is not int or not 1 <= vlan <= 4094):
             raise NetworkPreviewError("The network VLAN is invalid or unresolved")
+
+    @staticmethod
+    def _booleans(source: dict[str, object]) -> None:
+        """Require explicit Boolean network settings without adding defaults."""
+        for key in ("isolation", "disallow_mist_services"):
+            if key in source and type(source[key]) is not bool:
+                raise NetworkPreviewError("The network Boolean setting is invalid")
 
     @classmethod
     def _family(cls, source: dict[str, object], family: tuple[str, str, int]) -> None:
