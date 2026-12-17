@@ -75,7 +75,7 @@ def test_login_then_reads_return_projected_data_for_the_bound_session(tmp_path: 
         self_read = client.request(SESSION_ONE, {"op": "read", "name": "self"})  # Allowlisted self read
         assert self_read["data"]["id"] == OPERATOR_A_USER  # The bound operator's own identity
         sites = client.request(SESSION_ONE, {"op": "read", "name": "org_sites", "args": {"org_id": ORG_A}})
-        assert [row["id"] for row in sites["data"]] == ["site-0", "site-1"]  # Projected rows of the granted org
+        assert [row["id"] for row in sites["data"]] == [row["id"] for row in _sites(2)]  # Granted org rows
     finally:  # Never leave the worker running
         client.close()  # Graceful stop, then the process is ended
 
