@@ -91,8 +91,9 @@ It reads bounded pages through injected functions and does not follow the contin
 It returns supported projections and the identifiers of records that the projector rejects.
 Each supported projection supplies a fresh configuration for the network preview.
 A malformed identity, an inconsistent page, or a read failure rejects the full result.
-The local network response contract does not document these headers. The reader is not wired to
-the SDK. Its result does not prove a consistent snapshot, complete dependencies, or write safety.
+The local network response contract does not document these headers. The composition uses the
+SDK network GET with explicit page parameters. It is not connected to the operator worker.
+Its result does not prove a consistent snapshot, complete dependencies, or write safety.
 The default representation omits network identifiers. Direct access and serialization expose them.
 
 ## Approval
