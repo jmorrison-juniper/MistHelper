@@ -4,6 +4,7 @@
   const find = (selector) => root.querySelector(selector);
   const stateKey = "misthelper.licensingComparison.v1";
   const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content ?? "";
+  const account = window.MistHelperOperatorAccount;  // Sign-in helpers from operator_sign_in.js, loaded first.
   const descriptions = {
     "SUB-AI": "Mist AI bundle. Components use the current Mist catalog.",
     "SUB-MAN": "Wireless Assurance: access point management.",
@@ -76,7 +77,7 @@
   function updateButtons() {
     const count = state.selected.length;
     find("#selected-count").textContent = count;
-    const unavailable = root.dataset.sessionAvailable !== "true";
+    const unavailable = !account.mayReadMist();  // Operator sign-in or the shared session must allow Mist reads.
     find("#compare-button").disabled = busy || unavailable || !(count + state.manual.length);
     find("#calculate-button").disabled = find("#compare-button").disabled;
     find("#select-all-button").disabled = busy || !organizations.length;
@@ -350,9 +351,26 @@
     renderPurchasedInputs();
   }
 
+  // Clear the organization data and the comparison after a 401, then show the sign-in panel.
+  function endSession() {
+    organizations = [];  // Forget the organization list.
+    comparison = null;  // Forget the comparison result.
+    state.selected = [];  // No organization stays selected without a session.
+    saveState();  // Keep the browser copy in step with the page.
+    invalidate();  // Clear the results and the summary.
+    renderOrganizations();  // Remove the organization rows.
+    renderPurchasedInputs();  // Refresh the purchase inputs for the empty selection.
+    account.reportSessionEnded();  // The sign-in panel shows the session-ended sentence.
+    setStatus("");  // The panel holds the message.
+  }
+
   async function loadOrganizations() {
     setStatus("Reading authorized organizations from Mist.");
-    const response = await fetch("/api/license-comparison/organizations");
+    const response = await fetch("/api/license-comparison/organizations", { credentials: "same-origin", cache: "no-store" });
+    if (response.status === 401) {  // The Mist session ended during discovery.
+      endSession();  // Clear the page and show the sign-in panel.
+      return;
+    }
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.errors?.[0]?.error ?? "The organization list could not be loaded.");
     organizations = payload.organizations;
@@ -377,6 +395,10 @@
       headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken },
       body: JSON.stringify({ organization_ids: state.selected, manual_rows: state.manual, purchased_amounts: purchases }),
     });
+    if (response.status === 401) {  // The Mist session ended before the comparison ran.
+      endSession();  // Clear the page and show the sign-in panel.
+      return;
+    }
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error ?? "The comparison failed.");
     comparison = payload;
@@ -458,5 +480,5 @@
   bindControls();
   bindForms();
   updateButtons();
-  if (root.dataset.sessionAvailable === "true") run(loadOrganizations, true);
+  if (account.mayReadMist()) run(loadOrganizations, true);  // Discovery runs only with a session that may read Mist.
 })();

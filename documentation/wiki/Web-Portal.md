@@ -16,7 +16,7 @@ Open http://localhost:8055 in your browser.
 
 Caution: the command above starts the production local stack. If you start a
 container for a test, for a debug session, or for an end-to-end run, obey the
-policy in [Container Setup](Container-Setup#test-and-debug-containers). Start
+policy in [Container Setup](Container-Setup.md#test-and-debug-containers). Start
 the container inside the compose group. Name it
 `misthelper-tmp-<issue|pr><number>-<slug>`. Publish a port in the range 9600
 through 9699. Remove the container when the test ends. A test container that
@@ -25,19 +25,16 @@ answering.
 
 ## Sign in to Mist
 
-The portal page has no sign-in form. The portal uses the Mist session of the
-process that starts it. To sign in with a password and a 2FA code, start the
-portal from a terminal and answer the prompts there.
+The licensing pages have a browser sign-in form. Each browser uses its own Mist account for licensing reads and downloads.
+See the [licensing guide](../licensing-comparison.md#sign-in) for the cloud selection and second-factor step.
 
-```powershell
-python MistHelper.py --login --web-portal
-```
+The [server settings](../licensing-comparison.md#server-settings) describe
+`MISTHELPER_LICENSING_CREDENTIAL_MODE`, the session lifetime, and the `WEB_CONCURRENCY=1` requirement.
+Shared environment mode requires an explicit setting. A failed browser sign-in does not select the server account.
 
-The container portal reads an API token from its environment, because a
-container has no keyboard for a 2FA code. A token of your own account carries
-your MSP grant. [Sign in for an MSP run](../operator-guide.md#sign-in-for-an-msp-run)
-gives the prompts and the grants that give MSP scope. Issue #4936 tracks a
-browser sign-in for this portal.
+Other portal operations still use the launcher's Mist session.
+[Sign in for an MSP run](../operator-guide.md#sign-in-for-an-msp-run) describes that workflow.
+Issue #4936 remains open for broader operations-portal integration.
 
 ## Features
 

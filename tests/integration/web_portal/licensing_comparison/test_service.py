@@ -111,7 +111,7 @@ def test_discovers_organizations_from_a_granted_msp(monkeypatch: pytest.MonkeyPa
     StubMistApi(
         monkeypatch,
         {
-            "getSelf": api_response(200, {"privileges": [{"msp_id": "msp-1"}]}),
+            "getSelf": api_response(200, {"privileges": [{"scope": "msp", "msp_id": "msp-1"}]}),
             "listMspOrgs": api_response(200, [{"id": "org-2", "name": "Managed"}]),
         },
     )  # Provide an explicit MSP grant and its organization list.
@@ -119,6 +119,19 @@ def test_discovers_organizations_from_a_granted_msp(monkeypatch: pytest.MonkeyPa
     sources = {choice["org_id"]: choice["source"] for choice in choices}  # Index each authorized source.
     assert sources == {"org-1": "direct", "org-2": "msp"}  # Keep both authorized organizations.
     assert errors == []  # Successful profile and MSP reads have no discovery errors.
+
+
+@pytest.mark.parametrize("scope", ["org", "site", None])
+def test_organization_membership_does_not_grant_msp_access(monkeypatch: pytest.MonkeyPatch, scope: str | None) -> None:
+    """Do not request MSP organizations from an organization membership."""
+    api = StubMistApi(
+        monkeypatch,
+        {"getSelf": api_response(200, {"privileges": [{"scope": scope, "msp_id": "msp-1"}]})},
+    )
+    choices, errors = service_for_test().discover_organizations()
+    assert [call[0] for call in api.calls] == ["getSelf"]
+    assert choices == [{"org_id": "org-1", "name": "Primary", "source": "direct"}]
+    assert errors == []
 
 
 def test_missing_session_stops_before_sdk_calls(monkeypatch: pytest.MonkeyPatch) -> None:

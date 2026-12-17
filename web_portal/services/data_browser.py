@@ -15,6 +15,7 @@ from contextlib import closing
 from itertools import islice
 from pathlib import Path
 
+from src.mist.access.auth.operator.sessions.session_store import EXPORT_DIRECTORY_NAME
 from src.operations.execution.firmware_policy.recovery.backup import BACKUP_DIRECTORY
 from src.operations.protection.security import (
     CredentialRedactor,
@@ -151,9 +152,10 @@ class DataBrowserService:
         if not candidate.startswith(root):  # Refuse a target outside the data directory.
             logger.debug("Data browser refused a path outside the data directory: %s", rel_path)
             return None
-        if BACKUP_DIRECTORY in Path(candidate).relative_to(self._real_data_dir).parts:
-            logger.warning("Data browser refused private firmware settings backup access")
-            return None  # Full settings can contain credentials, so no portal route may serve the backup.
+        relative_parts = Path(candidate).relative_to(self._real_data_dir).parts
+        if any(name in relative_parts for name in (BACKUP_DIRECTORY, EXPORT_DIRECTORY_NAME)):
+            logger.warning("Data browser refused private data access")
+            return None
         if not self._is_browsable_file(candidate):  # Refuse a directory or a hidden file type.
             logger.debug("Data browser refused a path that is not a browsable file: %s", rel_path)
             return None
@@ -169,6 +171,8 @@ class DataBrowserService:
 
     def _build_file_entry(self, entry) -> dict | None:
         """Build metadata dict for a directory entry."""
+        if EXPORT_DIRECTORY_NAME in Path(os.path.realpath(entry.path)).parts:
+            return None
         if entry.is_dir():
             return {
                 "name": entry.name,

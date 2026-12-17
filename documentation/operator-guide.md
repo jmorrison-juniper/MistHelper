@@ -565,6 +565,9 @@ fail a switch. If the detail stays, run the menu again. You can also keep the
 
 ### Sign in for an MSP run
 
+This section describes launcher sessions for legacy operations. Licensing pages
+have a separate [browser sign-in](licensing-comparison.md#sign-in).
+
 Menu 309 and the Multi Site action do not ask for a password. They use the Mist
 session that the launcher builds at startup. The credential of that session
 decides the scope. A credential with an MSP grant gives MSP scope. An
@@ -624,7 +627,20 @@ remain do not finish. Use a token for a long run.
 
 The upgrade capture portal on port 8056 has its own browser sign-in with a page
 for the 2FA code. It serves the firmware upgrade flow, and it has no WebSockets
-tab. Issue #4936 tracks a browser sign-in for the operations portal on port 8055.
+tab. Licensing pages on port 8055 have their own account session.
+Issue #4936 also tracks the broader operations-portal sign-in work.
+
+### Sign in for a license history export
+
+Open **Operations**, then follow the licensing link. Sign in directly in the browser.
+Never send a password or second-factor code through chat.
+
+The [licensing guide](licensing-comparison.md) gives the cloud selection,
+second-factor step, organization exclusions, three export formats, and background progress.
+It also explains logout, expiry, server settings, and the CLI distinction.
+
+If a request fails, use the [message reference](licensing-comparison.md#sign-in-messages).
+It gives each reason, its cause, and the required action.
 
 ### Watch the network from a monitoring system
 

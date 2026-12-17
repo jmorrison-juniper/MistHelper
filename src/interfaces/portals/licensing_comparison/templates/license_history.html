@@ -10,6 +10,7 @@
     <p>Export license records, order numbers, start and end dates, and current consumption for each selected organization.</p>
     <p><a href="{{ url_for('licensing_comparison.comparison_page') }}" data-testid="license-comparison-link">Back to license comparison</a></p>
   </header>
+  {% include "operator_account.html" %}
   {% if not session_available %}
   <div class="licensing-notice" role="alert" data-testid="history-missing-session">
     The Mist API session is not available. Sign in again, then reload this page.
@@ -49,5 +50,6 @@
 </div>
 {% endblock %}
 {% block extra_scripts %}
+<script defer src="{{ url_for('licensing_comparison.static', filename='operator_sign_in.js') }}"></script>
 <script defer src="{{ url_for('licensing_comparison.static', filename='license_history.js') }}"></script>
 {% endblock %}

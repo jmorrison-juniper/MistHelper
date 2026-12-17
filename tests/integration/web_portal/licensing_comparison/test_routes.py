@@ -15,6 +15,7 @@ def make_test_app(api_session: object | None) -> Flask:
     app.config.update(
         TESTING=True,
         SECRET_KEY="route-test-key",
+        MISTHELPER_LICENSING_CREDENTIAL_MODE="shared_environment",
         APISESSION=api_session,
         ORG_ID="org-1",
         ORG_NAME="Primary",
@@ -50,7 +51,7 @@ def test_organization_route_returns_direct_and_msp_choices(monkeypatch: pytest.M
     monkeypatch.setattr(
         licensing_api.self_api,
         "getSelf",
-        lambda _session: SimpleNamespace(status_code=200, data={"privileges": [{"msp_id": "msp-1"}]}),
+        lambda _session: SimpleNamespace(status_code=200, data={"privileges": [{"scope": "msp", "msp_id": "msp-1"}]}),
     )  # Grant access to one MSP.
     monkeypatch.setattr(
         licensing_api.msp_orgs_api,

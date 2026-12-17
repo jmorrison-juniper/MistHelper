@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from flask import Response, abort, current_app, jsonify, render_template, request, send_file, url_for
+from flask import Response, abort, current_app, jsonify, request, send_file, url_for
 
 from src.interfaces.portals.licensing_comparison import licensing_comparison_bp
 from src.interfaces.portals.licensing_comparison.api import ServiceContext
@@ -15,6 +15,8 @@ from src.interfaces.portals.licensing_comparison.export.history.service import (
     LicenseHistoryFiles,
     LicenseHistoryService,
 )
+from src.interfaces.portals.licensing_comparison.export.operator_access.operator_bridge import OperatorExportRequest
+from src.interfaces.portals.licensing_comparison.export.operator_access.operator_routes import OperatorPortalRuntime
 from src.mist.access.api import api_usage_cache
 
 logger = logging.getLogger(__name__)  # Module logger for portal history requests.
@@ -38,17 +40,20 @@ def _service() -> LicenseHistoryService:
 
 @licensing_comparison_bp.get("/license-history")
 def history_page() -> tuple[str, int]:
-    """Render the organization selector and identify a missing shared session."""
-    session_available = current_app.config.get("APISESSION") is not None  # Session check before rendering.
-    status = 200 if session_available else 503  # Missing session means the page cannot read Mist.
-    logger.debug("Rendering the license history page with session_available=%s.", session_available)
-    return render_template("license_history.html", session_available=session_available), status
+    """Render the selector with an explicit browser or shared account source."""
+    return OperatorPortalRuntime.current().page("license_history.html")
 
 
 @licensing_comparison_bp.post("/api/license-history/export")
 def export_history() -> tuple[Response, int]:
     """Export the selected organizations in the requested formats from one snapshot."""
     payload = request.get_json(silent=True)  # Parse the JSON body without raising on bad input.
+    runtime = OperatorPortalRuntime.current()
+    if runtime.bridge is not None:
+        body, status = runtime.bridge.start_export(runtime.token(), payload)
+        if status == 202:
+            body["status_url"] = url_for("licensing_comparison.export_job", identifier=body["job_id"])
+        return jsonify(body), status
     if not isinstance(payload, dict):  # The body must be an object with the selection fields.
         return jsonify({"error": "The request body must be a JSON object."}), 400
     if current_app.config.get("APISESSION") is None:  # Refuse before any Mist call without a session.
@@ -70,11 +75,28 @@ def export_history() -> tuple[Response, int]:
 
 
 @licensing_comparison_bp.get("/api/license-history/download/<filename>")
-def download_history(filename: str) -> Response:
+def download_history(filename: str) -> Response | tuple[Response, int]:
     """Send one generated export file when its name and location pass the guard."""
-    path = LicenseHistoryFiles(_data_directory()).resolve_download(filename)  # Pattern and containment check.
+    logger.info("Checking access to a licensing export download.")
+    runtime = OperatorPortalRuntime.current()
+    directory = (
+        runtime.bridge.service.export_directory(runtime.token()) if runtime.bridge is not None else _data_directory()
+    )
+    if directory is None:
+        logger.debug("Refused the download: session_not_found.")
+        return jsonify({"reason": "session_not_found"}), 401
+    if runtime.bridge is not None:
+        token = runtime.token()
+        snapshot = runtime.bridge.snapshots.get(OperatorExportRequest.owner(token)) if token else None
+        if snapshot is None or filename not in snapshot.allowed_files:
+            logger.debug("Refused the download: file_unavailable.")
+            return jsonify({"reason": "file_unavailable"}), 404
+    path = LicenseHistoryFiles(directory).resolve_download(filename)  # Pattern and containment check.
     if path is None:  # Any other name or location is not a file that the export created.
+        logger.debug("Refused the download: file_unavailable.")
         abort(404)
     extension = filename.rsplit(".", 1)[1]  # Format from the generated name, already checked by the pattern.
     logger.info("Sending a license history export file to the portal.")  # Before the send.
-    return send_file(path, as_attachment=True, download_name=filename, mimetype=MEDIA_TYPES[extension])
+    response = send_file(path, as_attachment=True, download_name=filename, mimetype=MEDIA_TYPES[extension])
+    logger.debug("Prepared the licensing export download.")
+    return response

@@ -29,7 +29,9 @@ def mist_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Serve two accessible organizations and record every license read by organization ID."""
     calls: list[str] = []  # Each license read appends its organization ID.
     monkeypatch.setattr(licensing_api.RateLimitingUtils, "get_rate_limited_delay", lambda *_a: (None, 0.0))  # No waits.
-    monkeypatch.setattr(licensing_api.self_api, "getSelf", lambda _s: _ok({"privileges": [{"msp_id": "msp-1"}]}))
+    monkeypatch.setattr(
+        licensing_api.self_api, "getSelf", lambda _s: _ok({"privileges": [{"scope": "msp", "msp_id": "msp-1"}]})
+    )
     monkeypatch.setattr(
         msp_orgs_sdk,
         "listMspOrgs",
@@ -55,6 +57,7 @@ def history_client(tmp_path: Path) -> Any:
     app.config.update(
         TESTING=True,
         SECRET_KEY="license-history-test-key",
+        MISTHELPER_LICENSING_CREDENTIAL_MODE="shared_environment",
         APISESSION=object(),
         ORG_ID=None,
         ORG_NAME=None,
