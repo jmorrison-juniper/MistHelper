@@ -101,6 +101,8 @@ The lab address planner uses the package `src.interfaces.campus_clone.planning.a
 The `placement` module is now a package. Its placement classes use `...addressing.placement.core`.
 The `NetworkType` alias uses `...addressing.placement.network`.
 The placement logger changes from `...addressing.placement` to `...addressing.placement.core`.
+The batch address planner uses `...addressing.placement.batch` and accepts an injected mapping planner.
+The batch planner makes proposals only and does not authorize writes.
 The BGP preview modules use the package `src.interfaces.campus_clone.planning.routing`. The file
 `planning/switch_bgp.py` moved to `planning/routing/switch_bgp.py` with no content change. Its class names
 are kept, and no compatibility import remains. Its logger name changes from
