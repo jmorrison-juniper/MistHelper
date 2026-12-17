@@ -44,6 +44,9 @@ class ProjectedNetwork(Protocol):
     def resource_id(self) -> str:
         """Return the source network identifier."""
 
+    def configuration(self) -> dict[str, object]:
+        """Return the supported configuration for a read-only preview."""
+
 
 @dataclass(frozen=True)
 class NetworkInventoryResult:
