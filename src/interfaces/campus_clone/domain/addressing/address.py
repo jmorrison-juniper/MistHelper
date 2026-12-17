@@ -66,9 +66,15 @@ class AddressOverlapValidator:
 
     def require_disjoint(self, blocks: Sequence[AddressBlock]) -> None:
         """Raise AddressValidationError when the batch holds an overlapping pair."""
-        findings = self.find_overlaps(blocks)
-        if findings:
-            raise AddressValidationError("Address blocks overlap in the same collision domain")
+        self._require_blocks(blocks)
+        networks = [(block.collision_domain, ipaddress.ip_network(block.cidr)) for block in blocks]
+        intervals = sorted(
+            (domain, network.version, int(network.network_address), int(network.broadcast_address))
+            for domain, network in networks
+        )
+        for previous, current in zip(intervals, intervals[1:], strict=False):
+            if previous[:2] == current[:2] and current[2] <= previous[3]:
+                raise AddressValidationError("Address blocks overlap in the same collision domain")
 
     @staticmethod
     def _require_blocks(blocks: Sequence[AddressBlock]) -> None:
