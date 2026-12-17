@@ -6,6 +6,7 @@ import pytest
 
 from src.interfaces.campus_clone.domain.addressing.address_translation import AddressTranslation
 from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsPlanner
+from src.interfaces.campus_clone.planning.routing.network import NetworkPreviewPlanner
 from src.interfaces.campus_clone.planning.routing.switch_bgp import SwitchBgpError, SwitchBgpPlanner
 
 
@@ -45,6 +46,22 @@ def test_fabric_previews_keep_two_switch_peers_and_policy_names() -> None:
     assert (fabric, switches) == original
     assert fabric_preview.complete is False
     assert all(not preview.complete and not preview.write_authorized for preview in switch_previews)
+
+
+def test_network_gateway_and_bgp_neighbor_use_the_same_mapping() -> None:
+    """Keep the gateway and BGP peer relationship in the read-only previews."""
+    mapping = AddressTranslation("10.10.0.0/24", "192.0.2.0/24")
+    network = {"name": "handoff", "subnet": "10.10.0.0/24", "gateway": "10.10.0.1"}
+    bgp = {"type": "external", "local_as": 65001, "neighbors": {"10.10.0.1": {"neighbor_as": 65002}}}
+    network_preview = NetworkPreviewPlanner().preview(network, mapping.translate_subnet, mapping.translate_address)
+    bgp_preview = SwitchBgpPlanner().preview(bgp, mapping.translate_address)
+    assert network_preview.network["subnet"] == "192.0.2.0/24"
+    assert network_preview.network["gateway"] == "192.0.2.1"
+    assert bgp_preview.configuration["neighbors"] == {"192.0.2.1": {"neighbor_as": 65002}}
+    assert network_preview.complete is False
+    assert network_preview.write_authorized is False
+    assert bgp_preview.complete is False
+    assert bgp_preview.write_authorized is False
 
 
 def test_unmapped_bgp_peer_stops_the_switch_preview() -> None:
