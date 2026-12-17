@@ -8,7 +8,7 @@ anyio==4.16.0
     #   openai
 ast-serialize==0.13.1
     # via mypy
-astroid==4.3.4
+astroid==4.4.1
     # via pylint
 attrs==26.1.0
     # via
@@ -310,7 +310,7 @@ pygments==2.21.0
     #   rich
 pyjwt==2.15.1
     # via python-arango
-pylint==4.1.4
+pylint==4.2.0
     # via misthelper
 pynacl==1.6.2
     # via paramiko
