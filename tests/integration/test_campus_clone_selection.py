@@ -223,6 +223,35 @@ def test_duplicate_msp_roles_produce_one_choice() -> None:
     assert outcome.write_authorized is False
 
 
+def test_selected_msp_limits_organization_choices() -> None:
+    """Do not offer another MSP's organization as a destination."""
+    other_msp = "88888888-8888-8888-8888-888888888888"
+    session = Mock(spec=APISession)
+    console = Console()
+    console.answers = iter(["2", "1", "1", "2", "q"])
+
+    def read(uri: str, query: dict[str, str]) -> SimpleNamespace:
+        """Return one organization for the selected MSP."""
+        if uri == f"/api/v1/msps/{other_msp}/orgs":
+            return SimpleNamespace(status_code=200, data=[{"id": SOURCE_ORG, "name": "Source"}], next=None)
+        result = sdk_response(uri, query)
+        if uri == "/api/v1/self":
+            result.data["privileges"].append({"scope": "msp", "msp_id": other_msp, "role": "read"})
+        return result
+
+    session.mist_get.side_effect = read
+    outcome = ReadOnlySelection(session, console).run()
+    assert outcome.status is SelectionStatus.CANCELLED
+    assert outcome.selection is None
+    assert outcome.write_authorized is False
+    assert [call.kwargs["uri"] for call in session.mist_get.call_args_list] == [
+        "/api/v1/self",
+        f"/api/v1/msps/{other_msp}/orgs",
+        f"/api/v1/orgs/{SOURCE_ORG}/sites",
+    ]
+    assert all(call[0] == "mist_get" for call in session.method_calls)
+
+
 def test_conflicting_msp_names_stop_selection() -> None:
     """Conflicting MSP names stop the selection before an organization request."""
     session = Mock(spec=APISession)
