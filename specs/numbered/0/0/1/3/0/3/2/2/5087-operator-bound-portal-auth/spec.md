@@ -112,12 +112,19 @@ Out of scope:
   a child process exits after a timeout, and three concurrent callers never overlap in the SDK.
   A timed-out SDK call keeps its daemon thread until the underlying call returns. Only the process
   exit ends it.
-- **SDK stderr containment (mocked).** The child process writes SDK console output to a file. The parent
-  reads only the reply lines. Tests prove the Mist detail is in the console file and not in any reply,
-  and not in the worker's own log records. In-process, the SDK logger still records the Mist detail.
-  The portal must not forward `mistapi` log records.
-- **Still unproven.** Concurrent callers across separate processes. A hung call that the daemon thread
-  never releases. Memory of a timed-out call. Real Mist timing and response shapes.
+- **SDK output containment (mocked).** The worker process calls `silence_sdk_output()` before any
+  authentication. That sets the SDK console level to 0 and disables the `mistapi` logger in that process
+  only. The parent process logging is unchanged. The parent drains child stderr into memory and never
+  writes it to a file. Tests prove a planted password and the Mist detail reach no reply, no stdout,
+  no stderr, no output file, and no parent log record. A negative control with silencing off shows the
+  detail reaching stderr, so the containment test can fail. In-process use without the silencer still
+  records the Mist detail in the SDK logger. The portal must not forward `mistapi` log records.
+- **Forced termination (mocked).** A parent that kills a child during a hung SDK call gets a dead
+  process, and its stderr reader ends. An in-process hung command leaves one daemon thread until its
+  SDK call returns, and then that thread ends.
+- **Still unproven.** Concurrent callers across separate processes. A hung call that is never released.
+  Memory left after a kill. Real Mist timing and response shapes. Protection against a debugger or a
+  same-user process that reads child memory.
 - **SDK response logging (issue #5143).** `mistapi.APIResponse.__init__` prints the full
   response body with `console.debug` on an HTTP status of 400 or more, or when the body has an
   `error` field. `mist_get("/api/v1/self")` uses that path. The module cannot suppress that
