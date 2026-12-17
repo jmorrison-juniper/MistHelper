@@ -7,10 +7,12 @@ from src.interfaces.campus_clone.domain.addressing.address import (
     AddressOverlapValidator,
     AddressValidationError,
 )
+from src.interfaces.campus_clone.domain.addressing.address_translation import AddressTranslation
 from src.interfaces.campus_clone.domain.addressing.mapping import AddressMapping, MappingError, MappingProvenance
 from src.interfaces.campus_clone.planning.addressing.rules import AddressPoolExhaustedError
 from src.interfaces.campus_clone.planning.addressing.schemas import LabAddressRequest, ProtectedPrefix
 from src.interfaces.campus_clone.planning.composition import AddressPlanningComposition
+from src.interfaces.campus_clone.planning.routing.network import NetworkPreviewPlanner
 
 
 def test_candidate_becomes_mapping_with_applicable_exclusions() -> None:
@@ -45,6 +47,59 @@ def test_exhausted_pool_never_returns_a_mapping() -> None:
     )
     with pytest.raises(AddressPoolExhaustedError):
         AddressPlanningComposition.mapping_planner().plan(request, "evidence-1")
+
+
+@pytest.mark.parametrize(
+    ("source", "pool", "gateway", "destination", "new_gateway"),
+    [
+        ("192.0.2.0/26", "192.0.2.0/24", "192.0.2.1", "192.0.2.64/26", "192.0.2.65"),
+        ("2001:db8::/64", "2001:db8::/63", "2001:db8::1", "2001:db8:0:1::/64", "2001:db8:0:1::1"),
+    ],
+)
+def test_mapping_can_translate_network_from_overlapping_pool(
+    source: str, pool: str, gateway: str, destination: str, new_gateway: str
+) -> None:
+    """Skip the source slot so the network preview can use the proposed mapping."""
+    request = LabAddressRequest(source, pool, "lab-vrf", ())
+    mapping = AddressPlanningComposition.mapping_planner().plan(request, "evidence-1")
+    translation = AddressTranslation(mapping.source, mapping.destination)
+    suffix = "6" if ":" in source else ""
+    preview = NetworkPreviewPlanner().preview(
+        {"name": "users", f"subnet{suffix}": source, f"gateway{suffix}": gateway},
+        translation.translate_subnet,
+        translation.translate_address,
+    )
+    assert mapping.destination == destination
+    assert source in mapping.provenance.exclusions
+    assert preview.network[f"gateway{suffix}"] == new_gateway
+    assert request.protected_prefixes == ()
+    assert preview.write_authorized is False
+
+
+def test_source_only_pool_cannot_produce_a_network_mapping() -> None:
+    """Reject an exact-fit pool when its only candidate is the source prefix."""
+    request = LabAddressRequest("192.0.2.0/24", "192.0.2.0/24", "lab-vrf", ())
+    with pytest.raises(AddressPoolExhaustedError):
+        AddressPlanningComposition.mapping_planner().plan(request, "evidence-1")
+
+
+@pytest.mark.parametrize("protected", ["192.0.2.0/26", "192.0.2.0/27"])
+def test_existing_source_exclusion_is_not_duplicated(protected: str) -> None:
+    """Keep an existing overlapping exclusion instead of adding another source exclusion."""
+    request = LabAddressRequest("192.0.2.0/26", "192.0.2.0/24", "lab-vrf", (ProtectedPrefix(protected, "lab-vrf"),))
+    mapping = AddressPlanningComposition.mapping_planner().plan(request, "evidence-1")
+    assert mapping.destination == "192.0.2.64/26"
+    assert mapping.provenance.exclusions == (protected,)
+
+
+def test_other_domain_does_not_exclude_source() -> None:
+    """Add a source exclusion when an existing overlap uses a different collision domain."""
+    request = LabAddressRequest(
+        "192.0.2.0/26", "192.0.2.0/24", "lab-vrf", (ProtectedPrefix("192.0.2.0/26", "other-vrf"),)
+    )
+    mapping = AddressPlanningComposition.mapping_planner().plan(request, "evidence-1")
+    assert mapping.destination == "192.0.2.64/26"
+    assert mapping.provenance.exclusions == ("192.0.2.0/26",)
 
 
 def test_invalid_evidence_is_rejected_without_logging_configuration(caplog: pytest.LogCaptureFixture) -> None:
