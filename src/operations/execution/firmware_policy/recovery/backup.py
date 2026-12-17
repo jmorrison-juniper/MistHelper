@@ -143,8 +143,7 @@ class PolicyBackup:
             for index, record in enumerate(records):  # Bound serialization to each record.
                 if index:
                     digest.update(b",")
-                for chunk in encoder.iterencode(record):
-                    digest.update(chunk.encode("utf-8"))
+                digest.update(encoder.encode(record).encode("utf-8"))  # One C-encoded record gives the same bytes.
             digest.update(b"]")
         except (TypeError, ValueError) as error:
             logger.error("Firmware policy backup contains invalid JSON values: %s", type(error).__name__)
