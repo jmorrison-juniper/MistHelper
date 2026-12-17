@@ -23,9 +23,9 @@ tuple, and an evidence reference. These are caller-supplied values, not proof of
 complete inventory, freshness, or permission to write. A reviewed prefix-length change is not
 supported by this record.
 
-The batch destination check rejects overlapping proposals within one collision domain and address
-family. The caller must supply the entire proposed batch. This check does not verify protected
-inventory, freshness, complete dependency coverage, or write authorization.
+The existing address overlap validator can reject proposed destinations in one collision domain
+and address family. The caller must supply the full proposed batch. This check does not verify
+protected inventory, freshness, complete dependency coverage, or write authorization.
 
 ## Plan
 
