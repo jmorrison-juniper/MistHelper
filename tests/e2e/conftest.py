@@ -263,18 +263,18 @@ def flask_app():
     Uses the static menu registry (no MistHelper import needed).
     Returns the Flask app with test config applied.
     """
-    os.environ.setdefault("PORTAL_TITLE", "MistHelper Test")
-    os.environ.setdefault("PORTAL_THEME", "dark")
-
     from web_portal.app import WebPortalApp
     from web_portal.menu_registry import build_static_menu_actions
 
     menu_actions = build_static_menu_actions()
-    app = WebPortalApp.create_app(
-        apisession=None,
-        menu_actions=menu_actions,
-        org_id="test-org-id",
-    )
+    with pytest.MonkeyPatch.context() as environment:  # Keep app-only settings out of later portal fixtures.
+        environment.setenv("PORTAL_TITLE", os.environ.get("PORTAL_TITLE", "MistHelper Test"))
+        environment.setenv("PORTAL_THEME", os.environ.get("PORTAL_THEME", "dark"))
+        app = WebPortalApp.create_app(
+            apisession=None,
+            menu_actions=menu_actions,
+            org_id="test-org-id",
+        )
     app.config["TESTING"] = True
     yield app  # Hand the app to every test in the session.
     # Stop the heartbeat thread and drain the pool now, while streams are still open.
