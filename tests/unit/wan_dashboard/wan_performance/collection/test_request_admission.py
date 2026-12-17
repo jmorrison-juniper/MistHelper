@@ -75,6 +75,24 @@ class TestRequestAdmission:
         assert "org-one" in str(keys[1])  # Preserve tenant-level accounting.
         assert "secret-value" not in repr(client.arguments)  # Never store the raw token.
 
+    @pytest.mark.parametrize("header_name", ["Authorization", "Cookie"])
+    def test_bytes_and_str_credentials_share_one_bucket(self, header_name: str) -> None:
+        """Key a bytes credential header like the same str value, and keep distinct values apart."""
+        url = "https://mist.example/api/v1/orgs/org-one/devices"  # Use one tenant-scoped read.
+
+        def prepare_with(value: str | bytes) -> object:  # Build a prepared request with one credential header.
+            prepared = Request("GET", url).prepare()  # Start from an anonymous request.
+            prepared.headers[header_name] = value  # Set the credential as str or bytes.
+            return prepared  # Return the request for admission.
+
+        str_client, bytes_client, other_client = FakeRedis(), FakeRedis(), FakeRedis()  # Isolate each reservation.
+        RequestLedger(str_client).admit(prepare_with("Bearer secret-value"))  # Reserve the str credential.
+        RequestLedger(bytes_client).admit(prepare_with(b"Bearer secret-value"))  # Reserve the bytes credential.
+        RequestLedger(other_client).admit(prepare_with(b"Bearer other-value"))  # Reserve a different credential.
+        assert str_client.arguments[2] == bytes_client.arguments[2]  # Equal credentials map to one key.
+        assert str_client.arguments[2] != other_client.arguments[2]  # Different credentials stay separate.
+        assert "secret-value" not in repr(bytes_client.arguments)  # Never store the raw bytes credential.
+
     def test_quota_refusal_stops_before_transport(self) -> None:
         """Refuse an exhausted quota before any HTTP request can run."""
         request = Request(
