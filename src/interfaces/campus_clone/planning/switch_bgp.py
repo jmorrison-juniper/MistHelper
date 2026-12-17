@@ -46,7 +46,14 @@ class SwitchBgpValue:
     @staticmethod
     def label(value: object) -> bool:
         """Accept only a bounded, printable, unpadded reference name."""
-        return isinstance(value, str) and 0 < len(value) <= 256 and value == value.strip() and value.isprintable()
+        return (
+            isinstance(value, str)
+            and 0 < len(value) <= 256
+            and value == value.strip()
+            and value.isprintable()
+            and "{{" not in value
+            and "}}" not in value
+        )
 
     @classmethod
     def labels(cls, value: object) -> bool:
