@@ -10,7 +10,7 @@ import json
 import logging
 import re
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -66,6 +66,30 @@ READ_OPERATIONS: dict[str, ReadSpec] = {
 def _refusal(reason: str) -> dict[str, Any]:
     """Return a reply that carries only a fixed reason code."""
     return {"ok": False, "reason": reason}  # No Mist text is included
+
+
+def _site_paging_complete(response: Any) -> bool:
+    """Require a complete first page before the worker returns a site list."""
+    if not isinstance(response.data, list):
+        return True  # The projection reports the invalid response shape.
+    headers = response.headers
+    if not isinstance(headers, Mapping):
+        return False
+    values: list[int] = []
+    for key in ("X-Page-Total", "X-Page-Limit", "X-Page-Page"):
+        value = headers.get(key)
+        if not isinstance(value, str) or re.fullmatch(r"[0-9]{1,9}", value) is None:
+            return False
+        values.append(int(value))
+    total, limit, page = values
+    return page == 1 and limit > 0 and total <= limit and total == len(response.data)
+
+
+def _paging_complete(spec: ReadSpec, response: Any) -> bool:
+    """Reject continuation markers and unproven site list completeness."""
+    if response.next:
+        return False
+    return spec != READ_OPERATIONS["org_sites"] or _site_paging_complete(response)
 
 
 def allowed_cloud_hosts() -> frozenset[str]:
@@ -280,9 +304,9 @@ class OperatorWorker:
         response = self._api.mist_get(path)  # One GET to the allowlisted path
         if response.proxy_error or response.status_code != 200:  # Mist did not return a usable reply
             return {"ok": False, "reason": "upstream_error", "status": response.status_code}  # Status only, no body
-        if response.next:  # Mist has more pages, so this read is only part of the list
-            logger.info("Read refused: Mist returned a next page")  # Fact only, no link
-            return _refusal("pagination_incomplete")  # Never report a partial read as complete
+        if not _paging_complete(spec, response):
+            logger.info("Read refused: pagination evidence is incomplete")
+            return _refusal("pagination_incomplete")
         org_id = request["args"]["org_id"] if spec.requires_org else None  # The validated organization scope
         return _project(spec, response.data, org_id)  # Copy only the allowed fields, within bounds
 
