@@ -10,6 +10,7 @@ import pytest
 from src.interfaces.campus_clone.discovery.evpn.factory import EvpnDiscoveryFactory
 from src.interfaces.campus_clone.discovery.evpn.schemas.records.scope import EvpnTopologyScope
 from src.interfaces.campus_clone.domain.addressing.address_translation import AddressTranslation
+from src.interfaces.campus_clone.planning.composition import NetworkDependencyComposition
 from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsPlanner
 from src.interfaces.campus_clone.planning.routing.gateway.planner import GatewayBgpPlanner
 from src.interfaces.campus_clone.planning.routing.network import NetworkPreviewPlanner
@@ -40,6 +41,19 @@ def test_discovered_topology_options_feed_the_incomplete_preview() -> None:
     }
     assert preview.complete is False
     assert read.call_count == 1
+
+    dependencies = NetworkDependencyComposition.preview(
+        json.loads(detail.options.configuration),
+        (
+            {"name": "guest", "routed_for_networks": ["campus"]},
+            {"name": "campus", "routed_for_networks": ["guest", "services"]},
+        ),
+    )
+    assert dependencies.networks == ("guest", "campus")
+    assert dependencies.missing == ("services",)
+    assert dependencies.edges == (("guest", "campus"), ("campus", "guest"), ("campus", "services"))
+    assert dependencies.complete is False
+    assert dependencies.write_authorized is False
 
 
 def test_fabric_previews_keep_two_switch_peers_and_policy_names() -> None:

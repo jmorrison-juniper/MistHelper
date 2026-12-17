@@ -5,7 +5,95 @@ from copy import deepcopy
 import pytest
 
 from src.interfaces.campus_clone.domain.addressing.address_translation import AddressTranslation
+from src.interfaces.campus_clone.planning.composition import NetworkDependencyComposition
 from src.interfaces.campus_clone.planning.routing.network import NetworkPreviewError, NetworkPreviewPlanner
+from src.interfaces.campus_clone.planning.routing.schema import NetworkDependencyResolver
+
+
+def test_dependency_preview_traverses_references_without_authorizing_writes() -> None:
+    """Keep transitive, missing, and cyclic references in the partial preview."""
+    records = (
+        ("guest", ("campus",)),
+        ("campus", ("guest", "services")),
+        ("unrelated", ()),
+    )
+    preview = NetworkDependencyResolver.resolve(("guest",), records)
+    assert preview.networks == ("guest", "campus")
+    assert preview.missing == ("services",)
+    assert preview.edges == (("guest", "campus"), ("campus", "guest"), ("campus", "services"))
+    assert preview.complete is False
+    assert preview.write_authorized is False
+    assert "guest" not in repr(preview)
+
+
+def test_dependency_preview_reports_a_missing_root() -> None:
+    """Do not treat an absent root as an empty dependency graph."""
+    preview = NetworkDependencyResolver.resolve(("missing",), ())
+    assert preview.networks == ()
+    assert preview.missing == ("missing",)
+    assert preview.edges == ()
+
+
+def test_dependency_composition_keeps_one_root_across_virtual_switches() -> None:
+    """Keep shared network references once without treating the result as complete."""
+    options = {"vs_instances": {"one": {"networks": ["guest"]}, "two": {"networks": ["guest"]}}}
+    preview = NetworkDependencyComposition.preview(options, ({"name": "guest"},))
+    assert preview.networks == ("guest",)
+    assert preview.missing == ()
+    assert preview.complete is False
+    assert preview.write_authorized is False
+
+
+def test_dependency_composition_enforces_the_total_root_reference_limit() -> None:
+    """Count repeated references across switches before the root limit is applied."""
+    names = [f"network-{number}" for number in range(5000)]
+    options = {"vs_instances": {"one": {"networks": names}, "two": {"networks": names}}}
+    preview = NetworkDependencyComposition.preview(options, ())
+    assert len(preview.missing) == 5000
+    names.append("extra")
+    with pytest.raises(ValueError, match="Invalid EVPN virtual-switch networks"):
+        NetworkDependencyComposition.preview(options, ())
+
+
+def test_dependency_composition_enforces_the_total_link_limit() -> None:
+    """Reject the combined reference count when individually valid records exceed the limit."""
+    names = [f"network-{number}" for number in range(5001)]
+    records = ({"name": "one", "routed_for_networks": names}, {"name": "two", "routed_for_networks": names})
+    with pytest.raises(ValueError, match="Invalid network dependency records"):
+        NetworkDependencyComposition.preview({}, records)
+
+
+@pytest.mark.parametrize(
+    ("options", "records"),
+    [
+        ({"vs_instances": {"one": {"networks": ["{{name}}"]}}}, ()),
+        ({"unknown": "private-value"}, ()),
+        ({"vs_instances": {}}, [{"name": "guest"}]),
+        ({"vs_instances": {}}, ({"name": "guest", "unknown": 1},)),
+    ],
+)
+def test_dependency_composition_rejects_unverified_input(options: object, records: object) -> None:
+    """Reject unsupported options and network records before a dependency report."""
+    with pytest.raises(ValueError):
+        NetworkDependencyComposition.preview(options, records)
+
+
+@pytest.mark.parametrize(
+    ("roots", "records"),
+    [
+        (("guest", "guest"), ()),
+        (("{{name}}",), ()),
+        (("guest",), (("guest", ()), ("guest", ()))),
+        (("guest",), (("guest", ("other", "other")),)),
+        (("guest",), (("guest", ("192.0.2.0/24",)),)),
+        (("guest",), (("guest", ["other"]),)),
+        (("guest",), (("guest", ("other",) * 10001),)),
+    ],
+)
+def test_dependency_preview_rejects_ambiguous_or_unbounded_input(roots: object, records: object) -> None:
+    """Refuse invalid references without exposing their values."""
+    with pytest.raises(ValueError, match="Invalid network dependency input"):
+        NetworkDependencyResolver.resolve(roots, records)
 
 
 @pytest.mark.parametrize(

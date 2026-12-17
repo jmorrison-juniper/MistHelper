@@ -1,6 +1,12 @@
 """Validate network reference names without assuming their dependencies exist."""
 
 import ipaddress
+import logging
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Literal, NoReturn
+
+LOGGER = logging.getLogger(__name__)
 
 
 class NetworkReferenceNames:
@@ -61,3 +67,93 @@ class NetworkAccessFields:
             if any(type(setting) is not bool for setting in value.values()):
                 return False
         return True
+
+
+@dataclass(frozen=True)
+class NetworkDependencyPreview:
+    """Keep observed network references without proving inventory completeness."""
+
+    networks: tuple[str, ...] = field(repr=False)
+    missing: tuple[str, ...] = field(repr=False)
+    edges: tuple[tuple[str, str], ...] = field(repr=False)
+    complete: Literal[False] = field(default=False, init=False)
+    write_authorized: Literal[False] = field(default=False, init=False)
+
+
+class NetworkDependencyResolver:
+    """Traverse supplied network references without claiming complete discovery."""
+
+    @staticmethod
+    def _reject() -> NoReturn:
+        """Report invalid input without including network names."""
+        LOGGER.error("The network dependency input is invalid.")
+        raise ValueError("Invalid network dependency input")
+
+    @classmethod
+    def _entry(cls, entry: object) -> tuple[str, tuple[str, ...]]:
+        """Validate one network name and its bounded references."""
+        if not isinstance(entry, tuple) or len(entry) != 2:
+            cls._reject()
+        name, raw_links = entry
+        if not isinstance(name, str) or not isinstance(raw_links, tuple) or len(raw_links) > 10000:
+            cls._reject()
+        if not NetworkReferenceNames.network_labels([name]) or not NetworkReferenceNames.network_labels(
+            list(raw_links)
+        ):
+            cls._reject()
+        links: tuple[str, ...] = tuple(raw_links)
+        if len(links) != len(set(links)):
+            cls._reject()
+        return name, links
+
+    @classmethod
+    def _records(cls, records: object) -> dict[str, tuple[str, ...]]:
+        """Reject duplicate names and excessive reference counts."""
+        if not isinstance(records, tuple) or len(records) > 10000:
+            cls._reject()
+        result: dict[str, tuple[str, ...]] = {}
+        count = 0
+        for entry in records:
+            name, links = cls._entry(entry)
+            count += len(links)
+            if name in result or count > 10000:
+                cls._reject()
+            result[name] = links
+        return result
+
+    @classmethod
+    def resolve(cls, roots: object, records: object) -> NetworkDependencyPreview:
+        """Return reachable records and missing names from the supplied data only."""
+        LOGGER.info("Validating network dependency input.")
+        if not isinstance(roots, tuple) or len(roots) > 10000 or not NetworkReferenceNames.network_labels(list(roots)):
+            cls._reject()
+        names = tuple(item for item in roots if isinstance(item, str))
+        if len(names) != len(set(names)):
+            cls._reject()
+        entries = cls._records(records)
+        LOGGER.debug("Validated %d network records and %d roots.", len(entries), len(names))
+        return cls._walk(names, entries)
+
+    @staticmethod
+    def _walk(roots: tuple[str, ...], entries: dict[str, tuple[str, ...]]) -> NetworkDependencyPreview:
+        """Visit each reachable name once while retaining cyclic edges."""
+        LOGGER.info("Preparing a partial network dependency preview.")
+        pending = deque(roots)
+        seen: set[str] = set()
+        networks: list[str] = []
+        missing: list[str] = []
+        edges: list[tuple[str, str]] = []
+        while pending:
+            name = pending.popleft()
+            if name in seen:
+                continue
+            seen.add(name)
+            if name not in entries:
+                missing.append(name)
+                continue
+            networks.append(name)
+            for target in entries[name]:
+                edges.append((name, target))
+                pending.append(target)
+        LOGGER.debug("Prepared %d networks and %d missing references.", len(networks), len(missing))
+        return NetworkDependencyPreview(tuple(networks), tuple(missing), tuple(edges))
