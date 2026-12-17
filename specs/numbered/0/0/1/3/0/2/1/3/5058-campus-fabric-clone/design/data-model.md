@@ -49,6 +49,13 @@ policy or network references. The caller must validate the complete destination 
 address mapping. The preview is incomplete and does not authorize a write. Its default
 representation omits configuration. Direct field access and serialization still expose it.
 
+The gateway BGP preview accepts a subset of the documented gateway BGP settings for `via=lan`.
+It translates neighbor addresses and retains explicit BFD settings, AS numbers, timers, and policy
+names. It rejects authentication keys, unresolved variables, and unknown fields. It rejects network
+entries that contain IP addresses or prefixes because it does not translate those entries.
+The preview does not resolve references, prove destination safety, or authorize a write.
+Its default representation omits configuration. Direct access and serialization still expose it.
+
 ## Approval
 
 `Approval.operator`, `Approval.destination`, and `Approval.plan_fingerprint` bind the authorization to one plan. `Approval.confirmation` must equal `CONFIRM`. Approval is single use.
