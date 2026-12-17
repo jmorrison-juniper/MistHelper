@@ -67,6 +67,30 @@ def test_discovered_network_enters_translated_preview() -> None:
     assert preview.write_authorized is False
 
 
+def test_blocked_network_does_not_prevent_later_supported_preview() -> None:
+    """Keep a later supported network available after an unsupported record."""
+    read = Mock(
+        side_effect=[
+            page([record(FIRST, hosts={"private": PRIVATE})], 2, 1, 1),
+            page([record(SECOND, subnet="10.1.0.0/24", gateway="10.1.0.1")], 2, 2, 1),
+        ]
+    )
+    projector = NetworkSourceProjector(NetworkFields.validate)
+    inventory = NetworkInventory(read, projector.project, HeaderRules.read_metadata).discover(ORG, 1, 3, 10)
+    translation = AddressTranslation("10.1.0.0/24", "192.0.2.0/24")
+    preview = NetworkPreviewPlanner().preview(
+        inventory.networks[0].configuration(), translation.translate_subnet, translation.translate_address
+    )
+    assert inventory.blocked_network_ids == (FIRST,)
+    assert [network.resource_id for network in inventory.networks] == [SECOND]
+    assert preview.network == {"name": "users", "subnet": "192.0.2.0/24", "gateway": "192.0.2.1"}
+    assert inventory.complete is False
+    assert inventory.write_authorized is False
+    assert preview.write_authorized is False
+    assert PRIVATE not in repr(inventory)
+    assert read.call_args_list == [call(ORG, 1, 1), call(ORG, 1, 2)]
+
+
 @pytest.mark.parametrize("status", [401, 403, 429, 500])
 def test_http_failures_never_return_partial_inventory(status: int) -> None:
     """Reject denied or failed reads without disclosing the response body."""
