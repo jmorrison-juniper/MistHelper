@@ -1,4 +1,4 @@
-"""Behavior tests for campus clone selection validation."""
+"""Test campus clone domain selection validation."""
 
 from dataclasses import replace
 from typing import Any
