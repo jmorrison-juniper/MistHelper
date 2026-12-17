@@ -17,7 +17,7 @@ class DraftPlanError(ValueError):
 
 @dataclass(frozen=True)
 class DraftPlan:
-    """Bind four JSON documents without authorizing review or destination writes."""
+    """Bind JSON documents without checking for secrets or authorizing destination writes."""
 
     selection: bytes = field(repr=False)
     evidence: bytes = field(repr=False)
