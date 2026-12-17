@@ -29,7 +29,9 @@ def test_discovered_topology_options_feed_the_incomplete_preview() -> None:
     discovery = EvpnDiscoveryFactory.build(Mock(), read, Mock())
     detail = discovery.read_detail(object(), EvpnTopologyScope(org_id, topology_id, False, None))
     assert detail.options.status == "available"
-    assert detail.options.configuration is not None
+    assert detail.options.configuration == (
+        b'{"underlay":{"subnet":"10.10.0.0/24"},"vs_instances":{"guest":{"networks":["guest"]}}}'
+    )
     mapping = AddressTranslation("10.10.0.0/24", "192.0.2.0/24")
     preview = EvpnOptionsPlanner().preview(json.loads(detail.options.configuration), mapping.translate_subnet)
     assert preview.options == {
