@@ -121,6 +121,7 @@ def test_malformed_cidr_does_not_expose_input_in_traceback() -> None:
     with pytest.raises(AddressValidationError) as exc:
         block(cidr)
     assert "sensitive-invalid-cidr" not in "".join(traceback.format_exception(exc.value))
+    assert exc.value.__context__ is None
 
 
 def test_find_overlaps_rejects_items_that_are_not_address_blocks() -> None:

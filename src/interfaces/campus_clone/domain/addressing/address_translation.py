@@ -30,10 +30,13 @@ def _parse_canonical_address(text: str) -> IPAddress:
     if not isinstance(text, str):  # Only text input is accepted, so no guessing of types
         raise AddressTranslationError(f"address must be a string, got {type(text).__name__}")
     _reject_scope(text)  # Scoped IPv6 is rejected before parsing
+    address: IPAddress | None
     try:
         address = ipaddress.ip_address(text)  # Parse the text as IPv4 or IPv6
     except ValueError:
-        raise AddressTranslationError("malformed address") from None
+        address = None
+    if address is None:
+        raise AddressTranslationError("malformed address")
     if str(address) != text:  # Reject uppercase hex, zero padding, and other non-canonical forms
         raise AddressTranslationError("address is not canonical")
     return address
@@ -44,10 +47,13 @@ def _parse_canonical_network(text: str) -> IPNetwork:
     if not isinstance(text, str):  # Only text input is accepted, so no guessing of types
         raise AddressTranslationError(f"network must be a string, got {type(text).__name__}")
     _reject_scope(text)  # Scoped IPv6 is rejected before parsing
+    network: IPNetwork | None
     try:
         network = ipaddress.ip_network(text, strict=True)  # Reject host bits set below the prefix
     except ValueError:
-        raise AddressTranslationError("malformed or host-bit network") from None
+        network = None
+    if network is None:
+        raise AddressTranslationError("malformed or host-bit network")
     if str(network) != text:  # Reject dotted masks, uppercase hex, and other non-canonical forms
         raise AddressTranslationError("network is not canonical")
     return network

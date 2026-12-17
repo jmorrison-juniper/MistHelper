@@ -317,6 +317,7 @@ def test_transport_failure_hides_exception_text_and_secret(caplog: pytest.LogCap
     with pytest.raises(SiteDiscoveryError) as raised:
         SiteDiscoveryComposition(ScriptedSiteList({1: error})).discovery().discover(object(), ORG_ID)
     assert raised.value.__cause__ is None  # The SDK exception was not chained
+    assert raised.value.__context__ is None  # The private SDK exception is not retained
     assert SECRET_TEXT not in str(raised.value)  # The message does not carry the secret
     assert SECRET_TEXT not in caplog.text  # The log carries only the error type name
 

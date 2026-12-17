@@ -35,6 +35,14 @@ def test_invalid_address_does_not_expose_input_in_traceback(ipv4_mapping: Addres
     with pytest.raises(AddressTranslationError) as exc:
         ipv4_mapping.translate_address(address)
     assert address not in "".join(traceback.format_exception(exc.value))
+    assert exc.value.__context__ is None
+
+
+def test_invalid_prefix_does_not_retain_private_exception_context() -> None:
+    """Keep malformed prefix input out of the retained exception context."""
+    with pytest.raises(AddressTranslationError) as error:
+        AddressTranslation("private-invalid-prefix/24", "192.0.2.0/24")
+    assert error.value.__context__ is None
 
 
 def test_outside_address_does_not_expose_prefix_in_traceback(ipv4_mapping: AddressTranslation) -> None:

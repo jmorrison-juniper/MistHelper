@@ -54,6 +54,13 @@ def test_invalid_evidence_reference_is_rejected(evidence: str) -> None:
         MappingProvenance("198.51.100.0/24", (), evidence)
 
 
+def test_invalid_pool_does_not_retain_private_exception_context() -> None:
+    """Do not retain a parser exception with a private prefix."""
+    with pytest.raises(MappingError) as error:
+        MappingProvenance("private-invalid-prefix/24", (), "evidence-1")
+    assert error.value.__context__ is None
+
+
 def test_mutable_exclusions_are_rejected() -> None:
     """A caller cannot change the recorded exclusion set after construction."""
     with pytest.raises(MappingError):
