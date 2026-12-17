@@ -441,16 +441,17 @@ def test_partly_absent_paging_headers_are_refused(monkeypatch: pytest.MonkeyPatc
     assert len(errors) == 1  # Report one explicit paging error.
 
 
+@pytest.mark.parametrize(("total", "identifiers"), [(3, ["org-a"]), (1, ["org-a", "org-b"])])
 def test_row_count_that_contradicts_the_headers_is_refused(
-    monkeypatch: pytest.MonkeyPatch, no_wait: list[float]
+    monkeypatch: pytest.MonkeyPatch, no_wait: list[float], total: int, identifiers: list[str]
 ) -> None:
-    """Refuse a page that holds fewer rows than its headers require."""
+    """Refuse missing rows and accumulated rows that exceed the declared total."""
     choices, errors = discover_msp(
         monkeypatch,
         PagedSession({}),
-        {MSP_ID: page(200, [org("org-a")], headers=paging(1, 3, 2))},  # Two rows are expected on page one.
+        {MSP_ID: page(200, [org(identifier) for identifier in identifiers], headers=paging(1, total, 2))},
     )
-    assert choices == []  # The short page is not accepted as complete.
+    assert choices == []  # Neither missing nor excess rows prove a complete list.
     assert len(errors) == 1  # Report one explicit paging error.
 
 
