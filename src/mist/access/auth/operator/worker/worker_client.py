@@ -196,6 +196,8 @@ def _is_valid_timeout(value: object) -> bool:
     """Return True for a finite number above zero that does not exceed the longest allowed wait."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):  # Booleans and text are not durations
         return False  # Refuse the value before any wait is set
+    if isinstance(value, int):  # Integers compare exactly, so a huge value never converts to float
+        return 0 < value <= MAX_TIMEOUT_SECONDS  # Positive and bounded
     return math.isfinite(value) and 0 < value <= MAX_TIMEOUT_SECONDS  # Finite, positive, and bounded
 
 

@@ -476,6 +476,22 @@ def test_constructor_refuses_timeouts_that_cannot_bound_a_wait(bad_timeout: Any)
         WorkerClient(SESSION_ONE, startup_timeout_seconds=bad_timeout)  # Startup deadline is checked
 
 
+OVERSIZED_INTEGER = 10**400  # Above the float maximum, so only an exact integer comparison can refuse it
+
+
+@pytest.mark.parametrize("oversized", [OVERSIZED_INTEGER, -OVERSIZED_INTEGER])
+def test_oversized_integer_timeouts_are_refused_without_an_overflow(oversized: int) -> None:
+    """An integer too large for a float is refused by the constructor and per request, never as an OverflowError."""
+    with pytest.raises(ValueError, match="must be a finite number above 0"):  # Same message, no OverflowError
+        WorkerClient(SESSION_ONE, request_timeout_seconds=oversized)  # Constructor request deadline
+    with pytest.raises(ValueError, match="must be a finite number above 0"):  # Startup deadline has the same rule
+        WorkerClient(SESSION_ONE, startup_timeout_seconds=oversized)  # Constructor startup deadline
+    client = WorkerClient(SESSION_ONE)  # Never started, so only the request check runs
+    reply = client.request(SESSION_ONE, {"op": "read", "name": "self"}, timeout_seconds=oversized)  # Per-request input
+    assert reply == {"ok": False, "reason": "invalid_timeout"}  # Fixed refusal, no exception escapes
+    assert client._process is None  # No worker was started
+
+
 def test_constructor_accepts_the_default_and_the_longest_allowed_timeout() -> None:
     """The default deadline and the longest licensing deadline remain valid constructor values."""
     client = WorkerClient(
