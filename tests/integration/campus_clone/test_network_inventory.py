@@ -6,7 +6,10 @@ from unittest.mock import Mock, call
 import pytest
 import requests
 
-from src.interfaces.campus_clone.discovery.inventory_pages.network import NetworkInventory, NetworkInventoryError
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.network import (
+    NetworkInventory,
+    NetworkInventoryError,
+)
 from src.interfaces.campus_clone.discovery.site.site_list.rules.paging.headers import HeaderRules
 from src.interfaces.campus_clone.domain.addressing.address_translation import AddressTranslation
 from src.interfaces.campus_clone.planning.composition import NetworkDependencyComposition

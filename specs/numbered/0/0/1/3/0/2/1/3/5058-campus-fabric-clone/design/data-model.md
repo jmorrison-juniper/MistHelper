@@ -14,6 +14,19 @@ It distinguishes a missing field from an explicit null and a template identifier
 It does not resolve inherited settings, prove completeness, or authorize a write.
 Its default representation omits identifiers. Direct access and serialization expose them.
 
+The service policy reference projection accepts one policy and its organization scope.
+It requires the response to include matching policy and organization identifiers.
+It preserves the order of service, tenant, and path preference references.
+It distinguishes missing fields, explicit nulls, and present values.
+The projection limits each reference list to 256 values and each value to 1024 characters.
+It rejects empty, whitespace-only, and nonprintable reference values.
+It does not identify a service name as a service or a group.
+It does not resolve references, collect policy configuration, prove completeness, or permit writes.
+Its default representation omits identifiers and reference values.
+The inventory resource package now holds the network reader and the service policy projection.
+The network reader move changes its logger name and its classes' `__module__` values.
+The previous network reader module path is no longer available.
+
 ## Evidence
 
 `Evidence.scope` identifies the observed organization and site. `Evidence.observed_at` records UTC time. `Evidence.complete` is true only after every required page and dependency is read. `Evidence.fingerprint` binds normalized evidence to the plan.

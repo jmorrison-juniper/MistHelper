@@ -11,7 +11,10 @@ from mistapi.__api_response import APIResponse
 from mistapi.api.v1.orgs import networks as network_api
 
 from src.interfaces.campus_clone.discovery.inventory_pages.composition import NetworkInventoryComposition
-from src.interfaces.campus_clone.discovery.inventory_pages.network import NetworkInventory, NetworkInventoryError
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.network import (
+    NetworkInventory,
+    NetworkInventoryError,
+)
 from src.interfaces.campus_clone.discovery.site.site_list.rules.paging.headers import HeaderRules
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields
 from src.interfaces.campus_clone.planning.routing.network_source import NetworkSourceProjector

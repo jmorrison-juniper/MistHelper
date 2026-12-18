@@ -1,4 +1,4 @@
-"""Read bounded network pages without authorizing destination changes."""
+"""Read bounded organization network pages without authorizing changes."""
 
 from __future__ import annotations
 
