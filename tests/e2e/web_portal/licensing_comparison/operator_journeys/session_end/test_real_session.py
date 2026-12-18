@@ -72,6 +72,7 @@ def test_expired_csrf_shows_the_reload_instruction(page: Any, operator_portal: O
     """A real JSON refusal from the middleware must not become an unexplained generic error."""
     operator_portal.use(None)
     page.goto(operator_portal.url + "/operator/sign-in")
+    expect(page.get_by_test_id("operator-sign-in-submit")).to_be_enabled()  # The identity handshake finished first
     page.context.clear_cookies()
     page.get_by_test_id("operator-email").fill("first@example.invalid")
     page.get_by_test_id("operator-password").fill("synthetic-password")

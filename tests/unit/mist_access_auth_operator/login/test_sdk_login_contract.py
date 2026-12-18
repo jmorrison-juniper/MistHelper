@@ -6,10 +6,17 @@ two-factor logins, and which SDK paths can prompt on stdin.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from mistapi import APISession
 from mistapi import __api_session as sdk_session_module
 
+from src.mist.access.auth.operator.login.sdk_login import (
+    classify_second_factor_response,
+    complete_second_factor,
+    login_operator_session,
+)
 from tests.unit.mist_access_auth_operator.worker.fake_mist_http import FakeHttpResponse, FakeHttpSession
 
 
@@ -72,35 +79,69 @@ def test_mfa_account_without_code_is_not_authenticated(monkeypatch: pytest.Monke
     assert result["error"]["two_factor_required"] is True  # The raw self body is handed back as the error
 
 
-def test_mfa_code_completes_login(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A correct MFA code completes the login when Mist no longer reports the challenge."""
+def test_mfa_code_is_posted_on_the_same_session_and_the_password_is_not_sent_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The code step uses the public twoFactor method, and the password is posted only once."""
     _no_prompt(monkeypatch)  # Any prompt is a failure
     session, fake = _make_session(
         monkeypatch,
         {
             "/api/v1/login": FakeHttpResponse(200, {}),  # Password accepted
-            "/api/v1/login/two_factor": FakeHttpResponse(200, {}),  # Code accepted
-            "/api/v1/self": FakeHttpResponse(200, {"id": "u1", "two_factor_required": False}),  # Challenge closed
+            "/api/v1/self": FakeHttpResponse(
+                200, {"id": "u1", "two_factor_required": True, "two_factor_passed": False}
+            ),
+            "/api/v1/login/two_factor": FakeHttpResponse(200, {}),  # Code accepted by Mist
         },
     )
-    result = session.login_with_return(email="op@example.com", password="pw", two_factor="123456")  # Code supplied
-    assert result["authenticated"] is True  # MFA login succeeded
-    assert ("POST", "/api/v1/login/two_factor") in fake.calls  # The code was sent once
+    login = login_operator_session(session, "op@example.com", "pw")  # Password step opens the challenge
+    assert login.reason == "mfa_required"  # The challenge is open on this session object
+    reason = complete_second_factor(session, "123456")  # Code step on the same session
+    assert reason == "code_accepted"  # Mist answered 200, identity verification still follows
+    assert fake.calls.count(("POST", "/api/v1/login")) == 1  # The password was posted exactly once
+    assert fake.calls[-1] == ("POST", "/api/v1/login/two_factor")  # The code was the last request
 
 
-def test_wrong_mfa_code_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A rejected MFA code stops the login before the self request."""
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (200, "code_accepted"),  # Accepted, then verified by the identity check
+        (429, "rate_limited"),  # Throttled, which is never a wrong code
+        (400, "worker_unavailable"),  # Unverified status, so it is not called a wrong code
+        (401, "code_not_confirmed"),  # Unconfirmed: a wrong code or no login, so the code is not blamed
+        (403, "worker_unavailable"),  # Unverified status, so it is not called a wrong code
+        (500, "worker_unavailable"),  # Upstream failure
+        (503, "worker_unavailable"),  # Upstream failure
+    ],
+)
+def test_second_factor_status_is_classified_without_guessing_a_wrong_code(
+    monkeypatch: pytest.MonkeyPatch, status: int, expected: str
+) -> None:
+    """Only HTTP 401 keeps the challenge as code_not_confirmed. Every other unverified status stays unavailable."""
     _no_prompt(monkeypatch)  # Any prompt is a failure
-    session, fake = _make_session(
+    session, _ = _make_session(
         monkeypatch,
         {
             "/api/v1/login": FakeHttpResponse(200, {}),  # Password accepted
-            "/api/v1/login/two_factor": FakeHttpResponse(401, {"detail": "bad code"}),  # Code rejected
+            "/api/v1/self": FakeHttpResponse(
+                200, {"id": "u1", "two_factor_required": True, "two_factor_passed": False}
+            ),
+            "/api/v1/login/two_factor": FakeHttpResponse(status, {"detail": "synthetic"}),  # Status under test
         },
     )
-    result = session.login_with_return(email="op@example.com", password="pw", two_factor="000000")  # Wrong code
-    assert result == {"authenticated": False, "error": "2FA authentication failed"}  # Stated reason
-    assert ("GET", "/api/v1/self") not in fake.calls  # No self request after a rejected code
+    session._MAX_429_RETRIES = 0  # The portal setting, so a throttle is returned at once and not retried
+    login_operator_session(session, "op@example.com", "pw")  # Open the challenge first
+    assert complete_second_factor(session, "000000") == expected  # The status decides, never the text
+
+
+def test_a_missing_answer_from_mist_is_worker_unavailable() -> None:
+    """A transport fault or an absent status is unconfirmed, so it is never a wrong code."""
+    assert classify_second_factor_response(SimpleNamespace(proxy_error=True, status_code=None)) == (
+        "worker_unavailable"
+    )  # Proxy fault
+    assert classify_second_factor_response(SimpleNamespace(proxy_error=False, status_code=None)) == (
+        "worker_unavailable"
+    )  # No status at all
 
 
 def test_wrong_password_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
