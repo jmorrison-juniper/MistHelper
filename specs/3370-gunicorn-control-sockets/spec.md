@@ -30,7 +30,8 @@ The operator starts the container. Both portals retain their own control access.
 - An absent socket option, a repeated option, or a shared path must fail the contract.
 - A comment that names a socket must not substitute for an active startup argument.
 - A third master or a missing master must fail the startup command count.
-- A missing Unix process or socket capability must report a failure, not a passing skip.
+- On a Unix host, a missing process or socket capability must report a failure, not a passing skip.
+- On Windows, the real-process class is skipped by platform. The capability guard test proves that the helper refuses to run.
 - Each test must stop its own masters and remove its temporary sockets.
 
 ## Requirements
