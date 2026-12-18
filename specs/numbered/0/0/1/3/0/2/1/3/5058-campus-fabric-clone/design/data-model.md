@@ -8,6 +8,12 @@ The disconnected CLI selection records requested component categories after devi
 Those requests do not prove component support, dependency coverage, or write authorization.
 Cancellation discards the scope, devices, and component requests from the final outcome.
 
+The site template reference projection validates the site and organization identifiers.
+It records the gateway, network, router, and site template fields separately.
+It distinguishes a missing field from an explicit null and a template identifier.
+It does not resolve inherited settings, prove completeness, or authorize a write.
+Its default representation omits identifiers. Direct access and serialization expose them.
+
 ## Evidence
 
 `Evidence.scope` identifies the observed organization and site. `Evidence.observed_at` records UTC time. `Evidence.complete` is true only after every required page and dependency is read. `Evidence.fingerprint` binds normalized evidence to the plan.
