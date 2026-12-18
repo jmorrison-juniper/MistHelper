@@ -35,7 +35,10 @@ class ServicePolicyReferences:
 
 
 class ServicePolicyReferenceProjector:
-    """Validate policy identity and preserve explicit reference fields."""
+    """Validate policy identity and preserve explicit reference fields.
+
+    The caller must validate the HTTP status before it supplies a record.
+    """
 
     FIELDS = ("services", "tenants", "path_preference")
 
