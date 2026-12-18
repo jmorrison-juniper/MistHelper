@@ -69,11 +69,11 @@ longer exist. Neither module defines a logger.
 The MSP organization discovery module is split into the `src.interfaces.campus_clone.discovery.msp_orgs` package.
 This split covers the MSP organization portion of T037. The module file `discovery/msp_orgs.py` no longer exists,
 and no compatibility import remains. Its parts are `schema` (`errors`, `records`, `read_protocols`, and
-`check_protocols`), `rules` (`field_rules`, `status`, `page_shape`, and `entries`), `behavior` (`reader` and
+`check_protocols`), `rules` (`field_rules`, `status`, `page_shape`, `paging`, and `entries`), `behavior` (`reader` and
 `page_validator`), and `composition`. The `behavior` modules receive every check through their constructors.
 They import only `schema`. The `composition` module is the only module that wires the concrete classes and the
-Mist SDK read function `listMspOrgs`. Its class `MspOrgDiscoveryComposition` is new. The `MspOrgDiscovery`
-constructor now takes the read function, the validator, and the field check, and it has no default.
+Mist SDK read functions `listMspOrgs` and `get_next`. Its class `MspOrgDiscoveryComposition` is new.
+The `MspOrgDiscovery` constructor takes both read functions, the validator, the field check, and the paging check.
 Logger names: `...msp_orgs.behavior.reader` and `...msp_orgs.behavior.page_validator`. The former logger name
 was `src.interfaces.campus_clone.discovery.msp_orgs`. The other MSP organization modules define no logger.
 Class `__module__` values: `MspOrgDiscovery` uses `...msp_orgs.behavior.reader`, and `MspOrgResponseValidator`

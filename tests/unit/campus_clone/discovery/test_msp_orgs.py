@@ -35,6 +35,13 @@ class FakeResponse:
     status_code: Any = 200  # HTTP status that the fake response reports
     data: Any = field(default_factory=list)  # Body that the fake response reports
     next: Any = None  # Next-page marker that the fake response reports
+    headers: Any = None  # Explicit paging evidence, or generated evidence for a single page
+
+    def __post_init__(self) -> None:
+        """Supply consistent paging headers for the existing single-page test cases."""
+        if self.headers is None:
+            count = len(self.data) if isinstance(self.data, list) else 0
+            self.headers = {"X-Page-Limit": "1000", "X-Page-Page": "1", "X-Page-Total": str(count)}
 
 
 class RecordingListFunction:
@@ -131,9 +138,141 @@ def test_non_list_body_is_rejected(body: Any) -> None:
 
 
 def test_next_page_marker_is_rejected() -> None:
-    """A response that names a next page fails because one page is not the whole list."""
-    with pytest.raises(MspOrgDiscoveryError, match="next page"):
+    """A next-page marker that contradicts the headers fails before any continuation."""
+    with pytest.raises(MspOrgDiscoveryError, match="paging"):
         discover_with(FakeResponse(data=[org_entry()], next="https://example.invalid/next"))
+
+
+def _page(number: int, total: int, rows: list[object], next_link: object = None) -> FakeResponse:
+    """Build one page with explicit synthetic paging headers."""
+    headers = {"X-Page-Limit": "1", "X-Page-Page": str(number), "X-Page-Total": str(total)}
+    return FakeResponse(data=rows, next=next_link, headers=headers)
+
+
+def test_reads_each_verified_msp_organization_page() -> None:
+    """Keep ordered rows only after the SDK continuation returns the complete declared list."""
+    link = f"/api/v1/msps/{MSP_ID}/orgs?page=2"
+    first = _page(1, 2, [org_entry()], link)
+    second = _page(2, 2, [org_entry(id=ORG_B, name="Org Beta")])
+    calls: list[tuple[object, object]] = []
+
+    def next_page(session: object, previous: object) -> object:
+        """Record the exact preceding response and return the final page."""
+        calls.append((session, previous))
+        return second
+
+    reader = MspOrgDiscoveryComposition(list_function=RecordingListFunction(first), next_function=next_page).discovery()
+    result = reader.discover(SESSION, MSP_ID)
+    assert [org.org_id for org in result.orgs] == [ORG_A, ORG_B]
+    assert calls == [(SESSION, first)]
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},
+        {"X-Page-Limit": "1", "X-Page-Page": "1"},
+        {"X-Page-Limit": "0", "X-Page-Page": "1", "X-Page-Total": "1"},
+        {"X-Page-Limit": "1", "X-Page-Page": "2", "X-Page-Total": "1"},
+        {"X-Page-Limit": "1", "X-Page-Page": "1", "X-Page-Total": "2"},
+        {"X-Page-Limit": "1", "X-Page-Page": "1", "X-Page-Total": "1001"},
+        {"X-Page-Limit": "1001", "X-Page-Page": "1", "X-Page-Total": "1"},
+        {"X-Page-Limit": "1000", "X-Page-Page": "1", "X-Page-Total": "100001"},
+        {"X-Page-Limit": "1", "X-Page-Page": "1", "X-Page-Total": " 1"},
+    ],
+)
+def test_refuses_missing_or_inconsistent_paging_evidence(headers: dict[str, str]) -> None:
+    """Reject missing, malformed, or contradictory paging evidence without returning rows."""
+    with pytest.raises(MspOrgDiscoveryError):
+        discover_with(FakeResponse(data=[org_entry()], headers=headers))
+
+
+@pytest.mark.parametrize("kind", ["status", "page", "limit", "total", "duplicate", "missing"])
+def test_refuses_incomplete_later_page(kind: str) -> None:
+    """Discard the first page when a later page fails or breaks a snapshot invariant."""
+    first = _page(1, 2, [org_entry()], f"/api/v1/msps/{MSP_ID}/orgs?page=2")
+    second = _page(2, 2, [org_entry(id=ORG_B, name="Org Beta")])
+    if kind == "status":
+        second.status_code = 503
+    elif kind == "page":
+        second.headers["X-Page-Page"] = "3"
+    elif kind == "limit":
+        second.headers["X-Page-Limit"] = "2"
+    elif kind == "total":
+        second.headers["X-Page-Total"] = "3"
+    elif kind == "duplicate":
+        second.data = [org_entry()]
+    else:
+        second.data = []
+    reader = MspOrgDiscoveryComposition(
+        list_function=RecordingListFunction(first), next_function=lambda session, response: second
+    ).discovery()
+    with pytest.raises(MspOrgDiscoveryError):
+        reader.discover(SESSION, MSP_ID)
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "https://example.invalid/api/v1/msps/x/orgs?page=2",
+        "/api/v1/msps/other/orgs?page=2",
+        "//example.invalid/x",
+        f"/api/v1/msps/{MSP_ID}/orgs",
+        f"/api/v1/msps/{MSP_ID}/orgs?page=2#fragment",
+    ],
+)
+def test_refuses_unsafe_continuation_before_the_sdk_call(link: str) -> None:
+    """Reject a continuation outside the selected MSP before a request can follow it."""
+    first = _page(1, 2, [org_entry()], link)
+    calls: list[object] = []
+    reader = MspOrgDiscoveryComposition(
+        list_function=RecordingListFunction(first), next_function=lambda session, response: calls.append(response)
+    ).discovery()
+    with pytest.raises(MspOrgDiscoveryError):
+        reader.discover(SESSION, MSP_ID)
+    assert calls == []
+
+
+def test_refuses_a_repeated_continuation() -> None:
+    """A repeated link cannot request the third page even if the headers advance."""
+    link = f"/api/v1/msps/{MSP_ID}/orgs?page=2"
+    first = _page(1, 3, [org_entry()], link)
+    second = _page(2, 3, [org_entry(id=ORG_B, name="Org Beta")], link)
+    calls: list[object] = []
+
+    def next_page(session: object, response: object) -> object:
+        """Return the second page and record any attempted third request."""
+        calls.append(response)
+        return second
+
+    reader = MspOrgDiscoveryComposition(list_function=RecordingListFunction(first), next_function=next_page).discovery()
+    with pytest.raises(MspOrgDiscoveryError, match="repeated"):
+        reader.discover(SESSION, MSP_ID)
+    assert calls == [first]
+
+
+@pytest.mark.parametrize("failure", [requests.Timeout, requests.ConnectionError])
+def test_continuation_transport_failure_discards_sensitive_error(failure: type[Exception]) -> None:
+    """A transport failure returns no partial list or private exception text."""
+    first = _page(1, 2, [org_entry()], f"/api/v1/msps/{MSP_ID}/orgs?page=2")
+
+    def next_page(session: object, response: object) -> object:
+        """Raise a synthetic transport failure that contains private text."""
+        raise failure("private-continuation-detail")
+
+    reader = MspOrgDiscoveryComposition(list_function=RecordingListFunction(first), next_function=next_page).discovery()
+    with pytest.raises(MspOrgDiscoveryError) as info:
+        reader.discover(SESSION, MSP_ID)
+    assert "private-continuation-detail" not in "".join(traceback.format_exception(info.value))
+
+
+def test_refuses_oversized_page_before_record_parsing() -> None:
+    """A body larger than the maximum page size fails before its records are parsed."""
+    response = FakeResponse(
+        data=[None] * 1001, headers={"X-Page-Limit": "1000", "X-Page-Page": "1", "X-Page-Total": "1001"}
+    )
+    with pytest.raises(MspOrgDiscoveryError, match="page size"):
+        discover_with(response)
 
 
 def test_transport_error_is_converted_without_its_text_or_chain() -> None:

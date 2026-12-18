@@ -55,7 +55,8 @@ def sdk_response(uri: str, query: dict[str, str]) -> SimpleNamespace:
         data = [{"id": DEVICE_ID, "site_id": SOURCE_SITE, "type": "switch"}]
     else:
         raise AssertionError("Unexpected SDK request")
-    headers = {"X-Page-Total": "1", "X-Page-Limit": "100", "X-Page-Page": "1"}
+    total = len(data) if isinstance(data, list) else 1  # Match the returned list to its paging evidence.
+    headers = {"X-Page-Total": str(total), "X-Page-Limit": "100", "X-Page-Page": "1"}
     return SimpleNamespace(status_code=200, data=data, headers=headers, next=None)
 
 
@@ -233,7 +234,10 @@ def test_selected_msp_limits_organization_choices() -> None:
     def read(uri: str, query: dict[str, str]) -> SimpleNamespace:
         """Return one organization for the selected MSP."""
         if uri == f"/api/v1/msps/{other_msp}/orgs":
-            return SimpleNamespace(status_code=200, data=[{"id": SOURCE_ORG, "name": "Source"}], next=None)
+            headers = {"X-Page-Total": "1", "X-Page-Limit": "100", "X-Page-Page": "1"}
+            return SimpleNamespace(
+                status_code=200, data=[{"id": SOURCE_ORG, "name": "Source"}], next=None, headers=headers
+            )
         result = sdk_response(uri, query)
         if uri == "/api/v1/self":
             result.data["privileges"].append({"scope": "msp", "msp_id": other_msp, "role": "read"})
@@ -250,6 +254,41 @@ def test_selected_msp_limits_organization_choices() -> None:
         f"/api/v1/orgs/{SOURCE_ORG}/sites",
     ]
     assert all(call[0] == "mist_get" for call in session.method_calls)
+
+
+@pytest.mark.parametrize("second_status", [200, 503])
+def test_msp_paging_uses_sdk_get_and_discards_failed_selection(second_status: int) -> None:
+    """Follow a checked continuation and stop before sites if the second page fails."""
+    session = Mock(spec=APISession)
+    next_uri = f"/api/v1/msps/{MSP}/orgs?page=2"
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Return two synthetic pages while keeping other reads on the normal fixture."""
+        if uri == f"/api/v1/msps/{MSP}/orgs":
+            headers = {"X-Page-Total": "2", "X-Page-Limit": "1", "X-Page-Page": "1"}
+            return SimpleNamespace(
+                status_code=200, data=[{"id": SOURCE_ORG, "name": "Source"}], next=next_uri, headers=headers
+            )
+        if uri == next_uri:
+            headers = {"X-Page-Total": "2", "X-Page-Limit": "1", "X-Page-Page": "2"}
+            return SimpleNamespace(
+                status_code=second_status, data=[{"id": DEST_ORG, "name": "Destination"}], next=None, headers=headers
+            )
+        return sdk_response(uri, query or {})
+
+    session.mist_get.side_effect = read
+    outcome = ReadOnlySelection(session, Console()).run()
+    assert outcome.write_authorized is False
+    assert all(call[0] == "mist_get" for call in session.method_calls)
+    assert any(call.args == (next_uri,) for call in session.mist_get.call_args_list)
+    if second_status == 200:
+        assert outcome.status is SelectionStatus.SELECTED
+        assert outcome.selection is not None
+        assert outcome.selection.destination_org.scope_id == DEST_ORG
+    else:
+        assert outcome.status is SelectionStatus.FAILED
+        assert outcome.selection is None
+        assert session.mist_get.call_count == 3
 
 
 def test_conflicting_msp_names_stop_selection() -> None:

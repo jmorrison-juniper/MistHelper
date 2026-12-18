@@ -46,7 +46,7 @@ def initial_response(uri: str) -> SimpleNamespace:
     if uri == "/api/v1/self":
         return response({"admin_id": ADMIN, "privileges": [{"scope": "msp", "msp_id": MSP, "role": "read"}]})
     if uri == f"/api/v1/msps/{MSP}/orgs":
-        return response([{"id": SOURCE_ORG, "name": "Source"}, {"id": DEST_ORG, "name": "Destination"}])
+        return response([{"id": SOURCE_ORG, "name": "Source"}, {"id": DEST_ORG, "name": "Destination"}], total=2)
     raise AssertionError("Unexpected SDK request")
 
 
