@@ -10,6 +10,7 @@ from uuid import UUID
 
 import pytest
 
+from src.operations.execution.firmware_policy import sdk as policy_sdk
 from src.operations.execution.firmware_policy.changes import FirmwarePolicy
 from src.operations.execution.firmware_policy.recovery.backup import PolicyBackup
 from src.operations.execution.firmware_policy.recovery.bundle import BundleFiles
@@ -187,8 +188,27 @@ def test_http_4xx_and_http_5xx_large_membership_failure_stops_before_settings_wr
     assert [uri for uri, query in session.reads].count(failed_uri) == 1
 
 
-def test_realistic_4001_site_policy_backup_restore_pipeline_has_complete_ordered_calls(tmp_path: Path) -> None:
+class FakeClock:
+    """Provide a clock that advances only through the SDK's own sleeps, so quota timing repeats exactly."""
+
+    def __init__(self) -> None:
+        """Start far from the epoch so timestamp arithmetic stays positive."""
+        self.now = 1_000_000.0  # Fixed starting instant for every run
+
+    def time(self) -> float:
+        """Return the current fake instant for the quota observation."""
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        """Advance the fake instant by the requested wait without real delay."""
+        self.now += seconds
+
+
+def test_realistic_4001_site_policy_backup_restore_pipeline_has_complete_ordered_calls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Restore the actual large policy recovery file with exact complete SDK call evidence."""
+    monkeypatch.setattr(policy_sdk, "time", FakeClock())  # Quota refresh follows fake sleeps, not the wall clock
     session = LargeSession(tmp_path, 4001)
     payload = "x" * 121856
     for uri, settings in session.settings.items():
