@@ -9,9 +9,6 @@ import logging
 import os
 import re
 import stat
-
-# The fixed Windows security query never includes caller-controlled command text.
-import subprocess  # nosec B404
 import sys
 import threading
 from dataclasses import dataclass, field
@@ -21,6 +18,7 @@ from typing import Any
 from uuid import uuid4
 
 from ..sdk import PolicyError
+from .windows_acl import WindowsAclReader
 
 logger = logging.getLogger(__name__)
 
@@ -74,25 +72,6 @@ FILE_SHARE_READ = 0x1  # Let other readers keep reading the backup
 FILE_SHARE_WRITE = 0x2  # Keep the sharing mode of the earlier Python open
 OPEN_EXISTING = 3  # Open only an existing name, never create one
 INVALID_HANDLE_VALUE = (1 << (ctypes.sizeof(ctypes.c_void_p) * 8)) - 1  # Windows value for a failed open
-WINDOWS_ACL_QUERY = """
-$ErrorActionPreference = 'Stop'
-$identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-# Read the ACL through .NET because Get-Acl cannot autoload when Python starts Windows PowerShell 5.1.
-$path = $env:MISTHELPER_BACKUP_ACL_PATH
-if ([System.IO.Directory]::Exists($path)) {
-    $acl = [System.IO.Directory]::GetAccessControl($path)
-} else {
-    $acl = [System.IO.File]::GetAccessControl($path)
-}
-$raw = [System.Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
-$rules = @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) |
-    ForEach-Object { @{sid=$_.IdentityReference.Value;
-        allowed=($_.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Allow);
-        rights=[int64]$_.FileSystemRights} })
-@{owner=$acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value;
-  current=$identity; null_dacl=($null -eq $raw.DiscretionaryAcl); rules=$rules} |
-    ConvertTo-Json -Depth 4 -Compress
-"""
 
 
 class BackupAccess:
@@ -175,30 +154,16 @@ class BackupAccess:
 
     @staticmethod
     def windows_document(path: Path) -> dict[str, Any]:
-        """Run a fixed Windows ACL query with a literal path outside command text."""
-        root = os.environ.get("SystemRoot")
-        if not root or not Path(root).is_absolute():
-            raise PolicyError("The Windows system directory is unavailable. Backup access cannot be verified.")
-        executable = Path(root) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
-        environment = {**os.environ, "MISTHELPER_BACKUP_ACL_PATH": str(path)}
+        """Read the owner, the current account, and the DACL rules from a handle bound to this path."""
+        descriptor: int | None = None  # Set only after the no-follow open succeeds
         try:
-            # The fixed command receives the path only as a literal environment value.
-            result = subprocess.run(  # nosec B603
-                [str(executable), "-NoProfile", "-NonInteractive", "-Command", WINDOWS_ACL_QUERY],
-                env=environment,
-                capture_output=True,
-                text=True,
-                timeout=10,
-                check=True,
-            )
-            if len(result.stdout) > 1024 * 1024:
-                raise PolicyError("The Windows backup access report exceeds its size limit.")
-            document = json.loads(result.stdout)
-        except (OSError, subprocess.SubprocessError, ValueError):
+            descriptor = BackupAccess.open_no_follow(path)  # Open the reparse point itself, never its target
+            return WindowsAclReader.read_descriptor(descriptor)  # Read the ACL from that same handle
+        except OSError:
             raise PolicyError("Windows backup ownership and access could not be verified.") from None
-        if not isinstance(document, dict):
-            raise PolicyError("The Windows backup access report is invalid.")
-        return document
+        finally:
+            if descriptor is not None:
+                os.close(descriptor)  # Release the handle after the single read
 
     @staticmethod
     def windows(path: Path) -> None:
