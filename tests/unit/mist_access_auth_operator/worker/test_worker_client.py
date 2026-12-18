@@ -467,6 +467,52 @@ def test_licensing_commands_use_their_own_deadlines_for_reply_and_lock() -> None
     assert client._reply_deadline(history, 5.0) == 5.0  # A caller deadline is used as given
 
 
+@pytest.mark.parametrize("bad_timeout", [0, 0.0, -1, -0.5, float("nan"), float("inf"), -float("inf"), True, "5", None])
+def test_constructor_refuses_timeouts_that_cannot_bound_a_wait(bad_timeout: Any) -> None:
+    """A zero, negative, non-finite, boolean, or non-numeric constructor deadline is refused before any wait."""
+    with pytest.raises(ValueError, match="must be a finite number above 0"):  # Fixed message, no value echoed
+        WorkerClient(SESSION_ONE, request_timeout_seconds=bad_timeout)  # Request deadline is checked
+    with pytest.raises(ValueError, match="must be a finite number above 0"):  # Same rule for startup
+        WorkerClient(SESSION_ONE, startup_timeout_seconds=bad_timeout)  # Startup deadline is checked
+
+
+OVERSIZED_INTEGER = 10**400  # Above the float maximum, so only an exact integer comparison can refuse it
+
+
+@pytest.mark.parametrize("oversized", [OVERSIZED_INTEGER, -OVERSIZED_INTEGER])
+def test_oversized_integer_timeouts_are_refused_without_an_overflow(oversized: int) -> None:
+    """An integer too large for a float is refused by the constructor and per request, never as an OverflowError."""
+    with pytest.raises(ValueError, match="must be a finite number above 0"):  # Same message, no OverflowError
+        WorkerClient(SESSION_ONE, request_timeout_seconds=oversized)  # Constructor request deadline
+    with pytest.raises(ValueError, match="must be a finite number above 0"):  # Startup deadline has the same rule
+        WorkerClient(SESSION_ONE, startup_timeout_seconds=oversized)  # Constructor startup deadline
+    client = WorkerClient(SESSION_ONE)  # Never started, so only the request check runs
+    reply = client.request(SESSION_ONE, {"op": "read", "name": "self"}, timeout_seconds=oversized)  # Per-request input
+    assert reply == {"ok": False, "reason": "invalid_timeout"}  # Fixed refusal, no exception escapes
+    assert client._process is None  # No worker was started
+
+
+def test_constructor_accepts_the_default_and_the_longest_allowed_timeout() -> None:
+    """The default deadline and the longest licensing deadline remain valid constructor values."""
+    client = WorkerClient(
+        SESSION_ONE,
+        request_timeout_seconds=worker_client_module.MAX_TIMEOUT_SECONDS,
+        startup_timeout_seconds=worker_client_module.DEFAULT_TIMEOUT_SECONDS,
+    )  # Both boundary values are inside the allowed range
+    assert client._request_timeout == worker_client_module.MAX_TIMEOUT_SECONDS  # Stored as given
+    assert client._startup_timeout == worker_client_module.DEFAULT_TIMEOUT_SECONDS  # Stored as given
+
+
+@pytest.mark.parametrize("bad_timeout", [-0.5, 0, 0.0, float("nan"), float("inf"), True, "5"])
+def test_request_refuses_invalid_timeout_without_starting_a_worker(bad_timeout: Any) -> None:
+    """An invalid per-request deadline is refused before the lock, so no worker starts and nothing is sent."""
+    client = WorkerClient(SESSION_ONE)  # Never started, so a start would show as a process
+    reply = client.request(SESSION_ONE, {"op": "read", "name": "self"}, timeout_seconds=bad_timeout)
+    assert reply == {"ok": False, "reason": "invalid_timeout"}  # Fixed refusal reason
+    assert client._process is None  # No worker was started for the refused request
+    assert not client._lock.locked()  # The lock was never taken
+
+
 HANGING_WORKER_SCRIPT = (
     "import sys, time; from pathlib import Path; sys.stdin.readline(); "
     "Path(sys.argv[1]).write_text('started', encoding='ascii'); time.sleep(120)"
