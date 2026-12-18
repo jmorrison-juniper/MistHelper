@@ -1,6 +1,7 @@
 """Test the read-only projection of explicit site template references."""
 
 import logging
+import traceback
 from typing import cast
 
 import pytest
@@ -37,6 +38,7 @@ def test_projects_explicit_missing_and_null_references_without_authorizing_write
     assert result.complete is False
     assert result.write_authorized is False
     assert GATEWAY not in repr(result)
+    assert GATEWAY not in repr(result.references[0])
     assert "synthetic-secret" not in repr(result)
 
 
@@ -60,6 +62,7 @@ def test_rejects_bad_scope_and_references_without_disclosing_values(
     with pytest.raises(SiteTemplateReferenceError) as error:
         SiteTemplateReferenceProjector().project(record, SITE, ORG)
     assert "invalid-secret" not in str(error.value)
+    assert "invalid-secret" not in "".join(traceback.format_exception(error.value))
     assert "invalid-secret" not in caplog.text
 
 
