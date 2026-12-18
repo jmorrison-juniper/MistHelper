@@ -79,6 +79,13 @@ entries that contain IP addresses or prefixes because it does not translate thos
 The preview does not resolve references, prove destination safety, or authorize a write.
 Its default representation omits configuration. Direct access and serialization still expose it.
 
+The gateway routing policy preview accepts ordered terms with explicit prefix, network name,
+protocol, and decision fields. It translates canonical prefixes and preserves repeated references.
+It rejects prefix ranges, overlapping distinct source prefixes, unsupported fields, and conflicting
+translated prefixes. It does not resolve network names or verify the destination inventory.
+It is not connected to the operator workflows. It is incomplete and does not authorize a write.
+Its default representation omits configuration. Direct access and serialization still expose it.
+
 The network preview accepts a name, a numeric VLAN, and explicit IPv4 and IPv6 subnet and gateway
 fields. It also preserves explicit `isolation` and `disallow_mist_services` Boolean fields.
 It preserves a bounded `routed_for_networks` list of network names without resolving those names.
