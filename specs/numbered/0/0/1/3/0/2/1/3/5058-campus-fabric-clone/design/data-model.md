@@ -16,6 +16,7 @@ Its default representation omits identifiers. Direct access and serialization ex
 
 The service policy reference projection accepts one policy and its organization scope.
 It requires the response to include matching policy and organization identifiers.
+The caller must verify the HTTP status before it supplies a policy record.
 It preserves the order of service, tenant, and path preference references.
 It distinguishes missing fields, explicit nulls, and present values.
 The projection limits each reference list to 256 values and each value to 1024 characters.

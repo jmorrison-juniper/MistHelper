@@ -34,6 +34,7 @@ def test_sdk_policy_response_projects_references_without_a_write() -> None:
         200, {"id": POLICY, "org_id": ORG, "services": ["service-or-group"], "tenants": ["tenant"]}
     )
     response = servicepolicies.getOrgServicePolicy(session, ORG, POLICY)
+    assert response.status_code == 200
     result = ServicePolicyReferenceProjector().project(response.data, POLICY, ORG)
     assert result.references[0].values == ("service-or-group",)
     assert result.references[1].values == ("tenant",)
