@@ -85,8 +85,13 @@ seconds.
 
 ```powershell
 pytest-chunks -x --chunk-timeout 900 --test-timeout 120 tests\unit --split tests\unit\upgrade_portal
-pytest-chunks -x --chunk-timeout 900 --test-timeout 120 tests\contract tests\guardrails tests\integration --split tests\contract\upgrade_portal --split tests\integration\upgrade_portal
+pytest-chunks -x --chunk-timeout 900 --test-timeout 120 tests\contract tests\integration --split tests\contract\upgrade_portal --split tests\integration\upgrade_portal --split tests\guardrails --split tests\contract\packaging --split tests\integration\firmware_policy
 ```
+
+Each `--split` folder runs one chunk for each child folder. Each group of eight sibling test files runs
+as one chunk. The `tests\guardrails` split gives the test quality loop its own chunk. That chunk runs
+in less than 900 seconds. The `tests\contract\packaging` and `tests\integration\firmware_policy` splits
+give those folders their own chunks too.
 
 A scripted sweep of many files runs the compile, lint, type, and symbol gates on each changed
 file. The symbol gate exists because the other three gates miss a lost declaration. Pull request
