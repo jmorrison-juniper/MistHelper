@@ -10,8 +10,7 @@ from typing import Any
 
 import pytest
 
-from src.operations.execution.firmware_policy.recovery.backup import BackupAccess
-from src.operations.execution.firmware_policy.recovery.windows_acl import WindowsAclReader
+from src.operations.execution.firmware_policy.recovery.backup import BackupAccess, WindowsAclReader
 from src.operations.execution.firmware_policy.sdk import PolicyError
 
 
