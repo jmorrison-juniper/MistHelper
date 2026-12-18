@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math  # Finite check for every timeout value
 import os
 import queue
 import stat
@@ -33,6 +34,7 @@ from src.mist.access.auth.operator.worker.worker import MAX_REQUEST_BYTES, READ_
 logger = logging.getLogger(__name__)  # Module logger, named after this file
 
 DEFAULT_TIMEOUT_SECONDS = 20.0  # Deadline for a request, and for the first reply of a new process
+MAX_TIMEOUT_SECONDS = max(LICENSING_COMMAND_DEADLINES.values())  # Longest allowed wait, the slowest licensing command
 MAX_REPLY_BYTES = 65536 + 4096  # Largest reply line the client reads, above the worker inline bound
 WORKER_MODULE = "src.mist.access.auth.operator.worker.worker_process"  # Production command for one worker
 REPO_ROOT = Path(__file__).resolve().parents[6]  # The repository root, so the module path resolves
@@ -190,6 +192,13 @@ def _checked_compare(body: dict[str, Any]) -> dict[str, Any] | None:
     return {"ok": True, "reason": "comparison", "status": status, "result": result}  # Known keys only
 
 
+def _is_valid_timeout(value: object) -> bool:
+    """Return True for a finite number above zero that does not exceed the longest allowed wait."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):  # Booleans and text are not durations
+        return False  # Refuse the value before any wait is set
+    return math.isfinite(value) and 0 < value <= MAX_TIMEOUT_SECONDS  # Finite, positive, and bounded
+
+
 def _is_text(value: Any) -> bool:
     """Return True for a non-empty string."""
     return isinstance(value, str) and bool(value)  # Empty and non-string values are refused
@@ -209,6 +218,13 @@ class WorkerClient:  # pylint: disable=too-many-instance-attributes  # Each attr
         """Bind the client to one operator session. The process starts on the first request."""
         if not session_id:  # An unbound client would serve anyone
             raise ValueError("session_id is required")  # Refuse to build an unbound client
+        for label, timeout in (  # Each constructor deadline must bound a real wait
+            ("request_timeout_seconds", request_timeout_seconds),  # Deadline for later requests
+            ("startup_timeout_seconds", startup_timeout_seconds),  # Deadline for the first reply
+        ):
+            if not _is_valid_timeout(timeout):  # Zero, negative, NaN, infinite, or non-numeric
+                bound = MAX_TIMEOUT_SECONDS  # The longest allowed wait, named in the message
+                raise ValueError(f"{label} must be a finite number above 0 and at most {bound}")  # Fixed message
         self._session_id = session_id  # The one session this worker serves
         self._export_directory = export_directory  # Private directory the parent deletes with the session
         self._command = list(command) if command else self._default_command(export_directory)  # Worker command
@@ -249,6 +265,9 @@ class WorkerClient:  # pylint: disable=too-many-instance-attributes  # Each attr
         if not self._is_allowed(operation):  # Writes and unlisted reads are not part of this client
             logger.info("Refused an operation outside the read-only allowlist")  # Log the refusal only
             return _refusal("operation_not_allowed")  # Nothing is sent
+        if timeout_seconds is not None and not _is_valid_timeout(timeout_seconds):  # A bad deadline cannot bound a wait
+            logger.info("Refused a request with an invalid timeout")  # Fact only, no value
+            return _refusal("invalid_timeout")  # Nothing is sent and no lock is taken
         if self._closed:  # A closed worker serves nothing
             return _refusal("worker_closed")  # Nothing is sent
         # pylint: disable=consider-using-with  # A bounded lock wait needs acquire(timeout), which has no with form
