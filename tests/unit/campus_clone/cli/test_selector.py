@@ -206,6 +206,27 @@ class TestRejectedChoices:
 class TestCancellation:
     """End of input, interrupts, and an explicit quit all end the run as CANCELLED with no selection."""
 
+    def test_default_console_reads_quit_from_terminal(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """The default console reads the terminal and cancels before an organization read."""
+        prompts: list[str] = []
+
+        def read_quit(prompt: str) -> str:
+            prompts.append(prompt)
+            return "q"
+
+        monkeypatch.setattr("builtins.input", read_quit)
+        reads = FakeReads()
+        context = OperatorContext(operator_identity="msp.operator", mist_session=FakeSession())
+        outcome = CloneSelectionCli(context, default_msps(), reads.providers(), console=None).run()
+
+        assert outcome.status is SelectionStatus.CANCELLED
+        assert outcome.selection is None
+        assert reads.org_calls == []
+        assert prompts == ["Enter a number from 1 through 1, or q to cancel: "]
+        assert "Choose the MSP." in capsys.readouterr().out
+
     @pytest.mark.parametrize("event", [EOFError("private-input"), KeyboardInterrupt("private-input")])
     def test_cancellation_does_not_retain_input_exception(self, event: BaseException) -> None:
         """Do not keep a private input exception in the internal selection stop."""
