@@ -72,10 +72,6 @@ def test_symlink_hardlink_traversal_and_public_files_fail(tmp_path: Path) -> Non
     with pytest.raises(PolicyError):
         files.read("../outside")
     linked = session.path.with_name("11111111-1111-4111-8111-111111111111.json")
-    linked.symlink_to(session.path)
-    with pytest.raises(PolicyError):
-        files.read(linked.stem)
-    linked.unlink()
     os.link(session.path, linked)
     with pytest.raises(PolicyError):
         files.read(session.path.stem)
@@ -84,6 +80,30 @@ def test_symlink_hardlink_traversal_and_public_files_fail(tmp_path: Path) -> Non
         session.path.chmod(0o640)
         with pytest.raises(PolicyError):
             files.read(session.path.stem)
+
+
+def _can_create_symlink(directory: Path) -> bool:
+    """Probe whether this account may create a symbolic link without changing host privileges."""
+    probe = directory / "symlink-probe"  # A throwaway name in the test directory
+    try:
+        probe.symlink_to(directory)  # Attempt the same link type that the safety test needs
+    except OSError:
+        return False  # Windows without the symlink privilege or Developer Mode refuses here
+    probe.unlink()  # Remove the probe link
+    return True
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink"), reason="This platform has no symbolic link support")
+def test_symlink_to_validated_bundle_fails(tmp_path: Path) -> None:
+    """A symbolic link at a bundle name must be refused before its target is read."""
+    if not _can_create_symlink(tmp_path):
+        pytest.skip("This Windows account lacks the symlink privilege; the junction test covers the reparse path.")
+    session = RestoreSession(tmp_path)  # Saved backup that the link would redirect to
+    files = BundleFiles(session.backup)  # Loader under test
+    linked = session.path.with_name("11111111-1111-4111-8111-111111111111.json")  # Checked name that becomes a link
+    linked.symlink_to(session.path)  # Redirect the checked name to the real backup
+    with pytest.raises(PolicyError):
+        files.read(linked.stem)  # Refuse the link instead of following it
 
 
 def test_oversized_record_fails(tmp_path: Path) -> None:
