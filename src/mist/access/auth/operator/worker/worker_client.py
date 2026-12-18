@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from src.mist.access.auth.operator.worker.licensing import (
+    COMMAND_GRACE_SECONDS,
     HANDOFF_FILE_PATTERN,
     HANDOFF_KIND_BY_COMMAND,
     HANDOFF_MAX_BYTES,
@@ -34,12 +35,15 @@ from src.mist.access.auth.operator.worker.worker import MAX_REQUEST_BYTES, READ_
 logger = logging.getLogger(__name__)  # Module logger, named after this file
 
 DEFAULT_TIMEOUT_SECONDS = 20.0  # Deadline for a request, and for the first reply of a new process
-MAX_TIMEOUT_SECONDS = max(LICENSING_COMMAND_DEADLINES.values())  # Longest allowed wait, the slowest licensing command
+MAX_TIMEOUT_SECONDS = max(LICENSING_COMMAND_DEADLINES.values()) + COMMAND_GRACE_SECONDS  # Includes parent grace
 MAX_REPLY_BYTES = 65536 + 4096  # Largest reply line the client reads, above the worker inline bound
 WORKER_MODULE = "src.mist.access.auth.operator.worker.worker_process"  # Production command for one worker
 REPO_ROOT = Path(__file__).resolve().parents[6]  # The repository root, so the module path resolves
 _OVERSIZED = object()  # Queue marker for a reply above the client bound
 _END_OF_OUTPUT = None  # Queue marker for the worker closing its stdout
+# Replies that leave an open challenge in place. code_not_confirmed is a Mist 401, and malformed_request is refused
+# before any Mist call. Every other failed code reply ends the worker, as the worker itself does.
+CHALLENGE_KEEPING_CODE_REASONS = frozenset({"code_not_confirmed", "malformed_request"})
 EXPECTED_HANDOFF_REASONS: dict[str, str] = {  # The reason that each handing-off command returns on success
     "organizations": "organizations",
     "comparison": "comparison",
@@ -319,7 +323,7 @@ class WorkerClient:  # pylint: disable=too-many-instance-attributes  # Each attr
     def _is_allowed(operation: dict[str, Any]) -> bool:
         """Return True only for login, shutdown, and reads named on the worker allowlist."""
         name = operation.get("op")  # The command the caller asked for
-        if name in ("login", "shutdown"):  # Lifecycle commands
+        if name in ("login", "shutdown", "second_factor"):  # Lifecycle and challenge commands
             return True  # Allowed
         if name == "read":  # Reads must name an allowlisted operation
             return operation.get("name") in READ_OPERATIONS  # Only the worker allowlist passes
@@ -407,11 +411,14 @@ class WorkerClient:  # pylint: disable=too-many-instance-attributes  # Each attr
         return reply  # A reply that carries only the worker's fixed fields
 
     def _finish_if_worker_closed(self, operation: dict[str, Any], reply: dict[str, Any]) -> None:
-        """Clean up after a failed login, or after a shutdown, which closes the worker."""
+        """End the process after a shutdown or a failed step. An open challenge keeps the process alive."""
         if operation.get("op") == "shutdown":  # A shutdown stops the worker
             self._terminate(graceful=True)  # Wait briefly for the exit, then end it
-        elif operation.get("op") == "login" and reply.get("ok") is not True:  # A failed login closes the worker
-            self._terminate(graceful=False)  # End the process now, with no stored output
+        elif operation.get("op") == "login" and reply.get("ok") is not True and reply.get("reason") != "mfa_required":
+            self._terminate(graceful=False)  # A failed password step closes the worker, a challenge does not
+        elif operation.get("op") == "second_factor" and reply.get("ok") is not True:
+            if reply.get("reason") not in CHALLENGE_KEEPING_CODE_REASONS:  # Only these replies keep the challenge open
+                self._terminate(graceful=False)  # Every other failed code step ends the worker
 
     def _start(self) -> bool:
         """Start the worker process and its readers. Return False when it cannot start."""

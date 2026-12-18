@@ -15,6 +15,10 @@ from jinja2 import DictLoader
 from src.interfaces.portals.licensing_comparison import api as licensing_api
 from src.interfaces.portals.licensing_comparison import licensing_comparison_bp
 from src.interfaces.portals.licensing_comparison.export.operator_access.operator_routes import RUNTIME_KEY
+from src.mist.access.auth.operator.sessions.browser_attempts.identity import BrowserIdentity, cookie_name_for_port
+from src.mist.access.auth.operator.sessions.session_store import OPERATOR_SESSIONS_MAX, SESSION_COOKIE_NAME
+
+OPERATOR_SESSION_COOKIE_NAME = cookie_name_for_port(8055, SESSION_COOKIE_NAME)  # Fixture portal listens on port 8055
 
 
 @pytest.fixture
@@ -27,7 +31,7 @@ def operator_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
         DATA_DIR=str(tmp_path),
         MISTHELPER_LICENSING_CREDENTIAL_MODE="operator",
         WEB_CONCURRENCY=1,
-        PORTAL={"title": "MistHelper"},
+        PORTAL={"title": "MistHelper", "web_port": 8055},  # Trusted port, as the portal loader provides it
     )
     app.jinja_loader = DictLoader({"base.html": "{% block content %}{% endblock %}"})
     app.jinja_env.globals["csrf_token"] = lambda: "synthetic-token"
@@ -55,6 +59,45 @@ def test_operator_registration_starts_one_sweep_thread_and_close_stops_it(operat
     runtime.close()  # Shutdown ends the sweep and releases the job executor
     assert runtime.maintenance.is_running is False  # No thread left behind
     runtime.close()  # A repeated close does nothing
+
+
+def test_successful_worker_close_releases_its_browser_retention_slot(
+    operator_client: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A closed session releases one browser slot, while the other held tokens remain intact."""
+    runtime = operator_client.application.extensions[RUNTIME_KEY]  # The registered operator runtime
+    attempts = runtime.attempts  # The same table the sign-in routes use
+    bridge = runtime.bridge  # The service that closes the worker session
+    assert attempts is not None and bridge is not None  # Operator mode creates both objects together
+    reads: list[str] = []  # Synthetic SDK reads only
+    SyntheticLicensingWorker.configure(monkeypatch, reads)  # Prevent every live API call
+    monkeypatch.setattr(
+        bridge.service,
+        "_worker_factory",
+        lambda identifier, email, directory: SyntheticLicensingWorker(identifier, email, directory),
+    )  # Use an in-process synthetic worker
+    opened = bridge.service.open("first@example.invalid", "synthetic-password", "api.mist.com")  # Open one session
+    assert opened.ok and isinstance(opened.token, str)  # The synthetic identity passed the real verification path
+    browser = BrowserIdentity.new_token()  # Fill one browser's production retention bound
+
+    def retain(token: str) -> None:
+        """Store one synthetic session token as a completed sign-in would."""
+        attempt = attempts.begin(browser)  # Start one browser-bound attempt
+        assert attempt is not None  # The attempt table has capacity
+        assert attempt.record_session(attempts, token) is True  # Retain this session token
+        attempts.end(attempt)  # The reply was completed
+
+    for number in range(OPERATOR_SESSIONS_MAX - 1):  # Leave one slot for the live service session
+        retain(f"synthetic-session-{number}")  # Fill the available slots with non-store tokens
+    retain(opened.token)  # The last slot belongs to the real service session
+    full = attempts.begin(browser)  # A new sign-in reaches the per-browser bound
+    assert full is not None and full.record_session(attempts, "synthetic-session-overflow") is False
+    attempts.end(full)  # The refused attempt ends without a token
+    bridge.service.close(opened.token)  # Successful cleanup calls the shared retention hook
+    recovered = attempts.begin(browser)  # Another sign-in can use the released slot
+    assert recovered is not None and recovered.record_session(attempts, "synthetic-session-recovered") is True
+    attempts.end(recovered)  # The synthetic reply completes
+    attempts.cancel(browser)  # Remove the test tokens from the in-memory table
 
 
 class TestSignedOutRoutes:
@@ -184,7 +227,7 @@ def operator_browsers(operator_client: Any, monkeypatch: pytest.MonkeyPatch) -> 
     for client, email in zip(clients, ("first@example.invalid", "second@example.invalid"), strict=True):
         opened = runtime.bridge.service.open(email, "synthetic-password")
         assert opened.ok is True
-        client.set_cookie("misthelper_operator", opened.token, secure=True)
+        client.set_cookie(OPERATOR_SESSION_COOKIE_NAME, opened.token, secure=True)
     try:
         yield clients, workers, reads
     finally:
@@ -266,10 +309,10 @@ class TestSignedInRoutes:
     def test_token_copied_before_logout_is_invalid_after_it(self, operator_browsers: Any) -> None:
         """A bearer token copied before logout resolves to no account after logout, on any client."""
         (first, _second), _workers, _reads = operator_browsers
-        copied = first.get_cookie("misthelper_operator").value  # The value a copy of the cookie would hold
+        copied = first.get_cookie(OPERATOR_SESSION_COOKIE_NAME).value  # The value a copy of the cookie would hold
         assert first.post("/operator/logout", base_url="https://localhost").status_code == 200
         thief = first.application.test_client()  # A different browser that holds only the copied value
-        thief.set_cookie("misthelper_operator", copied, secure=True)
+        thief.set_cookie(OPERATOR_SESSION_COOKIE_NAME, copied, secure=True)
         state = thief.get("/license-history/state", base_url="https://localhost").get_json()
         assert state["state"] != "signed_in"  # No account identity is returned
         assert "account_email" not in state or state["account_email"] is None
@@ -384,7 +427,7 @@ class TestActiveExports:
         (first, second), workers, _reads = operator_browsers
         worker, submitted, _choices = self.start(first, workers, "first@example.invalid")
         runtime = first.application.extensions[RUNTIME_KEY]
-        owner = sha256(first.get_cookie("misthelper_operator").value.encode("ascii")).hexdigest()
+        owner = sha256(first.get_cookie(OPERATOR_SESSION_COOKIE_NAME).value.encode("ascii")).hexdigest()
         sentinel = worker.export_directory.parents[1] / "shared-sentinel.txt"
         sentinel.write_text("shared", encoding="utf-8")
         try:
@@ -450,7 +493,7 @@ class TestActiveExports:
         (first, _second), workers, _reads = operator_browsers
         worker = workers["first@example.invalid"]
         original_request = worker.request
-        token = first.get_cookie("misthelper_operator").value
+        token = first.get_cookie(OPERATOR_SESSION_COOKIE_NAME).value
         owner = sha256(token.encode("ascii")).hexdigest()
 
         def timed_out(identifier: str, message: dict[str, Any], timeout: float | None = None) -> dict[str, Any]:
@@ -515,7 +558,7 @@ class TestComparisonOwnership:
         (first, _second), _workers, _reads = operator_browsers
         service = first.application.extensions[RUNTIME_KEY].bridge.service
         caplog.set_level("DEBUG")
-        service.close(first.get_cookie("misthelper_operator").value)
+        service.close(first.get_cookie(OPERATOR_SESSION_COOKIE_NAME).value)
         opened = service.open("first@example.invalid", "synthetic-password")
         assert opened.ok is True
         service.close(opened.token)

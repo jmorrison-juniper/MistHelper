@@ -19,7 +19,6 @@ from typing import Any
 import pytest
 
 from src.mist.access.auth.operator.sessions.operator_sessions import (
-    GRACE_SECONDS,
     REASON_MSP_EVIDENCE_MISSING,
     REASON_NOT_VERIFIED,
     REASON_ORG_NOT_PERMITTED,
@@ -27,8 +26,8 @@ from src.mist.access.auth.operator.sessions.operator_sessions import (
     OpenedSession,
     OperatorSessionService,
 )
-from src.mist.access.auth.operator.sessions.session_store import OperatorSessionStore
-from src.mist.access.auth.operator.worker.licensing import LICENSING_COMMAND_DEADLINES
+from src.mist.access.auth.operator.sessions.session_store import OperatorCleanupError, OperatorSessionStore
+from src.mist.access.auth.operator.worker.licensing import COMMAND_GRACE_SECONDS, LICENSING_COMMAND_DEADLINES
 from src.mist.access.auth.operator.worker.worker_client import WorkerClient
 from tests.unit.mist_access_auth_operator.worker.test_operator_worker import (
     CHILD_WORKER_SCRIPT,
@@ -57,11 +56,10 @@ def _pin_catalog_cloud(monkeypatch: pytest.MonkeyPatch) -> None:
         self: OperatorSessionService,
         email: str,
         password: str,
-        two_factor: str | None = None,
         cloud_host: str | None = PINNED_CLOUD_HOST,
     ) -> Any:
         """Forward the call with the pinned catalog host when the test names none."""
-        return original_open(self, email, password, two_factor, cloud_host)  # Same behavior, host supplied
+        return original_open(self, email, password, cloud_host)  # Same behavior, host supplied
 
     monkeypatch.setattr(OperatorSessionService, "open", open_with_pinned_cloud)  # Restored after each test
 
@@ -188,10 +186,10 @@ def test_forged_or_absent_tokens_reach_no_worker(tmp_path: Path) -> None:
 
 
 def test_failed_login_stores_nothing_and_ends_the_worker(tmp_path: Path) -> None:
-    """A rejected password returns a fixed reason, stores no session, and ends the worker."""
+    """An unconfirmed password failure stores no session and ends the worker."""
     harness = Harness(tmp_path, _profiles(password_ok=False))
     opened = harness.service.open(EMAIL_A, WRONG_PASSWORD)
-    assert opened.ok is False and opened.reason == "login_rejected" and opened.token is None  # Fixed reason, no token
+    assert opened.ok is False and opened.reason == "worker_unavailable" and opened.token is None  # No verified status
     assert len(harness.store._sessions) == 0  # Nothing was stored
     assert harness.clients[EMAIL_A]._process is None  # The worker was ended
 
@@ -348,6 +346,7 @@ def _scripted_service(
     tmp_path: Path,
     handler: Callable[[dict[str, Any], Path], dict[str, Any]],
     on_close: Callable[[str], None] | None = None,
+    on_session_closed: Callable[[str], None] | None = None,
 ) -> tuple[OperatorSessionService, OperatorSessionStore, list[ScriptedClient]]:
     """Build a service whose every login gets a scripted stand-in and a private folder."""
     clients: list[ScriptedClient] = []  # Every stand-in the factory created
@@ -359,7 +358,9 @@ def _scripted_service(
         return client  # type: ignore[return-value]
 
     store = OperatorSessionStore()  # Fresh store for each test
-    service = OperatorSessionService(store, factory, tmp_path, on_close=on_close)  # Service under test
+    service = OperatorSessionService(  # Service under test
+        store, factory, tmp_path, on_close=on_close, on_session_closed=on_session_closed
+    )
     return service, store, clients
 
 
@@ -382,6 +383,42 @@ def test_close_runs_the_hook_before_the_worker_stops_and_the_folder_goes(tmp_pat
     assert digest == hashlib.sha256(opened.token.encode("utf-8")).hexdigest()  # 64-character session digest
     assert len(digest) == 64 and (closed_at_hook, folder_at_hook) == (False, True)  # Hook runs first
     assert clients[0].closed is True and not clients[0].export_directory.exists()  # Then worker and folder go
+
+
+def test_session_closed_hook_runs_after_successful_cleanup(tmp_path: Path) -> None:
+    """The retention hook receives the store digest only after the worker and folder are released."""
+    seen: list[tuple[str, bool, bool]] = []  # Digest, worker state, and folder state at callback time
+    service, _store, clients = _scripted_service(
+        tmp_path,
+        _no_reply,
+        on_session_closed=lambda digest: seen.append((digest, clients[0].closed, clients[0].export_directory.exists())),
+    )
+    opened = service.open(EMAIL_A, GOOD_PASSWORD)  # Open one synthetic session
+    service.close(opened.token)  # Complete worker and folder cleanup
+    expected = hashlib.sha256(opened.token.encode("utf-8")).hexdigest()  # The store's digest key
+    assert seen == [(expected, True, False)]  # Callback runs after all resources are released
+
+
+def test_session_closed_hook_waits_until_failed_cleanup_retries_successfully(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed cleanup keeps the retention entry until a later release succeeds."""
+    seen: list[str] = []  # Digests removed from browser retention
+    service, _store, _clients = _scripted_service(tmp_path, _no_reply, on_session_closed=seen.append)
+    original_remove = service._remove_directory  # Restore the real file cleanup for the retry
+    opened = service.open(EMAIL_A, GOOD_PASSWORD)  # Open one synthetic session
+
+    def fail_remove(_directory: Path | None) -> None:
+        """Simulate a private-folder failure without deleting test data."""
+        raise OperatorCleanupError("synthetic folder cleanup failure")  # The store must retain the session
+
+    monkeypatch.setattr(service, "_remove_directory", fail_remove)  # Fail only the first cleanup attempt
+    with pytest.raises(OperatorCleanupError) as failure:  # The browser receives a retry handle
+        service.close(opened.token)  # No successful release has occurred
+    assert seen == []  # A failed cleanup keeps its browser retention entry
+    monkeypatch.setattr(service, "_remove_directory", original_remove)  # Allow the retained cleanup to finish
+    assert service.retry_close(failure.value.retry_token) is True  # Retry releases the worker and folder
+    assert seen == [hashlib.sha256(opened.token.encode("utf-8")).hexdigest()]  # Now the retention entry is removed
 
 
 def test_export_directory_resolves_only_for_a_live_session(tmp_path: Path) -> None:
@@ -438,7 +475,7 @@ def test_run_licensing_uses_the_command_deadline_and_returns_metadata_only(tmp_p
     opened = service.open(EMAIL_A, GOOD_PASSWORD)
     reply = service.run_licensing(opened.token, "history_export", {"selected_ids": [ORG_A], "formats": ["csv"]})
     _operation, deadline = clients[0].requests[-1]
-    assert deadline == LICENSING_COMMAND_DEADLINES["history_export"] + GRACE_SECONDS  # Its own, longer deadline
+    assert deadline == LICENSING_COMMAND_DEADLINES["history_export"] + COMMAND_GRACE_SECONDS  # Its own deadline
     assert reply["files"] == [{"format": "csv", "filename": "a.csv", "bytes": 9}]  # Metadata only
     assert str(tmp_path) not in json.dumps(reply)  # No absolute path reaches the caller
     service.close(opened.token)

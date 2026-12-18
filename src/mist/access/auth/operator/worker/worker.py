@@ -22,7 +22,16 @@ from src.mist.access.auth.operator.identity.authorization import require_org_acc
 from src.mist.access.auth.operator.identity.errors import OperatorAccessDenied, OperatorAuthenticationError
 from src.mist.access.auth.operator.identity.identity import OperatorIdentity
 from src.mist.access.auth.operator.identity.verifier import OperatorVerifier, build_self_fetcher
-from src.mist.access.auth.operator.login.sdk_login import REASON_AUTHENTICATED, login_operator_session
+from src.mist.access.auth.operator.login.sdk_login import (
+    REASON_AUTHENTICATED,
+    REASON_CODE_ACCEPTED,
+    REASON_CODE_NOT_CONFIRMED,
+    REASON_MFA_REQUIRED,
+    REASON_RATE_LIMITED,
+    REASON_WORKER_UNAVAILABLE,
+    complete_second_factor,
+    login_operator_session,
+)
 from src.mist.access.auth.operator.worker.licensing import (
     LICENSING_COMMAND_DEADLINES,
     MAX_INLINE_REPLY_BYTES,
@@ -36,6 +45,7 @@ MAX_RESULT_ITEMS = 100  # Most rows returned for one list read
 SESSION_LIFETIME_MIN_SECONDS = 10 * 60  # SDK minimum of 10 minutes, as seconds
 SESSION_LIFETIME_MAX_SECONDS = 20160 * 60  # SDK maximum of 20160 minutes, as seconds
 MAX_RESPONSE_BYTES = MAX_INLINE_REPLY_BYTES  # Largest serialized reply on stdout, the same bound as a licensing reply
+SECOND_FACTOR_PATTERN = re.compile(r"[0-9]{4,16}")  # Shape of a second-factor code, checked again in the worker
 SDK_CLOUD_LITERAL_HOSTS = frozenset(
     {"api.mistsys.com", "api.ac99.mist.com", "api.gc1.mistsys.com", "api.us.mist-federal.com"}
 )  # Hosts that the SDK set_cloud method accepts outside its CLOUDS table
@@ -127,6 +137,7 @@ class OperatorWorker:
         self._api = api_session  # Authenticated client owned by this worker alone
         self._identity: OperatorIdentity | None = None  # Set only after a verified login
         self._closed = False  # True after a failed login, a shutdown, or a timeout
+        self._challenge_open = False  # True while Mist waits for a second-factor code on this session
         self._request_timeout = request_timeout_seconds  # Bound on one command and on the wait for the lock
         self._lock = threading.Lock()  # Serializes commands, so concurrent callers never share a request
         self._licensing = LicensingCommands(api_session, export_directory)  # Fixed licensing commands
@@ -184,8 +195,10 @@ class OperatorWorker:
         operation = request.get("op")  # The command name chosen by the caller
         if operation == "shutdown":  # Stop the worker on request
             return self._shutdown()  # Close the worker
-        if operation == "login":  # Verify the operator once
-            return self._login(request)  # Password and MFA path
+        if operation == "login":  # Verify the operator once, or open a second-factor challenge
+            return self._login(request)  # Password step
+        if operation == "second_factor":  # Finish the open challenge with one code
+            return self._second_factor(request)  # Code step, no password
         if operation == "read":  # Run an allowlisted read
             return self._read(request)  # Read path
         if operation == "licensing":  # Run one fixed licensing command
@@ -216,32 +229,58 @@ class OperatorWorker:
         return {"ok": True, "reason": "shutdown"}  # Confirm the stop
 
     def _login(self, request: dict[str, Any]) -> dict[str, Any]:
-        """Run the password and MFA login, then verify the identity once."""
-        if self._identity is not None:  # A second login would replace a verified session
+        """Run the password step. Keep the session open for a second factor, or verify the identity once."""
+        if self._identity is not None or self._challenge_open:  # A second password step would replace a live login
             return _refusal("already_logged_in")  # Refuse without a request
         credentials = request.get("credentials")  # Synthetic or operator credentials
         if not isinstance(credentials, dict):  # The payload must be an object
             return self._fail_login("credentials_missing")  # Close after a bad payload
-        cloud_host = validated_cloud_host(credentials.get("cloud_host"))  # Regional host, checked against the catalog
-        if cloud_host is None:  # An unknown host could send the password to an arbitrary destination
-            return self._fail_login("cloud_rejected")  # Refused before any SDK call
-        self._api.set_cloud(cloud_host)  # Point the SDK at the validated regional host
-        if self._api.get_cloud() != cloud_host:  # The SDK must confirm the same host it was given
-            return self._fail_login("cloud_rejected")  # Refused, no login request was sent
+        if not self._select_cloud(credentials):  # The host must be a catalog host that the SDK accepted
+            return self._fail_login("cloud_rejected")  # Refused before any login request
         outcome = login_operator_session(
             self._api,
             str(credentials.get("email", "")),  # Blank values are refused by the wrapper
             str(credentials.get("password", "")),  # Blank values are refused by the wrapper
-            credentials.get("two_factor"),  # Optional MFA code
         )
-        if outcome.reason != REASON_AUTHENTICATED:  # The SDK path did not authenticate
+        if outcome.reason == REASON_MFA_REQUIRED:  # Mist opened a challenge on this session, so keep it
+            self._challenge_open = True  # Only the second-factor operation may run now
+            logger.info("Operator worker is waiting for a second-factor code")  # Event only, no code
+            return {"ok": False, "reason": REASON_MFA_REQUIRED}  # The worker and its cookies stay open
+        if outcome.reason != REASON_AUTHENTICATED:  # The password step did not authenticate
             return self._fail_login(outcome.reason)  # Close and return only the reason
         return self._verify_identity()  # Confirm the identity from the self read
 
-    def _verify_identity(self) -> dict[str, Any]:
+    def _select_cloud(self, credentials: dict[str, Any]) -> bool:
+        """Point the SDK at the validated regional host. Return False when the host is refused."""
+        cloud_host = validated_cloud_host(credentials.get("cloud_host"))  # Regional host, checked against the catalog
+        if cloud_host is None:  # An unknown host could send the password to an arbitrary destination
+            return False  # Refused before any SDK call
+        self._api.set_cloud(cloud_host)  # Point the SDK at the validated regional host
+        return bool(self._api.get_cloud() == cloud_host)  # The SDK must confirm the same host it was given
+
+    def _second_factor(self, request: dict[str, Any]) -> dict[str, Any]:
+        """Finish the open challenge with one code, without sending the password again."""
+        if not self._challenge_open or self._identity is not None:  # Only an open challenge accepts a code
+            return self._fail_login("no_challenge")  # Close, because nothing valid is open
+        credentials = request.get("credentials")  # The code travels in the credentials object
+        code = credentials.get("two_factor") if isinstance(credentials, dict) else None  # Optional field
+        if not isinstance(code, str) or SECOND_FACTOR_PATTERN.fullmatch(code) is None:  # Shape check first
+            return _refusal("malformed_request")  # Nothing is sent, and the challenge stays open
+        reason = complete_second_factor(self._api, code)  # Public SDK method on the same session object
+        if reason == REASON_CODE_ACCEPTED:  # Mist answered 200, so the identity decides the outcome
+            self._challenge_open = False  # The challenge is no longer open
+            return self._verify_identity(require_two_factor=True)  # Require explicit proof from the identity read
+        if reason == REASON_CODE_NOT_CONFIRMED:  # Only an unconfirmed code keeps the challenge open
+            return {"ok": False, "reason": REASON_CODE_NOT_CONFIRMED}  # The caller may send another code
+        self._challenge_open = False  # Every other outcome ends the challenge
+        if reason == REASON_RATE_LIMITED:  # Mist throttled the request, so it is not a wrong code
+            return self._fail_login(REASON_RATE_LIMITED)  # Close and report the throttle
+        return self._fail_login(REASON_WORKER_UNAVAILABLE)  # Unconfirmed upstream result, closed
+
+    def _verify_identity(self, require_two_factor: bool = False) -> dict[str, Any]:
         """Read the self endpoint, then store the identity if it is complete."""
         try:  # Any verification failure closes the worker
-            identity = OperatorVerifier(build_self_fetcher(self._api)).verify()  # One read-only self request
+            identity = OperatorVerifier(build_self_fetcher(self._api)).verify(require_two_factor)  # Verify identity
         except OperatorAuthenticationError:  # The self response did not verify the operator
             return self._fail_login("not_verified")  # Close the worker
         self._identity = identity  # Keep the verified identity for org checks
