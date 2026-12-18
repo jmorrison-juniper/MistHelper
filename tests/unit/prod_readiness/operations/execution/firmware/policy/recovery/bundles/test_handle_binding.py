@@ -18,6 +18,7 @@ def test_open_bound_accepts_the_validated_regular_file(tmp_path: Path) -> None:
     backup_file = tmp_path / "backup.json"  # The file that validation accepted
     backup_file.write_text("{}", encoding="utf-8")  # Give the descriptor real content
     descriptor = BackupAccess.open_bound(backup_file, backup_file.lstat())  # Bind to the validated status
+    assert descriptor >= 0  # The binding check returns a usable descriptor
     os.close(descriptor)  # Release the handle that the binding check returned
 
 

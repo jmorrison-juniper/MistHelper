@@ -56,7 +56,7 @@ def test_windows_owner_rights_rule_is_accepted_only_for_verified_owner(
     """Accept the default OWNER RIGHTS (S-1-3-4) rule once the owner check has passed."""
     acl_document["rules"].append({"sid": "S-1-3-4", "allowed": True, "rights": 2032127})
     monkeypatch.setattr(BackupAccess, "windows_document", lambda path: acl_document)
-    BackupAccess.windows(tmp_path)  # OWNER RIGHTS applies only to the verified owner, not another account
+    assert BackupAccess.windows(tmp_path) is None  # Accepted without raising, so the rule is allowed
 
 
 @pytest.mark.parametrize(
