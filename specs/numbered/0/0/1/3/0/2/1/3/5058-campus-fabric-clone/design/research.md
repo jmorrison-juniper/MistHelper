@@ -100,6 +100,12 @@ An incomplete discovery refuses the site read. A complete list that omits the or
 The MSP site read has an 80-second worker deadline and a 30-second parent reply allowance.
 Direct organization reads retain the existing request deadline. Issue #5234 tracks this boundary.
 MSP page consistency is not an atomic server snapshot. The live endpoint's pagination headers remain unverified.
+The disconnected clone discovery reader checks each MSP organization page and its declared row count.
+It refuses missing headers, a repeated ID, an inconsistent page, or an unsafe continuation.
+It limits the page size to 1,000, the page count to 1,000, and the total to 100,000 organizations.
+The limits bound local memory and requests. An MSP that exceeds a limit cannot complete discovery.
+The local API description does not guarantee these headers. A missing header causes discovery to fail.
+The reader remains unavailable to operators until the SDK logging boundary is safe.
 For an MSP-only site read, the command checks all verified MSP grants.
 It does not bind an organization to one selected MSP.
 The clone selection must establish that binding before it uses the site list as selection evidence.

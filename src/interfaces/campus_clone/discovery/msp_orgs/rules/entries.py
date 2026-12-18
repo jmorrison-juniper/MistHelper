@@ -44,7 +44,7 @@ class EntryRules:
 
 
 class UniqueIdRules:
-    """Reject a repeated organization ID within one response."""
+    """Reject a repeated organization ID within a page or across pages."""
 
     @staticmethod
     def require_unique_ids(records: tuple[MspOrgRecord, ...]) -> None:

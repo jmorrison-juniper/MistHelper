@@ -27,7 +27,7 @@ class MspOrgResponseValidator:
     ) -> None:
         """Store the injected checks for the status, the page shape, the entries, the fields, and the IDs."""
         self._status = status  # Check that the SDK response has HTTP 200
-        self._shape = shape  # Check that the response is one page with a list body
+        self._shape = shape  # Check that the response has a list body
         self._entries = entries  # Check the object, the owner, and the groups of each entry
         self._fields = fields  # Check the organization ID and the name of each entry
         self._uniqueness = uniqueness  # Check that no organization ID repeats
@@ -36,12 +36,15 @@ class MspOrgResponseValidator:
         """Return the organization records. Raise MspOrgDiscoveryError for any missing or malformed evidence."""
         LOGGER.info("Validating the MSP organization list response")  # Log before the checks run
         self._status.require_success_status(response)  # Reject every status other than HTTP 200
-        self._shape.require_single_page(response)  # Reject a response that names a next page
         entries = self._shape.require_entry_list(getattr(response, "data", None))  # Reject a body that is not a list
         records = self._parse_entries(entries, msp_id)  # Convert each entry into a checked record
         self._uniqueness.require_unique_ids(records)  # Reject a repeated organization ID
         LOGGER.debug("Validated %d organization entries", len(records))  # Log the count of accepted entries
         return records
+
+    def validate_all(self, records: tuple[MspOrgRecord, ...]) -> None:
+        """Reject an organization ID that appears in more than one page."""
+        self._uniqueness.require_unique_ids(records)  # Reject duplicate IDs across the completed walk
 
     def _parse_entries(self, entries: list[object], msp_id: str) -> tuple[MspOrgRecord, ...]:
         """Convert every entry in order. Stop at the first malformed entry."""

@@ -24,10 +24,7 @@ class ResponseStatusCheck(Protocol):
 
 
 class PageShapeCheck(Protocol):
-    """Check that one response is a single page with a list body."""
-
-    def require_single_page(self, response: object) -> None:
-        """Reject a response that names a next page. Raise MspOrgDiscoveryError otherwise."""
+    """Check that one response has a list body."""
 
     def require_entry_list(self, data: object) -> list[object]:
         """Return the body when it is a JSON array. Raise MspOrgDiscoveryError otherwise."""
@@ -47,7 +44,7 @@ class EntryCheck(Protocol):
 
 
 class UniqueIdCheck(Protocol):
-    """Check that no organization ID repeats within one response."""
+    """Check that no organization ID repeats within the supplied records."""
 
     def require_unique_ids(self, records: tuple[MspOrgRecord, ...]) -> None:
         """Raise MspOrgDiscoveryError when an organization ID repeats."""
