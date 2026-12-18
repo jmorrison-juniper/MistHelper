@@ -117,6 +117,9 @@ INTENTIONAL_SYMBOL_REMOVALS: dict[str, set[str]] = {
     # Issue #5240 removes unused JSON envelope serialization from the visible-table CSV writer.
     # No caller imports this standard-library name from the export package.
     "src/interfaces/portals/licensing_comparison/export/__init__.py": {"json"},
+    # The Windows firmware backup reader replaces the PowerShell ACL query with an in-process
+    # GetSecurityInfo read, so the query constant and the subprocess import are removed on purpose.
+    "src/operations/execution/firmware_policy/recovery/backup.py": {"WINDOWS_ACL_QUERY", "subprocess"},
 }  # Record each reviewed module-level removal, so the guard reports only an unapproved loss.
 
 
