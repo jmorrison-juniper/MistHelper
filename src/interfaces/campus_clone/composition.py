@@ -66,13 +66,7 @@ class ReadOnlySelection:
     @staticmethod
     def _msp_rows(grants: tuple[MspGrant, ...]) -> list[dict[str, str]]:
         """Group roles by MSP and reject conflicting reported names."""
-        names: dict[str, str | None] = {}
-        for grant in grants:
-            key = grant.msp_id.lower()
-            previous = names.get(key)
-            if previous is not None and grant.name is not None and previous != grant.name:
-                raise IdentityDiscoveryError("Mist identity has conflicting MSP names")
-            names[key] = previous if previous is not None else grant.name
+        names = MspGrant.names(grants)
         return [{"id": key, "name": name if name is not None else "[Name not reported]"} for key, name in names.items()]
 
     def _require_session(self, session: object) -> None:

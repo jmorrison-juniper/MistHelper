@@ -43,7 +43,7 @@ class SiteDiscovery:
     ) -> SiteDiscoveryResult:
         """Return validated site candidates without asserting a complete snapshot."""
         checked_org_id = self._fields.require_uuid("org_id", org_id)  # Reject a bad organization ID before any request
-        LOGGER.info("Discovering sites for organization %s with page size %d", checked_org_id, bounds.page_size)
+        LOGGER.info("Discovering sites with page size %d.", bounds.page_size)
         first_page = self._fetch_page(mist_session, checked_org_id, 1, bounds.page_size)
         page_count = self._collection.require_within_bounds(first_page.metadata, bounds)  # Reject excess first
         records = list(first_page.records)
@@ -63,7 +63,7 @@ class SiteDiscovery:
 
     def _fetch_page(self, mist_session: APISession, org_id: str, page_number: int, page_size: int) -> PageResult:
         """Request one page and validate it before the caller uses any value from it."""
-        LOGGER.info("Requesting site page %d for organization %s", page_number, org_id)
+        LOGGER.info("Requesting site page %d.", page_number)
         response = self._call_list_function(mist_session, org_id, page_number, page_size)
         page = self._validator.validate_page(response, org_id, page_number, page_size)  # Check before use
         LOGGER.debug("Site page %d validated with %d entries", page_number, len(page.records))

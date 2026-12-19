@@ -17,7 +17,7 @@ class DevicePageValidator:
 
     def validate_page(self, response: object, site_id: str, page_number: int, page_size: int) -> PageResult:
         """Return the validated page. Raise SiteDeviceInventoryError for any missing or inconsistent evidence."""
-        LOGGER.info("Validating device page %d of site %s", page_number, site_id)  # Log before the checks run
+        LOGGER.info("Validating device page %d.", page_number)
         ResponseStatusRules.require_success(response)  # Reject every status other than HTTP 200
         metadata = HeaderRules.read_metadata(response)  # Read the paging headers, failing closed when missing
         self._require_requested_paging(metadata, page_number, page_size)  # Reject a page or size that differs

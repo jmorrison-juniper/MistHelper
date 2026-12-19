@@ -33,7 +33,7 @@ class SiteResponseValidator:
 
     def validate_page(self, response: object, org_id: str, page_number: int, page_size: int) -> PageResult:
         """Return the validated page. Raise SiteDiscoveryError for any missing or inconsistent evidence."""
-        LOGGER.info("Validating site page %d of organization %s", page_number, org_id)  # Log before the checks run
+        LOGGER.info("Validating site page %d.", page_number)
         self._status.require_success(response)  # Reject every status other than HTTP 200
         metadata = self._headers.read_metadata(response)  # Read the paging headers, failing closed when missing
         self._shape.require_requested_paging(metadata, page_number, page_size)  # Reject a page or size that differs
