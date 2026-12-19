@@ -106,6 +106,18 @@ def test_gateway_review_in_menu(operator: Mock, capsys: pytest.CaptureFixture[st
     operator.close_all.assert_called_once_with()
 
 
+def test_fabric_without_gateways(operator: Mock, capsys: pytest.CaptureFixture[str]) -> None:
+    """Translate an IPv6 underlay without requiring a gateway pair."""
+    fabric = '{"fabric":{"options":{"underlay":{"subnet":"2001:db8:1::/80","use_ipv6":true}},"networks":[]}}'
+    answers = ["1", "operator@example.com", "2001:db8:1::/64", "2001:db8:2::/63", "2001:db8:2::/64", "fabric", fabric]
+    with patch("builtins.input", side_effect=answers):
+        assert main() == 0
+    terminal = capsys.readouterr().out
+    assert '"subnet": "2001:db8:2:1::/80"' in terminal
+    assert '"gateways"' not in terminal
+    operator.close_all.assert_called_once_with()
+
+
 def test_login_refusal(operator: Mock, capsys: pytest.CaptureFixture[str]) -> None:
     """Do not echo a worker failure or start a preview on a refused login."""
     operator.open.return_value = OpenedSession(False, "private-failure")

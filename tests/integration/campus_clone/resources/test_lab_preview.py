@@ -54,6 +54,70 @@ def test_gateway_pair_uses_one_allocation(gateway_pair: str, caplog: pytest.LogC
     assert "172.20." not in repr(result) + caplog.text
 
 
+def test_shared_fabric_allocation(gateway_pair: str, caplog: pytest.LogCaptureFixture) -> None:
+    """Resolve network names across EVPN, BGP, policy terms, and routed networks."""
+    caplog.set_level(logging.DEBUG)
+    document = json.loads(gateway_pair)
+    document["gateways"]["10.1.0.1"]["networks"] = ["users"]
+    document["policies"]["inbound"]["terms"][0]["matching"]["network"] = ["transit"]
+    document["fabric"] = {
+        "options": {
+            "underlay": {"subnet": "10.1.0.128/26", "as_base": 64512},
+            "auto_loopback_subnet": "10.2.0.64/26",
+            "vs_instances": {"blue": {"networks": ["users"]}},
+        },
+        "networks": [
+            {"name": "users", "vlan_id": 40, "subnet": "10.1.0.0/25", "gateway": "10.1.0.1"},
+            {"name": "transit", "routed_for_networks": ["users"], "subnet": "10.2.0.0/26"},
+        ],
+    }
+    text = json.dumps(document)
+    preview = LabPreview.build("10.1.0.0/24,10.2.0.0/24", "172.20.0.0/22", "172.20.0.0/24", "")
+    result = preview.with_routing(text)
+    assert json.loads(result.routing) == json.loads(
+        text.replace("10.1.0.", "172.20.1.").replace("10.2.0.", "172.20.2.")
+    )
+    assert "users" not in caplog.text + repr(result)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"networks": [{"name": "users"}, {"name": "users"}]},
+        {"networks": [{"name": "users", "routed_for_networks": ["missing"]}]},
+        {"options": {"vs_instances": {"blue": {"networks": ["missing"]}}}},
+        {"options": {"underlay": {"subnet": "10.0.0.0/8"}}},
+        {"options": {"password": "private-value"}},
+        {"networks": [{"name": "users", "subnet": "10.3.0.0/24"}]},
+        {"networks": None},
+        {"options": None},
+        {"extra": {}},
+    ],
+)
+def test_invalid_fabric_has_no_partial_result(change: dict[str, object]) -> None:
+    """Reject missing records, invalid containers, and unrelated private fields."""
+    preview = LabPreview.build("10.1.0.0/24", "192.0.2.0/23", "192.0.2.0/24", "")
+    fabric = {"options": {}, "networks": [{"name": "users"}], **change}
+    with pytest.raises(PreviewError) as caught:
+        preview.with_routing(json.dumps({"fabric": fabric}))
+    assert caught.value.__context__ is None
+    assert "private-value" not in str(caught.value)
+    assert preview.routing == ""
+
+
+@pytest.mark.parametrize("reference", ["gateway", "policy"])
+def test_unresolved_routing_network(gateway_pair: str, reference: str) -> None:
+    """Do not assume the lab contains an omitted source network."""
+    document = json.loads(gateway_pair)
+    if reference == "gateway":
+        document["gateways"]["10.1.0.1"]["networks"] = ["missing"]
+    else:
+        document["policies"]["inbound"]["terms"][0]["matching"]["network"] = ["missing"]
+    preview = LabPreview.build("10.1.0.0/24,10.2.0.0/24", "172.20.0.0/22", "172.20.0.0/24", "")
+    with pytest.raises(PreviewError, match="network"):
+        preview.with_routing(json.dumps(document))
+
+
 @pytest.mark.parametrize(
     ("source", "replacement"),
     [

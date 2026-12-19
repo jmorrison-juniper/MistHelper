@@ -19,12 +19,12 @@ from src.interfaces.campus_clone.planning.addressing.placement.core import (
     SlotPlacer,
 )
 from src.interfaces.campus_clone.planning.addressing.validation import PlanningInputBuilder
-from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsSchema
+from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsPlanner, EvpnOptionsSchema
 from src.interfaces.campus_clone.planning.mapping import AddressMappingPlanner
 from src.interfaces.campus_clone.planning.routing.gateway.planner import GatewayBgpPlanner
 from src.interfaces.campus_clone.planning.routing.gateway.policy import GatewayPolicyPlanner
-from src.interfaces.campus_clone.planning.routing.gateway.schema import GatewayDocument
-from src.interfaces.campus_clone.planning.routing.network import NetworkFields
+from src.interfaces.campus_clone.planning.routing.gateway.schema import FabricDocument, GatewayDocument
+from src.interfaces.campus_clone.planning.routing.network import NetworkFields, NetworkPreviewPlanner
 from src.interfaces.campus_clone.planning.routing.schema import NetworkDependencyPreview, NetworkDependencyResolver
 
 LOGGER = logging.getLogger(__name__)
@@ -66,10 +66,10 @@ class GatewayPairComposition:
         return result
 
     def preview(self, text: str) -> str:
-        """Publish the translated pair only after both gateways and all policies pass."""
-        LOGGER.info("Checking two LAN gateways and their routing policies.")
+        """Publish one allocation only after all supplied sections and references pass."""
+        LOGGER.info("Checking the supplied campus fabric and routing settings.")
         document = GatewayDocument.parse(text)
-        gateways: dict[str, object] = {}
+        gateways: dict[str, dict[str, object]] = {}
         for address, settings in document.gateways.items():
             target = self.translate_host(address)
             if target in gateways:
@@ -79,8 +79,21 @@ class GatewayPairComposition:
             name: GatewayPolicyPlanner.preview(policy, self._subnet).configuration
             for name, policy in document.policies.items()
         }
-        LOGGER.debug("Translated two LAN gateways and %d routing policies.", len(policies))
-        return json.dumps({"gateways": gateways, "policies": policies}, indent=2, ensure_ascii=True, allow_nan=False)
+        NetworkDependencyComposition.require_all(document.fabric, gateways, policies)
+        result: dict[str, object] = {"gateways": gateways, "policies": policies} if gateways else {}
+        if document.fabric is not None:
+            result["fabric"] = self._fabric(document.fabric)
+        LOGGER.debug("Translated %d LAN gateways and %d routing policies.", len(gateways), len(policies))
+        return json.dumps(result, indent=2, ensure_ascii=True, allow_nan=False)
+
+    def _fabric(self, fabric: FabricDocument) -> dict[str, object]:
+        """Reuse the peer mappings for the underlay, loopbacks, subnets, and network gateways."""
+        LOGGER.info("Translating the supplied EVPN options and network records.")
+        options = EvpnOptionsPlanner().preview(fabric.options, self._subnet).options
+        planner = NetworkPreviewPlanner()
+        networks = [planner.preview(record, self._subnet, self.translate_host).network for record in fabric.networks]
+        LOGGER.debug("Translated %d EVPN options and %d networks.", len(options), len(networks))
+        return {"options": options, "networks": networks}
 
 
 class AddressPlanningComposition:
@@ -105,6 +118,31 @@ class AddressPlanningComposition:
 
 class NetworkDependencyComposition:
     """Connect supported EVPN and network records to a partial dependency preview."""
+
+    @classmethod
+    def require_all(
+        cls,
+        fabric: FabricDocument | None,
+        gateways: dict[str, dict[str, object]],
+        policies: dict[str, dict[str, object]],
+    ) -> None:
+        """Check every supplied network, including records outside the virtual switches."""
+        entries = cls._records(fabric.networks) if fabric else ()
+        roots = set(cls._roots(fabric.options)) if fabric else set()
+        roots.update(name for name, _ in entries)  # Also follow links on isolated records.
+        for settings in gateways.values():
+            names = settings.get("networks", [])
+            if not isinstance(names, list):
+                raise ValueError("Invalid gateway network references.")
+            roots.update(names)
+        for policy in policies.values():
+            terms = policy["terms"]
+            if not isinstance(terms, list):
+                raise ValueError("Invalid routing policy terms.")
+            for term in terms:
+                roots.update(term.get("matching", {}).get("network", []))
+        if NetworkDependencyResolver.resolve(tuple(sorted(roots)), entries).missing:
+            raise ValueError("A referenced network is missing.")
 
     @staticmethod
     def _roots(options: object) -> tuple[str, ...]:

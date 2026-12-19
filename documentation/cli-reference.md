@@ -55,7 +55,7 @@ For the browser procedure, see [Web Portal](wiki/Web-Portal.md#campus-fabric-add
 4. Enter up to 32 source prefixes in allocation order.
 5. Enter one lab pool in CIDR notation.
 6. Enter 1 to 128 protected lab prefixes. Include the management and transit routes.
-7. Enter up to 128 source host addresses, `bgp` for two LAN gateways, or `-` for neither.
+7. Enter up to 128 hosts, `fabric` for EVPN and networks, `bgp` for two gateways, or `-` for prefixes only.
 
 Separate entries with commas. Use IPv4 or IPv6 in one routing domain per preview.
 Use canonical network prefixes. Each field accepts up to 8192 characters.
@@ -80,6 +80,22 @@ Caution: a missing protected route can cause an address conflict if you manually
 Check each proposal against the current lab inventory.
 The preview does not read site configuration, reserve addresses, or authorize a clone.
 
+### Preview EVPN and networks
+
+At the router prompt, enter `fabric`. Use the example prefixes, pool, and protected route above.
+Enter one JSON line of at most 8192 characters.
+
+Caution: the terminal displays your input. Do not enter credentials, keys, or complete device exports.
+
+```json
+{"fabric":{"options":{"underlay":{"subnet":"10.2.0.128/25","as_base":64512},"vs_instances":{"blue":{"networks":["users"]}}},"networks":[{"name":"users","vlan_id":40,"subnet":"10.1.0.0/24","gateway":"10.1.0.1"}]}}
+```
+
+The underlay becomes `172.20.2.128/25`. The `users` gateway becomes `172.20.1.1`. VLAN 40 and AS 64512 stay unchanged.
+Include both `options` and `networks`. One can be empty.
+Include one record for each network that a virtual switch, routed network, gateway, or policy references.
+The preview checks names against your records, not against Mist.
+
 ### Preview two LAN gateways
 
 At the router prompt, enter `bgp`. Enter one JSON line of at most 8192 characters.
@@ -96,7 +112,9 @@ The policy prefix becomes `172.20.2.128/25`. The BFD multiplier stays `3` on the
 The preview preserves policy order and explicit settings. It does not add missing settings.
 Include each referenced routing policy by name. If neither gateway references a policy, use `"policies":{}`.
 An unsupported field, duplicate key, missing policy, or unmapped address stops the preview.
-The preview does not verify network references, template inheritance, peer reachability, or lab connectivity.
+To preview both groups, put `fabric`, `gateways`, and `policies` in the same JSON object.
+Both commands use the same allocation for all sections.
+The preview does not verify template inheritance, peer reachability, or lab connectivity.
 
 ## Examples
 

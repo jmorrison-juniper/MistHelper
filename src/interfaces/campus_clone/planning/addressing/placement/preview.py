@@ -26,17 +26,18 @@ class LabPreview:
     routing: str = ""
 
     def with_routing(self, text: str) -> LabPreview:
-        """Add the optional LAN pair without exposing parser errors or partial results."""
+        """Translate the supplied fabric and routing settings without partial results."""
         if text == "":
             return self
         try:
             routing = GatewayPairComposition(self.prefixes).preview(text)
         except (ValueError, RecursionError):
-            LOGGER.error("The gateway pair failed validation or address translation.")
+            LOGGER.error("The campus configuration failed validation or address translation.")
         else:
             return LabPreview(self.prefixes, self.hosts, routing)
         raise PreviewError(
-            "Check the two LAN gateway addresses, BGP and BFD fields, named policies, and source prefix coverage."
+            "Check the EVPN options, network references, LAN gateway pair, BGP and BFD settings, "
+            "named policies, and source prefixes."
         )
 
     @classmethod

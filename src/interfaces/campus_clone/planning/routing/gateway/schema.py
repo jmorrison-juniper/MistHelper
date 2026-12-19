@@ -10,11 +10,30 @@ from src.interfaces.campus_clone.planning.routing.schema import NetworkReference
 
 
 @dataclass(frozen=True, repr=False)
+class FabricDocument:
+    """Separate the supplied EVPN options and network records from gateway settings."""
+
+    options: dict[str, object]
+    networks: tuple[object, ...]
+
+    @classmethod
+    def parse(cls, value: object) -> FabricDocument:
+        """Require both containers so a missing section cannot look like an empty inventory."""
+        if not isinstance(value, dict) or set(value) != {"options", "networks"}:
+            raise ValueError("Supply EVPN options and networks together.")
+        options, networks = value["options"], value["networks"]
+        if not isinstance(options, dict) or not isinstance(networks, list) or not (options or networks):
+            raise ValueError("Supply at least one EVPN option or network.")
+        return cls(options, tuple(networks))
+
+
+@dataclass(frozen=True, repr=False)
 class GatewayDocument:
-    """Accept only a bounded pair of LAN BGP records and named routing policies."""
+    """Bind an optional pair of LAN gateways to the same fabric preview."""
 
     gateways: dict[str, object]
     policies: dict[str, object]
+    fabric: FabricDocument | None
 
     @staticmethod
     def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -30,14 +49,24 @@ class GatewayDocument:
         if not isinstance(text, str) or not 1 <= len(text) <= 8192:
             raise ValueError("Invalid gateway preview size")
         data = json.loads(text, object_pairs_hook=cls._unique)
-        if not isinstance(data, dict) or set(data) != {"gateways", "policies"}:
+        if not isinstance(data, dict):
             raise ValueError("Invalid gateway preview fields")
+        fabric = FabricDocument.parse(data.pop("fabric")) if "fabric" in data else None
+        if fabric is not None and not data:
+            return cls({}, {}, fabric)
+        return cls._pair(data, fabric)
+
+    @classmethod
+    def _pair(cls, data: dict[str, object], fabric: FabricDocument | None) -> GatewayDocument:
+        """Keep the two-router requirement independent of optional EVPN settings."""
+        if set(data) != {"gateways", "policies"}:
+            raise ValueError("Supply both gateways and their policies.")
         gateways, policies = data["gateways"], data["policies"]
         if not isinstance(gateways, dict) or len(gateways) != 2:
             raise ValueError("The preview requires two gateways")
         if not isinstance(policies, dict) or not all(NetworkReferenceNames.label(name) for name in policies):
             raise ValueError("Invalid routing policy names")
-        return cls(gateways, policies)
+        return cls(gateways, policies, fabric)
 
     def require_policies(self, settings: dict[str, object]) -> None:
         """Reject missing policy references on a gateway or one of its neighbors."""
