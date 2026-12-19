@@ -105,6 +105,7 @@ class DataPreviewHarness:
         endpoints = {
             "/": "dashboard.dashboard",
             "/operations": "operations.operations_page",
+            "/operations/campus-clone": "operations.campus_clone.preview",  # Resolve the link without a login.
             "/operations/firmware-policy": "operations.firmware_policy.page",
             "/operations/settings-restore": "operations.firmware_policy.restore.page",
             "/maps": "maps.maps_page",
