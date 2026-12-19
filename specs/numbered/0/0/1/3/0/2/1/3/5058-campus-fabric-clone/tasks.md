@@ -18,8 +18,8 @@ description: "Tasks for the campus fabric clone"
 - [X] T005 Add contract tests for incomplete inventory, authorization, paging, redaction, and zero source writes in `tests/contract/campus_clone/test_discovery.py`.
 - [X] T006 Define validated selection schemas in `src/interfaces/campus_clone/domain/selection.py`, following [data-model.md](design/data-model.md) for `Selection.operator`, `Selection.source`, `Selection.destination`, `Selection.components`, `Selection.devices`, and `Selection.device_types`.
 - [X] T007 Define evidence schemas in `src/interfaces/campus_clone/domain/evidence.py`, following [data-model.md](design/data-model.md) for `Evidence.scope`, `Evidence.observed_at`, `Evidence.complete`, and `Evidence.fingerprint`.
-- [ ] T008 Define immutable plan and approval schemas in `src/interfaces/campus_clone/domain/plan.py`, following [data-model.md](design/data-model.md) for `Plan.selection`, `Plan.evidence`, `Plan.mappings`, `Plan.actions`, `Plan.fingerprint`, `Approval.operator`, `Approval.destination`, `Approval.plan_fingerprint`, and `Approval.confirmation`.
-- [ ] T009 Define action and result schemas in `src/interfaces/campus_clone/domain/action.py`, following [data-model.md](design/data-model.md) for `Action.scope`, `Action.dependencies`, `Action.kind`, and `Result.status`.
+- [X] T008 Define immutable plan and approval schemas in `src/interfaces/campus_clone/domain/plan/`, following [data-model.md](design/data-model.md) for `Plan.selection`, `Plan.evidence`, `Plan.mappings`, `Plan.actions`, `Plan.fingerprint`, `Approval.operator`, `Approval.destination`, `Approval.plan_fingerprint`, and `Approval.confirmation`. Only a simulation can consume this approval.
+- [X] T009 Define action and result schemas in `src/interfaces/campus_clone/domain/plan/action.py`, following [data-model.md](design/data-model.md) for `Action.scope`, `Action.dependencies`, `Action.kind`, and `Result.status`.
 - [ ] T010 Implement source read-only and destination inventory interfaces in `src/interfaces/campus_clone/adapters/` using only verified SDK methods.
 
 ## Phase 3: User Story 1 - Review a clone plan
@@ -38,8 +38,8 @@ description: "Tasks for the campus fabric clone"
 
 **Independent test**: Simulate an existing destination object and verify that no overwrite occurs.
 
-- [ ] T018 [P] [US2] Test exact confirmation, plan binding, identity, replay, and stale evidence in `tests/contract/campus_clone/test_approval.py`.
-- [ ] T019 [P] [US2] Test conflicts, concurrent actors, unknown outcomes, and dependency failures in `tests/integration/campus_clone/test_execution.py`.
+- [X] T018 [P] [US2] Test exact confirmation, plan binding, identity, replay, and stale evidence in `tests/contract/campus_clone/test_approval.py`.
+- [X] T019 [P] [US2] Test conflicts, concurrent actors, unknown outcomes, and dependency failures in `tests/integration/campus_clone/test_execution.py`.
 - [ ] T020 [US2] Implement single-use plan approval in `src/interfaces/campus_clone/execution/approval.py`.
 - [ ] T021 [US2] Implement scoped execution and per-action evidence in `src/interfaces/campus_clone/execution/`.
 - [ ] T022 [US2] Implement only destination adapters whose create, collision, isolation, and retry guarantees are verified in `src/interfaces/campus_clone/adapters/`.
