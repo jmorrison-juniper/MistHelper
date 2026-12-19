@@ -31,7 +31,22 @@ The worker must expose no write command. Selection and projected reads cannot au
 The operator process disables SDK output before login and again before each GET request.
 Menu 310 and the Operations portal use the private operator session for a manual address preview only.
 The current SDK-backed selector is not available to operators.
-The worker does not yet verify membership through one selected MSP for each clone read.
+The `worker.campus` reader accepts `op=campus`, one `name`, and one `args` object.
+The operator worker does not yet dispatch these commands. They are available only in synthetic tests.
+
+| Name | Exact argument fields | Result fields per row |
+| - | - | - |
+| `msps` | None | `id`, `name` |
+| `organizations` | `msp_id` | `id`, `name` |
+| `sites` | `msp_id`, `org_id` | `id`, `name` |
+| `devices` | `msp_id`, `org_id`, `site_id` | `id`, `type` |
+
+The reader checks the current login and selected MSP before it lists organizations.
+Each site page requires a new organization membership check.
+Each device page requires a new site list and a matching site detail.
+The reader rejects extra arguments, missing identifiers, or a change of identity.
+It rejects results above 2,000 rows, labels above 256 characters, or ASCII replies above 60,000 bytes.
+It returns no rows after a failed check. The reader does not prove a consistent snapshot.
 
 ## Authorization
 

@@ -1,0 +1,115 @@
+"""Compose bounded campus GET requests inside the authenticated worker."""
+
+import logging
+from dataclasses import dataclass
+
+from mistapi import APISession
+from mistapi.api.v1.orgs.sites import listOrgSites
+from mistapi.api.v1.sites.devices import listSiteDevices
+from mistapi.api.v1.sites.sites import getSiteInfo
+from requests import RequestException
+
+from src.interfaces.campus_clone.discovery.msp_orgs.composition import MspOrgDiscoveryComposition
+from src.interfaces.campus_clone.discovery.site.devices.schema.inputs import DeviceInventoryBounds
+from src.interfaces.campus_clone.discovery.site.devices.wiring import build_site_device_inventory
+from src.interfaces.campus_clone.discovery.site.site_list.composition import SiteDiscoveryComposition
+from src.interfaces.campus_clone.discovery.site.site_ownership import SiteOwnershipVerifier
+from src.mist.access.auth.operator.identity.errors import OperatorAuthenticationError
+from src.mist.access.auth.operator.identity.identity import OperatorIdentity
+from src.mist.access.auth.operator.worker.campus.grants import OperatorGrants
+from src.mist.access.auth.operator.worker.campus.schema import AccessDenied, CampusRequest, CampusRows
+
+LOGGER = logging.getLogger(__name__)
+
+
+class ScopeReads:
+    """Recheck the complete parent chain for each organization or device page."""
+
+    def __init__(self, session: APISession, grants: OperatorGrants) -> None:
+        """Retain no prior discovery result between requests."""
+        self._session = session
+        self._grants = grants
+
+    def organizations(self, msp: str) -> CampusRows:
+        """Use only the selected MSP list, even when another grant permits the organization."""
+        self._grants.require_msp(msp)
+        result = MspOrgDiscoveryComposition().discovery().discover(self._session, msp)
+        return CampusRows(tuple((org.org_id.lower(), org.name) for org in result.orgs))
+
+    def sites(self, msp: str, organization: str) -> CampusRows:
+        """Require a current MSP membership check before each organization GET."""
+
+        def page_read(
+            mist_session: APISession, org_id: str, limit: int | None = None, page: int | None = None
+        ) -> object:
+            """Do not reuse a previous page's permission."""
+            if mist_session is not self._session or org_id != organization:
+                raise AccessDenied
+            if organization not in dict(self.organizations(msp).entries):
+                raise AccessDenied
+            return listOrgSites(mist_session, org_id, limit=limit, page=page)
+
+        result = SiteDiscoveryComposition(page_read).discovery().discover(self._session, organization)
+        return CampusRows(tuple((site.site_id.lower(), site.name) for site in result.sites))
+
+    def devices(self, msp: str, organization: str, site: str) -> CampusRows:
+        """Check the site list and detail before each all-device GET."""
+
+        def page_read(
+            mist_session: APISession,
+            site_id: str,
+            *,
+            limit: int | None = None,
+            page: int | None = None,
+            **filters: str | None,
+        ) -> object:
+            """A caller-supplied site UUID alone cannot establish ownership."""
+            if mist_session is not self._session or site_id != site or filters != {"type": "all"}:
+                raise AccessDenied
+            if site not in dict(self.sites(msp, organization).entries):
+                raise AccessDenied
+            SiteOwnershipVerifier(lambda key: getSiteInfo(mist_session, key)).verify(site, organization)
+            return listSiteDevices(mist_session, site_id, type="all", limit=limit, page=page)
+
+        result = build_site_device_inventory(page_read).discover(self._session, site, DeviceInventoryBounds())
+        return CampusRows(tuple((item.device_id.lower(), item.device_type) for item in result.devices))
+
+
+@dataclass(frozen=True, repr=False)
+class CampusReads:
+    """Project one validated request or return a fixed reason without partial data."""
+
+    _session: APISession
+    _operator: OperatorIdentity
+
+    def run(self, message: object) -> dict[str, object]:
+        """Reject unknown fields before the first GET and withhold failed results."""
+        try:
+            request = CampusRequest.parse(message)
+        except ValueError:
+            LOGGER.error("Rejected an invalid campus selection request.")
+            return {"ok": False, "reason": "invalid_campus_request"}
+        LOGGER.info("Reading campus selection choices for %s.", request.name)
+        try:
+            rows = self._read(request)
+            reply = rows.reply(request.name)
+        except (AccessDenied, OperatorAuthenticationError):
+            LOGGER.error("Campus operator or selected scope no longer matches.")
+            return {"ok": False, "reason": "campus_access_denied"}
+        except (ValueError, OSError, RequestException) as error:
+            LOGGER.error("Campus selection read failed with %s.", type(error).__name__)
+            return {"ok": False, "reason": "campus_read_failed"}
+        LOGGER.debug("Prepared %d campus selection choices.", len(rows.entries))
+        return reply
+
+    def _read(self, request: CampusRequest) -> CampusRows:
+        """Dispatch only the four command shapes checked by the request schema."""
+        grants = OperatorGrants(self._session, self._operator)
+        if request.name == "msps":
+            return grants.current()
+        scope = ScopeReads(self._session, grants)
+        if request.name == "organizations":
+            return scope.organizations(request.scope[0])
+        if request.name == "sites":
+            return scope.sites(request.scope[0], request.scope[1])
+        return scope.devices(request.scope[0], request.scope[1], request.scope[2])

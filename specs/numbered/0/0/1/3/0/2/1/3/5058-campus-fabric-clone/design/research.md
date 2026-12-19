@@ -114,6 +114,19 @@ The local API description does not guarantee these headers. A missing header cau
 The reader remains unavailable to operators until the worker verifies each selected MSP and site.
 For an MSP-only site read, the command checks all verified MSP grants.
 It does not bind an organization to one selected MSP.
+
+## Selected MSP reader
+
+The local `GET /api/v1/self` response references `Admin`. Its `admin` schema lists `admin_id` without a required field list.
+The operator login uses `id` and `email`. The schema does not prove that `admin_id` and `id` are interchangeable.
+The separate campus reader requires a current `id` that matches the verified login UUID and a matching email.
+If the response also supplies `admin_id`, the reader rejects a different UUID. It never substitutes one field for another.
+This conservative rule can refuse a valid account. No live profile verified the identifier relationship.
+
+The reader uses `getSelf`, `listMspOrgs`, `listOrgSites`, `getSiteInfo`, and `listSiteDevices` with `type="all"`.
+Only the selected MSP list supplies organization membership. A direct role cannot replace it.
+The reader repeats parent reads for each page. A failed check discards earlier pages.
+The worker command table and session service still require integration with the sign-in changes in #5311.
 The clone selection must establish that binding before it uses the site list as selection evidence.
 
 The local OpenAPI description for `createOrgEvpnTopology` specifies a POST body and response but does not document a conditional-create parameter or a uniqueness guarantee. Its `build_vpn_topology` guidance mentions `overwrite=true`. The clone must not call that mode. The local contract does not establish a safe attachment method for an existing site or device.

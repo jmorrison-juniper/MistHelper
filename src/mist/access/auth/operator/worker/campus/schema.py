@@ -1,0 +1,65 @@
+"""Bound the campus selection commands and their projected replies."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import ClassVar
+
+from src.interfaces.campus_clone.discovery.identity.rules.identifiers import IdentifierRules
+
+
+class AccessDenied(ValueError):
+    """Reject a changed operator, MSP grant, or resource owner."""
+
+
+@dataclass(frozen=True, repr=False)
+class CampusRequest:
+    """Represent only the identifiers needed for one read, never an arbitrary path."""
+
+    name: str
+    scope: tuple[str, ...]
+    FIELDS: ClassVar[dict[str, tuple[str, ...]]] = {
+        "msps": (),
+        "organizations": ("msp_id",),
+        "sites": ("msp_id", "org_id"),
+        "devices": ("msp_id", "org_id", "site_id"),
+    }
+
+    @classmethod
+    def parse(cls, message: object) -> CampusRequest:
+        """Check the complete command before the worker reads the profile."""
+        if not isinstance(message, dict) or set(message) != {"op", "name", "args"}:
+            raise ValueError("Invalid campus command.")
+        name, args = message["name"], message["args"]
+        if message["op"] != "campus" or not isinstance(name, str) or name not in cls.FIELDS:
+            raise ValueError("Unknown campus command.")
+        fields = cls.FIELDS[name]
+        if not isinstance(args, dict) or set(args) != set(fields):
+            raise ValueError("Invalid campus scope.")
+        return cls(name, tuple(cls.identifier(args[key]) for key in fields))
+
+    @staticmethod
+    def identifier(value: object) -> str:
+        """Accept only UUID text that cannot change a request path."""
+        return IdentifierRules().uuid(value, "campus identifier").lower()
+
+
+@dataclass(frozen=True, repr=False)
+class CampusRows:
+    """Hold only selectable names or device types, not raw configuration."""
+
+    entries: tuple[tuple[str, str | None], ...]
+
+    def reply(self, name: str) -> dict[str, object]:
+        """Reject excess data instead of presenting a partial selection."""
+        if len(self.entries) > 2000:
+            raise ValueError("Too many campus choices.")
+        label = "type" if name == "devices" else "name"
+        rows = [{"id": identifier, label: text} for identifier, text in self.entries]
+        if any(text is not None and len(text) > 256 for _, text in self.entries):
+            raise ValueError("Campus label too long.")
+        reply = {"ok": True, "rows": rows}
+        if len(json.dumps(reply, ensure_ascii=True)) > 60_000:  # Keep the entire ASCII reply within one worker line.
+            raise ValueError("Campus reply too large.")
+        return reply

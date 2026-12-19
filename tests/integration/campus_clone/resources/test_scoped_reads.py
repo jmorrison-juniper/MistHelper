@@ -1,0 +1,163 @@
+"""Check the campus worker's scope chain with real SDK functions and synthetic GET responses."""
+
+import logging
+from types import SimpleNamespace
+from unittest.mock import Mock
+from uuid import UUID
+
+import pytest
+import requests
+from mistapi import APISession
+
+from src.mist.access.auth.operator.identity.identity import OperatorIdentity
+from src.mist.access.auth.operator.worker.campus.composition import CampusReads
+
+USER, MSP, OTHER, ORG, SITE, DEVICE = (str(UUID(int=index)) for index in range(1, 7))
+IDENTITY = OperatorIdentity(USER, "operator@example.invalid", {ORG: "admin"}, True)
+PROFILE = {"id": USER, "email": IDENTITY.email, "privileges": [{"scope": "msp", "msp_id": MSP, "role": "read"}]}
+SCOPE = {"msp_id": MSP, "org_id": ORG, "site_id": SITE}
+
+
+class Responses:
+    """Supply a separate response per read so a test can revoke a grant between pages."""
+
+    def __init__(self) -> None:
+        """Record only request paths and synthetic data."""
+        self.paths: list[str] = []
+        self.profile = PROFILE.copy()
+        self.org = {"id": ORG, "msp_id": MSP, "name": "Lab"}
+        self.site = {"id": SITE, "org_id": ORG, "name": "West"}
+        self.detail = self.site.copy()
+        self.devices = [{"id": DEVICE, "site_id": SITE, "type": "gateway", "notes": "private-marker"}]
+
+    def read(self, uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Reject any read that does not belong to this exact MSP."""
+        self.paths.append(uri)
+        rows = {
+            "/api/v1/self": self.profile,
+            f"/api/v1/msps/{MSP}/orgs": [self.org],
+            f"/api/v1/orgs/{ORG}/sites": [self.site],
+            f"/api/v1/sites/{SITE}": self.detail,
+            f"/api/v1/sites/{SITE}/devices": self.devices[:100],
+        }
+        data = rows[uri]
+        total = len(data) if isinstance(data, list) else 1
+        if uri.endswith("/devices"):
+            assert query and query["type"] == "all"
+            total = len(self.devices)
+            self.profile["privileges"] = []  # A subsequent page must recheck access.
+        headers = {"X-Page-Page": "1", "X-Page-Limit": "100", "X-Page-Total": str(total)}
+        return SimpleNamespace(status_code=200, proxy_error=False, headers=headers, data=data, next=None)
+
+    def run(self, name: str, args: dict[str, object]) -> dict[str, object]:
+        """Send only the command and scope, not an operator identity from the caller."""
+        session = Mock(spec=APISession)
+        session.mist_get.side_effect = self.read
+        result = CampusReads(session, IDENTITY).run({"op": "campus", "name": name, "args": args})
+        assert [call[0] for call in session.method_calls] == ["mist_get"] * len(self.paths)
+        return result
+
+
+@pytest.mark.parametrize(
+    ("name", "args", "row"),
+    [
+        ("msps", {}, {"id": MSP, "name": None}),
+        ("organizations", {"msp_id": MSP}, {"id": ORG, "name": "Lab"}),
+        ("sites", {"msp_id": MSP, "org_id": ORG}, {"id": SITE, "name": "West"}),
+        ("devices", SCOPE, {"id": DEVICE, "type": "gateway"}),
+    ],
+)
+def test_only_projected_rows_cross_the_boundary(
+    name: str, args: dict[str, object], row: dict[str, object], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Keep unrelated settings, identifiers, and account details out of the logs."""
+    caplog.set_level(logging.DEBUG)
+    source = Responses()
+    assert source.run(name, args) == {"ok": True, "rows": [row]}
+    assert not any(text in caplog.text for text in (MSP, USER, ORG, SITE, IDENTITY.email, "private-marker"))
+
+
+@pytest.mark.parametrize(
+    ("name", "args"),
+    [("create", {}), ("msps", SCOPE), ("sites", {}), ("devices", {**SCOPE, "site_id": "../private"})],
+)
+def test_invalid_scope_stops_before_identity_read(name: str, args: dict[str, object]) -> None:
+    """Reject extra, absent, and malformed scope keys before the first GET."""
+    source = Responses()
+    assert source.run(name, args) == {"ok": False, "reason": "invalid_campus_request"}
+    assert source.paths == []
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"id": OTHER},
+        {"id": None, "admin_id": USER},
+        {"admin_id": OTHER},
+        {"two_factor_required": True},
+        {"two_factor_required": 1, "two_factor_passed": True},
+        {"two_factor_required": True, "two_factor_passed": "true"},
+        {"error": "private-marker"},
+        {"privileges": [{"scope": "msp", "msp_id": OTHER, "role": "admin"}]},
+    ],
+)
+def test_changed_identity_or_msp_stops_before_organization_read(changes: dict[str, object]) -> None:
+    """A direct role or another MSP must not satisfy the selected MSP check."""
+    source = Responses()
+    source.profile.update(changes)
+    assert source.run("devices", SCOPE) == {"ok": False, "reason": "campus_access_denied"}
+    assert source.paths == ["/api/v1/self"]
+
+
+@pytest.mark.parametrize("level", ["org", "site", "detail"])
+def test_foreign_scope_stops_before_the_next_get(level: str) -> None:
+    """Require both site list membership and current detail ownership."""
+    source = Responses()
+    getattr(source, level)["id"] = OTHER
+    result = source.run("devices", SCOPE)
+    assert result["ok"] is False
+    assert "rows" not in result
+    expected = {"org": f"/msps/{MSP}/orgs", "site": f"/orgs/{ORG}/sites", "detail": f"/sites/{SITE}"}
+    assert source.paths[-1] == "/api/v1" + expected[level]
+
+
+def test_revoked_access_discards_page_one() -> None:
+    """Do not read page two after the selected MSP grant disappears."""
+    source = Responses()
+    source.devices = [{**source.devices[0], "id": str(UUID(int=index))} for index in range(100, 201)]
+    assert source.run("devices", SCOPE) == {"ok": False, "reason": "campus_access_denied"}
+    assert source.paths[-2:] == [f"/api/v1/sites/{SITE}/devices", "/api/v1/self"]
+
+
+def test_completed_challenge_and_matching_administrator_allow_selection() -> None:
+    """Check both identifiers when the profile supplies them, even after MFA."""
+    source = Responses()
+    source.profile.update({"admin_id": USER, "two_factor_required": True, "two_factor_passed": True})
+    assert source.run("msps", {}) == {"ok": True, "rows": [{"id": MSP, "name": None}]}
+
+
+@pytest.mark.parametrize("count, length", [(1, 257), (250, 256), (2001, 1)])
+def test_excess_profile_returns_no_partial_list(count: int, length: int) -> None:
+    """Enforce name, serialized byte, and total row limits separately."""
+    source = Responses()
+    source.profile["privileges"] = [
+        {"scope": "msp", "msp_id": str(UUID(int=index)), "role": "read", "msp_name": "A" * length}
+        for index in range(1, count + 1)
+    ]
+    assert source.run("msps", {}) == {"ok": False, "reason": "campus_read_failed"}
+
+
+@pytest.mark.parametrize("failure", [403, 500, requests.Timeout("private-marker")])
+def test_failed_profile_never_returns_raw_data(
+    failure: int | requests.Timeout, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Reject unsuccessful HTTP responses and timeouts without exposing their details."""
+    session = Mock(spec=APISession)
+    if isinstance(failure, int):
+        session.mist_get.return_value = SimpleNamespace(status_code=failure, data=PROFILE, proxy_error=False)
+    else:
+        session.mist_get.side_effect = failure
+    reply = CampusReads(session, IDENTITY).run({"op": "campus", "name": "devices", "args": SCOPE})
+    assert reply == {"ok": False, "reason": "campus_read_failed"}
+    assert session.mist_get.call_count == 1
+    assert "private-marker" not in caplog.text

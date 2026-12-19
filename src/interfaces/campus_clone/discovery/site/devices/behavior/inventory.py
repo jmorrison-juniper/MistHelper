@@ -30,6 +30,7 @@ class DeviceListFunction(Protocol):
         self,
         mist_session: APISession,
         site_id: str,
+        *,
         type: str | None = None,
         limit: int | None = None,
         page: int | None = None,
@@ -61,11 +62,7 @@ class SiteDeviceInventory:
         """Return validated device candidates. The result is not a proven consistent snapshot."""
         checked_site_id = FieldRules.require_uuid("site_id", site_id)  # Reject a bad site ID before any request
         checked_bounds = DeviceInventoryBounds.checked(bounds)  # Reject a bad bounds object before any request
-        LOGGER.info(
-            "Discovering devices for site %s with type all and page size %d",
-            checked_site_id,
-            checked_bounds.page_size,
-        )  # Log only after the inputs pass their checks
+        LOGGER.info("Discovering all device types with page size %d.", checked_bounds.page_size)
         first_page = self._fetch_page(mist_session, checked_site_id, 1, checked_bounds.page_size)  # Read page 1 first
         page_count = InventoryRules.require_within_bounds(first_page.metadata, checked_bounds)  # Reject excess first
 
@@ -76,7 +73,7 @@ class SiteDeviceInventory:
             records.extend(page.records)  # Keep the devices from this page in order
         InventoryRules.require_unique_ids(records)  # Reject a device ID that appears on more than one entry
         InventoryRules.require_final_count(records, first_page.metadata.total)  # Confirm the sum matches the total
-        LOGGER.warning("Device inventory for site %s is not a proven consistent snapshot", checked_site_id)
+        LOGGER.warning("Device inventory is not a proven consistent snapshot.")
         LOGGER.debug("Discovered %d devices across %d pages", len(records), page_count)  # Log the final count
         return DeviceInventoryResult(
             site_id=checked_site_id,
@@ -87,7 +84,7 @@ class SiteDeviceInventory:
 
     def _fetch_page(self, mist_session: APISession, site_id: str, page_number: int, page_size: int) -> PageResult:
         """Request one page and validate it before the caller uses any value from it."""
-        LOGGER.info("Requesting device page %d for site %s", page_number, site_id)  # Log before the request
+        LOGGER.info("Requesting device page %d.", page_number)
         response = self._call_list_function(mist_session, site_id, page_number, page_size)  # Send one read request
         page = self._page_validator.validate_page(response, site_id, page_number, page_size)  # Check before use
         LOGGER.debug("Device page %d validated with %d entries", page_number, len(page.records))  # Log the result

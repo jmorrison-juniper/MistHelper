@@ -42,10 +42,10 @@ class MspOrgDiscovery:
     def discover(self, mist_session: object, msp_id: str) -> MspOrgDiscoveryResult:
         """Return the organizations for one MSP. Raise MspOrgDiscoveryError for any failure."""
         checked_msp_id = self._fields.require_uuid("msp_id", msp_id)  # Reject a bad MSP ID before any request
-        LOGGER.info("Requesting organizations for MSP %s", checked_msp_id)  # Log before the first read
+        LOGGER.info("Requesting organizations for the selected MSP.")
         response = self._call_list_function(mist_session, checked_msp_id)  # Make the first read request
         records = self._read_pages(mist_session, checked_msp_id, response)  # Discard partial results on failure
-        LOGGER.debug("Discovered %d organization records for MSP %s", len(records), checked_msp_id)  # Log result
+        LOGGER.debug("Discovered %d organization records.", len(records))
         return MspOrgDiscoveryResult(msp_id=checked_msp_id, orgs=records)
 
     def _read_pages(self, session: object, msp_id: str, response: object) -> tuple[MspOrgRecord, ...]:
