@@ -155,6 +155,14 @@ def _menu_entry(menu_id: str, handler, title: str) -> MenuEntry:
 class TestMainEntrypointRun:
     """`MainEntrypoint.run` drives the eight-step pipeline in declared order."""
 
+    def test_process_arguments_select_private_preview(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Use the process arguments when the CLI host supplies no explicit argument list."""
+        monkeypatch.setattr("sys.argv", ["MistHelper.py", "--menu", "310"])
+        bootstrap = ApplicationBootstrap(argv=None)
+        monkeypatch.setattr("sys.argv", ["MistHelper.py", "--menu", "1"])
+        assert bootstrap.parsed_args.menu == "310"
+        assert MainEntrypoint._needs_startup_session(bootstrap.parsed_args) is False
+
     def test_empty_argument_list_reaches_normal_startup(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """An empty parser input follows normal startup instead of the help exit path."""
         startup = MagicMock(side_effect=RuntimeError("Normal startup was reached"))  # WHY: stop at context setup.
