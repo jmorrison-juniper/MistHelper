@@ -5,8 +5,11 @@ This is the only module that names the concrete rebuilder, placer, and allocator
 
 from __future__ import annotations
 
+import json
 import logging
+from ipaddress import ip_address, ip_network
 
+from src.interfaces.campus_clone.domain.addressing.address_translation import AddressTranslation
 from src.interfaces.campus_clone.planning.addressing.allocator import LabAddressAllocator
 from src.interfaces.campus_clone.planning.addressing.placement.batch import BatchAddressMappingPlanner
 from src.interfaces.campus_clone.planning.addressing.placement.core import (
@@ -18,10 +21,66 @@ from src.interfaces.campus_clone.planning.addressing.placement.core import (
 from src.interfaces.campus_clone.planning.addressing.validation import PlanningInputBuilder
 from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsSchema
 from src.interfaces.campus_clone.planning.mapping import AddressMappingPlanner
+from src.interfaces.campus_clone.planning.routing.gateway.planner import GatewayBgpPlanner
+from src.interfaces.campus_clone.planning.routing.gateway.policy import GatewayPolicyPlanner
+from src.interfaces.campus_clone.planning.routing.gateway.schema import GatewayDocument
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields
 from src.interfaces.campus_clone.planning.routing.schema import NetworkDependencyPreview, NetworkDependencyResolver
 
 LOGGER = logging.getLogger(__name__)
+
+
+class GatewayPairComposition:
+    """Translate both routers and their policies with the same lab address allocation."""
+
+    def __init__(self, prefixes: tuple[tuple[str, str], ...]) -> None:
+        """Use the existing prefix allocation rather than allocate again per peer."""
+        self._routes = tuple((ip_network(source), AddressTranslation(source, lab)) for source, lab in prefixes)
+
+    def _route(self, value: str) -> AddressTranslation:
+        """Reject an address outside the allocation or inside multiple source blocks."""
+        address = ip_address(value)
+        matches = [route for network, route in self._routes if address in network]
+        if len(matches) != 1:
+            raise ValueError("No unique source prefix for a gateway or policy")
+        return matches[0]
+
+    def translate_host(self, value: str) -> str:
+        """Use the same canonical host rule for manual addresses, routers, and peers."""
+        return self._route(value).translate_address(value)
+
+    def _subnet(self, value: str) -> str:
+        """Require the complete policy prefix to fit the mapping for its first address."""
+        route = self._route(str(ip_network(value).network_address))
+        return route.translate_subnet(value)
+
+    def _gateway(self, document: GatewayDocument, settings: object) -> dict[str, object]:
+        """Require the policy definitions for the gateway and each translated peer."""
+        result = GatewayBgpPlanner().preview(settings, self.translate_host).configuration
+        document.require_policies(result)
+        neighbors = result["neighbors"]
+        if not isinstance(neighbors, dict):
+            raise ValueError("Invalid translated neighbors")
+        for peer in neighbors.values():
+            document.require_policies(peer)
+        return result
+
+    def preview(self, text: str) -> str:
+        """Publish the translated pair only after both gateways and all policies pass."""
+        LOGGER.info("Checking two LAN gateways and their routing policies.")
+        document = GatewayDocument.parse(text)
+        gateways: dict[str, object] = {}
+        for address, settings in document.gateways.items():
+            target = self.translate_host(address)
+            if target in gateways:
+                raise ValueError("Duplicate translated gateway")
+            gateways[target] = self._gateway(document, settings)
+        policies = {
+            name: GatewayPolicyPlanner.preview(policy, self._subnet).configuration
+            for name, policy in document.policies.items()
+        }
+        LOGGER.debug("Translated two LAN gateways and %d routing policies.", len(policies))
+        return json.dumps({"gateways": gateways, "policies": policies}, indent=2, ensure_ascii=True, allow_nan=False)
 
 
 class AddressPlanningComposition:

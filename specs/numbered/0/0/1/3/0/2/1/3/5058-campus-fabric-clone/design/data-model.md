@@ -109,7 +109,11 @@ The gateway routing policy preview accepts ordered terms with explicit prefix, n
 protocol, and decision fields. It translates canonical prefixes and preserves repeated references.
 It rejects prefix ranges, overlapping distinct source prefixes, unsupported fields, and conflicting
 translated prefixes. It does not resolve network names or verify the destination inventory.
-It is not connected to the operator workflows. It is incomplete and does not authorize a write.
+The optional gateway pair uses the same policy preview in the CLI and portal.
+It requires each referenced policy in the supplied `policies` object.
+It maps both `gateways` keys, their peers, and the policy subnets with the same prefix allocation.
+It rejects duplicate JSON keys, unsupported fields, and any address outside the supplied source prefixes.
+It is incomplete and does not authorize a write.
 Its default representation omits configuration. Direct access and serialization still expose it.
 
 The network preview accepts a name, a numeric VLAN, and explicit IPv4 and IPv6 subnet and gateway

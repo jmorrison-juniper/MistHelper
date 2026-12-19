@@ -80,13 +80,21 @@ class CampusConsole:
         sources = cls.ask("Source prefixes (1 to 32): ")
         pool = cls.ask("Lab pool (one prefix): ")
         protected = cls.ask("Protected lab prefixes, including management and transit routes (1 to 128): ")
-        hosts = cls.ask("Router or peer addresses (up to 128, or - for none): ")
+        hosts = cls.ask("Router or peer addresses (up to 128), bgp for two LAN gateways, or - for none: ")
+        routing = ""
+        if hosts == "bgp":
+            print("Use only the gateway preview format. Do not enter passwords, keys, or full device exports.")
+            routing = cls.ask("Enter one JSON line with gateways and policies: ")
+            hosts = "-"
         print("Checking the source prefixes and excluding protected routes.")
-        preview = LabPreview.build(sources, pool, protected, "" if hosts == "-" else hosts)
+        preview = LabPreview.build(sources, pool, protected, "" if hosts == "-" else hosts).with_routing(routing)
         cls.require_msp(service, token)
         for kind, pairs in (("Prefix", preview.prefixes), ("Host", preview.hosts)):
             for source, target in pairs:
                 print(f"{kind}: {source} -> {target}")
+        if preview.routing:
+            print("Proposed LAN gateway settings. Network references and lab connectivity are not verified.")
+            print(preview.routing)
         print("Check the proposals against the current lab routes. This preview cannot authorize a clone.")
 
 

@@ -45,11 +45,13 @@ class CampusPreview:
             return cls._render(200)
         fields = ("sources", "pool", "protected", "hosts")
         form = request.form
-        if set(form) - {*fields, "csrf_token"} or any(len(form.getlist(key)) != 1 for key in fields):
+        unexpected = set(form) - {*fields, "routing", "csrf_token"}
+        if unexpected or len(form.getlist("routing")) > 1 or any(len(form.getlist(key)) != 1 for key in fields):
             return cls._render(400, "Submit one value per field. Reload the form and try again.")
         LOGGER.info("Preparing a manual campus address preview.")
         try:
             preview = LabPreview.build(form["sources"], form["pool"], form["protected"], form["hosts"])
+            preview = preview.with_routing(form.get("routing", ""))
         except PreviewError as error:
             LOGGER.error("The campus address form failed validation.")
             return cls._render(422, str(error))

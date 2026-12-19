@@ -55,7 +55,7 @@ For the browser procedure, see [Web Portal](wiki/Web-Portal.md#campus-fabric-add
 4. Enter up to 32 source prefixes in allocation order.
 5. Enter one lab pool in CIDR notation.
 6. Enter 1 to 128 protected lab prefixes. Include the management and transit routes.
-7. Enter up to 128 source host addresses. For no hosts, enter `-`.
+7. Enter up to 128 source host addresses, `bgp` for two LAN gateways, or `-` for neither.
 
 Separate entries with commas. Use IPv4 or IPv6 in one routing domain per preview.
 Use canonical network prefixes. Each field accepts up to 8192 characters.
@@ -79,6 +79,24 @@ Try the largest prefixes first or select a larger pool.
 Caution: a missing protected route can cause an address conflict if you manually use a proposal.
 Check each proposal against the current lab inventory.
 The preview does not read site configuration, reserve addresses, or authorize a clone.
+
+### Preview two LAN gateways
+
+At the router prompt, enter `bgp`. Enter one JSON line of at most 8192 characters.
+Use the source prefixes, pool, and protected route from the example above.
+
+Caution: the terminal displays your input. Do not enter credentials, authentication keys, or complete device exports.
+
+```json
+{"gateways":{"10.1.0.1":{"via":"lan","type":"external","local_as":65001,"bfd_multiplier":3,"import_policy":"lab-in","neighbors":{"10.2.0.2":{"neighbor_as":65002}}},"10.2.0.2":{"via":"lan","type":"external","local_as":65002,"neighbors":{"10.1.0.1":{"neighbor_as":65001}}}},"policies":{"lab-in":{"terms":[{"matching":{"prefix":["10.2.0.128/25"]},"actions":{"accept":true}}]}}}
+```
+
+The preview translates the two gateway addresses and their neighbors to `172.20.1.1` and `172.20.2.2`.
+The policy prefix becomes `172.20.2.128/25`. The BFD multiplier stays `3` on the first gateway only.
+The preview preserves policy order and explicit settings. It does not add missing settings.
+Include each referenced routing policy by name. If neither gateway references a policy, use `"policies":{}`.
+An unsupported field, duplicate key, missing policy, or unmapped address stops the preview.
+The preview does not verify network references, template inheritance, peer reachability, or lab connectivity.
 
 ## Examples
 
