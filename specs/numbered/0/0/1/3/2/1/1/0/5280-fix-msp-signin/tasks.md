@@ -56,7 +56,7 @@
 - [x] T027 Report `worker_unavailable` after a one-shot cleanup retry succeeds in `sessions/operator_sessions.py`, and verify the response in `tests/unit/mist_access_auth_operator/sessions/test_unbound_worker_retention.py`.
 - [x] T028 Retry failed pending-challenge releases in `src/mist/access/auth/operator/login/login_policy.py` and cover sweep recovery in `tests/unit/mist_access_auth_operator/login/test_pending_challenge_release.py`. (Issue #5308. Verified without browser activity.)
 - [x] T017 Run synthetic authentication, privacy, cleanup, and browser validation described in `design/quickstart.md`. Done: 828 passed, 1 skipped across operator unit, licensing integration, and licensing browser suites. No live Mist call was made.
-- [ ] T018 Run applicable local gates and review the complete change. Open: the complete-change gates and final diff review remain.
+- [x] T018 Run applicable local gates and review the complete change. Done: 828 passed, 1 skipped. Ruff, Black, mypy, Bandit, compile, STE, and test-quality gates passed.
 - [ ] T019 Complete the user-authorized pull request and deployment pipeline after all checks pass. Open: no push, pull request, merge, or deployment has occurred in this pass.
 - [ ] T020 Obtain a live MSP sign-in result from the account owner. This task requires the owner's credentials. Left open: only the account owner can perform it, and no live Mist call was made.
 

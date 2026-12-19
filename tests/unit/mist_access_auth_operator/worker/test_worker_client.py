@@ -582,6 +582,7 @@ def test_history_export_request_accepts_the_parent_grace_timeout() -> None:
     assert reply == {"ok": False, "reason": "malformed_request"}  # The request passed timeout validation
     client.close()  # Stop the synthetic child with its fixed shutdown reply
 
+
 @pytest.mark.parametrize("bad_timeout", [-0.5, 0, 0.0, float("nan"), float("inf"), True, "5"])
 def test_request_refuses_invalid_timeout_without_starting_a_worker(bad_timeout: Any) -> None:
     """An invalid per-request deadline is refused before the lock, so no worker starts and nothing is sent."""
