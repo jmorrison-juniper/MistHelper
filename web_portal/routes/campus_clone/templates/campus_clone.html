@@ -22,16 +22,19 @@
     <input class="form-control mb-3" id="campus-{{ key }}" data-testid="campus-{{ key }}" name="{{ key }}"
            maxlength="8192" placeholder="{{ example }}" spellcheck="false" {% if key != 'hosts' %}required{% endif %}>
     {% endfor %}
-    <label class="form-label" for="campus-routing">Two LAN gateways and routing policies (optional JSON)</label>
-    <p id="campus-routing-help">Use the gateway preview format only. Do not enter passwords, keys, or full device exports.
-      Supply the BGP settings for each gateway address and all named routing policies.</p>
+    <label class="form-label" for="campus-routing">EVPN, networks, and LAN gateways (optional JSON)</label>
+    <p id="campus-routing-help">Supply the fabric, a pair of LAN gateways with policies, or both.
+      Include each referenced network in the fabric. Do not enter passwords, keys, or full device exports.</p>
     <textarea id="campus-routing" class="form-control mb-3 font-monospace" rows="4" maxlength="8192"
               data-testid="campus-routing" aria-describedby="campus-routing-help" name="routing" spellcheck="false"
-              placeholder="Enter two gateway records and their named policies."></textarea>
+              placeholder="Enter campus settings in the format below."></textarea>
     <details class="mb-3" data-testid="campus-routing-example">
       <summary data-testid="campus-routing-summary">Show an example for the two source prefixes above</summary>
-      <pre>{"gateways":{
-  "10.10.0.1":{"via":"lan","type":"external","local_as":65001,"bfd_multiplier":3,
+      <pre>{"fabric":{
+  "options":{"underlay":{"subnet":"10.20.0.128/25","as_base":64512}},
+  "networks":[{"name":"users","vlan_id":40,"subnet":"10.10.0.0/24","gateway":"10.10.0.1"}]
+},"gateways":{
+  "10.10.0.1":{"via":"lan","type":"external","local_as":65001,"bfd_multiplier":3,"networks":["users"],
     "neighbors":{"10.20.0.2":{"neighbor_as":65002}}},
   "10.20.0.2":{"via":"lan","type":"external","local_as":65002,
     "neighbors":{"10.10.0.1":{"neighbor_as":65001}}}
@@ -51,8 +54,8 @@
       </tbody>
     </table>
     {% if preview.routing %}
-    <h3 class="h5">Proposed LAN gateway settings</h3>
-    <p>Network references and lab connectivity are not verified.</p>
+    <h3 class="h5">Proposed campus settings</h3>
+    <p>The preview checks network names only against your input. It does not verify lab inventory or connectivity.</p>
     <pre data-testid="campus-routing-result">{{ preview.routing }}</pre>
     {% endif %}
     <p>Check each proposal against the current destination routes. This preview cannot authorize a clone.</p>

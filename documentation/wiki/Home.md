@@ -23,7 +23,7 @@ Welcome to the MistHelper documentation wiki. MistHelper is a production-focused
 - [Container Setup](Container-Setup) - Build strategies and local usage
 - [SSH Remote Access](SSH-Remote-Access) - SSH server deployment and session management
 - [Web Portal](Web-Portal) - Browser-based operations and map viewer
-- [Campus fabric address preview](Web-Portal#campus-fabric-address-preview) - Check lab prefixes, two LAN gateways, BGP peers, and routing policies with an MSP account.
+- [Campus fabric address preview](Web-Portal#campus-fabric-address-preview) - Check lab prefixes, EVPN, networks, two LAN gateways, BGP peers, and routing policies with an MSP account.
 
 ## Development
 

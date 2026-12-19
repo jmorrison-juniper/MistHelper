@@ -135,11 +135,13 @@ def test_browser_preview(page: Page, campus_server: str, flask_app: Flask, monke
         settings = '{"via":"lan","type":"internal","local_as":65001,"neighbors":{"10.1.0.2":{"neighbor_as":65001}}}'
         other = settings.replace("10.1.0.2", "10.1.0.1")
         pair = f'{{"gateways":{{"10.1.0.1":{settings},"10.1.0.2":{other}}},"policies":{{}}}}'
-        page.get_by_test_id("campus-routing").fill(pair)
+        fabric = '"fabric":{"options":{"auto_loopback_subnet":"10.1.0.128/25"},"networks":[]}'
+        page.get_by_test_id("campus-routing").fill(pair[:-1] + "," + fabric + "}")
         page.get_by_test_id("campus-preview").click()
         expect(page.get_by_test_id("campus-result")).to_contain_text("192.0.3.9")
         expect(page.get_by_test_id("campus-routing-result")).to_contain_text("192.0.3.1")
         expect(page.get_by_test_id("campus-routing-result")).to_contain_text("192.0.3.2")
+        expect(page.get_by_test_id("campus-routing-result")).to_contain_text("192.0.3.128/25")
         expect(page.get_by_test_id("campus-routing-result")).not_to_contain_text("10.1.0.")
         assert page.url == campus_server + PAGE
     finally:
