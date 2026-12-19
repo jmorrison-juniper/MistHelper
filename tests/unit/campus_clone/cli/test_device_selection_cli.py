@@ -2,8 +2,8 @@
 
 import pytest
 
-from src.interfaces.campus_clone.cli.device_selection import DeviceSelectionCli
 from src.interfaces.campus_clone.cli.models import SelectionStatus
+from src.interfaces.campus_clone.cli.requests.device_selection import DeviceSelectionCli
 from src.interfaces.campus_clone.domain.device_selection import Device, DeviceSelector
 
 DEVICES = (

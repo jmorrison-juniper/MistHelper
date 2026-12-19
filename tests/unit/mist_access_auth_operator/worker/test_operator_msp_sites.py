@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
+import mistapi.__logger as sdk_logging
 import pytest
 import requests
 
 from src.interfaces.portals.licensing_comparison.api import ApiOutcome, MistApiRequester
 from src.interfaces.portals.licensing_comparison.service import LicensingComparisonService
 from src.mist.access.auth.operator.worker.worker import MSP_SITE_READ_TIMEOUT_SECONDS
-from tests.unit.mist_access_auth_operator.worker.fake_mist_http import FakeHttpResponse
+from src.mist.access.auth.operator.worker.worker_process import PrivateReadSession
+from tests.unit.mist_access_auth_operator.worker.fake_mist_http import FakeHttpResponse, FakeHttpSession, block_network
 from tests.unit.mist_access_auth_operator.worker.test_operator_worker import (
     OPERATOR_A_USER,
     ORG_A,
@@ -22,6 +25,32 @@ from tests.unit.mist_access_auth_operator.worker.test_operator_worker import (
 )
 
 MSP_ID = "dddddddd-0000-0000-0000-00000000000d"
+
+
+def test_private_reads_restore_output_policy(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Neither a rejected request nor a successful error body may expose a URL or configuration."""
+    block_network(monkeypatch)
+    monkeypatch.delenv("MIST_APITOKEN", raising=False)
+    monkeypatch.delenv("MIST_API_TOKEN", raising=False)
+    monkeypatch.setattr(sdk_logging.console, "level", 0)
+    logger = logging.getLogger("mistapi")
+    monkeypatch.setattr(logger, "disabled", True)
+    caplog.set_level(logging.DEBUG)
+    api = PrivateReadSession(host="api.mist.com", show_cli_notif=False)
+    path = "/api/v1/private-path"
+    fake = FakeHttpSession({})
+    monkeypatch.setattr(api, "_session", fake)
+    for status in (403, 200):
+        fake.routes[path] = FakeHttpResponse(status, {"error": "private-body"})
+        logger.disabled, sdk_logging.console.level = False, 50  # Model a later SDK configuration change.
+        response = api.mist_get(path)
+        assert response.status_code == status
+        assert logger.disabled and sdk_logging.console.level == 0
+    assert fake.calls == [("GET", path), ("GET", path)]
+    streams = capsys.readouterr()
+    assert "private-" not in streams.out + streams.err + caplog.text
 
 
 def _msp_worker(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:

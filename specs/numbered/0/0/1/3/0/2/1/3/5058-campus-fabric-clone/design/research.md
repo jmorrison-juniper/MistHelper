@@ -69,6 +69,12 @@ The SDK uses one process-wide console and logger. Each `APISession` constructor 
 levels for all sessions. The existing `SdkErrorMute` also changes the shared console and logger.
 Neither mechanism isolates the logs of concurrent operators. A clone-specific logging boundary
 must not depend on these shared settings.
+For issue #5143, the operator process uses `PrivateReadSession.mist_get(uri, query=None)`.
+The worker disables SDK output before login and again before each GET request.
+The SDK still receives the original URI and query. The application process keeps its own logger settings.
+The regression test restores verbose output before each synthetic 403 and 200 response with an error body.
+Neither response exposes the request path or body in captured output.
+
 For issue #5263, the isolated operator session overrides the private `_next_apitoken` SDK hook.
 With mistapi 0.64.1, a password session has no API token to rotate after HTTP 429.
 The override raises `RuntimeError`, which the SDK retry handler expects, instead of `IndexError`.
@@ -105,7 +111,7 @@ It refuses missing headers, a repeated ID, an inconsistent page, or an unsafe co
 It limits the page size to 1,000, the page count to 1,000, and the total to 100,000 organizations.
 The limits bound local memory and requests. An MSP that exceeds a limit cannot complete discovery.
 The local API description does not guarantee these headers. A missing header causes discovery to fail.
-The reader remains unavailable to operators until the SDK logging boundary is safe.
+The reader remains unavailable to operators until the worker verifies each selected MSP and site.
 For an MSP-only site read, the command checks all verified MSP grants.
 It does not bind an organization to one selected MSP.
 The clone selection must establish that binding before it uses the site list as selection evidence.

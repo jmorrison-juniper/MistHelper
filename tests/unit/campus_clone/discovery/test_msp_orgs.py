@@ -217,6 +217,7 @@ def test_refuses_incomplete_later_page(kind: str) -> None:
         "https://example.invalid/api/v1/msps/x/orgs?page=2",
         "/api/v1/msps/other/orgs?page=2",
         "//example.invalid/x",
+        "//[private-host/orgs?page=2",
         f"/api/v1/msps/{MSP_ID}/orgs",
         f"/api/v1/msps/{MSP_ID}/orgs?page=2#fragment",
     ],
@@ -228,8 +229,9 @@ def test_refuses_unsafe_continuation_before_the_sdk_call(link: str) -> None:
     reader = MspOrgDiscoveryComposition(
         list_function=RecordingListFunction(first), next_function=lambda session, response: calls.append(response)
     ).discovery()
-    with pytest.raises(MspOrgDiscoveryError):
+    with pytest.raises(MspOrgDiscoveryError) as failure:
         reader.discover(SESSION, MSP_ID)
+    assert failure.value.__context__ is None
     assert calls == []
 
 

@@ -45,8 +45,10 @@ class MspPagingRules:
         try:
             parts = urlsplit(link)  # Parse the link without resolving or requesting it.
         except ValueError:
-            raise MspOrgDiscoveryError("response has an invalid paging continuation") from None
-        if parts.scheme or parts.netloc or parts.fragment or parts.path != f"/api/v1/msps/{state.msp_id}/orgs":
+            parts = None  # End the parser exception before raising the public error.
+        if parts is None:
+            raise MspOrgDiscoveryError("response has an invalid paging continuation")
+        if any((parts.scheme, parts.netloc, parts.fragment)) or parts.path != f"/api/v1/msps/{state.msp_id}/orgs":
             raise MspOrgDiscoveryError("response has an invalid paging continuation")
         if not parts.query or link in state.seen_targets:
             raise MspOrgDiscoveryError("response has an invalid or repeated paging continuation")

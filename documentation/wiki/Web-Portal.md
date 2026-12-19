@@ -36,6 +36,22 @@ Other portal operations still use the launcher's Mist session.
 [Sign in for an MSP run](../operator-guide.md#sign-in-for-an-msp-run) describes that workflow.
 Issue #4936 remains open for broader operations-portal integration.
 
+## Campus fabric address preview
+
+Open **Operations** and select **Preview campus fabric lab addresses**.
+Use HTTPS or a local loopback connection. Shared environment mode cannot provide an operator session.
+If the portal requests an MSP account, use the sign-in link in a new tab.
+Return to the preview tab and select **Check MSP access**.
+
+Enter source prefixes, one lab pool, and the protected lab prefixes.
+Include management and transit routes. Separate entries with commas.
+If you want to translate router addresses, enter them in the host field.
+Select **Calculate address pairs**.
+
+The preview keeps the prefix sizes and the host offsets.
+It uses only your entries. It does not verify the destination inventory or change Mist.
+If the session expires during calculation, the portal discards the result.
+
 ## Features
 
 - **Data Browser**: Browse, preview, search, and download the CSV and SQLite output files.

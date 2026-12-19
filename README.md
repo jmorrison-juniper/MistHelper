@@ -33,11 +33,12 @@ With an API token, MistHelper sends the token to Mist over HTTPS. Keep the token
 
 ## When
 
-Use MistHelper for one of these tasks.
+MistHelper has 309 operations. Menu 0 exits the tool.
 
 | You need | Start at |
 |----------|----------|
 | The full organization in a CSV file or a database | [Menu reference](documentation/menu_reference.md) |
+| A read-only preview of campus fabric lab addresses | [Menu 310 or the Operations portal](documentation/cli-reference.md#campus-fabric-address-preview) |
 | Licensing records for selected MSP organizations in CSV, JSON, and YAML | [Menu 238 licensing workflow](specs/numbered/0/0/1/3/1/1/0/0/5150-msp-license-export/design/quickstart.md) |
 | The same export on a schedule | [Command line reference](documentation/cli-reference.md) |
 | A record of a site before a firmware upgrade and after it | [Upgrade capture portal](documentation/upgrade_capture_portal.md) |

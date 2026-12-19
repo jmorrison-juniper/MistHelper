@@ -2,7 +2,7 @@
 
 # Menu API endpoints: interactive
 
-This page lists the Mist API endpoints of the 33 menu options in the `interactive` category.
+This page lists the Mist API endpoints of the 34 menu options in the `interactive` category.
 A menu option in this category needs a live operator session.
 
 The index page explains how to read the map: [Menu API endpoint map](README.md).
@@ -16,7 +16,7 @@ That diagram links the menu option to the classes that send the requests, and ea
 
 ```mermaid
 flowchart LR
-    root["interactive: 33 menu<br/>options"]
+    root["interactive: 34 menu<br/>options"]
     root --> f_sites_devices["sites/devices<br/>17 menu options"]
     root --> f_sites_stats["sites/stats<br/>14 menu options"]
     root --> f_orgs_sites["orgs/sites<br/>7 menu options"]
@@ -777,3 +777,12 @@ flowchart LR
 | POST | `/api/v1/sites/{site_id}/rfdiags` | [`sites.rfdiags.startSiteRecording`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/sites/rfdiags/start-site-recording) | [`RfDiagnosticsClient.start_recording`](../../src/mist/intelligence/troubleshooting/rf_diagnostics/client.py) | Call |
 | GET | `/api/v1/sites/{site_id}/rfdiags/{rfdiag_id}/download` | [`sites.rfdiags.downloadSiteRfdiagRecording`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/sites/rfdiags/download-site-rfdiag-recording) | [`RfDiagnosticsClient.download_recording`](../../src/mist/intelligence/troubleshooting/rf_diagnostics/client.py) | Call |
 | POST | `/api/v1/sites/{site_id}/rfdiags/{rfdiag_id}/stop` | [`sites.rfdiags.stopSiteRfdiagRecording`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/sites/rfdiags/stop-site-rfdiag-recording) | [`RfDiagnosticsClient.stop_recording`](../../src/mist/intelligence/troubleshooting/rf_diagnostics/client.py) | Call |
+
+## Menu 310
+
+- Title: Preview campus fabric lab addresses with a private MSP login
+- Handler: `lambda: _preview_campus_addresses()`
+- Shared helpers: [`InputUtils`](README.md#inpututils)
+- Endpoints: 0
+
+The map finds no Mist API request for this menu option.

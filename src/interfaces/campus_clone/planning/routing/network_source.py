@@ -122,7 +122,7 @@ class NetworkSourceProjector:
         frozen: list[tuple[str, object]] = []
         for key, value in config.items():
             if key == "routed_for_networks":
-                if not isinstance(value, list) or not all(type(item) is str for item in value):
+                if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
                     raise NetworkSourceError("The network routing references are invalid")
                 frozen.append((key, tuple(value)))
             elif key in ("internal_access", "internet_access"):
@@ -137,7 +137,7 @@ class NetworkSourceProjector:
     def _freeze_access(value: object) -> tuple[tuple[str, bool], ...]:
         """Freeze only explicitly typed access settings."""
         if not isinstance(value, dict) or any(
-            type(name) is not str or type(setting) is not bool for name, setting in value.items()
+            not isinstance(name, str) or not isinstance(setting, bool) for name, setting in value.items()
         ):
             raise NetworkSourceError("The network access settings are invalid")
         return tuple(sorted(value.items()))

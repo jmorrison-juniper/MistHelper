@@ -2,7 +2,7 @@
 
 # Menu API endpoint map
 
-This map shows the Mist API endpoints that each of the 309 MistHelper menu options can call.
+This map shows the Mist API endpoints that each of the 310 MistHelper menu options can call.
 The count includes menu 0, which closes MistHelper.
 The menu reference does not count menu 0 as an actionable entry.
 Use the map to find the endpoint that does a task, and to find the code that sends the request.
@@ -64,7 +64,7 @@ pie showData
     "safe" : 86
     "interactive_safe" : 106
     "destructive" : 50
-    "interactive" : 33
+    "interactive" : 34
     "websocket" : 22
     "resource_intensive" : 11
     "continuous_loop" : 1
@@ -77,7 +77,7 @@ pie showData
 | `safe` | 86 | 84 | [safe](Menu-API-Endpoints-Safe) |
 | `interactive_safe` | 106 | 94 | [interactive_safe](Menu-API-Endpoints-Interactive-Safe) |
 | `destructive` | 50 | 47 | [destructive](Menu-API-Endpoints-Destructive) |
-| `interactive` | 33 | 31 | [interactive](Menu-API-Endpoints-Interactive) |
+| `interactive` | 34 | 31 | [interactive](Menu-API-Endpoints-Interactive) |
 | `websocket` | 22 | 22 | [websocket](Menu-API-Endpoints-Websocket) |
 | `resource_intensive` | 11 | 11 | [resource_intensive](Menu-API-Endpoints-Resource-Intensive) |
 | `continuous_loop` | 1 | 1 | [continuous_loop](Menu-API-Endpoints-Continuous-Loop) |
@@ -395,10 +395,11 @@ pie showData
 | [307](Menu-API-Endpoints-Safe#menu-307) | Export AP warning and error codes across all sites | `safe` | 7 |
 | [308](Menu-API-Endpoints-Safe#menu-308) | Export cross-org subscription, entitlement, and stock inventory report | `safe` | 8 |
 | [309](Menu-API-Endpoints-Resource-Intensive#menu-309) | Collect EX switch hardware inventory into one CSV report and one XML file | `resource_intensive` | 18 |
+| [310](Menu-API-Endpoints-Interactive#menu-310) | Preview campus fabric lab addresses with a private MSP login | `interactive` | 0 |
 
 ## Menu options with no endpoint
 
-The map finds no Mist API request for 19 menu options.
+The map finds no Mist API request for 20 menu options.
 
 - Menu 0: Menu 0 closes MistHelper. It sends no API request.
 - Menu 141: Menu 141 opens a browser for the mistapi library. The operator selects the SDK function at run time, so the map cannot name one endpoint.
@@ -419,6 +420,7 @@ The map finds no Mist API request for 19 menu options.
 - Menu 302: No curated reason exists yet.
 - Menu 303: No curated reason exists yet.
 - Menu 304: No curated reason exists yet.
+- Menu 310: No curated reason exists yet.
 
 ## Most used endpoints
 
