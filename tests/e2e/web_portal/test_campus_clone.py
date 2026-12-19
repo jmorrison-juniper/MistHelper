@@ -89,6 +89,20 @@ def test_session_ends_during_calculation(operator_client: tuple[FlaskClient, Moc
     assert response.cache_control.no_store is True
 
 
+def test_no_routing_input_disclosure(operator_client: tuple[FlaskClient, Mock]) -> None:
+    """Reject duplicate fields and malformed routing input without returning even the prefix result."""
+    client, _ = operator_client
+    token = re.findall(rb'name="csrf-token" content="([^"]+)"', client.get(PAGE).data)[0].decode()
+    fields = {"sources": "10.1.0.0/24", "pool": "192.0.2.0/23", "protected": "192.0.2.0/24", "hosts": ""}
+    private = '{"private-value":1}'
+    for routing, status in (([private, private], 400), (private, 422)):
+        response = client.post(PAGE, data={**fields, "csrf_token": token, "routing": routing})
+        assert response.status_code == status
+        assert b"private-value" not in response.data
+        assert b"192.0.3.0/24" not in response.data
+        assert response.cache_control.no_store is True
+
+
 @pytest.fixture
 def campus_server(flask_app: Flask) -> Iterator[str]:
     """Serve the complete portal on loopback without a production socket or account."""
@@ -118,8 +132,15 @@ def test_browser_preview(page: Page, campus_server: str, flask_app: Flask, monke
         page.get_by_test_id("campus-pool").fill("192.0.2.0/23")
         page.get_by_test_id("campus-protected").fill("192.0.2.0/24")
         page.get_by_test_id("campus-hosts").fill("10.1.0.9")
+        settings = '{"via":"lan","type":"internal","local_as":65001,"neighbors":{"10.1.0.2":{"neighbor_as":65001}}}'
+        other = settings.replace("10.1.0.2", "10.1.0.1")
+        pair = f'{{"gateways":{{"10.1.0.1":{settings},"10.1.0.2":{other}}},"policies":{{}}}}'
+        page.get_by_test_id("campus-routing").fill(pair)
         page.get_by_test_id("campus-preview").click()
         expect(page.get_by_test_id("campus-result")).to_contain_text("192.0.3.9")
+        expect(page.get_by_test_id("campus-routing-result")).to_contain_text("192.0.3.1")
+        expect(page.get_by_test_id("campus-routing-result")).to_contain_text("192.0.3.2")
+        expect(page.get_by_test_id("campus-routing-result")).not_to_contain_text("10.1.0.")
         assert page.url == campus_server + PAGE
     finally:
         service.close(opened.token)

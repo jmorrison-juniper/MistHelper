@@ -91,6 +91,21 @@ def test_cli_expiry(operator: Mock, capsys: pytest.CaptureFixture[str]) -> None:
     operator.close_all.assert_called_once_with()
 
 
+def test_gateway_review_in_menu(operator: Mock, capsys: pytest.CaptureFixture[str]) -> None:
+    """Show both proposed LAN peers without a second login or any cloud request."""
+    settings = '{"via":"lan","type":"internal","local_as":65001,"neighbors":{"10.1.0.2":{"neighbor_as":65001}}}'
+    other = settings.replace("10.1.0.2", "10.1.0.1")
+    pair = f'{{"gateways":{{"10.1.0.1":{settings},"10.1.0.2":{other}}},"policies":{{}}}}'
+    answers = ["1", "operator@example.com", "10.1.0.0/24", "192.0.2.0/23", "192.0.2.0/24", "bgp", pair]
+    with patch("builtins.input", side_effect=answers):
+        assert main() == 0
+    terminal = capsys.readouterr().out
+    assert terminal.count('"192.0.3.1"') == 2
+    assert terminal.count('"192.0.3.2"') == 2
+    assert "not verified" in terminal
+    operator.close_all.assert_called_once_with()
+
+
 def test_login_refusal(operator: Mock, capsys: pytest.CaptureFixture[str]) -> None:
     """Do not echo a worker failure or start a preview on a refused login."""
     operator.open.return_value = OpenedSession(False, "private-failure")

@@ -1,9 +1,50 @@
 """Validate the secret-free subset of the Mist gateway BGP schema for via=lan."""
 
+import json
+from dataclasses import dataclass
 from typing import ClassVar
 
 from src.interfaces.campus_clone.planning.routing.gateway.errors import GatewayBgpError
 from src.interfaces.campus_clone.planning.routing.gateway.rules import GatewayAddress, GatewayBgpValue
+from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
+
+
+@dataclass(frozen=True, repr=False)
+class GatewayDocument:
+    """Accept only a bounded pair of LAN BGP records and named routing policies."""
+
+    gateways: dict[str, object]
+    policies: dict[str, object]
+
+    @staticmethod
+    def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        """Reject duplicate keys before JSON can discard a gateway, peer, or policy."""
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("Duplicate field in the gateway preview")
+        return result
+
+    @classmethod
+    def parse(cls, text: str) -> GatewayDocument:
+        """Bound the input before parsing and refuse unrecognized sections."""
+        if not isinstance(text, str) or not 1 <= len(text) <= 8192:
+            raise ValueError("Invalid gateway preview size")
+        data = json.loads(text, object_pairs_hook=cls._unique)
+        if not isinstance(data, dict) or set(data) != {"gateways", "policies"}:
+            raise ValueError("Invalid gateway preview fields")
+        gateways, policies = data["gateways"], data["policies"]
+        if not isinstance(gateways, dict) or len(gateways) != 2:
+            raise ValueError("The preview requires two gateways")
+        if not isinstance(policies, dict) or not all(NetworkReferenceNames.label(name) for name in policies):
+            raise ValueError("Invalid routing policy names")
+        return cls(gateways, policies)
+
+    def require_policies(self, settings: dict[str, object]) -> None:
+        """Reject missing policy references on a gateway or one of its neighbors."""
+        fields = ("import", "export", "import_policy", "export_policy")
+        for key in fields:
+            if key in settings and settings[key] not in self.policies:
+                raise ValueError("A routing policy is missing")
 
 
 class GatewayBgpSchema:

@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from ipaddress import ip_address, ip_network
+from ipaddress import ip_network
 
-from src.interfaces.campus_clone.domain.addressing.address_translation import AddressTranslation
 from src.interfaces.campus_clone.planning.addressing.rules import AddressPoolExhaustedError
 from src.interfaces.campus_clone.planning.addressing.schemas import LabAddressRequest, ProtectedPrefix
-from src.interfaces.campus_clone.planning.composition import AddressPlanningComposition
+from src.interfaces.campus_clone.planning.composition import AddressPlanningComposition, GatewayPairComposition
 
 LOGGER = logging.getLogger(__name__)
 
@@ -20,10 +19,25 @@ class PreviewError(ValueError):
 
 @dataclass(frozen=True, repr=False)
 class LabPreview:
-    """Keep only the proposed address pairs for one manual routing domain."""
+    """Keep the proposed translations for one manual routing domain."""
 
     prefixes: tuple[tuple[str, str], ...]
     hosts: tuple[tuple[str, str], ...]
+    routing: str = ""
+
+    def with_routing(self, text: str) -> LabPreview:
+        """Add the optional LAN pair without exposing parser errors or partial results."""
+        if text == "":
+            return self
+        try:
+            routing = GatewayPairComposition(self.prefixes).preview(text)
+        except (ValueError, RecursionError):
+            LOGGER.error("The gateway pair failed validation or address translation.")
+        else:
+            return LabPreview(self.prefixes, self.hosts, routing)
+        raise PreviewError(
+            "Check the two LAN gateway addresses, BGP and BFD fields, named policies, and source prefix coverage."
+        )
 
     @classmethod
     def build(cls, sources: str, pool: str, protected: str, hosts: str) -> LabPreview:
@@ -72,12 +86,11 @@ class LabPreview:
         """Preserve address order and use the unique mapping that contains each host."""
         if hosts == "":
             return ()
-        routes = [(ip_network(source), AddressTranslation(source, target)) for source, target in prefixes]
-        pairs: list[tuple[str, str]] = []
-        for host in cls._items(hosts, 128):
-            address = ip_address(host)
-            mapping = next((item for network, item in routes if address in network), None)
-            if mapping is None:
-                raise PreviewError("Each host address must belong to a supplied source prefix.")
-            pairs.append((host, mapping.translate_address(host)))
-        return tuple(pairs)
+        routes = GatewayPairComposition(prefixes)
+        try:
+            return tuple((host, routes.translate_host(host)) for host in cls._items(hosts, 128))
+        except PreviewError:
+            raise
+        except ValueError:
+            LOGGER.error("A host address has no valid source mapping.")
+        raise PreviewError("Each host address must belong to a supplied source prefix.")

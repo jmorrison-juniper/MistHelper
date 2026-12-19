@@ -1,10 +1,80 @@
 """Exercise the shared lab preview without a cloud account or a production inventory."""
 
+import json
 import logging
 
 import pytest
 
 from src.interfaces.campus_clone.planning.addressing.placement.preview import LabPreview, PreviewError
+
+
+@pytest.fixture
+def gateway_pair() -> str:
+    """Use distinct source prefixes and an ordered import policy on one gateway only."""
+    return json.dumps(
+        {
+            "gateways": {
+                "10.1.0.1": {
+                    "via": "lan",
+                    "type": "external",
+                    "local_as": 65001,
+                    "bfd_multiplier": 3,
+                    "import_policy": "inbound",
+                    "neighbors": {"10.2.0.2": {"neighbor_as": 65002}},
+                },
+                "10.2.0.2": {
+                    "via": "lan",
+                    "type": "external",
+                    "local_as": 65002,
+                    "bfd_minimum_interval": 350,
+                    "neighbors": {"10.1.0.1": {"neighbor_as": 65001, "disabled": True}},
+                },
+            },
+            "policies": {
+                "inbound": {
+                    "terms": [
+                        {"matching": {"prefix": ["10.2.0.128/25"]}, "actions": {"accept": True}},
+                        {"actions": {"accept": False}},
+                    ]
+                }
+            },
+        }
+    )
+
+
+def test_gateway_pair_uses_one_allocation(gateway_pair: str, caplog: pytest.LogCaptureFixture) -> None:
+    """Translate all peer and policy offsets without normalizing the architecture."""
+    caplog.set_level(logging.DEBUG)
+    preview = LabPreview.build("10.1.0.0/24,10.2.0.0/24", "172.20.0.0/22", "172.20.0.0/24", "10.2.0.2")
+    expected = json.loads(gateway_pair.replace("10.1.0.", "172.20.1.").replace("10.2.0.", "172.20.2."))
+    result = preview.with_routing(gateway_pair)
+    assert json.loads(result.routing) == expected
+    assert result.hosts == (("10.2.0.2", "172.20.2.2"),)
+    assert "inbound" not in repr(result) + caplog.text
+    assert "172.20." not in repr(result) + caplog.text
+
+
+@pytest.mark.parametrize(
+    ("source", "replacement"),
+    [
+        ('"via": "lan"', '"via": "lan", "password": "private-value"'),
+        ('"via": "lan"', '"via": "lan", "via": "lan"'),
+        ('"import_policy": "inbound"', '"import_policy": "unresolved"'),
+        ("10.2.0.128/25", "10.3.0.0/24"),
+        ("10.2.0.2", "10.3.0.2"),
+        ("10.2.0.2", "10.1.0.1"),
+        ('"gateways"', '"unexpected"'),
+        ("65002", "true"),
+    ],
+)
+def test_gateway_pair_refuses_incomplete_translations(gateway_pair: str, source: str, replacement: str) -> None:
+    """Never produce a partial gateway pair or propagate an input value in an error."""
+    preview = LabPreview.build("10.1.0.0/24,10.2.0.0/24", "172.20.0.0/22", "172.20.0.0/24", "")
+    with pytest.raises(PreviewError) as caught:
+        preview.with_routing(gateway_pair.replace(source, replacement))
+    assert "private-value" not in str(caught.value)
+    assert caught.value.__context__ is None
+    assert preview.routing == ""
 
 
 def test_two_router_offsets_and_protected_routes(caplog: pytest.LogCaptureFixture) -> None:

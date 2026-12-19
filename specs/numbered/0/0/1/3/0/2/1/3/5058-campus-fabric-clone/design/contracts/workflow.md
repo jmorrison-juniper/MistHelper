@@ -29,7 +29,7 @@ evidence. The interfaces must show the failure and must not accept a partial sel
 The worker must expose no write command. Selection and projected reads cannot authorize a write.
 
 The operator process disables SDK output before login and again before each GET request.
-Menu 310 and the Operations portal use the private operator session for a manual address preview only.
+Menu 310 and the Operations portal use the private operator session for manual address and gateway previews only.
 The current SDK-backed selector is not available to operators.
 The `worker.campus` reader accepts `op=campus`, one `name`, and one `args` object.
 The operator worker does not yet dispatch these commands. They are available only in synthetic tests.

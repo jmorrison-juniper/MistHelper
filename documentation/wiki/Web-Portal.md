@@ -46,9 +46,16 @@ Return to the preview tab and select **Check MSP access**.
 Enter source prefixes, one lab pool, and the protected lab prefixes.
 Include management and transit routes. Separate entries with commas.
 If you want to translate router addresses, enter them in the host field.
+For a pair of LAN gateways, expand the example below the optional JSON field.
+Enter both gateway addresses, their BGP settings, and all referenced routing policies.
+Do not enter credentials, keys, or complete device exports.
 Select **Calculate address pairs**.
 
 The preview keeps the prefix sizes and the host offsets.
+It translates the gateway addresses, BGP neighbors, and supported policy prefixes with the same allocation.
+It retains explicit BFD settings and the order of the policy terms.
+If the preview rejects the pair, it shows no partial result.
+It does not verify network references, inherited settings, or peer reachability.
 It uses only your entries. It does not verify the destination inventory or change Mist.
 If the session expires during calculation, the portal discards the result.
 

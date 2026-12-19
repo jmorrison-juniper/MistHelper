@@ -1,6 +1,9 @@
 # Validation Guide: Campus Fabric Clone
 
-The CLI and portal offer a manual address preview, not a clone.
+The CLI and portal offer a manual address and LAN gateway preview, not a clone.
+Use the `bgp` choice in menu 310 or the optional JSON field in Operations.
+Verify both peer offsets, BFD settings, and routing policy prefixes against the same pool.
+If a policy reference is missing, verify that neither interface returns a partial pair.
 Use `python MistHelper.py --menu 310` or open `/operations/campus-clone` with an MSP account.
 For local tests, use the synthetic operator in `tests/e2e/web_portal/test_campus_clone.py`.
 The read-only selection components verify both
