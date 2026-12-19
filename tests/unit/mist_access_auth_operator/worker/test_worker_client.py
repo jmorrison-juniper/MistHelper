@@ -128,7 +128,7 @@ def test_startup_deadline_ends_a_process_that_never_answers(tmp_path: Path) -> N
 def test_failed_login_ends_the_process_and_refuses_later_requests(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A rejected password ends the process at once, and the reply and logs carry no secret."""
+    """An unverified login ends the process, and the reply and logs carry no secret."""
     caplog.set_level(logging.DEBUG)  # Capture every parent log line
     routes = {"/api/v1/login": [401, {"detail": RAW_MARKER}]}  # Mist rejects the password and echoes text
     client = _client(tmp_path, routes)
@@ -138,11 +138,71 @@ def test_failed_login_ends_the_process_and_refuses_later_requests(
         "cloud_host": SYNTHETIC_CLOUD_HOST,
     }  # Synthetic bad credential
     reply = client.request(SESSION_ONE, {"op": "login", "credentials": bad})  # The failing login
-    assert reply == {"ok": False, "reason": "login_rejected"}  # Fixed reason only
+    assert reply == {"ok": False, "reason": "worker_unavailable"}  # The SDK does not preserve the status
     assert client._process is None  # The process was ended at once
     assert client.request(SESSION_ONE, {"op": "read", "name": "self"}) == {"ok": False, "reason": "worker_closed"}
     text = json.dumps(reply) + " ".join(record.getMessage() for record in caplog.records)  # Everything visible
     assert RAW_MARKER not in text and SECRET_MARKER not in text  # No secret in the reply or in any log line
+
+
+SYNTHETIC_CODE = "482913"  # Synthetic second-factor code, valid in shape
+
+
+def _challenge_client(tmp_path: Path, code_status: int) -> WorkerClient:
+    """Open a challenge through the client, where Mist answers the code with the given status."""
+    routes = {
+        "/api/v1/login": [200, {}],  # Password accepted
+        "/api/v1/self": [200, {"id": "u1", "two_factor_required": True, "two_factor_passed": False}],  # Challenge open
+        "/api/v1/login/two_factor": [code_status, {"detail": RAW_MARKER}],  # Code answer under test
+    }
+    client = _client(tmp_path, routes)  # One bound client with the mocked worker
+    opened = client.request(SESSION_ONE, {"op": "login", "credentials": SYNTHETIC_CREDENTIALS})  # Password step
+    assert opened == {"ok": False, "reason": "mfa_required"}  # The challenge is open before any code
+    return client
+
+
+def _send_code(client: WorkerClient, code: str) -> dict[str, Any]:
+    """Send one code step on the bound session, with the code only and no password."""
+    return client.request(SESSION_ONE, {"op": "second_factor", "credentials": {"two_factor": code}})  # Code only
+
+
+def test_an_unconfirmed_code_keeps_the_worker_and_challenge_open_for_another_code(tmp_path: Path) -> None:
+    """HTTP 401 is code_not_confirmed, so the process stays alive and a later code still reaches the challenge."""
+    client = _challenge_client(tmp_path, 401)  # Mist answers every code with 401
+    try:  # Always stop the mocked worker
+        assert _send_code(client, SYNTHETIC_CODE) == {"ok": False, "reason": "code_not_confirmed"}  # Not a wrong code
+        assert _send_code(client, SYNTHETIC_CODE) == {"ok": False, "reason": "code_not_confirmed"}  # Same challenge
+    finally:  # Stop the process even when an assertion fails
+        client.close()  # Ends the mocked worker
+
+
+def test_a_malformed_code_keeps_the_challenge_open_without_a_mist_call(tmp_path: Path) -> None:
+    """A malformed code is refused before any Mist call, so the process stays alive for a valid code."""
+    client = _challenge_client(tmp_path, 401)  # The valid code would be answered 401
+    try:  # Always stop the mocked worker
+        assert _send_code(client, "abc") == {"ok": False, "reason": "malformed_request"}  # Refused before Mist
+        assert _send_code(client, SYNTHETIC_CODE) == {"ok": False, "reason": "code_not_confirmed"}  # Still open
+    finally:  # Stop the process even when an assertion fails
+        client.close()  # Ends the mocked worker
+
+
+def test_a_server_fault_on_the_code_ends_the_worker(tmp_path: Path) -> None:
+    """worker_unavailable is an unconfirmed outcome, so the client ends the worker and refuses later requests."""
+    client = _challenge_client(tmp_path, 500)  # Mist fails the code step
+    assert _send_code(client, SYNTHETIC_CODE) == {"ok": False, "reason": "worker_unavailable"}  # Fixed reason
+    assert client._process is None  # The worker was ended at once
+    assert _send_code(client, SYNTHETIC_CODE) == {"ok": False, "reason": "worker_closed"}  # Later requests refused
+
+
+def test_a_throttled_code_ends_the_worker(tmp_path: Path) -> None:
+    """A throttled code ends the worker. A deadline may report worker_unavailable after the SDK retries 429."""
+    client = _challenge_client(tmp_path, 429)  # Mist throttles the code step
+    reply = _send_code(client, SYNTHETIC_CODE)  # The child SDK retries, then the reply or the deadline decides
+    assert reply in (
+        {"ok": False, "reason": "rate_limited"},
+        {"ok": False, "reason": "worker_unavailable"},
+    )  # Unconfirmed
+    assert client._process is None  # The worker was ended, so the challenge is not kept
 
 
 def test_shutdown_ends_the_process_with_exit_code_zero(tmp_path: Path) -> None:
@@ -501,6 +561,26 @@ def test_constructor_accepts_the_default_and_the_longest_allowed_timeout() -> No
     )  # Both boundary values are inside the allowed range
     assert client._request_timeout == worker_client_module.MAX_TIMEOUT_SECONDS  # Stored as given
     assert client._startup_timeout == worker_client_module.DEFAULT_TIMEOUT_SECONDS  # Stored as given
+
+
+HISTORY_GRACE_SCRIPT = (
+    "import sys; "
+    '[(sys.stdout.write(\'{"ok":false,"reason":"malformed_request"}\\n\'), sys.stdout.flush()) '
+    'if \'shutdown\' not in line else (sys.stdout.write(\'{"ok":true,"reason":"stopped"}\\n\'), '
+    "sys.stdout.flush()) for line in sys.stdin]"
+)  # Synthetic child accepts the parent request and answers shutdown without a Mist call
+
+
+def test_history_export_request_accepts_the_parent_grace_timeout() -> None:
+    """A 930-second caller deadline reaches the worker instead of returning invalid_timeout."""
+    timeout = (
+        max(worker_client_module.LICENSING_COMMAND_DEADLINES.values()) + worker_client_module.COMMAND_GRACE_SECONDS
+    )
+    client = WorkerClient(SESSION_ONE, command=[sys.executable, "-c", HISTORY_GRACE_SCRIPT])  # Synthetic child only
+    operation = {"op": "licensing", "command": "history_export", "payload": {}}  # No external request can run
+    reply = client.request(SESSION_ONE, operation, timeout_seconds=timeout)  # Exercise the actual request path
+    assert reply == {"ok": False, "reason": "malformed_request"}  # The request passed timeout validation
+    client.close()  # Stop the synthetic child with its fixed shutdown reply
 
 
 @pytest.mark.parametrize("bad_timeout", [-0.5, 0, 0.0, float("nan"), float("inf"), True, "5"])

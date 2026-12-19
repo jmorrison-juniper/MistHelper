@@ -4,8 +4,8 @@
   // Fixed sentences from design/contracts/ui-states.md. They reach the page only through textContent.
   const SENTENCES = Object.freeze({
     login_rejected: "The work email or password is wrong. Check both, then try again.",  // S1
-    mfa_required: "This account needs a second-factor code. Enter your password and the current code again. The portal does not keep your password.",  // S2
-    mfa_rejected: "The second-factor code is wrong. Enter your password and the current code again.",  // S3
+    mfa_required: "This account needs a second-factor code. Enter the current code.",  // S2
+    code_not_confirmed: "The code could not be confirmed. Enter the code again, or start sign-in again.",  // S3
     second_factor_limited: "Too many wrong codes. Wait 15 minutes, then start the sign-in again.",  // S4
     rate_limited: "Too many sign-in attempts. Wait 15 minutes, then try again.",  // S5
     cloud_rejected: "Mist did not accept the selected cloud. Choose the cloud for your organization, then try again.",  // S6
@@ -13,6 +13,9 @@
     transport_insecure: "Sign-in needs HTTPS. Open the portal over HTTPS, or from this computer at localhost.",  // S8
     session_expired: "Your session ended. Sign in again to continue.",  // S9
     session_not_found: "Your session ended. Sign in again to continue.",  // S9
+    browser_identity_missing: "Sign-in needs a browser identity. Wait a moment, then try again.",  // Re-runs the handshake.
+    browser_identity_conflict: "This browser holds a different sign-in identity. Close other copies of this portal, or clear this site's data, then reload the page.",  // Fail closed.
+    identity_unavailable: "Sign-in is not available in this browser. Allow site storage, reload the page, then try again.",  // Storage failure.
     worker_unavailable: "Sign-in is not available right now. Wait one minute, then try again.",  // S10
     busy: "Sign-in is not available right now. Wait one minute, then try again.",  // S10
     timeout: "Sign-in is not available right now. Wait one minute, then try again.",  // S10
@@ -44,7 +47,7 @@
   const LOGOUT_PATH = "/operator/logout";  // Sign-out endpoint.
   const SIGN_IN_PATH = "/operator/sign-in";  // Sign-in page that a sign-out opens.
   const HISTORY_PATH = "/license-history";  // Page that a successful sign-in opens.
-  const ALLOWED_STATUS = Object.freeze({ transport_insecure: 403, csrf_expired: 400, worker_limit_exceeded: 503, cleanup_failed: 500, already_signed_in: 409 });  // Reasons that map only with one HTTP status.
+  const ALLOWED_STATUS = Object.freeze({ transport_insecure: 403, csrf_expired: 400, worker_limit_exceeded: 503, cleanup_failed: 500, already_signed_in: 409, browser_identity_conflict: 409 });  // Reasons that map only with one HTTP status.
   const SIGN_OUT_INCOMPLETE = "sign_out_incomplete";  // UI-only key for a logout whose server cleanup failed.
 
   // Read the CSRF token that the portal places in the page head.
@@ -121,6 +124,20 @@
     if (form) {
       form.hidden = state === "signed_in";  // Hide the form while a session exists.
     }
+    const challenge = state === "mfa_pending";
+    document.querySelectorAll("[data-password-stage]").forEach((element) => {
+      element.hidden = challenge;
+    });
+    const password = document.getElementById("operator-password");
+    const code = document.getElementById("operator-two-factor");
+    const codeField = document.getElementById("operator-code-field");
+    if (password) {
+      password.required = !challenge;
+    }
+    if (code && codeField) {
+      code.required = challenge;
+      codeField.hidden = !challenge;
+    }
     const exportButton = document.querySelector('[data-testid="history-export-button"]');  // Mist-backed export control.
     if (exportButton && state !== "signed_in") {
       exportButton.disabled = true;  // No Mist-backed export without a session. The history script still checks mayReadMist.
@@ -155,12 +172,13 @@
   function buildLoginBody(form) {
     const data = new FormData(form);  // Read every field once, at submit time.
     const body = new URLSearchParams();  // Form-encoded body, as the server expects.
+    const challenge = accountPanel()?.dataset.state === "mfa_pending";  // Ignore password-manager refills during a challenge.
     body.set("email", String(data.get("email") ?? "").trim());  // The work email.
-    body.set("password", String(data.get("password") ?? ""));  // The password, sent once in the body.
+    body.set("password", challenge ? "" : String(data.get("password") ?? ""));  // Send the password only in the first step.
     body.set("cloud", String(data.get("cloud") ?? ""));  // The selected Mist cloud host.
     const code = String(data.get("two_factor") ?? "").trim();  // The optional code, trimmed.
-    if (code) {
-      body.set("two_factor", code);  // Send the code only when the operator typed one.
+    if (code && challenge) {
+      body.set("two_factor", code);  // A code is sent only for a pending challenge.
     }
     return body;  // Return the body to the caller.
   }
@@ -207,13 +225,23 @@
 
   // Act on the classified sign-in reply.
   function handleOutcome(outcome) {
+    if (outcome === "browser_identity_missing") {  // The cookie vanished after load, so the handshake runs again
+      identityReady = false;  // Sign-in is disabled until the handshake succeeds
+      initializeIdentity();  // Re-bind this browser to the shared identity
+      showSentence(outcome, "error", true);  // Explain the wait, without asking for a reload
+      return;
+    }
     if (outcome === "ok") {
       window.location.assign(HISTORY_PATH);  // Open the history page with the new session.
       return;
     }
-    if (outcome === "mfa_required" || outcome === "mfa_rejected") {
-      setPanelState("mfa_pending");  // The page asks for the password and the code again.
+    if (outcome === "mfa_required" ||     outcome === "code_not_confirmed") {
+      setPanelState("mfa_pending");  // The page asks for a code without a second password.
       showSentence(outcome, "error", true);  // Explain the second-factor step.
+      return;
+    }
+    if (outcome === "busy" && accountPanel()?.dataset.state === "mfa_pending") {
+      showSentence(outcome, "error", true);  // A concurrent request does not discard the challenge.
       return;
     }
     if (outcome === "already_signed_in") {
@@ -225,9 +253,99 @@
     showSentence(outcome, "error", true);  // Explain the failure and move focus to it.
   }
 
-  // Handle the form submit: read the fields, clear the secrets, post, and act on the reply.
+  // Shared identity state: sign-in stays disabled until the handshake succeeds. Sign-out never depends on it.
+  let identityReady = false;  // True only after the server accepted this browser's identity
+  const IDENTITY_DB_NAME = "misthelper-operator-identity";  // Origin-scoped IndexedDB database
+  const IDENTITY_STORE = "identity";  // One object store in that database
+  const IDENTITY_KEY = "browser-identity";  // The single record that all tabs of this origin share
+  const IDENTITY_PATH = "/operator/identity";  // Handshake route that sets the HttpOnly identity cookie
+
+  // Build a random identity from 32 bytes of the platform random source, as URL-safe text.
+  function newIdentity() {
+    const bytes = new Uint8Array(32);  // 32 random bytes, enough to be unguessable
+    crypto.getRandomValues(bytes);  // Platform random source, never Math.random
+    let text = "";  // Accumulates the characters
+    bytes.forEach((byte) => { text += String.fromCharCode(byte); });  // One character per byte
+    return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");  // URL-safe base64, no padding
+  }
+
+  // Read the shared identity, or create it, inside one read-write transaction. Concurrent tabs serialize here.
+  function readOrCreateIdentity() {
+    return new Promise((resolve, reject) => {
+      const request = indexedDB.open(IDENTITY_DB_NAME, 1);  // Open or create the origin database
+      request.onupgradeneeded = () => request.result.createObjectStore(IDENTITY_STORE);  // First use creates the store
+      request.onerror = () => reject(new Error("identity store unavailable"));  // Storage failure, no fallback
+      request.onblocked = () => reject(new Error("identity store blocked"));  // Another version holds the database
+      request.onsuccess = () => {
+        const database = request.result;  // Open connection to the origin database
+        const transaction = database.transaction(IDENTITY_STORE, "readwrite");  // One transaction for get and put
+        const store = transaction.objectStore(IDENTITY_STORE);  // The single object store
+        let value = null;  // Identity read or written by this transaction
+        const read = store.get(IDENTITY_KEY);  // Read inside the transaction, so no other tab can interleave
+        read.onsuccess = () => {
+          value = typeof read.result === "string" ? read.result : newIdentity();  // Keep the shared value, or make one
+          if (value !== read.result) {
+            store.put(value, IDENTITY_KEY);  // Write the new value in the same transaction
+          }
+        };
+        transaction.oncomplete = () => { database.close(); resolve(value); };  // Commit done, the value is shared
+        transaction.onerror = () => { database.close(); reject(new Error("identity transaction failed")); };
+        transaction.onabort = () => { database.close(); reject(new Error("identity transaction aborted")); };
+      };
+    });
+  }
+
+  // Send the identity to the server, so the HttpOnly identity cookie holds the same value. Returns the reason.
+  async function postIdentity(identity) {
+    try {
+      const response = await fetch(IDENTITY_PATH, {
+        method: "POST",
+        credentials: "same-origin",  // Same-origin cookies only
+        cache: "no-store",  // Never cache the handshake
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          Accept: "application/json",
+          "X-CSRFToken": csrfToken(),  // CSRF token from the page head, required by the portal
+        },
+        body: new URLSearchParams({ identity }),  // The identity is form data, never a URL
+      });
+      const payload = await readJson(response);  // Parse the reply without rendering it
+      return classifyReply(response.status, payload);  // Same fixed-reason rules as the other routes
+    } catch (error) {
+      return GENERIC_REASON;  // A network failure leaves sign-in disabled
+    }
+  }
+
+  // Enable sign-in only after the handshake succeeds. Any other outcome keeps the form disabled.
+  async function initializeIdentity() {
+    const submit = document.getElementById("operator-sign-in-submit");  // The sign-in submit button
+    if (submit) {
+      submit.disabled = true;  // Disabled until the server accepts the identity
+    }
+    let identity = null;  // The shared value, or null when storage failed
+    try {
+      identity = await readOrCreateIdentity();  // One transaction for every tab of this origin
+    } catch (error) {
+      showSentence("identity_unavailable", "error", false);  // Storage failure, sign-in stays disabled
+      return;  // Sign-out is still available, because it does not use this value
+    }
+    const outcome = await postIdentity(identity);  // Bind the cookie to the shared value
+    if (outcome === "ok") {  // The server accepted the identity, and classifyReply reports a 200 with ok true as "ok"
+      identityReady = true;  // The form may post now
+      if (submit) {
+        submit.disabled = false;  // Enable sign-in
+      }
+      return;  // Ready
+    }
+    showSentence(outcome === "browser_identity_conflict" ? outcome : "identity_unavailable", "error", false);
+  }
+
   async function handleSubmit(event) {
     event.preventDefault();  // The page never posts the form natively.
+    if (!identityReady) {  // Sign-in waits for the handshake, so no password is sent without an identity
+      showSentence("identity_unavailable", "error", true);  // Say why sign-in is not available yet
+      return;  // Nothing is posted
+    }
     if (document.getElementById("operator-sign-in-submit")?.disabled) {
       return;  // A request is already running.
     }
@@ -301,6 +419,7 @@
     document.getElementById("operator-sign-out-button")?.addEventListener("click", handleSignOut);  // Sign out on click.
     document.addEventListener(SESSION_ENDED_EVENT, handleSessionEnded);  // Other scripts report a 401 here.
     restoreInitialSentence();  // Show the first-paint reason through the same table.
+    initializeIdentity();  // Bind this browser to its shared identity before sign-in is enabled
   }
 
   // Expose only the helpers that the license page scripts need. No secret is stored here.

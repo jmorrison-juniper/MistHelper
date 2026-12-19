@@ -67,8 +67,10 @@ class FakeHttpSession:
             raise AssertionError(f"Unexpected {method} {path}")  # Fail the test loudly
         return self.routes[path]  # Canned reply
 
-    def post(self, url: str, json: Any = None) -> FakeHttpResponse:  # pylint: disable=redefined-builtin
-        """Answer a POST with the canned reply."""
+    def post(
+        self, url: str, json: Any = None, headers: Any = None
+    ) -> FakeHttpResponse:  # pylint: disable=redefined-builtin
+        """Answer a POST with the canned reply. The SDK sends headers on every POST, so they are accepted here."""
         return self._reply("POST", url)  # Canned reply
 
     def get(self, url: str) -> FakeHttpResponse:

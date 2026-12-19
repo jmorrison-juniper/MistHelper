@@ -14,7 +14,7 @@ from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from flask import Flask
@@ -33,8 +33,19 @@ from src.mist.access.auth.operator.login.login_policy import (
     name_digest,
     socket_peer_address,
 )
-from src.mist.access.auth.operator.login.web import RegistrationBlocked, create_operator_blueprint
-from src.mist.access.auth.operator.sessions.operator_sessions import OpenedSession
+from src.mist.access.auth.operator.login.web import (
+    SESSION_CLEANUP_COOKIE_NAME,
+    UNBOUND_COOKIE_NAME,
+    RegistrationBlocked,
+    create_operator_blueprint,
+)
+from src.mist.access.auth.operator.sessions.browser_attempts.identity import cookie_name_for_port
+from src.mist.access.auth.operator.sessions.operator_sessions import (
+    REASON_CLEANUP_FAILED,
+    OpenedSession,
+    OperatorChallenge,
+    PasswordStep,
+)
 from src.mist.access.auth.operator.sessions.session_store import (
     SESSION_COOKIE_NAME,
     OperatorCleanupError,
@@ -54,6 +65,11 @@ from tests.unit.mist_access_auth_operator.worker.test_operator_worker import RAW
 from web_portal.services.config import SecurityMiddleware
 
 SYNTHETIC_SECRET_KEY = "synthetic-test-key-not-real"  # Flask signing key for the test app only
+SYNTHETIC_WEB_PORT = 8055  # Configured portal port of the test app, as the loader would validate it
+IDENTITY_COOKIE = cookie_name_for_port(SYNTHETIC_WEB_PORT)  # The identity cookie name this app reads and sets
+PORT_SCOPED_COOKIE_NAMES = frozenset(  # Base names that every operator portal must scope by its configured port
+    {PENDING_COOKIE_NAME, SESSION_COOKIE_NAME, SESSION_CLEANUP_COOKIE_NAME, UNBOUND_COOKIE_NAME}
+)
 LOOPBACK_NETWORK = ipaddress.ip_network("127.0.0.0/8")  # Allowlist entry for the test client's address
 REMOTE_NETWORK = ipaddress.ip_network("203.0.113.0/24")  # Documentation range, used as a remote operator address
 REMOTE_PEER = "203.0.113.9"  # A remote socket peer that must never be treated as loopback
@@ -83,56 +99,111 @@ class FakeClock:
         self.now = self.now + timedelta(seconds=seconds)  # Explicit forward movement
 
 
+class FakeChallengeClient:
+    """Stands in for the worker client of one open challenge. It carries only the number for the record."""
+
+    def __init__(self, number: int) -> None:
+        """Name the challenge with a number, so the release record can tell two challenges apart."""
+        self.number = number  # Identifies this challenge in the release record
+
+
+def _challenge(number: int) -> OperatorChallenge:
+    """Build a real OperatorChallenge around the stub client, so the code path keeps its real type."""
+    return OperatorChallenge(client=cast(Any, FakeChallengeClient(number)), reservation=object())  # Stub worker
+
+
 class ScriptedService:
-    """Stands in for the session service. Each call is recorded and answered by a responder."""
+    """Stands in for the session service. Each step is recorded and answered by a responder."""
 
     def __init__(self, responder: Callable[[dict[str, Any]], OpenedSession], ttl_seconds: int = 28800) -> None:
         """Store the responder, the recorded calls, and the lifetime that the cookie must match."""
-        self._responder = responder  # Chooses the reply for each call
-        self.calls: list[dict[str, Any]] = []  # Every open call, in order
+        self._responder = responder  # Chooses the reply for each step
+        self._challenges = 0  # Counts challenges, so each one has its own number
+        self._release: Callable[[object], None] | None = None  # Set by register_pending, as in the real service
+        self.calls: list[dict[str, Any]] = []  # Every password or code step, in order
         self.closed: list[str | None] = []  # Every close call, in order
+        self.released: list[int] = []  # Numbers of the challenges whose workers were released
         self.session_ttl_seconds = ttl_seconds  # Same value the real service reports
         self.live: set[str] = set()  # Tokens that the fake treats as live sessions
+        self.session_workers: dict[str, int] = {}  # Worker number that each verified session keeps
+
+    def register_pending(self, pending: PendingSignInStore) -> None:
+        """Bind the pending store, as the real service does, so removed challenges are recorded."""
+        self._release = self.release_challenge  # Removed records end their challenge through this method
+        pending.set_release(self.release_challenge)  # The store calls it outside its lock
+
+    def release_challenge(self, challenge: object) -> None:
+        """Record that one challenge worker was ended."""
+        self.released.append(challenge.client.number)  # type: ignore[attr-defined]  # The stub client holds the number
 
     def status(self, token: str | None) -> dict[str, Any]:
         """Report whether the token belongs to a live session in this fake, like the real status call."""
         return {"signed_in": token in self.live}  # Only live tokens are signed in
 
-    def open(
-        self,
-        email: str,
-        password: str,
-        two_factor: str | None = None,
-        cloud_host: str | None = None,
-    ) -> OpenedSession:
-        """Record the arguments, then return the scripted reply."""
-        call = {"email": email, "password": password, "two_factor": two_factor, "cloud_host": cloud_host}  # Evidence
+    def begin_sign_in(self, email: str, password: str, cloud_host: str | None = None) -> PasswordStep:
+        """Record the password step, then return the scripted reply and an open challenge when one is asked."""
+        call = {"step": "password", "email": email, "password": password, "two_factor": None, "cloud_host": cloud_host}
         self.calls.append(call)  # Kept for the assertions
         reply = self._responder(call)  # The scripted reply, never a live call
+        if reply.reason == "mfa_required":  # Mist asked for a code, so one challenge stays open
+            self._challenges += 1  # A new number for this challenge
+            return PasswordStep(reply, _challenge(self._challenges))  # The caller keeps the challenge
         if reply.ok and reply.token:  # A successful login creates a live session in the fake
             self.live.add(reply.token)  # The token now resolves as signed in
+        return PasswordStep(reply)  # Authenticated or refused, with no challenge
+
+    def complete_sign_in(self, challenge: object, code: str) -> OpenedSession:
+        """Record the code step with its challenge and no password, then return the scripted reply."""
+        call = {"step": "code", "challenge": challenge.client.number, "password": None, "two_factor": code}  # type: ignore[attr-defined]
+        self.calls.append(call)  # Kept for the assertions, with no password
+        reply = self._responder(call)  # The scripted reply for the code step
+        if reply.ok and reply.token:  # A verified code creates a live session in the fake
+            self.live.add(reply.token)  # The token now resolves as signed in
+            self.session_workers[reply.token] = challenge.client.number  # The session now owns this worker
+        elif reply.reason != "code_not_confirmed":  # As the real service, every other outcome ends the challenge
+            self.release_challenge(challenge)  # The worker is ended inside the code step
         return reply
 
+    def open(self, email: str, password: str, cloud_host: str | None = None) -> OpenedSession:
+        """Run one password step and report the challenge as a refusal, as the one-shot real call does."""
+        step = self.begin_sign_in(email, password, cloud_host)  # The same password step
+        return step.opened  # The fake keeps no challenge for the one-shot call
+
+    def retry_close(self, handle: str | None) -> bool:
+        """No failed close is retained in the scripted service, so every retry has nothing left to release."""
+        return True  # Nothing is retained, so nothing stays open
+
+    def consolidate_retained(self, handles: list[str | None]) -> str | None:
+        """No failed close is retained in the scripted service, so no handle is kept."""
+        return None  # Nothing is retained
+
+    def retry_unbound(self, handle: str | None) -> bool:
+        """No failed unbound release is retained in the scripted service, so nothing stays open."""
+        return True  # Nothing is retained, so nothing stays open
+
     def close(self, token: str | None) -> None:
-        """Record the close request and end the fake session."""
+        """Record the close request, end the fake session, and release the worker the session owned."""
         self.closed.append(token)  # Evidence that logout reached the service
         self.live.discard(token or "")  # The session is no longer live
+        number = self.session_workers.pop(token or "", None)  # The worker that this session kept, if any
+        if number is not None:  # As the real session close, its worker is ended
+            self.released.append(number)  # Recorded like every other worker release
 
 
 def _mist(mfa_code: str | None = MFA_CODE) -> Callable[[dict[str, Any]], OpenedSession]:
     """Return a responder that behaves like the Mist login for one synthetic operator."""
 
     def respond(call: dict[str, Any]) -> OpenedSession:
-        """Refuse a wrong password, then apply the second factor when the account has one."""
+        """Refuse a wrong password, then open a challenge that only the right code can finish."""
+        if call["step"] == "code":  # The code step answers the open challenge only
+            if call["two_factor"] == mfa_code:  # The right code completes the sign-in
+                return OpenedSession(True, "authenticated", SESSION_TOKEN)  # Verified session
+            return OpenedSession(False, "code_not_confirmed")  # Code not confirmed, and the challenge stays open
         if call["password"] != GOOD_PASSWORD:  # Wrong password is refused for every path
             return OpenedSession(False, "login_rejected")  # Same reason for an unknown account
         if mfa_code is None:  # The account has no second factor
             return OpenedSession(True, "authenticated", SESSION_TOKEN)  # Login accepted
-        if call["two_factor"] is None:  # The account asks for a code and none was sent
-            return OpenedSession(False, "mfa_required")  # Second factor needed
-        if call["two_factor"] != mfa_code:  # The code was sent and it is wrong
-            return OpenedSession(False, "mfa_rejected")  # Code refused
-        return OpenedSession(True, "authenticated", SESSION_TOKEN)  # Password and code both accepted
+        return OpenedSession(False, "mfa_required")  # Second factor needed, the challenge opens
 
     return respond
 
@@ -153,10 +224,13 @@ def _app(
     pending: PendingSignInStore | None = None,
     allowed: tuple[ipaddress.IPv4Network, ...] = (LOOPBACK_NETWORK,),
     proxy: bool = False,
+    web_port: int = SYNTHETIC_WEB_PORT,
 ) -> Flask:
     """Build a Flask app with the portal's real SecurityMiddleware, then register the operator blueprint."""
     app = Flask(__name__)  # A plain app, which the portal owner would register later
-    app.config.update(SECRET_KEY=SYNTHETIC_SECRET_KEY, TESTING=True)  # Flask settings for the test app only
+    app.config.update(
+        SECRET_KEY=SYNTHETIC_SECRET_KEY, TESTING=True, PORTAL={"web_port": web_port}
+    )  # Flask settings and the trusted port, as the portal loader provides them
     SecurityMiddleware().apply(app, allowed_ips=list(allowed))  # The portal's own CSRF and IP allowlist
     if proxy:  # Model the portal proxy that rewrites the client address from X-Forwarded-For and Host
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_host=1)  # No X-Forwarded-Proto, so scheme stays real
@@ -178,6 +252,27 @@ def _csrf(client: Any, environ: dict[str, str], base_url: str = "http://localhos
     return client.get("/csrf", environ_base=environ, base_url=base_url).get_data(as_text=True)  # Token
 
 
+SYNTHETIC_IDENTITY = "synthetic-identity-0001-abcdefghijklmnop"  # Valid shape, synthetic, never a real browser value
+
+
+def _identify(
+    client: Any,
+    identity: str = SYNTHETIC_IDENTITY,
+    environ: dict[str, str] | None = None,
+    base_url: str = "http://localhost",
+    headers: dict[str, str] | None = None,
+) -> Any:
+    """Run the browser identity handshake from the same peer, scheme, and referer as the request that follows it."""
+    token = _csrf(client, environ or {}, base_url)  # CSRF token for the same scheme and peer
+    return client.post(
+        "/operator/identity",
+        data={"identity": identity, "csrf_token": token},
+        environ_base=environ or {},
+        base_url=base_url,
+        headers=headers or {},
+    )  # The reply carries the identity cookie when the handshake is accepted
+
+
 def _login(
     client: Any,
     email: str = EMAIL_A,
@@ -194,6 +289,12 @@ def _login(
     # A browser sends Referer on an HTTPS form post, and Flask-WTF checks it over HTTPS
     sent_headers = {"Referer": f"{base_url}/operator/login"} if https else {}
     sent_headers.update(headers or {})  # Caller headers, such as a spoofed Host, come last
+    _identify(  # The handshake uses the same peer and scheme, and only the referer the login needs
+        client,
+        environ=environ,
+        base_url=base_url,
+        headers={"Referer": f"{base_url}/operator/login"} if https else {},
+    )
     data = {"email": email, "password": password, "cloud": cloud, "csrf_token": _csrf(client, environ, base_url)}
     if two_factor is not None:  # The optional second-factor code
         data["two_factor"] = two_factor  # Included only when the test supplies one
@@ -202,12 +303,24 @@ def _login(
     )
 
 
-def _set_cookie(response: Any, name: str) -> str:
-    """Return the Set-Cookie header for one cookie, or an empty string when the response does not set it."""
+def _test_cookie_name(name: str) -> str:
+    """Return a cookie name scoped to the default test portal, unless the caller supplied a scoped name."""
+    if name in PORT_SCOPED_COOKIE_NAMES:  # Operator cookies use one name per configured portal port
+        return cookie_name_for_port(SYNTHETIC_WEB_PORT, name)  # Match the Flask app's trusted configuration
+    return name  # Identity names and explicit cross-port names already carry their port
+
+
+def _raw_set_cookie(response: Any, name: str) -> str:
+    """Return the exact Set-Cookie header name without applying test-portal scoping."""
     for header in response.headers.getlist("Set-Cookie"):  # Every cookie the response sets
         if header.startswith(f"{name}="):  # The named cookie only
             return header  # Its full attribute list
     return ""  # Not set
+
+
+def _set_cookie(response: Any, name: str) -> str:
+    """Return the Set-Cookie header for one cookie in the default test portal."""
+    return _raw_set_cookie(response, _test_cookie_name(name))  # Match the configured test port
 
 
 def _cookie_value(header: str) -> str:
@@ -570,12 +683,12 @@ def test_an_empty_environment_has_no_peer_and_is_not_loopback() -> None:
 
 
 def test_a_second_factor_code_slot_is_limited_while_attempts_run() -> None:
-    """Parallel code attempts on one pending record cannot pass the three-code limit."""
+    """One code step runs at a time, so a parallel code is refused and never shares the worker of a session."""
     store = PendingSignInStore()  # Default clock is fine for this check
-    token = store.issue(name_digest(EMAIL_A), CLOUD)  # One pending sign-in
+    token = store.issue(name_digest(EMAIL_A), CLOUD, "synthetic-challenge")  # One pending sign-in
     with ExitStack() as stack:  # Hold every code slot open
         slots = [stack.enter_context(store.code_attempt(token)) for _ in range(4)]  # Four parallel codes
-    assert sum(slot is not None for slot in slots) == 3  # Exactly the wrong-code limit
+    assert sum(slot is not None for slot in slots) == 1  # Only the first runs, the rest are busy
 
 
 def test_the_third_wrong_code_ends_the_pending_sign_in_and_refuses_the_name() -> None:
@@ -617,19 +730,19 @@ def test_the_code_with_a_matching_pending_record_completes_the_sign_in() -> None
     service = ScriptedService(_mist())  # Needs a code
     client = _app(service).test_client()  # One browser that keeps the pending cookie
     assert _login(client).status_code == 401  # Step one opens the pending sign-in
-    response = _login(client, two_factor=MFA_CODE)  # Step two repeats the password and sends the code
+    response = _login(client, two_factor=MFA_CODE)  # Step two sends the code only
     assert response.status_code == 200 and response.get_json() == {"ok": True, "reason": "authenticated"}  # Done
     assert _cookie_value(_cookie_header(response)) == SESSION_TOKEN  # The session token is set
     assert _deleted(_set_cookie(response, PENDING_COOKIE_NAME))  # The pending cookie is cleared
-    assert service.calls[-1]["two_factor"] == MFA_CODE and service.calls[-1]["cloud_host"] == CLOUD  # Forwarded
+    assert service.calls[-1]["step"] == "code" and service.calls[-1]["password"] is None  # No second password
 
 
 def test_a_code_with_no_pending_record_is_never_sent_to_mist() -> None:
-    """A code from a browser with no pending record is dropped, so Mist sees the password only."""
+    """A code from a browser with no pending record is refused, so Mist sees nothing."""
     service = ScriptedService(_mist())  # Would accept the code if it were sent
     response = _login(_app(service).test_client(), two_factor=MFA_CODE)  # Fresh browser, code included
-    assert service.calls[0]["two_factor"] is None  # The code never left the portal
-    assert response.status_code == 401 and response.get_json()["reason"] == "mfa_required"  # Asks for a code
+    assert service.calls == []  # No Mist call of any kind
+    assert response.status_code == 401 and response.get_json()["reason"] == "session_not_found"  # Start again
 
 
 def test_another_browser_cannot_use_a_pending_sign_in_it_did_not_open() -> None:
@@ -639,13 +752,13 @@ def test_another_browser_cannot_use_a_pending_sign_in_it_did_not_open() -> None:
     first, second = app.test_client(), app.test_client()  # Two cookie jars
     assert _login(first).status_code == 401  # A opens its pending sign-in
     response_b = _login(second, two_factor=MFA_CODE)  # B sends the code without A's cookie
-    assert service.calls[1]["two_factor"] is None  # The code was dropped for B
-    assert response_b.get_json()["reason"] == "mfa_required"  # B gets its own challenge
+    assert [call["step"] for call in service.calls] == ["password"]  # The code never reached Mist for B
+    assert response_b.get_json()["reason"] == "session_not_found"  # B must start its own sign-in
     assert _login(first, two_factor=MFA_CODE).status_code == 200  # A still completes its own sign-in
 
 
-def test_a_pending_sign_in_expires_after_five_minutes_and_its_code_is_dropped() -> None:
-    """After five minutes the pending record is gone, so the next code is not forwarded."""
+def test_a_pending_sign_in_expires_after_five_minutes_and_its_challenge_is_released() -> None:
+    """After five minutes the pending record is gone, its worker is released, and the next code is refused."""
     clock = FakeClock()  # Controls the pending lifetime
     store = PendingSignInStore(clock=clock)  # Same clock for the record
     service = ScriptedService(_mist())  # Needs a code
@@ -653,8 +766,9 @@ def test_a_pending_sign_in_expires_after_five_minutes_and_its_code_is_dropped() 
     assert _login(client).status_code == 401  # Opens the pending sign-in
     clock.advance(FIVE_MINUTES)  # The lifetime ends
     response = _login(client, two_factor=MFA_CODE)  # Late code
-    assert service.calls[1]["two_factor"] is None  # Expired pending never matches
-    assert response.status_code == 401 and response.get_json()["reason"] == "mfa_required"  # New challenge
+    assert service.released == [1]  # The expired challenge released its worker
+    assert all(call["step"] != "code" for call in service.calls)  # The code never reached Mist
+    assert response.status_code == 401 and response.get_json()["reason"] == "session_not_found"
 
 
 def test_a_wrong_code_keeps_the_pending_sign_in_until_the_third_wrong_code() -> None:
@@ -663,7 +777,7 @@ def test_a_wrong_code_keeps_the_pending_sign_in_until_the_third_wrong_code() -> 
     client = _app(service).test_client()  # One browser
     _login(client)  # Opens the pending sign-in
     wrong = [_login(client, two_factor=code) for code in ("111111", "222222")]  # Two wrong codes
-    assert [response.get_json()["reason"] for response in wrong] == ["mfa_rejected", "mfa_rejected"]
+    assert [response.get_json()["reason"] for response in wrong] == ["code_not_confirmed", "code_not_confirmed"]
     assert all(not _deleted(_set_cookie(response, PENDING_COOKIE_NAME)) for response in wrong)  # Still open
     third = _login(client, two_factor="333333")  # The third wrong code
     assert third.status_code == 429 and third.get_json() == {"ok": False, "reason": "second_factor_limited"}
@@ -688,46 +802,78 @@ def test_a_refused_name_gets_second_factor_limited_until_the_lock_window_ends() 
     assert _login(client).status_code == 401  # The name is allowed to start again
 
 
-def test_a_password_refusal_with_a_code_does_not_count_as_a_wrong_code() -> None:
-    """Only a refused code moves the wrong-code count. A wrong password does not."""
+def test_a_code_step_never_sends_a_password_even_when_one_is_posted() -> None:
+    """A password posted with a live challenge is ignored, so Mist receives only the code."""
     service = ScriptedService(_mist())  # Needs MFA_CODE
     client = _app(service).test_client()  # One browser
     _login(client)  # Opens the pending sign-in
-    assert _login(client, password=WRONG_PASSWORD, two_factor=MFA_CODE).get_json()["reason"] == "login_rejected"
+    response = _login(client, password=WRONG_PASSWORD, two_factor=MFA_CODE)  # A stale password is posted too
+    assert response.get_json()["reason"] == "authenticated"  # The code alone completes the sign-in
+    assert service.calls[-1]["step"] == "code" and service.calls[-1]["password"] is None  # Never sent
+
+
+def test_a_wrong_code_counts_toward_the_limit_and_a_password_is_never_involved() -> None:
+    """Two wrong codes keep the challenge open, and the third ends it with the limit reason."""
+    service = ScriptedService(_mist())  # Needs MFA_CODE
+    client = _app(service).test_client()  # One browser
+    _login(client)  # Opens the pending sign-in
     wrong = [_login(client, two_factor=code).get_json()["reason"] for code in ("111111", "222222")]  # Two codes
-    assert wrong == ["mfa_rejected", "mfa_rejected"]  # Still open after two wrong codes
+    assert wrong == ["code_not_confirmed", "code_not_confirmed"]  # Still open after two unconfirmed codes
     assert _login(client, two_factor="333333").status_code == 429  # Third wrong code ends it
 
 
-def test_a_different_login_name_on_the_pending_cookie_discards_the_pending_sign_in() -> None:
-    """The pending record belongs to one login name. Another name starts a new attempt and sends no code."""
+def test_code_cleanup_retry_does_not_consume_the_login_limit() -> None:
+    """A cleanup retry handle does not count as a credential failure against the operator."""
+
+    def respond(call: dict[str, Any]) -> OpenedSession:
+        """Return a challenge for the password and an unknown code result when cleanup fails."""
+        if call["step"] == "code":  # The worker cannot confirm the code result after cleanup fails
+            return OpenedSession(False, REASON_CLEANUP_FAILED, retry_token="synthetic-cleanup-retry")
+        return OpenedSession(False, "mfa_required")  # The next password request must reach the service
+
+    throttle = FixedWindowLoginThrottle(max_failures=1, window=timedelta(minutes=15))  # One credential failure
+    service = ScriptedService(respond)  # Only synthetic replies
+    client = _app(service, throttle=throttle).test_client()  # One browser with the strict limit
+    assert _login(client).get_json()["reason"] == "mfa_required"  # Start the original challenge
+    cleanup = _login(client, two_factor=MFA_CODE)  # The code call cannot confirm because cleanup failed
+    assert cleanup.get_json()["reason"] == REASON_CLEANUP_FAILED  # The browser receives a retry handle
+    retry = _login(client)  # A fresh password step must not be rate-limited by cleanup
+    assert retry.status_code == 401 and retry.get_json()["reason"] == "mfa_required"
+    assert service.calls[-1]["step"] == "password"  # The retry reached the scripted service
+
+
+def test_a_different_login_name_on_the_pending_cookie_releases_the_challenge_and_sends_no_code() -> None:
+    """The pending record belongs to one login name. Another name ends that challenge and sends no code."""
     service = ScriptedService(_mist())  # Needs MFA_CODE
     client = _app(service).test_client()  # One browser
-    first_response = _login(client, email=EMAIL_A)  # Opens the pending sign-in for EMAIL_A in this browser
-    first_token = _cookie_value(_set_cookie(first_response, PENDING_COOKIE_NAME))  # Current token
+    _login(client, email=EMAIL_A)  # Opens the pending sign-in for EMAIL_A in this browser
     response = _login(client, email=EMAIL_B, two_factor=MFA_CODE)  # Different name, same cookie
-    assert service.calls[-1]["two_factor"] is None  # The code was not sent for the other name
-    new_token = _cookie_value(_set_cookie(response, PENDING_COOKIE_NAME))  # The new challenge's token
-    assert new_token != first_token  # A fresh pending record for EMAIL_B
+    assert response.get_json()["reason"] == "session_not_found"  # No challenge matches this name
+    assert service.released == [1]  # The earlier challenge released its worker
+    assert all(call["step"] != "code" for call in service.calls)  # The code never reached Mist
 
 
-def test_a_different_cloud_on_the_pending_cookie_discards_the_pending_sign_in() -> None:
-    """The pending record belongs to one cloud. A different cloud starts a new attempt and sends no code."""
+def test_a_different_cloud_on_the_pending_cookie_releases_the_challenge_and_sends_no_code() -> None:
+    """The pending record belongs to one cloud. Another cloud ends that challenge and sends no code."""
     service = ScriptedService(_mist())  # Needs MFA_CODE
     client = _app(service).test_client()  # One browser
     _login(client)  # Pending for CLOUD
     response = _login(client, cloud=OTHER_CLOUD, two_factor=MFA_CODE)  # Same name, other region
-    assert service.calls[-1]["two_factor"] is None  # No code for another region
-    assert response.get_json()["reason"] == "mfa_required"  # A new challenge in the other region
+    assert response.get_json()["reason"] == "session_not_found"  # No challenge matches this cloud
+    assert service.released == [1]  # The challenge for the first cloud released its worker
+    assert all(call["step"] != "code" for call in service.calls)  # No code for another region
 
 
 def test_a_forged_pending_cookie_sends_no_code() -> None:
     """A pending cookie that the server never issued matches nothing, so the code is dropped."""
     service = ScriptedService(_mist())  # Would accept the code
     client = _app(service).test_client()  # One browser
-    client.set_cookie(PENDING_COOKIE_NAME, "forged-pending-token-value")  # A value the store never issued
-    _login(client, two_factor=MFA_CODE)  # Code with the forged cookie
-    assert service.calls[0]["two_factor"] is None  # The code never left the portal
+    client.set_cookie(
+        _test_cookie_name(PENDING_COOKIE_NAME), "forged-pending-token-value"
+    )  # A value the store never issued
+    response = _login(client, two_factor=MFA_CODE)  # Code with the forged cookie
+    assert all(call["step"] != "code" for call in service.calls)  # The code never left the portal
+    assert response.get_json()["reason"] == "session_not_found"  # Start again
 
 
 def test_logout_ends_the_session_and_any_pending_sign_in_and_clears_both_cookies() -> None:
@@ -788,7 +934,11 @@ def test_only_the_two_post_routes_exist_and_the_sites_read_is_gone(tmp_path: Pat
     app = _app(ScriptedService(_mist()))  # Blueprint registered on the test app
     operator_rules = [rule for rule in app.url_map.iter_rules() if rule.rule.startswith("/operator")]  # Our rules
     methods = {(rule.rule, method) for rule in operator_rules for method in rule.methods - {"HEAD", "OPTIONS"}}
-    assert methods == {("/operator/login", "POST"), ("/operator/logout", "POST")}  # Exactly two POST routes
+    assert methods == {  # The handshake route is the third and only other POST route
+        ("/operator/login", "POST"),
+        ("/operator/logout", "POST"),
+        ("/operator/identity", "POST"),
+    }  # Exactly three POST routes
     assert app.test_client().get(f"/operator/orgs/{ORG_A}/sites").status_code == 404  # Not registered
 
 
@@ -867,7 +1017,9 @@ def test_a_stale_or_unknown_cookie_still_allows_sign_in() -> None:
     """An expired or unknown session cookie does not block a new sign-in."""
     service = ScriptedService(_mist(mfa_code=None))  # Login succeeds
     client = _app(service).test_client()  # One browser
-    client.set_cookie(SESSION_COOKIE_NAME, "stale-token-value-never-issued")  # Cookie with no live session
+    client.set_cookie(
+        _test_cookie_name(SESSION_COOKIE_NAME), "stale-token-value-never-issued"
+    )  # Cookie with no live session
     response = _login(client)  # Sign-in must proceed
     assert response.status_code == 200 and response.get_json()["reason"] == "authenticated"  # Accepted
     assert len(service.calls) == 1  # The worker was asked once
@@ -889,7 +1041,7 @@ def test_real_worker_stale_cookie_sign_in_still_works(tmp_path: Path) -> None:
     """A stale cookie is ignored, so a new sign-in opens its own worker."""
     harness = Harness(tmp_path, _profiles())  # Mocked worker processes only
     client = _app(harness.service).test_client()  # One browser
-    client.set_cookie(SESSION_COOKIE_NAME, "stale-token-value-never-issued")  # Unknown cookie
+    client.set_cookie(_test_cookie_name(SESSION_COOKIE_NAME), "stale-token-value-never-issued")  # Unknown cookie
     response = _login(client, email=EMAIL_B)  # Sign-in must not be blocked by the stale cookie
     assert response.status_code == 200 and EMAIL_B in harness.clients  # Accepted with its own worker
 
@@ -913,8 +1065,8 @@ def test_unknown_account_and_wrong_password_get_the_same_fixed_reply(tmp_path: P
     app = _app(harness.service)  # One app, two separate browsers
     unknown = _login(app.test_client(), email=UNKNOWN_EMAIL, password=GOOD_PASSWORD)  # Unknown account
     wrong = _login(app.test_client(), email=EMAIL_A, password=GOOD_PASSWORD)  # Known account, wrong password
-    assert unknown.status_code == wrong.status_code == 401  # Same status
-    assert unknown.get_json() == wrong.get_json() == {"ok": False, "reason": "login_rejected"}  # Same fixed body
+    assert unknown.status_code == wrong.status_code == 503  # Same status, and no claim of a wrong password
+    assert unknown.get_json() == wrong.get_json() == {"ok": False, "reason": "worker_unavailable"}  # Same fixed body
     for response in (unknown, wrong):  # Neither reply carries any upstream text or a cookie
         assert UNKNOWN_ACCOUNT_TEXT not in response.get_data(as_text=True)  # Unknown-account text absent
         assert RAW_MARKER not in response.get_data(as_text=True)  # Wrong-password text absent
@@ -1020,11 +1172,11 @@ def test_real_worker_login_sets_a_strict_cookie_and_the_body_carries_no_identity
 def test_real_worker_failure_sets_no_cookie_and_leaks_no_detail(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A rejected password through the mocked worker returns a fixed reason, and no secret reaches a reply or a log."""
+    """A password the SDK does not confirm gets the fixed worker_unavailable reason. Secrets stay out of output."""
     caplog.set_level(logging.DEBUG)  # Capture every log line
-    harness = Harness(tmp_path, _profiles(password_ok=False))  # Mocked worker that rejects the password
+    harness = Harness(tmp_path, _profiles(password_ok=False))  # Mocked worker that does not confirm the password
     response = _login(_app(harness.service).test_client(), password=WRONG_PASSWORD)  # Planted password
-    assert response.status_code == 401 and response.get_json() == {"ok": False, "reason": "login_rejected"}
+    assert response.status_code == 503 and response.get_json() == {"ok": False, "reason": "worker_unavailable"}
     assert _cookie_header(response) == ""  # No session cookie on failure
     logs = " ".join(record.getMessage() for record in caplog.records)  # Every log line
     for marker in (WRONG_PASSWORD, RAW_MARKER):  # Every planted secret
@@ -1069,3 +1221,175 @@ def test_real_worker_session_cookie_lifetime_is_the_store_lifetime(tmp_path: Pat
     harness = Harness(tmp_path, _profiles(), store=store)  # Mocked worker
     cookie = _cookie_header(_login(_app(harness.service).test_client(), https=True))
     assert "Max-Age=3600" in cookie and "Secure" in cookie  # Browser and store end together
+
+
+def test_a_busy_code_attempt_keeps_the_pending_cookie_and_sends_no_code() -> None:
+    """A code that arrives while another code attempt runs gets busy, and the challenge stays open."""
+    service = ScriptedService(_mist())  # Needs MFA_CODE
+    store = PendingSignInStore()  # The store is shared, so the test can hold a running attempt
+    client = _app(service, pending=store).test_client()  # One browser
+    token = _cookie_value(_set_cookie(_login(client), PENDING_COOKIE_NAME))  # The open challenge's token
+    with store.code_attempt(token) as running:  # Another code attempt holds the slot
+        assert isinstance(running, CodeAttempt)  # The slot was taken by this test
+        response = _login(client, two_factor=MFA_CODE)  # The concurrent code
+    assert response.get_json()["reason"] == "busy"  # Retry later, with no Mist call
+    assert not _deleted(_set_cookie(response, PENDING_COOKIE_NAME))  # The challenge cookie is kept
+    assert all(call["step"] != "code" for call in service.calls)  # No code reached Mist
+
+
+def test_an_unconfirmed_code_answer_ends_the_challenge_and_clears_the_pending_cookie() -> None:
+    """worker_unavailable ends the challenge, releases its worker, and clears the cookie."""
+
+    def respond(call: dict[str, Any]) -> OpenedSession:
+        """Open the challenge, then answer every code with an unconfirmed upstream failure."""
+        if call["step"] == "code":  # The code step fails without a verified status
+            return OpenedSession(False, "worker_unavailable")
+        return OpenedSession(False, "mfa_required")
+
+    service = ScriptedService(respond)  # Scripted replies only
+    client = _app(service).test_client()  # One browser
+    _login(client)  # Opens the challenge
+    response = _login(client, two_factor=MFA_CODE)  # The code step ends in an unconfirmed failure
+    assert response.get_json() == {"ok": False, "reason": "worker_unavailable"}  # Fixed reason
+    assert _deleted(_set_cookie(response, PENDING_COOKIE_NAME))  # The challenge cookie is cleared
+    assert service.released == [1]  # The challenge worker was released
+
+
+def test_a_second_password_step_replaces_the_open_challenge_and_releases_its_worker() -> None:
+    """A new password step while a challenge is open replaces it, and the replaced worker is released."""
+    service = ScriptedService(_mist())  # Needs MFA_CODE
+    client = _app(service).test_client()  # One browser
+    _login(client)  # The first challenge opens
+    _login(client)  # The password is posted again, so a second challenge opens
+    assert service.released == [1]  # The first worker ended when it was replaced
+    assert _login(client, two_factor=MFA_CODE).get_json()["reason"] == "authenticated"  # The new challenge works
+
+
+def _code_hook(hook: Callable[[], None], reply: OpenedSession) -> Callable[[dict[str, Any]], OpenedSession]:
+    """Return a responder that runs one hook inside the code step, then answers with the given reply."""
+    password_step = _mist()  # The password step behaves as the normal Mist login
+
+    def respond(call: dict[str, Any]) -> OpenedSession:
+        """Run the hook while the code is in flight, so the race happens at a known point."""
+        if call["step"] != "code":  # Only the code step is interleaved
+            return password_step(call)  # The password step opens the challenge as usual
+        hook()  # The concurrent request runs here, while the worker call is still open
+        return reply  # The scripted outcome of the code
+
+    return respond
+
+
+def test_sign_out_during_a_code_step_leaves_no_session_and_releases_the_worker_once() -> None:
+    """A verified code that loses the race to sign-out must not leave a session behind."""
+    store = PendingSignInStore()  # Shared, so the test can reach the record from the hook
+    holder: dict[str, str] = {}  # Holds the browser token once the challenge exists
+
+    def sign_out_now() -> None:
+        """Sign-out removes the pending record while the verified code is still in flight."""
+        store.discard(holder["token"])  # Same call as the logout route makes for the pending cookie
+
+    verified = OpenedSession(True, "authenticated", SESSION_TOKEN, ttl_seconds=FIFTEEN_MINUTES)
+    service = ScriptedService(_code_hook(sign_out_now, verified))  # The code finishes with a verified session
+    client = _app(service, pending=store).test_client()  # One browser
+    holder["token"] = _cookie_value(_set_cookie(_login(client), PENDING_COOKIE_NAME))  # The open challenge
+    response = _login(client, two_factor=MFA_CODE)  # The code that loses the race
+    assert response.get_json() == {"ok": False, "reason": "session_not_found"}  # No session is reported
+    assert _cookie_header(response) == ""  # The browser never receives a session cookie
+    assert _deleted(_set_cookie(response, PENDING_COOKIE_NAME))  # The pending cookie is cleared
+    assert service.closed == [SESSION_TOKEN] and service.live == set()  # The new session was closed
+    assert service.released == [1]  # Its worker was released exactly once
+    assert store.find(holder["token"]) is None  # The pending record is gone
+
+
+def test_cleanup_failure_after_sign_out_during_code_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failed session cleanup after sign-out must not be reported as a missing session."""
+    store = PendingSignInStore()  # The hook retires the in-flight challenge
+    holder: dict[str, str] = {}  # The test stores only the synthetic pending token
+
+    def sign_out_now() -> None:
+        """Retire the challenge before the code response returns."""
+        store.discard(holder["token"])  # Sign-out wins the race
+
+    verified = OpenedSession(True, "authenticated", SESSION_TOKEN, ttl_seconds=FIFTEEN_MINUTES)
+    service = ScriptedService(_code_hook(sign_out_now, verified))  # The code returns a verified session
+    monkeypatch.setattr(service, "close", _raiser(OperatorCleanupError))  # Simulate incomplete session cleanup
+    client = _app(service, pending=store).test_client()  # Use a synthetic browser
+    holder["token"] = _cookie_value(_set_cookie(_login(client), PENDING_COOKIE_NAME))  # Open the challenge
+    response = _login(client, two_factor=MFA_CODE)  # Complete the code after sign-out
+    assert response.status_code == 500  # Cleanup failure is a server error
+    assert response.get_json() == {"ok": False, "reason": "cleanup_failed"}  # Report the failed cleanup
+    assert _cookie_header(response) == ""  # Never give the browser the session token
+    assert not _deleted(_set_cookie(response, PENDING_COOKIE_NAME))  # Open cleanup keeps a retry-only token
+
+
+def test_expiry_during_a_code_step_refuses_the_session_and_releases_the_worker_once() -> None:
+    """A code that completes after the five-minute lifetime must not become a session."""
+    clock = FakeClock()  # Moves only when the hook says so
+    store = PendingSignInStore(clock=clock)  # The store checks expiry with the test clock
+    holder: dict[str, str] = {}  # Holds the browser token once the challenge exists
+
+    def expire_now() -> None:
+        """The lifetime ends and the sweep runs while the verified code is in flight."""
+        clock.advance(FIVE_MINUTES)  # The record reaches its end time
+        store.purge_expired()  # The sweep retires the in-flight record without releasing it
+
+    verified = OpenedSession(True, "authenticated", SESSION_TOKEN, ttl_seconds=FIFTEEN_MINUTES)
+    service = ScriptedService(_code_hook(expire_now, verified))  # The code would finish with a session
+    client = _app(service, pending=store).test_client()  # One browser
+    holder["token"] = _cookie_value(_set_cookie(_login(client), PENDING_COOKIE_NAME))  # The open challenge
+    response = _login(client, two_factor=MFA_CODE)  # The code that completes too late
+    assert response.get_json() == {"ok": False, "reason": "session_not_found"}  # Expiry wins
+    assert _cookie_header(response) == ""  # No session cookie is set
+    assert _deleted(_set_cookie(response, PENDING_COOKIE_NAME))  # The pending cookie is cleared
+    assert service.live == set() and service.released == [1]  # The session closed, its worker released once
+
+
+def test_a_verified_code_with_no_interference_transfers_the_challenge_to_the_session() -> None:
+    """The normal path: the code passes, the session keeps its worker, and nothing is released."""
+    store = PendingSignInStore()  # Shared, so the test can check that the record is gone
+    service = ScriptedService(_mist())  # The code passes with no interference
+    client = _app(service, pending=store).test_client()  # One browser
+    token = _cookie_value(_set_cookie(_login(client), PENDING_COOKIE_NAME))  # The open challenge
+    response = _login(client, two_factor=MFA_CODE)  # The right code
+    assert response.get_json() == {"ok": True, "reason": "authenticated"}  # Session created
+    assert _cookie_value(_cookie_header(response)) == SESSION_TOKEN  # The session cookie is set
+    assert _deleted(_set_cookie(response, PENDING_COOKIE_NAME))  # The pending cookie is cleared
+    assert service.released == [] and service.closed == []  # The session keeps the worker
+    assert store.find(token) is None  # The pending record left the store
+
+
+def test_a_refused_code_whose_sign_in_was_ended_mid_code_replies_session_not_found() -> None:
+    """A refused code that lost its record to sign-out gets one fixed reply, and its worker is released once."""
+    store = PendingSignInStore()  # Shared, so the hook can remove the record
+    holder: dict[str, str] = {}  # Holds the browser token once the challenge exists
+
+    def sign_out_now() -> None:
+        """Sign-out removes the record while Mist refuses the code."""
+        store.discard(holder["token"])  # Removed during the attempt
+
+    refused = OpenedSession(False, "code_not_confirmed")  # Code not confirmed by Mist
+    service = ScriptedService(_code_hook(sign_out_now, refused))  # The refusal arrives after the removal
+    client = _app(service, pending=store).test_client()  # One browser
+    holder["token"] = _cookie_value(_set_cookie(_login(client), PENDING_COOKIE_NAME))  # The open challenge
+    response = _login(client, two_factor=MFA_CODE)  # The refused code
+    assert response.get_json() == {"ok": False, "reason": "session_not_found"}  # Not a plain wrong code
+    assert _deleted(_set_cookie(response, PENDING_COOKIE_NAME))  # The stale pending cookie is cleared
+    assert service.released == [1]  # The worker is released once, when the attempt ends
+
+
+def test_a_code_that_raises_leaves_no_record_and_no_second_release() -> None:
+    """An unexpected error in the code step drops the record, and the store adds no second release."""
+    store = PendingSignInStore()  # Shared, so the test can check the record
+    holder: dict[str, str] = {}  # Holds the browser token once the challenge exists
+
+    def crash() -> None:
+        """Simulate an unexpected failure inside the worker call."""
+        raise RuntimeError("synthetic worker crash")  # The caller must still see the error
+
+    service = ScriptedService(_code_hook(crash, OpenedSession(False, "code_not_confirmed")))  # Crashes in the code step
+    client = _app(service, pending=store).test_client()  # One browser
+    holder["token"] = _cookie_value(_set_cookie(_login(client), PENDING_COOKIE_NAME))  # The open challenge
+    with pytest.raises(RuntimeError):  # The error reaches the caller, as before
+        _login(client, two_factor=MFA_CODE)
+    assert store.find(holder["token"]) is None  # The record is forgotten after the failure
+    assert service.released == []  # The fake did not end the worker, and the store released nothing

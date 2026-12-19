@@ -44,7 +44,9 @@
 .licensing-count-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: 0.75rem; margin: 0.75rem 0; }
 .licensing-dashboard label { font-size: 0.9rem; }
 .licensing-count-grid label, .licensing-name-label { display: grid; gap: 0.35rem; }
-.licensing-dashboard input:not([type="checkbox"]) { width: 100%; min-width: 0; border: 1px solid #677079; border-radius: 0.25rem; background: #212529; color: #e0e0e0; padding: 0.45rem; font: inherit; }
+.licensing-dashboard input:not([type="checkbox"]), .operator-sign-in-form select { width: 100%; min-width: 0; border: 1px solid #677079; border-radius: 0.25rem; background: #212529; color: #e0e0e0; padding: 0.45rem; font: inherit; }
+.operator-sign-in-form:not([hidden]) { display: grid; gap: 0.75rem; width: 100%; max-width: 32rem; padding: 1rem; }
+.operator-sign-in-form .licensing-field:not([hidden]) { display: grid; gap: 0.35rem; min-width: 0; }
 .licensing-dashboard input:invalid { border-color: #ff8d8d; }
 .licensing-dashboard #calculate-button { margin-top: 1rem; }
 .licensing-balances { margin-top: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); }

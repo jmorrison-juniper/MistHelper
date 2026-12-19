@@ -26,6 +26,7 @@ from src.interfaces.portals.licensing_comparison.export.operator_access.operator
 )
 
 if TYPE_CHECKING:
+    from src.mist.access.auth.operator.sessions.browser_attempts.table import AttemptTable
     from src.mist.access.auth.operator.sessions.expiry_maintenance import SessionExpiryMaintenance
 
 logger = logging.getLogger(__name__)
@@ -39,6 +40,7 @@ class OperatorPortalRuntime:
 
     settings: OperatorSettings
     bridge: OperatorLicensingBridge | None
+    attempts: AttemptTable | None = None  # Shared with the sign-in routes and the session close hook
     maintenance: SessionExpiryMaintenance | None = None  # Set only in operator mode
     closed: bool = False  # True once shutdown has begun, so a repeated call does nothing
 
@@ -50,9 +52,12 @@ class OperatorPortalRuntime:
     @staticmethod
     def token() -> str | None:
         """Read only the opaque operator cookie, never a shared credential."""
+        from src.mist.access.auth.operator.sessions.browser_attempts.identity import cookie_name_for_port
         from src.mist.access.auth.operator.sessions.session_store import SESSION_COOKIE_NAME
 
-        return request.cookies.get(SESSION_COOKIE_NAME)
+        portal = current_app.config.get("PORTAL") or {}  # Startup configuration provides the trusted listening port
+        cookie_name = cookie_name_for_port(portal.get("web_port"), SESSION_COOKIE_NAME)  # Scope by portal origin
+        return request.cookies.get(cookie_name)  # Ignore session cookies from other listening ports
 
     def account(self) -> dict[str, Any]:
         """Build safe template context after selecting the credential mode."""
@@ -108,7 +113,14 @@ class OperatorPortalSetup:
     def register(cls, state: BlueprintSetupState) -> None:
         """Resolve the mode before constructing an operator service or shared-session reader."""
         settings = CredentialModeResolver.resolve(state.app.config)
-        runtime = OperatorPortalRuntime(settings, cls.create(state) if settings.mode == "operator" else None)
+        bridge: OperatorLicensingBridge | None = None  # Shared credentials stay outside operator mode
+        attempts: AttemptTable | None = None  # One table owns delivered browser-session tokens
+        if settings.mode == "operator":  # Operator routes share one bounded retention table
+            from src.mist.access.auth.operator.sessions.browser_attempts.table import AttemptTable
+
+            attempts = AttemptTable()  # The same instance closes sessions and serves sign-out cancellation
+            bridge = cls.create(state, attempts)  # Owner callbacks use this table after successful cleanup
+        runtime = OperatorPortalRuntime(settings, bridge, attempts=attempts)
         state.app.extensions[RUNTIME_KEY] = runtime
         atexit.register(runtime.close)
         if runtime.bridge is not None:  # Operator mode owns sessions, so one bounded sweep runs for them
@@ -124,7 +136,9 @@ class OperatorPortalSetup:
             from src.mist.access.auth.operator.login.web import FixedWindowLoginThrottle, create_operator_blueprint
 
             throttle = FixedWindowLoginThrottle(5, timedelta(minutes=15))
-            state.app.register_blueprint(create_operator_blueprint(runtime.bridge.service, throttle))
+            state.app.register_blueprint(
+                create_operator_blueprint(runtime.bridge.service, throttle, attempts=runtime.attempts)
+            )
         logger.debug("Registered licensing routes with credential mode %s.", settings.mode)
 
     @staticmethod
@@ -142,7 +156,7 @@ class OperatorPortalSetup:
         return maintenance
 
     @staticmethod
-    def create(state: BlueprintSetupState) -> OperatorLicensingBridge:
+    def create(state: BlueprintSetupState, attempts: AttemptTable) -> OperatorLicensingBridge:
         """Bind worker cleanup and job cancellation to the same owner digest."""
         from src.mist.access.auth.operator.sessions.operator_sessions import OperatorSessionService
         from src.mist.access.auth.operator.sessions.session_store import OperatorSessionStore
@@ -162,7 +176,13 @@ class OperatorPortalSetup:
             return WorkerClient(identifier, request_timeout_seconds=60, export_directory=directory)
 
         store = OperatorSessionStore(ttl=timedelta(seconds=settings.ttl_seconds))
-        service = OperatorSessionService(store, worker, Path(state.app.config.get("DATA_DIR", "data")), closed)
+        service = OperatorSessionService(
+            store,
+            worker,
+            Path(state.app.config.get("DATA_DIR", "data")),
+            closed,
+            on_session_closed=attempts.discard_session_digest,
+        )
         return OperatorLicensingBridge(service, jobs, snapshots)
 
     @staticmethod
