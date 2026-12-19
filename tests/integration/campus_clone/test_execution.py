@@ -104,6 +104,18 @@ class TestRehearsal:
             lab.run(review, approval, fabric)
 
 
+def test_clean_rehearsals_keep_independent_inventories(fabric: Plan) -> None:
+    """An absent or empty failure map permits every dependency without sharing reservations."""
+    first = Lab(fabric.evidence, failures=None)
+    second = Lab(fabric.evidence, failures={})
+    for lab in (first, second):
+        assert lab.created == frozenset()
+        review = Review(fabric, timedelta(minutes=1))
+        results = lab.run(review, review.confirm("CONFIRM"), fabric)
+        assert [result.status for result in results] == [Status.CREATED] * 4
+        assert lab.created == {"network-a", "template", "fabric", "network-b"}
+
+
 def test_expiry_between_actions(fabric: Plan) -> None:
     """Stop even independent work if evidence expires during a rehearsal."""
     lab = Lab(fabric.evidence)
