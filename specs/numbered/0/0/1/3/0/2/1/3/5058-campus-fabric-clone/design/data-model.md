@@ -153,9 +153,21 @@ The default representation omits network identifiers. Direct access and serializ
 
 `Approval.operator`, `Approval.destination`, and `Approval.plan_fingerprint` bind the authorization to one plan. `Approval.confirmation` must equal `CONFIRM`. Approval is single use.
 
+The rehearsal uses a synthetic `Observation`, not live `Evidence`. It binds the MSP, operator, sites,
+selection, observation, mappings, and ordered actions to the plan fingerprint. It rejects overlapping
+source and destination blocks in the same routing domain. Each action must follow its prerequisites.
+The review checks the observation time before confirmation and again before it consumes the approval.
+Only the review that issued the approval can consume it. An invalid attempt ends that review.
+The review does not verify a live session or permit a Mist write.
+
 ## Action and Result
 
 `Action.scope` identifies the destination. `Action.dependencies` names prerequisite actions. `Action.kind` names a verified create-only operation. `Result.status` is planned, blocked, created, skipped, failed, or unknown. Unknown outcomes block dependent work.
+
+The simulator accepts candidate network, switch template, gateway template, routing policy, and fabric actions.
+It checks the inventory and reserves each resource key under one lock. A key with an unknown outcome
+stays unavailable for the life of that simulated lab. Only a creation in the same run satisfies a prerequisite.
+No state survives a process restart. The simulator cannot establish the Mist guarantees in issue #5065.
 
 ## State Transitions
 

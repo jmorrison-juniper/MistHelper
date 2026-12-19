@@ -1,4 +1,4 @@
-"""Hold a read-only draft plan without claiming that its evidence is verified."""
+"""Bind draft documents without granting permission to change Mist."""
 
 from __future__ import annotations
 

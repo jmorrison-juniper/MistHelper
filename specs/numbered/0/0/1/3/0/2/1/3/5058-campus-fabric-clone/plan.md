@@ -43,6 +43,12 @@ Build a shared, schema-driven clone workflow for the CLI and web portal. Separat
 
 ## Project Structure
 
+The `domain.plan` package keeps the existing draft in `__init__.py`.
+The move from `domain/plan.py` preserves the logger name and the `__module__` values.
+The package holds the action, review, and approval schemas and a simulator for tests.
+Only the simulator can consume a rehearsal approval. It has no SDK, network client, or write callback.
+This work exercises the decision rules while issue #5065 blocks live creation.
+
 The feature record contains `spec.md`, `plan.md`, `tasks.md`, and supporting artifacts under `design/`.
 
 The proposed implementation uses `src/interfaces/campus_clone/`, with independent domain, adapter, execution, and interface boundaries. Confirm the repository hierarchy guard before adding it. CLI integration requires `MistHelper.py` and `src/foundation/support/utils/operation_registry.py`. The web integration must use an existing safe extension point or wait for ownership of `web_portal/app.py`. Relevant test roots are `tests/unit/`, `tests/integration/`, `tests/contract/`, and `tests/e2e/`.
