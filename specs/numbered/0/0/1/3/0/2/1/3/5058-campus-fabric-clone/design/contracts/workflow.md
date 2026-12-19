@@ -28,8 +28,10 @@ Timeouts, cancellation, and worker termination must prevent a late reply from be
 evidence. The interfaces must show the failure and must not accept a partial selection as a plan.
 The worker must expose no write command. Selection and projected reads cannot authorize a write.
 
-These are requirements for a future integration. The current SDK-backed selector is not available
-to operators, and the existing worker does not yet satisfy this contract for clone selection.
+The operator process disables SDK output before login and again before each GET request.
+Menu 310 and the Operations portal use the private operator session for a manual address preview only.
+The current SDK-backed selector is not available to operators.
+The worker does not yet verify membership through one selected MSP for each clone read.
 
 ## Authorization
 

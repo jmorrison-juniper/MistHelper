@@ -5,8 +5,8 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
-from src.interfaces.campus_clone.cli.device_selection import DeviceConsole
 from src.interfaces.campus_clone.cli.models import SelectionStatus
+from src.interfaces.campus_clone.cli.requests.device_selection import DeviceConsole
 
 LOGGER = logging.getLogger(__name__)
 MAX_INPUT_LENGTH = 256

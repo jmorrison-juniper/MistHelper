@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Campus fabric address preview - {{ config.PORTAL.title }}{% endblock %}
+{% block content %}
+<section class="portal-card mx-auto col-xl-9" aria-labelledby="campus-heading">
+  <a href="{{ url_for('operations.operations_page') }}" data-testid="campus-back">Operations</a>
+  <h1 class="h3 mt-3" id="campus-heading">Campus fabric address preview</h1>
+  <p>This preview uses only the addresses you supply. It does not read the lab inventory, reserve addresses, or change Mist.</p>
+  {% if message %}<p class="alert alert-warning" role="alert" data-testid="campus-notice">{{ message }}</p>{% endif %}
+  {% if status == 401 %}
+  <a class="btn btn-primary" href="{{ url_for('licensing_comparison.operator_sign_in') }}" target="_blank" rel="noopener" data-testid="campus-sign-in">Open MSP sign-in in a new tab</a>
+  <a class="btn btn-outline-secondary" href="{{ url_for('.preview') }}" data-testid="campus-recheck">Check MSP access</a>
+  {% elif status in (200, 400, 422) %}
+  <p>Use one address family per preview. Separate entries with commas. Include management and transit routes in the protected list.</p>
+  <form method="post" autocomplete="off" action="{{ url_for('.preview') }}" data-testid="campus-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% for key, label, example in [
+        ('sources', 'Source prefixes (up to 32)', '10.10.0.0/24, 10.20.0.0/24'),
+        ('pool', 'Lab pool', '192.0.0.0/16'),
+        ('protected', 'Protected lab prefixes (1 to 128)', '192.0.0.0/24'),
+        ('hosts', 'Router or peer addresses (optional, up to 128)', '10.10.0.1, 10.20.0.2')] %}
+    <label class="form-label" for="campus-{{ key }}">{{ label }}</label>
+    <input class="form-control mb-3" id="campus-{{ key }}" data-testid="campus-{{ key }}" name="{{ key }}"
+           maxlength="8192" placeholder="{{ example }}" spellcheck="false" {% if key != 'hosts' %}required{% endif %}>
+    {% endfor %}
+    <button type="submit" class="btn btn-primary" data-testid="campus-preview">Calculate address pairs</button>
+  </form>
+  {% if preview %}
+  <div class="table-responsive mt-4" role="status" data-testid="campus-result">
+    <h2 class="h5">Proposed translations</h2>
+    <table class="table">
+      <thead><tr><th>Type</th><th>Source</th><th>Proposed lab address</th></tr></thead>
+      <tbody>
+      {% for kind, pairs in [('Prefix', preview.prefixes), ('Host', preview.hosts)] %}
+        {% for source, destination in pairs %}<tr><td>{{ kind }}</td><td>{{ source }}</td><td>{{ destination }}</td></tr>{% endfor %}
+      {% endfor %}
+      </tbody>
+    </table>
+    <p>Check each proposal against the current destination routes. This preview cannot authorize a clone.</p>
+  </div>
+  {% endif %}
+  {% endif %}
+</section>
+{% endblock %}

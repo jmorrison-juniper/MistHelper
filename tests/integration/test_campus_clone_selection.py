@@ -17,6 +17,13 @@ DEST_ORG = "44444444-4444-4444-4444-444444444444"
 SOURCE_SITE = "55555555-5555-5555-5555-555555555555"
 DEST_SITE = "66666666-6666-6666-6666-666666666666"
 DEVICE_ID = "77777777-7777-4777-8777-777777777777"
+EXPECTED_SELECTION = CloneSelection(
+    msp=ScopeChoice(MSP, "[Name not reported]"),
+    source_org=ScopeChoice(SOURCE_ORG, "Source"),
+    source_site=ScopeChoice(SOURCE_SITE, "Source site"),
+    destination_org=ScopeChoice(DEST_ORG, "Destination"),
+    destination_site=ScopeChoice(DEST_SITE, "[Name not reported]"),
+)
 
 
 class Console:
@@ -67,13 +74,7 @@ def test_selects_scopes_from_real_discovery_records() -> None:
     console = Console()
     outcome = ReadOnlySelection(session, console).run()
     assert outcome.status is SelectionStatus.SELECTED
-    assert outcome.selection == CloneSelection(
-        msp=ScopeChoice(MSP, "[Name not reported]"),
-        source_org=ScopeChoice(SOURCE_ORG, "Source"),
-        source_site=ScopeChoice(SOURCE_SITE, "Source site"),
-        destination_org=ScopeChoice(DEST_ORG, "Destination"),
-        destination_site=ScopeChoice(DEST_SITE, "[Name not reported]"),
-    )
+    assert outcome.selection == EXPECTED_SELECTION
     assert outcome.write_authorized is False
     assert outcome.selected_devices == (DEVICE_ID,)
     assert outcome.selected_components == ("fabric_topology", "networks", "routing")
@@ -283,8 +284,7 @@ def test_msp_paging_uses_sdk_get_and_discards_failed_selection(second_status: in
     assert any(call.args == (next_uri,) for call in session.mist_get.call_args_list)
     if second_status == 200:
         assert outcome.status is SelectionStatus.SELECTED
-        assert outcome.selection is not None
-        assert outcome.selection.destination_org.scope_id == DEST_ORG
+        assert outcome.selection == EXPECTED_SELECTION  # Both pages must resolve the same sites as one complete page.
     else:
         assert outcome.status is SelectionStatus.FAILED
         assert outcome.selection is None

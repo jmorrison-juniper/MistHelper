@@ -544,9 +544,9 @@ class TestMenuText:
         (
             (
                 "MistHelper.py",
-                309,
-                "7f83e65239b0e830f971f8f24892256714c190fc928efdc76bd1ad77dcfe935d",
-            ),  # Preserve the command-line source identity across Python AST changes. Issue #4933 renamed menu 309.
+                310,
+                "bc45e8dea632f78684b32f49ef38fa2b20ed4902e03d7610c2e6f9d144c12ad6",
+            ),  # Issue #5058 adds only the private preview to the command-line menu.
             (
                 "web_portal/menu_registry.py",
                 192,

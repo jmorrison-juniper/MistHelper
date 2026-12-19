@@ -70,15 +70,20 @@ class NetworkFields:
             raise NetworkPreviewError("The network name is invalid")
         if "{{" in name or "}}" in name:
             raise NetworkPreviewError("The network name is invalid")
-        vlan = source.get("vlan_id")
-        if "vlan_id" in source and (type(vlan) is not int or not 1 <= vlan <= 4094):
+        if "vlan_id" in source:
+            NetworkFields._require_vlan(source["vlan_id"])
+
+    @staticmethod
+    def _require_vlan(vlan: object) -> None:
+        """Reject Boolean values because Python treats True as the integer one."""
+        if not isinstance(vlan, int) or isinstance(vlan, bool) or not 1 <= vlan <= 4094:
             raise NetworkPreviewError("The network VLAN is invalid or unresolved")
 
     @staticmethod
     def _booleans(source: dict[str, object]) -> None:
         """Require explicit Boolean network settings without adding defaults."""
         for key in ("isolation", "disallow_mist_services"):
-            if key in source and type(source[key]) is not bool:
+            if key in source and not isinstance(source[key], bool):
                 raise NetworkPreviewError("The network Boolean setting is invalid")
         if not NetworkAccessFields.valid(source):
             raise NetworkPreviewError("The network access settings are invalid or unsupported")

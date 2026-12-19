@@ -7,9 +7,9 @@ import logging
 from mistapi import APISession
 from mistapi.api.v1.sites import sites as site_api
 
-from src.interfaces.campus_clone.cli.component_selection import ComponentSelectionCli
-from src.interfaces.campus_clone.cli.device_selection import DeviceSelectionCli
 from src.interfaces.campus_clone.cli.models import CloneSelection, OperatorContext, SelectionOutcome, SelectionStatus
+from src.interfaces.campus_clone.cli.requests.component_selection import ComponentSelectionCli
+from src.interfaces.campus_clone.cli.requests.device_selection import DeviceSelectionCli
 from src.interfaces.campus_clone.cli.selector import CloneSelectionCli, DiscoveryProviders, SelectionConsole
 from src.interfaces.campus_clone.discovery.identity.composition import IdentityDiscoveryComposition
 from src.interfaces.campus_clone.discovery.identity.schema.errors import IdentityDiscoveryError

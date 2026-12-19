@@ -8,16 +8,16 @@ description: "Tasks for the campus fabric clone"
 
 ## Phase 1: Setup
 
-- [ ] T001 Confirm package capacity and file ownership before creating `src/interfaces/campus_clone/`.
+- [X] T001 Confirm package capacity and file ownership before creating `src/interfaces/campus_clone/`.
 - [ ] T002 Record verified SDK signatures, API schemas, read completeness, and write semantics in `design/research.md`.
-- [ ] T003 Resolve the existing-file ownership conflict for `web_portal/app.py` before an edit.
-- [ ] T004 Record a verified create-only path for site and device attachment in `design/research.md`. Leave the path blocked if no such path exists.
+- [X] T003 Avoid the ownership conflict for `web_portal/app.py` by registering the preview under `web_portal/routes/operations.py`.
+- [X] T004 Record a verified create-only path for site and device attachment in `design/research.md`. Leave the path blocked if no such path exists. Issue #5065 blocks attachment.
 
 ## Phase 2: Foundational contracts
 
 - [X] T005 Add contract tests for incomplete inventory, authorization, paging, redaction, and zero source writes in `tests/contract/campus_clone/test_discovery.py`.
 - [X] T006 Define validated selection schemas in `src/interfaces/campus_clone/domain/selection.py`, following [data-model.md](design/data-model.md) for `Selection.operator`, `Selection.source`, `Selection.destination`, `Selection.components`, `Selection.devices`, and `Selection.device_types`.
-- [ ] T007 Define evidence schemas in `src/interfaces/campus_clone/domain/evidence.py`, following [data-model.md](design/data-model.md) for `Evidence.scope`, `Evidence.observed_at`, `Evidence.complete`, and `Evidence.fingerprint`.
+- [X] T007 Define evidence schemas in `src/interfaces/campus_clone/domain/evidence.py`, following [data-model.md](design/data-model.md) for `Evidence.scope`, `Evidence.observed_at`, `Evidence.complete`, and `Evidence.fingerprint`.
 - [ ] T008 Define immutable plan and approval schemas in `src/interfaces/campus_clone/domain/plan.py`, following [data-model.md](design/data-model.md) for `Plan.selection`, `Plan.evidence`, `Plan.mappings`, `Plan.actions`, `Plan.fingerprint`, `Approval.operator`, `Approval.destination`, `Approval.plan_fingerprint`, and `Approval.confirmation`.
 - [ ] T009 Define action and result schemas in `src/interfaces/campus_clone/domain/action.py`, following [data-model.md](design/data-model.md) for `Action.scope`, `Action.dependencies`, `Action.kind`, and `Result.status`.
 - [ ] T010 Implement source read-only and destination inventory interfaces in `src/interfaces/campus_clone/adapters/` using only verified SDK methods.
@@ -31,7 +31,7 @@ description: "Tasks for the campus fabric clone"
 - [ ] T013 [P] [US1] Test portal selection, review, authorization, and stable controls in `tests/e2e/web_portal/test_campus_clone.py`.
 - [ ] T014 [US1] Implement source and destination inventory and dependency collection in `src/interfaces/campus_clone/discovery/`.
 - [ ] T015 [US1] Implement read-only plan construction in `src/interfaces/campus_clone/planning/`.
-- [ ] T016 [US1] Integrate the destructive menu entry in `MistHelper.py` and `src/foundation/support/utils/operation_registry.py`.
+- [ ] T016 [US1] Integrate the destructive menu entry in `MistHelper.py` and `src/foundation/support/utils/operation_registry.py`. Menu 310 currently supports only an interactive address preview.
 - [ ] T017 [US1] Implement a protected portal review flow in `web_portal/routes/` and `web_portal/templates/` without weakening the existing destructive gate.
 
 ## Phase 4: User Story 2 - Apply safe destination changes
@@ -49,10 +49,10 @@ description: "Tasks for the campus fabric clone"
 
 **Independent test**: Translate a simulated dual-router fabric and compare its topology and policy references with the source.
 
-- [ ] T024 [P] [US3] Test IPv4 and IPv6 pools, overlaps, exhaustion, protected routes, and deterministic mappings in `tests/unit/campus_clone/domain/test_address_mapping.py`.
+- [X] T024 [P] [US3] Test IPv4 and IPv6 pools, overlaps, exhaustion, protected routes, and deterministic mappings in `tests/unit/campus_clone/domain/test_address_mapping.py` and `tests/unit/campus_clone/planning/test_address_allocation.py`.
 - [ ] T025 [P] [US3] Test templates, device mappings, BGP, BFD, policy references, and unsupported fields in `tests/integration/campus_clone/test_fabric_mapping.py`.
 - [X] T026 [US3] Define address mappings in `src/interfaces/campus_clone/domain/addressing/mapping.py`, following [data-model.md](design/data-model.md) for `AddressMapping.source`, `AddressMapping.destination`, `AddressMapping.collision_domain`, and `AddressMapping.provenance`.
-- [ ] T027 [US3] Implement address planning and conflict checks in `src/interfaces/campus_clone/planning/addressing/`.
+- [X] T027 [US3] Implement address planning and conflict checks in `src/interfaces/campus_clone/planning/addressing/`.
 - [ ] T028 [US3] Implement verified fabric, template, network, routing, and policy transformations in `src/interfaces/campus_clone/planning/`.
 - [ ] T029 [US3] Report supported reference-design deviations without changing the source design in `src/interfaces/campus_clone/planning/`.
 

@@ -1,0 +1,101 @@
+"""Check the terminal workflow with isolated sessions and no real Mist requests."""
+
+import logging
+from unittest.mock import Mock, patch
+
+import pytest
+
+import MistHelper
+from src.foundation.support.utils.operation_registry import OperationRegistry
+from src.interfaces.campus_clone.cli.__main__ import CampusConsole, main
+from src.mist.access.auth.operator.sessions.operator_sessions import OpenedSession, OperatorSessionService
+from web_portal.menu_registry import MENU_DESCRIPTIONS
+
+
+@pytest.fixture
+def operator(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    """Stop before worker creation while preserving the real prompt and planning paths."""
+    service = Mock(spec=OperatorSessionService)
+    service.open.return_value = OpenedSession(True, "authenticated", "private-session")
+    service.status.return_value = {"signed_in": True, "msp_operator": True}
+    monkeypatch.setattr(CampusConsole, "service", staticmethod(lambda: service))
+    monkeypatch.setattr("getpass.getpass", Mock(side_effect=["private-password", "private-code"]))
+    return service
+
+
+def test_private_menu_exclusions() -> None:
+    """Only an operator can start the private login. The shared portal runner cannot use it."""
+    menus = MistHelper.menu_actions
+    assert menus["310"].category == "interactive"
+    assert menus["310"].supports_fast is False
+    assert "310" not in OperationRegistry.safe_options(menus)
+    assert "310" not in OperationRegistry.interactive_safe_options(menus)
+    assert "310" not in MENU_DESCRIPTIONS
+
+
+@pytest.mark.parametrize("result", [0, 1])
+def test_private_cli_dispatch(operator: Mock, result: int) -> None:
+    """Preserve the preview result and never resolve a shared account target."""
+    args = MistHelper.build_argument_parser().parse_args(["--menu", "310", "--org", "unused", "--site", "unused"])
+    answers = ["1", "operator@example.com", "10.1.0.0/24", "192.0.2.0/23", "192.0.2.0/24", "-"]
+    with (
+        patch("builtins.input", side_effect=answers if not result else [EOFError]),
+        patch.object(MistHelper, "_resolve_cli_org_id", side_effect=AssertionError("shared organization")),
+        patch.object(MistHelper, "_resolve_cli_site_id", side_effect=AssertionError("shared site")),
+        patch.object(MistHelper, "_resolve_cli_device_id", side_effect=AssertionError("shared device")),
+        pytest.raises(SystemExit) as stopped,
+    ):
+        MistHelper.dispatch_main_mode(args)
+    assert stopped.value.code == result
+    operator.close_all.assert_called_once_with()
+
+
+def test_interactive_cancel(operator: Mock) -> None:
+    """Return to the menu on cancellation instead of terminating the SSH session."""
+    with patch("builtins.input", side_effect=EOFError):
+        MistHelper._execute_interactive_menu_action("310", MistHelper.menu_actions["310"].handler, True)
+    operator.open.assert_not_called()
+    operator.close_all.assert_called_once_with()
+
+
+def test_cli_preview(operator: Mock, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture) -> None:
+    """Show the proposed pair only in the terminal and always close the worker."""
+    caplog.set_level(logging.DEBUG)
+    answers = ["1", "operator@example.com", "10.1.0.0/24", "192.0.2.0/23", "192.0.2.0/24", "10.1.0.9"]
+    with patch("builtins.input", side_effect=answers):
+        assert main() == 0
+    terminal = capsys.readouterr().out
+    assert "10.1.0.9 -> 192.0.3.9" in terminal
+    assert "private-" not in terminal + caplog.text
+    assert "192.0." not in caplog.text
+    operator.close_all.assert_called_once_with()
+
+
+@pytest.mark.parametrize("stop", [EOFError, KeyboardInterrupt])
+def test_cli_cancel(operator: Mock, stop: type[BaseException], capsys: pytest.CaptureFixture[str]) -> None:
+    """Do not treat an interrupted host prompt as approval to omit the hosts."""
+    prompts = ["1", "operator@example.com", "10.1.0.0/24", "192.0.2.0/23", "192.0.2.0/24", stop]
+    with patch("builtins.input", side_effect=prompts):
+        assert main() != 0
+    assert "192.0.3.0/24" not in capsys.readouterr().out
+    operator.close_all.assert_called_once_with()
+
+
+def test_cli_expiry(operator: Mock, capsys: pytest.CaptureFixture[str]) -> None:
+    """Ignore an expired result even when the worker originally confirmed MSP access."""
+    operator.status.side_effect = [{"signed_in": True, "msp_operator": True}, {"signed_in": False}]
+    prompts = ["1", "operator@example.com", "10.1.0.0/24", "192.0.2.0/23", "192.0.2.0/24", "-"]
+    with patch("builtins.input", side_effect=prompts):
+        assert main() != 0
+    assert "192.0.3.0/24" not in capsys.readouterr().out
+    operator.close_all.assert_called_once_with()
+
+
+def test_login_refusal(operator: Mock, capsys: pytest.CaptureFixture[str]) -> None:
+    """Do not echo a worker failure or start a preview on a refused login."""
+    operator.open.return_value = OpenedSession(False, "private-failure")
+    with patch("builtins.input", side_effect=["1", "operator@example.com"]):
+        assert main() != 0
+    operator.status.assert_not_called()
+    assert "private-" not in capsys.readouterr().out
+    operator.close_all.assert_called_once_with()

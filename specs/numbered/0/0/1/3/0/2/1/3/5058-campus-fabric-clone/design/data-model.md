@@ -7,6 +7,8 @@
 The disconnected CLI selection records requested component categories after device selection.
 Those requests do not prove component support, dependency coverage, or write authorization.
 Cancellation discards the scope, devices, and component requests from the final outcome.
+The component and device selectors now use the `cli.requests` package.
+This move changes their logger names and the `__module__` values of their classes.
 
 The site template reference projection validates the site and organization identifiers.
 It records the gateway, network, router, and site template fields separately.
@@ -60,6 +62,10 @@ It uses request order and can report exhaustion when a different order might fit
 The batch does not verify its inventory or authorize a destination write.
 Address planning and translation records do not include configuration values in their default
 representations. Direct field access and serialization still expose those values.
+
+The terminal and portal use `LabPreview` for operator-supplied addresses in a single lab routing domain.
+The result contains ordered prefix pairs and optional host pairs. Its default representation omits both.
+The preview does not bind these values to a site, verified inventory, or a reviewed plan.
 
 ## Plan
 

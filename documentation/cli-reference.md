@@ -41,6 +41,45 @@ Warning: `--skip-ssl-verify` turns off certificate checking. An attacker on the
 network path can then read your Mist API token. Use the flag on a laboratory
 network alone, and never with a production token.
 
+## Campus fabric address preview
+
+Run `python MistHelper.py --menu 310` from the repository root.
+This command uses a private MSP login instead of the shared account.
+It ignores `--org`, `--site`, and `--device`. Neither test mode starts this preview.
+You can also select menu 310 in an existing session or run `python -m src.interfaces.campus_clone.cli`.
+For the browser procedure, see [Web Portal](wiki/Web-Portal.md#campus-fabric-address-preview).
+
+1. Select the Mist cloud.
+2. Enter your MSP email address and password at the prompts.
+3. If your account requires a verification code, enter the code.
+4. Enter up to 32 source prefixes in allocation order.
+5. Enter one lab pool in CIDR notation.
+6. Enter 1 to 128 protected lab prefixes. Include the management and transit routes.
+7. Enter up to 128 source host addresses. For no hosts, enter `-`.
+
+Separate entries with commas. Use IPv4 or IPv6 in one routing domain per preview.
+Use canonical network prefixes. Each field accepts up to 8192 characters.
+An empty required answer cancels the preview. The terminal closes its private session on exit.
+
+For example, use these values:
+
+| Input | Value |
+| --- | --- |
+| Source prefixes | `10.1.0.0/24,10.2.0.0/24` |
+| Lab pool | `172.20.0.0/22` |
+| Protected lab prefixes | `172.20.0.0/24` |
+| Router addresses | `10.1.0.1,10.2.0.2` |
+
+The preview proposes `172.20.1.1` and `172.20.2.2` for the routers.
+It excludes all source prefixes, protected routes, and previous proposals in this request.
+It selects the lowest available block of the same size for each prefix.
+If a prefix does not fit, the preview returns no address pairs.
+Try the largest prefixes first or select a larger pool.
+
+Caution: a missing protected route can cause an address conflict if you manually use a proposal.
+Check each proposal against the current lab inventory.
+The preview does not read site configuration, reserve addresses, or authorize a clone.
+
 ## Examples
 
 ```powershell

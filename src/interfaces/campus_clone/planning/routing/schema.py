@@ -64,7 +64,7 @@ class NetworkAccessFields:
             value = source[key]
             if not isinstance(value, dict) or set(value) - fields:
                 return False
-            if any(type(setting) is not bool for setting in value.values()):
+            if any(not isinstance(setting, bool) for setting in value.values()):
                 return False
         return True
 

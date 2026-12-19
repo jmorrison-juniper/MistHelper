@@ -4,8 +4,8 @@ import logging
 
 import pytest
 
-from src.interfaces.campus_clone.cli.component_selection import ComponentSelectionCli
 from src.interfaces.campus_clone.cli.models import SelectionStatus
+from src.interfaces.campus_clone.cli.requests.component_selection import ComponentSelectionCli
 
 
 class Console:

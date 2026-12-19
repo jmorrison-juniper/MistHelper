@@ -1,6 +1,9 @@
 # Validation Guide: Campus Fabric Clone
 
-The CLI and portal workflows are not implemented. The read-only selection components verify both
+The CLI and portal offer a manual address preview, not a clone.
+Use `python MistHelper.py --menu 310` or open `/operations/campus-clone` with an MSP account.
+For local tests, use the synthetic operator in `tests/e2e/web_portal/test_campus_clone.py`.
+The read-only selection components verify both
 site organizations and allow a device or device-type selection. They also collect requested
 component categories. A request does not establish support or identify dependencies.
 These components are not connected to a menu.
@@ -8,7 +11,14 @@ After selection, the CLI shows the source, destination, devices, and requested c
 This summary is not a clone plan and does not authorize writes.
 The current modules do not write to Mist.
 The destination write guarantees remain unresolved in issue #5065.
-Do not expose SDK-backed selection to operators until issue #5143 resolves SDK response logging.
+Do not expose SDK-backed selection until the worker verifies each organization through the selected MSP.
+
+The default analyzer excludes tests that import `mistapi`.
+Use this additional check for the selection test. Keep the required changed-file check.
+
+```powershell
+test-quality-analyzer --gate --config .github\test-quality-config.toml --baseline .github\test-quality-baseline.json --roots tests\integration\test_campus_clone_selection.py --include-mist-api --log-level WARNING
+```
 
 The address mapping planner records the supplied pool and relevant exclusions with each candidate.
 The supplied evidence reference does not prove that the pool is approved or the inventory is complete.

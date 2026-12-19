@@ -1,4 +1,4 @@
-"""Select candidate devices from a read-only source inventory."""
+"""Select candidate devices from a read-only source inventory for a clone request."""
 
 from __future__ import annotations
 
