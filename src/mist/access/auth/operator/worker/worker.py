@@ -20,6 +20,7 @@ import mistapi.__logger as sdk_logging  # The SDK module that holds the console,
 
 from src.interfaces.portals.licensing_comparison.api import ServiceContext
 from src.interfaces.portals.licensing_comparison.service import LicensingComparisonService
+from src.mist.access.auth.operator.identity.authorization import require_org_access
 from src.mist.access.auth.operator.identity.errors import OperatorAccessDenied, OperatorAuthenticationError
 from src.mist.access.auth.operator.identity.identity import OperatorIdentity
 from src.mist.access.auth.operator.identity.verifier import OperatorVerifier, build_self_fetcher
@@ -346,8 +347,10 @@ class OperatorWorker:
             raise ValueError("org_id is not a UUID")  # Reject a malformed org id
         if self._identity is None:  # Defensive check, the caller already verified the login
             raise OperatorAccessDenied("no verified identity")  # Fail closed
-        if not self._identity.has_org(org_id):  # A direct grant does not need MSP discovery.
-            self._require_msp_org_access(org_id)  # Only a complete MSP snapshot can grant this read.
+        try:  # A direct grant is checked by the shared helper and needs no MSP discovery.
+            require_org_access(self._identity, org_id)  # Raises when no direct privilege names the org
+        except OperatorAccessDenied:  # Only a complete MSP snapshot can grant this read.
+            self._require_msp_org_access(org_id)  # Discovery decides, and raises when it does not grant
         return spec.path_template.format(org_id=org_id)  # Expanded path for the granted org
 
     def _require_msp_org_access(self, org_id: str) -> None:
