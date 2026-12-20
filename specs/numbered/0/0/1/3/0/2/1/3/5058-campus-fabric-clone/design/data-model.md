@@ -115,6 +115,12 @@ It maps both `gateways` keys, their peers, and the policy subnets with the same 
 The optional `fabric` object contains `options` and `networks`. At least one must contain data.
 The shared preview resolves network names in virtual switches, routed networks, gateways, and policy terms against the supplied records.
 The same allocation translates the underlay, loopback, router ID, network subnets, and network gateways.
+The optional `templates` object keeps switch network maps and gateway network lists separate.
+It resolves BGP and neighbor references against each template's own `routing_policies`.
+It translates IPv4 or IPv6 custom service subnets and preserves named applications and categories.
+Each ordered gateway service rule requires an explicit action, supplied services, and local network tenants.
+The preview rejects unsupported commands, unresolved variables, service groups, and source resource identifiers.
+It cannot determine template inheritance, shared resource usage, or compatibility with a destination device.
 It rejects duplicate JSON keys, unsupported fields, and any address outside the supplied source prefixes.
 It is incomplete and does not authorize a write.
 Its default representation omits configuration. Direct access and serialization still expose it.

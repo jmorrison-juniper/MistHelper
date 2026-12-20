@@ -43,6 +43,11 @@ Build a shared, schema-driven clone workflow for the CLI and web portal. Separat
 
 ## Project Structure
 
+The `planning.composition` package keeps the existing composition classes in `__init__.py`.
+The move from `planning/composition.py` preserves the logger name and the `__module__` values.
+The template and application service modules use the same host and subnet translators as the site preview.
+Each template must supply its own networks and routing policies. No template can satisfy a missing reference in another template.
+
 The `domain.plan` package keeps the existing draft in `__init__.py`.
 The move from `domain/plan.py` preserves the logger name and the `__module__` values.
 The package holds the action, review, and approval schemas and a simulator for tests.

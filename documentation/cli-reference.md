@@ -55,7 +55,7 @@ For the browser procedure, see [Web Portal](wiki/Web-Portal.md#campus-fabric-add
 4. Enter up to 32 source prefixes in allocation order.
 5. Enter one lab pool in CIDR notation.
 6. Enter 1 to 128 protected lab prefixes. Include the management and transit routes.
-7. Enter up to 128 hosts, `fabric` for EVPN and networks, `bgp` for two gateways, or `-` for prefixes only.
+7. Enter up to 128 hosts, `fabric`, `bgp`, `templates`, or `-` for prefixes only.
 
 Separate entries with commas. Use IPv4 or IPv6 in one routing domain per preview.
 Use canonical network prefixes. Each field accepts up to 8192 characters.
@@ -113,8 +113,33 @@ The preview preserves policy order and explicit settings. It does not add missin
 Include each referenced routing policy by name. If neither gateway references a policy, use `"policies":{}`.
 An unsupported field, duplicate key, missing policy, or unmapped address stops the preview.
 To preview both groups, put `fabric`, `gateways`, and `policies` in the same JSON object.
-Both commands use the same allocation for all sections.
+All sections use the same allocation.
 The preview does not verify template inheritance, peer reachability, or lab connectivity.
+
+### Preview templates and application policies
+
+At the router prompt, enter `templates`. Use the example prefixes, pool, and protected route above.
+Enter one JSON line. You can include `fabric` and the gateway pair in the same object.
+
+Caution: the terminal displays your input. Do not enter credentials, keys, or complete exports.
+
+```json
+{"templates":{"network_templates":[{"name":"floor","networks":{"users":{"vlan_id":40,"subnet":"10.1.0.0/24","gateway":"10.1.0.1"}}}],"gateway_templates":[{"name":"branch","router_id":"10.2.0.2","networks":[{"name":"users","subnet":"10.1.0.0/24"}],"service_policies":[{"name":"lab","action":"allow","services":["tools"],"tenants":["users"]}]}],"services":[{"name":"tools","type":"custom","addresses":["10.2.0.64/26"]}]}}
+```
+
+The switch gateway becomes `172.20.1.1`. The router ID becomes `172.20.2.2`.
+The `tools` service matches `172.20.2.64/26`. The rule still permits `users` to access `tools`.
+
+Supply at least one switch or gateway template. For a switch, use `network_templates` with a network name map and numeric VLANs.
+For a gateway, use `gateway_templates` with a network list.
+Each template can contain named `bgp_config` sessions and `routing_policies`.
+Include each referenced network and routing policy in the same template.
+The preview does not combine templates or select one for a device.
+
+For gateway application policies, supply `services` with `custom` subnets, `apps`, or `app_categories`.
+Each rule needs a unique name, an `allow` or `deny` action, service names, and network names in `tenants`.
+The preview preserves rule order. It does not resolve service groups, user tenants, path preferences, or variables.
+Unsupported fields or missing references stop the preview. The preview does not change Mist.
 
 ## Examples
 

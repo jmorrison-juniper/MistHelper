@@ -80,11 +80,12 @@ class CampusConsole:
         sources = cls.ask("Source prefixes (1 to 32): ")
         pool = cls.ask("Lab pool (one prefix): ")
         protected = cls.ask("Protected lab prefixes, including management and transit routes (1 to 128): ")
-        hosts = cls.ask("Enter up to 128 hosts, fabric for EVPN and networks, bgp for two gateways, or - for none: ")
+        hosts = cls.ask("Enter up to 128 hosts, fabric, bgp, templates, or - for none: ")
         routing = ""
-        if hosts in ("bgp", "fabric"):
+        if hosts in ("bgp", "fabric", "templates"):
             print("Use only the campus preview format. Do not enter passwords, keys, or full device exports.")
-            routing = cls.ask("Enter one JSON line with fabric, gateways and policies, or both groups: ")
+            print("Include the networks and routing policies for each template. Supply services for application rules.")
+            routing = cls.ask("Enter one JSON line with fabric, templates, gateways and policies, or a combination: ")
             hosts = "-"
         print("Checking the source prefixes and excluding protected routes.")
         preview = LabPreview.build(sources, pool, protected, "" if hosts == "-" else hosts).with_routing(routing)

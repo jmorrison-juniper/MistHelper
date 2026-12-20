@@ -30,7 +30,11 @@ The worker must expose no write command. Selection and projected reads cannot au
 
 The operator process disables SDK output before login and again before each GET request.
 Menu 310 and the Operations portal use a private operator session for manual address, EVPN, network, and gateway previews.
-The optional JSON accepts `fabric`, the pair `gateways` and `policies`, or both groups.
+The optional JSON accepts `fabric`, the pair `gateways` and `policies`, and `templates` in any combination.
+The `templates` object accepts `network_templates` and `gateway_templates` lists and an optional `services` list.
+At least one template must contain settings. Reject unsupported fields rather than omit part of a configuration.
+Each service policy must name supplied services and local network tenants. Preserve the policy order.
+These records do not establish the inheritance order, device compatibility, or destination ownership.
 Each network reference must match one supplied network. This check does not prove live inventory completeness.
 The current SDK-backed selector is not available to operators.
 The `worker.campus` reader accepts `op=campus`, one `name`, and one `args` object.

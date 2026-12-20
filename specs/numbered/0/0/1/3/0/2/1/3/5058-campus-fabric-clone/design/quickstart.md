@@ -1,7 +1,9 @@
 # Validation Guide: Campus Fabric Clone
 
-The CLI and portal offer a manual address, EVPN, network, and LAN gateway preview, not a clone.
-Use `fabric` or `bgp` in menu 310 or the optional JSON field in Operations.
+The CLI and portal offer a manual address, EVPN, network, LAN gateway, and template preview, not a clone.
+Use `fabric`, `bgp`, or `templates` in menu 310 or the optional JSON field in Operations.
+Check the template example in the CLI guide. Verify the switch gateway, router ID, and custom service subnet.
+Remove a service definition. Verify that the portal reports the missing service and shows no partial result.
 Check that an omitted network stops the whole preview, even for a link outside a virtual switch.
 Verify both peer offsets, BFD settings, and routing policy prefixes against the same pool.
 If a policy reference is missing, verify that neither interface returns a partial pair.
@@ -29,13 +31,12 @@ The supplied evidence reference does not prove that the pool is approved or the 
 The planner does not verify destination state and does not authorize writes.
 
 The EVPN options preview translates explicit subnet fields and preserves supported BGP options.
-It preserves virtual-switch network references without resolving them.
+The combined preview checks virtual-switch network references against the supplied network list.
 The local schema specifies these instances for EX9200 switches only.
-The preview does not verify device models or network dependencies.
+The preview does not verify device models or live network dependencies.
 It rejects unsupported fields and does not add schema defaults.
 The preview is always incomplete. It does not prove inventory completeness, destination isolation,
-or safe writes. Fabric nodes, networks, templates, policies, and device attachments remain outside
-the preview.
+or safe writes. Live template inheritance and device attachments remain outside the preview.
 
 The separate network preview translates explicit subnets and gateways in a limited field subset.
 It rejects unknown fields and does not establish a safe destination or authorize writes.

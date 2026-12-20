@@ -46,15 +46,17 @@ Return to the preview tab and select **Check MSP access**.
 Enter source prefixes, one lab pool, and the protected lab prefixes.
 Include management and transit routes. Separate entries with commas.
 If you want to translate router addresses, enter them in the host field.
-For EVPN or LAN gateways, expand the example below the optional JSON field.
+For EVPN, LAN gateways, or templates, expand the example below the optional JSON field.
 Use `fabric` for EVPN options and networks. Include each referenced network once.
 For two gateways, enter both addresses, their BGP settings, and all referenced routing policies.
-To preview both groups, put `fabric`, `gateways`, and `policies` in one JSON object.
+Use `templates` for switch and gateway templates. Supply each template's own networks and routing policies.
+For application policies, supply named services and network tenants. The preview preserves the order of allow and deny rules.
+You can put `fabric`, `gateways`, `policies`, and `templates` in one JSON object.
 Do not enter credentials, keys, or complete device exports.
 Select **Calculate address pairs**.
 
 The preview keeps the prefix sizes and the host offsets.
-It uses one allocation for EVPN subnets, network gateways, BGP neighbors, and supported policy prefixes.
+It uses one allocation for EVPN subnets, network gateways, BGP neighbors, template router IDs, custom service subnets, and supported policy prefixes.
 It retains explicit BFD settings and the order of the policy terms.
 If a network reference does not match a supplied record, the preview shows no partial result.
 It does not verify the lab inventory, inherited settings, or peer reachability.

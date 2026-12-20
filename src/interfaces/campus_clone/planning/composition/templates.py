@@ -1,0 +1,141 @@
+"""Compose independent switch and gateway template previews with one lab allocation."""
+
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from src.interfaces.campus_clone.planning.composition.services import ApplicationServices, NamedRecords
+from src.interfaces.campus_clone.planning.routing.gateway.planner import GatewayBgpPlanner
+from src.interfaces.campus_clone.planning.routing.gateway.policy import GatewayPolicyPlanner
+from src.interfaces.campus_clone.planning.routing.gateway.schema import FabricDocument, GatewayDocument
+from src.interfaces.campus_clone.planning.routing.network import NetworkPreviewPlanner
+from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
+from src.interfaces.campus_clone.planning.routing.switch_bgp import SwitchBgpPlanner
+
+LOGGER = logging.getLogger(__name__)
+type Settings = dict[str, object]
+type NamedSettings = dict[str, Settings]
+
+
+class TemplateFields:
+    """Limit each template to fields with a verified translation rule."""
+
+    @staticmethod
+    def validate(record: Settings, switch: bool) -> None:
+        """Reject source identifiers, implicit defaults, and unsupported commands."""
+        common = {"name", "bgp_config", "routing_policies", "networks"}
+        allowed = common if switch else common | {"type", "router_id", "service_policies"}
+        if set(record) - allowed or len(record) == 1:
+            raise ValueError("Unsupported or missing template fields.")
+        if "type" in record and record["type"] not in ("spoke", "standalone"):
+            raise ValueError("Unsupported gateway template type.")
+        if "router_id" in record and not isinstance(record["router_id"], str):
+            raise ValueError("Invalid gateway router ID.")
+
+    @staticmethod
+    def named(value: object) -> Settings:
+        """Require explicit names for each BGP session, policy, and switch network."""
+        if not isinstance(value, dict) or not NetworkReferenceNames.network_labels(list(value)):
+            raise ValueError("Invalid template setting names.")
+        return value
+
+    @classmethod
+    def networks(cls, record: Settings, switch: bool) -> tuple[object, ...]:
+        """Normalize only the switch map keys. A switch VLAN must be explicit."""
+        if not switch:
+            return tuple(NamedRecords.index(record.get("networks", [])).values())
+        allowed = {"vlan_id", "subnet", "gateway", "subnet6", "gateway6", "isolation"}
+        rows = []
+        for name, fields in cls.named(record.get("networks", {})).items():
+            if not isinstance(fields, dict) or "vlan_id" not in fields or set(fields) - allowed:
+                raise ValueError("Invalid switch network fields.")
+            rows.append({"name": name, **fields})
+        return tuple(rows)
+
+    @staticmethod
+    def switch_terms(policy: Settings) -> None:
+        """Restrict validated gateway terms to fields and protocols shared by switches."""
+        terms = policy["terms"]
+        if not isinstance(terms, list):
+            raise ValueError("Invalid switch policy terms.")
+        for term in terms:
+            match = term.get("matching", {})
+            if "network" in match or "aggregate" in match.get("protocol", []):
+                raise ValueError("Unsupported switch match.")
+            if set(term.get("actions", {})) - {"accept"}:
+                raise ValueError("Unsupported switch action.")
+
+
+@dataclass(frozen=True)
+class TemplatePlanner:
+    """Use the site allocation but never borrow another template's local definitions."""
+
+    host: Callable[[str], str]
+    subnet: Callable[[str], str]
+    check_networks: Callable[[FabricDocument, NamedSettings, NamedSettings], None]
+
+    def preview(self, source: Settings) -> Settings:
+        """Return all supplied resources only after every template passes validation."""
+        LOGGER.info("Checking supplied switch and gateway templates.")
+        if set(source) - {"network_templates", "gateway_templates", "services"}:
+            raise ValueError("Unknown template section.")
+        services = NamedRecords.index(source.get("services", []))
+        service_names = set(services)
+        result: Settings = {}
+        if "services" in source:
+            result["services"] = [ApplicationServices.translate(item, self.subnet) for item in services.values()]
+        count = 0
+        for key in ("network_templates", "gateway_templates"):
+            if key in source:
+                records = NamedRecords.index(source[key])
+                result[key] = [
+                    self._template(row, key == "network_templates", service_names) for row in records.values()
+                ]
+                count += len(records)
+        if not count:
+            raise ValueError("Supply at least one template.")
+        LOGGER.debug("Translated %d templates and %d services.", count, len(services))
+        return result
+
+    def _template(self, record: Settings, switch: bool, services: set[str]) -> Settings:
+        """Preserve missing fields and keep all network and policy checks local."""
+        TemplateFields.validate(record, switch)
+        rows = TemplateFields.networks(record, switch)
+        sessions, policies = self._routing(record, switch)
+        self.check_networks(FabricDocument({}, rows), sessions, policies)
+        result = dict(record)
+        if "bgp_config" in record:
+            result["bgp_config"] = sessions
+        if "routing_policies" in record:
+            result["routing_policies"] = policies
+        router = record.get("router_id")
+        if isinstance(router, str):
+            result["router_id"] = self.host(router)
+        networks = [NetworkPreviewPlanner().preview(row, self.subnet, self.host).network for row in rows]
+        if "service_policies" in record:
+            names = {str(row["name"]) for row in networks}
+            result["service_policies"] = ApplicationServices.policies(record["service_policies"], services, names)
+        if "networks" in record:
+            result["networks"] = self._switch_networks(networks) if switch else networks
+        return result
+
+    @staticmethod
+    def _switch_networks(networks: list[Settings]) -> NamedSettings:
+        """Restore the Mist switch map without changing the translated records."""
+        return {str(row["name"]): {key: value for key, value in row.items() if key != "name"} for row in networks}
+
+    def _routing(self, record: Settings, switch: bool) -> tuple[NamedSettings, NamedSettings]:
+        """Validate policy names on both the BGP sessions and their individual neighbors."""
+        policies: NamedSettings = {}
+        for name, rule in TemplateFields.named(record.get("routing_policies", {})).items():
+            policy = GatewayPolicyPlanner.preview(rule, self.subnet).configuration
+            if switch:
+                TemplateFields.switch_terms(policy)
+            policies[name] = policy
+        sessions: NamedSettings = {}
+        planner = SwitchBgpPlanner() if switch else GatewayBgpPlanner()
+        for name, settings in TemplateFields.named(record.get("bgp_config", {})).items():
+            session = planner.preview(settings, self.host).configuration
+            GatewayDocument.require_policies(session, policies)
+            sessions[name] = session
+        return sessions, policies
