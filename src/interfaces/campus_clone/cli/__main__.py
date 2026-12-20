@@ -85,6 +85,7 @@ class CampusConsole:
         if hosts in ("bgp", "fabric", "templates"):
             print("Use only the campus preview format. Do not enter passwords, keys, or full device exports.")
             print("Include the networks and routing policies for each template. Supply services for application rules.")
+            print("For device_pairs under templates, use unique aliases. Match the type, model, and switch role.")
             routing = cls.ask("Enter one JSON line with fabric, templates, gateways and policies, or a combination: ")
             hosts = "-"
         print("Checking the source prefixes and excluding protected routes.")

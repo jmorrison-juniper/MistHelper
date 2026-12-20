@@ -162,6 +162,14 @@ SDK network GET with explicit page parameters. It is not connected to the operat
 Its result does not prove a consistent snapshot, complete dependencies, or write safety.
 The default representation omits network identifiers. Direct access and serialization expose them.
 
+## Supplied device pairs
+
+`templates.device_pairs` contains 1 to 256 ordered records when present. Each record has `source`, `destination`, and `template`.
+Each device profile has a unique alias in `name`, a `type`, and a `model`.
+Switches also require a known EVPN `role` other than `none`. Gateways cannot supply a switch role.
+The two profiles must match on type, model, and role. The template name must exist in the corresponding template family.
+The comparison does not prove device identity, port compatibility, live assignment, or access to a destination site.
+
 ## Approval
 
 `Approval.operator`, `Approval.destination`, and `Approval.plan_fingerprint` bind the authorization to one plan. `Approval.confirmation` must equal `CONFIRM`. Approval is single use.

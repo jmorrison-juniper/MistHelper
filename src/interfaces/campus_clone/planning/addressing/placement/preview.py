@@ -34,7 +34,7 @@ class LabPreview:
             routing = GatewayPairComposition(self.prefixes).preview(text)
         except TemplateReferenceError as error:
             message = str(error)
-            LOGGER.error("A required campus policy reference is missing.")
+            LOGGER.error("A campus device or policy reference failed validation.")
         except (ValueError, RecursionError):
             LOGGER.error("The campus configuration failed validation or address translation.")
             message = (
