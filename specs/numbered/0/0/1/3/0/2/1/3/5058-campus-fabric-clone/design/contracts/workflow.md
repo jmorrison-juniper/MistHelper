@@ -30,6 +30,10 @@ The worker must expose no write command. Selection and projected reads cannot au
 
 The operator process disables SDK output before login and again before each GET request.
 Menu 310 and the Operations portal use a private operator session for manual address, EVPN, network, and gateway previews.
+The portal requires both CSRF protection and a form proof for the original operator session.
+The proof cannot grant access without the live session. It does not contain the browser cookie.
+The tab hides the form and results before a page restore or a change to a hidden state.
+It checks the proof on return and every 15 seconds while visible. A failed check removes the private content.
 The optional JSON accepts `fabric`, the pair `gateways` and `policies`, and `templates` in any combination.
 The `templates` object accepts `network_templates` and `gateway_templates` lists and an optional `services` list.
 At least one template must contain settings. Reject unsupported fields rather than omit part of a configuration.

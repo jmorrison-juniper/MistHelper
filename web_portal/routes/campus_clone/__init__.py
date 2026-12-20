@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import hmac
 import logging
 
-from flask import Blueprint, Response, make_response, render_template, request
+from flask import Blueprint, Response, current_app, make_response, render_template, request
 
 from src.interfaces.campus_clone.planning.addressing.placement.preview import LabPreview, PreviewError
 from src.interfaces.portals.licensing_comparison.export.operator_access.operator_routes import (
@@ -13,7 +14,47 @@ from src.interfaces.portals.licensing_comparison.export.operator_access.operator
 )
 
 LOGGER = logging.getLogger(__name__)
-campus_clone_bp = Blueprint("campus_clone", __name__, template_folder="templates")
+campus_clone_bp = Blueprint(
+    "campus_clone",
+    __name__,
+    template_folder="templates",
+    static_folder="static",
+    static_url_path="/operations/campus-clone/assets",
+)
+
+
+class CampusSession:
+    """Tie the form to one login without exposing the operator cookie or account."""
+
+    @staticmethod
+    def binding() -> str:
+        """Separate this proof from the portal CSRF token and other signed values."""
+        token = OperatorPortalRuntime.token()
+        key = current_app.secret_key
+        if not token or not key:
+            raise RuntimeError("The campus session has no signing context.")
+        secret = key.encode() if isinstance(key, str) else key
+        return hmac.digest(secret, b"campus-preview\0" + token.encode(), "sha256").hex()
+
+    @classmethod
+    def matches(cls, values: list[str]) -> bool:
+        """Reject absent, repeated, or malformed proofs before comparison."""
+        if len(values) != 1 or not values[0].isascii():
+            return False
+        return hmac.compare_digest(values[0], cls.binding())
+
+    @classmethod
+    def check(cls) -> Response:
+        """Return no identity or configuration when a tab checks its original login."""
+        refusal = CampusPreview.refusal()
+        if refusal:
+            status = refusal[0]
+        else:
+            status = 204 if cls.matches(request.headers.getlist("X-Campus-Binding")) else 403
+        response = make_response("", status)
+        response.cache_control.no_store = True
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
 
 
 class CampusPreview:
@@ -45,7 +86,9 @@ class CampusPreview:
             return cls._render(200)
         fields = ("sources", "pool", "protected", "hosts")
         form = request.form
-        unexpected = set(form) - {*fields, "routing", "csrf_token"}
+        if not CampusSession.matches(form.getlist("campus_binding")):
+            return cls._render(403, "The MSP session changed. Open a new preview from Operations.")
+        unexpected = set(form) - {*fields, "routing", "csrf_token", "campus_binding"}
         if unexpected or len(form.getlist("routing")) > 1 or any(len(form.getlist(key)) != 1 for key in fields):
             return cls._render(400, "Submit one value per field. Reload the form and try again.")
         LOGGER.info("Preparing a manual campus address preview.")
@@ -64,7 +107,8 @@ class CampusPreview:
     @staticmethod
     def _render(status: int, message: str = "", preview: LabPreview | None = None) -> Response:
         """Keep all results out of browser and proxy caches."""
-        page = render_template("campus_clone.html", status=status, message=message, preview=preview)
+        binding = CampusSession.binding() if status in (200, 400, 422) else None
+        page = render_template("campus_clone.html", status=status, message=message, preview=preview, binding=binding)
         response = make_response(page, status)
         response.cache_control.no_store = True
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -72,3 +116,4 @@ class CampusPreview:
 
 
 campus_clone_bp.add_url_rule("/operations/campus-clone", "preview", CampusPreview.page, methods=["GET", "POST"])
+campus_clone_bp.add_url_rule("/operations/campus-clone/session", "session", CampusSession.check, methods=["GET"])

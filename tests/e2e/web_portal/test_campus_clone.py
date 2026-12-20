@@ -18,6 +18,14 @@ from tests.integration.web_portal.licensing_comparison.access.test_operator_rout
 PAGE = "/operations/campus-clone"
 
 
+def form_proofs(html: bytes) -> dict[str, str]:
+    """Use the actual browser proofs so the test never constructs a valid session binding."""
+    return {
+        "csrf_token": re.findall(rb'name="csrf-token" content="([^"]+)"', html)[0].decode(),
+        "campus_binding": re.findall(rb'name="campus_binding" value="([^"]+)"', html)[0].decode(),
+    }
+
+
 def test_operator_sign_in_is_required(flask_app: Flask, monkeypatch: pytest.MonkeyPatch) -> None:
     """A shared portal account never permits a browser to open the address form."""
     client = flask_app.test_client()
@@ -49,10 +57,10 @@ def test_protected_preview_and_expiry(operator_client: tuple[FlaskClient, Mock])
     page = client.get(PAGE)
     assert page.status_code == 200
     status.assert_called_once_with("synthetic-session")
-    token = re.findall(rb'name="csrf-token" content="([^"]+)"', page.data)[0].decode()
+    proofs = form_proofs(page.data)
     fields = {"sources": "10.1.0.0/24", "pool": "192.0.2.0/23", "protected": "192.0.2.0/24", "hosts": "10.1.0.2"}
-    assert client.post(PAGE, data=fields).status_code == 400
-    fields["csrf_token"] = token
+    assert client.post(PAGE, data={**fields, "campus_binding": proofs["campus_binding"]}).status_code == 400
+    fields.update(proofs)
     response = client.post(PAGE, data=fields)
     assert response.status_code == 200
     assert b"192.0.3.2" in response.data and b"192.0.3.0/24" in response.data
@@ -62,6 +70,26 @@ def test_protected_preview_and_expiry(operator_client: tuple[FlaskClient, Mock])
     expired = client.post(PAGE, data=fields)
     assert expired.status_code == 401
     assert b"192.0." not in expired.data and b"10.1." not in expired.data
+
+
+def test_replacement_login_cannot_use_prior_form(operator_client: tuple[FlaskClient, Mock]) -> None:
+    """A valid second MSP login in the same browser cannot submit the previous operator's data."""
+    client, _ = operator_client
+    proofs = form_proofs(client.get(PAGE).data)
+    headers = {"X-Campus-Binding": proofs["campus_binding"]}
+    check = client.get(PAGE + "/session", headers=headers)
+    assert check.status_code == 204 and check.data == b""
+    assert check.cache_control.no_store is True
+    client.set_cookie(SESSION_COOKIE_NAME, "different-session")
+    assert client.get(PAGE + "/session", headers=headers).status_code == 403
+    fields = {"sources": "10.1.0.0/24", "pool": "192.0.2.0/23", "protected": "192.0.2.0/24", "hosts": ""}
+    refused = client.post(PAGE, data={**fields, **proofs})
+    assert refused.status_code == 403
+    assert b"192.0.3.0" not in refused.data and b"10.1.0." not in refused.data
+    assert b"campus-form" not in refused.data
+    assert client.post(PAGE, data={**fields, "csrf_token": proofs["csrf_token"]}).status_code == 403
+    fresh = form_proofs(client.get(PAGE).data)
+    assert client.post(PAGE, data={**fields, **fresh}).status_code == 200
 
 
 def test_deny_unverified_msp_and_remote_http(operator_client: tuple[FlaskClient, Mock]) -> None:
@@ -80,10 +108,10 @@ def test_deny_unverified_msp_and_remote_http(operator_client: tuple[FlaskClient,
 def test_session_ends_during_calculation(operator_client: tuple[FlaskClient, Mock]) -> None:
     """Discard the result if the session expires after submission."""
     client, status = operator_client
-    token = re.findall(rb'name="csrf-token" content="([^"]+)"', client.get(PAGE).data)[0].decode()
+    proofs = form_proofs(client.get(PAGE).data)
     fields = {"sources": "10.1.0.0/24", "pool": "192.0.2.0/23", "protected": "192.0.2.0/24", "hosts": ""}
     status.side_effect = [{"signed_in": True, "msp_operator": True}, {"signed_in": False}]
-    response = client.post(PAGE, data={**fields, "csrf_token": token})
+    response = client.post(PAGE, data={**fields, **proofs})
     assert response.status_code == 401
     assert b"192.0.3.0/24" not in response.data
     assert response.cache_control.no_store is True
@@ -92,11 +120,11 @@ def test_session_ends_during_calculation(operator_client: tuple[FlaskClient, Moc
 def test_no_routing_input_disclosure(operator_client: tuple[FlaskClient, Mock]) -> None:
     """Reject duplicate fields and malformed routing input without returning even the prefix result."""
     client, _ = operator_client
-    token = re.findall(rb'name="csrf-token" content="([^"]+)"', client.get(PAGE).data)[0].decode()
+    proofs = form_proofs(client.get(PAGE).data)
     fields = {"sources": "10.1.0.0/24", "pool": "192.0.2.0/23", "protected": "192.0.2.0/24", "hosts": ""}
     private = '{"private-value":1}'
     for routing, status in (([private, private], 400), (private, 422)):
-        response = client.post(PAGE, data={**fields, "csrf_token": token, "routing": routing})
+        response = client.post(PAGE, data={**fields, **proofs, "routing": routing})
         assert response.status_code == status
         assert b"private-value" not in response.data
         assert b"192.0.3.0/24" not in response.data
@@ -173,3 +201,53 @@ def check_template_example(page: Page) -> None:
     page.get_by_test_id("campus-preview").click()
     expect(page.get_by_test_id("campus-notice")).to_contain_text("Supply each service")
     expect(page.get_by_test_id("campus-result")).to_have_count(0)
+
+
+@pytest.mark.parametrize("trigger", ["focus", "timer", "replacement"])
+def test_open_preview_expires(
+    page: Page, campus_server: str, flask_app: Flask, monkeypatch: pytest.MonkeyPatch, trigger: str
+) -> None:
+    """Revocation clears a displayed result and unsent edits without a manual reload."""
+    service = flask_app.extensions[RUNTIME_KEY].bridge.service
+    monkeypatch.setattr(service, "_worker_factory", SyntheticLicensingWorker)
+    opened = service.open("operator@example.invalid", "synthetic-password")
+    assert opened.ok is True
+    try:
+        if trigger == "timer":
+            page.clock.install()
+        page.context.add_cookies([{"name": SESSION_COOKIE_NAME, "value": opened.token, "url": campus_server}])
+        page.goto(campus_server + PAGE)
+        page.get_by_test_id("campus-sources").fill("10.1.0.0/24")
+        page.get_by_test_id("campus-pool").fill("192.0.2.0/23")
+        page.get_by_test_id("campus-protected").fill("192.0.2.0/24")
+        page.get_by_test_id("campus-preview").click()
+        expect(page.get_by_test_id("campus-result")).to_contain_text("192.0.3.0/24")
+        page.get_by_test_id("campus-hosts").fill("10.1.0.23")
+    finally:
+        service.close(opened.token)
+    if trigger == "replacement":
+        check_replacement_login(page, campus_server, flask_app)
+    elif trigger == "timer":
+        page.clock.fast_forward(16000)
+    else:
+        page.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(page.get_by_test_id("campus-expired")).to_be_visible()
+    expect(page.get_by_test_id("campus-form")).to_have_count(0)
+    expect(page.get_by_test_id("campus-result")).to_have_count(0)
+    assert "192.0.3.0/24" not in page.content()
+
+
+def check_replacement_login(page: Page, campus_server: str, flask_app: Flask) -> None:
+    """A new valid session must not reveal a previous tab after a page restore."""
+    service = flask_app.extensions[RUNTIME_KEY].bridge.service
+    page.evaluate("window.dispatchEvent(new Event('pagehide'))")
+    expect(page.get_by_test_id("campus-result")).to_be_hidden()
+    replacement = service.open("operator@example.invalid", "synthetic-password")
+    assert replacement.ok is True
+    try:
+        page.context.add_cookies([{"name": SESSION_COOKIE_NAME, "value": replacement.token, "url": campus_server}])
+        with page.expect_response(campus_server + PAGE + "/session") as check:
+            page.evaluate("window.dispatchEvent(new Event('pageshow'))")
+        assert check.value.status == 403
+    finally:
+        service.close(replacement.token)
