@@ -467,7 +467,7 @@ usaddress==0.5.16
     # via usaddress-scourgify
 usaddress-scourgify==0.7.1
     # via misthelper
-uv==0.13.9
+uv==0.13.17
     # via misthelper
 virtualenv==21.15.11
     # via pre-commit
