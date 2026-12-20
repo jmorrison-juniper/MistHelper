@@ -43,6 +43,12 @@ Use HTTPS or a local loopback connection. Shared environment mode cannot provide
 If the portal requests an MSP account, use the sign-in link in a new tab.
 Return to the preview tab and select **Check MSP access**.
 
+Enable JavaScript for the campus preview.
+The portal hides the form and results when you leave the tab.
+It checks the original MSP session when you return and every 15 seconds while the tab stays visible.
+If the session changes, expires, or fails verification, the portal removes the form and results.
+Open a new preview from Operations.
+
 Enter source prefixes, one lab pool, and the protected lab prefixes.
 Include management and transit routes. Separate entries with commas.
 If you want to translate router addresses, enter them in the host field.

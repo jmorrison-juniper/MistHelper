@@ -10,9 +10,15 @@
   <a class="btn btn-primary" href="{{ url_for('licensing_comparison.operator_sign_in') }}" target="_blank" rel="noopener" data-testid="campus-sign-in">Open MSP sign-in in a new tab</a>
   <a class="btn btn-outline-secondary" href="{{ url_for('.preview') }}" data-testid="campus-recheck">Check MSP access</a>
   {% elif status in (200, 400, 422) %}
+  <p role="alert" class="alert alert-warning" data-testid="campus-expired" hidden>
+    The portal cannot verify the original MSP session. Open a new preview from Operations.
+  </p>
+  <noscript>Enable JavaScript to check the MSP session before you use this form.</noscript>
+  <div id="campus-private" data-session-url="{{ url_for('.session') }}" hidden>
   <p>Use one address family per preview. Separate entries with commas. Include management and transit routes in the protected list.</p>
   <form method="post" autocomplete="off" action="{{ url_for('.preview') }}" data-testid="campus-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="campus_binding" value="{{ binding }}">
     {% for key, label, example in [
         ('sources', 'Source prefixes (up to 32)', '10.10.0.0/24, 10.20.0.0/24'),
         ('pool', 'Lab pool', '192.0.0.0/16'),
@@ -68,6 +74,10 @@
     <p>Check each proposal against the current destination routes. This preview cannot authorize a clone.</p>
   </div>
   {% endif %}
+  </div>
   {% endif %}
 </section>
+{% endblock %}
+{% block extra_scripts %}
+{% if binding %}<script defer src="{{ url_for('.static', filename='session.js') }}"></script>{% endif %}
 {% endblock %}
