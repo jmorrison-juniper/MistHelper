@@ -56,6 +56,10 @@ For EVPN, LAN gateways, or templates, expand the example below the optional JSON
 Use `fabric` for EVPN options and networks. Include each referenced network once.
 For two gateways, enter both addresses, their BGP settings, and all referenced routing policies.
 Use `templates` for switch and gateway templates. Supply each template's own networks and routing policies.
+To compare devices, include `device_pairs` under `templates`. The example shows a switch pair.
+Give each device a unique alias. Match the type, model, and switch role.
+For gateways, omit the role and select a gateway template.
+The portal does not verify live device compatibility or assign templates.
 For application policies, supply named services and network tenants. The preview preserves the order of allow and deny rules.
 You can put `fabric`, `gateways`, `policies`, and `templates` in one JSON object.
 Do not enter credentials, keys, or complete device exports.

@@ -193,6 +193,8 @@ def check_template_example(page: Page) -> None:
     expect(result).to_contain_text("192.0.2.64/26")
     expect(result).to_contain_text('"router_id": "192.0.2.2"')
     expect(result).to_contain_text('"action": "allow"')
+    expect(result).to_contain_text('"name": "lab-access"')
+    expect(result).to_contain_text('"template": "floor"')
     expect(result).not_to_contain_text("10.20.0.")
     page.get_by_test_id("campus-sources").fill("10.10.0.0/24,10.20.0.0/24")
     page.get_by_test_id("campus-pool").fill("192.0.0.0/16")

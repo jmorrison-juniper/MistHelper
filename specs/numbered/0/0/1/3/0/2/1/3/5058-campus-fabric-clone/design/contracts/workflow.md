@@ -37,6 +37,9 @@ It checks the proof on return and every 15 seconds while visible. A failed check
 The optional JSON accepts `fabric`, the pair `gateways` and `policies`, and `templates` in any combination.
 The `templates` object accepts `network_templates` and `gateway_templates` lists and an optional `services` list.
 At least one template must contain settings. Reject unsupported fields rather than omit part of a configuration.
+Optional `templates.device_pairs` compares source and destination profiles against a supplied template of the same device type.
+Reject repeated aliases across both sides, different models or switch roles, and missing template references.
+Preserve the pair order. Do not interpret a match as a device assignment.
 Each service policy must name supplied services and local network tenants. Preserve the policy order.
 These records do not establish the inheritance order, device compatibility, or destination ownership.
 Each network reference must match one supplied network. This check does not prove live inventory completeness.

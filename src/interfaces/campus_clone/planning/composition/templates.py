@@ -4,6 +4,7 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from src.interfaces.campus_clone.planning.composition.devices import DevicePairs
 from src.interfaces.campus_clone.planning.composition.services import ApplicationServices, NamedRecords
 from src.interfaces.campus_clone.planning.routing.gateway.planner import GatewayBgpPlanner
 from src.interfaces.campus_clone.planning.routing.gateway.policy import GatewayPolicyPlanner
@@ -77,23 +78,24 @@ class TemplatePlanner:
     def preview(self, source: Settings) -> Settings:
         """Return all supplied resources only after every template passes validation."""
         LOGGER.info("Checking supplied switch and gateway templates.")
-        if set(source) - {"network_templates", "gateway_templates", "services"}:
+        if set(source) - {"network_templates", "gateway_templates", "services", "device_pairs"}:
             raise ValueError("Unknown template section.")
         services = NamedRecords.index(source.get("services", []))
         service_names = set(services)
         result: Settings = {}
         if "services" in source:
             result["services"] = [ApplicationServices.translate(item, self.subnet) for item in services.values()]
-        count = 0
-        for key in ("network_templates", "gateway_templates"):
+        names: dict[str, set[str]] = {"switch": set(), "gateway": set()}
+        for key, family in (("network_templates", "switch"), ("gateway_templates", "gateway")):
             if key in source:
                 records = NamedRecords.index(source[key])
-                result[key] = [
-                    self._template(row, key == "network_templates", service_names) for row in records.values()
-                ]
-                count += len(records)
+                result[key] = [self._template(row, family == "switch", service_names) for row in records.values()]
+                names[family] = set(records)
+        count = len(names["switch"]) + len(names["gateway"])
         if not count:
             raise ValueError("Supply at least one template.")
+        if "device_pairs" in source:
+            result["device_pairs"] = DevicePairs.preview(source["device_pairs"], names)
         LOGGER.debug("Translated %d templates and %d services.", count, len(services))
         return result
 

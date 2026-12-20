@@ -134,12 +134,27 @@ Supply at least one switch or gateway template. For a switch, use `network_templ
 For a gateway, use `gateway_templates` with a network list.
 Each template can contain named `bgp_config` sessions and `routing_policies`.
 Include each referenced network and routing policy in the same template.
-The preview does not combine templates or select one for a device.
+The preview does not combine templates or assign one to a device.
 
 For gateway application policies, supply `services` with `custom` subnets, `apps`, or `app_categories`.
 Each rule needs a unique name, an `allow` or `deny` action, service names, and network names in `tenants`.
 The preview preserves rule order. It does not resolve service groups, user tenants, path preferences, or variables.
 Unsupported fields or missing references stop the preview. The preview does not change Mist.
+
+### Compare devices for a template
+
+At the router prompt, enter `templates`. Use the same prefixes, pool, and protected route as above.
+Add `device_pairs` to the `templates` object. Use a unique alias for each device, not an address or a Mist identifier.
+
+```json
+{"templates":{"network_templates":[{"name":"floor","networks":{"users":{"vlan_id":40,"subnet":"10.1.0.0/24"}}}],"device_pairs":[{"template":"floor","source":{"name":"live-access","type":"switch","model":"EX4400-48P","role":"access"},"destination":{"name":"lab-access","type":"switch","model":"EX4400-48P","role":"access"}}]}}
+```
+
+The preview keeps the `floor` reference and both aliases. The `users` subnet becomes `172.20.1.0/24`.
+Use the same type and model on both sides. For switches, supply the same EVPN role.
+For gateways, use `type` value `gateway` and a name from `gateway_templates`. Omit `role` for gateways.
+You can reference the same template in multiple pairs. You cannot reuse a device alias, even with different capitalization.
+The preview checks only the supplied values. It does not verify ports, hardware compatibility, site ownership, or live assignments.
 
 ## Examples
 

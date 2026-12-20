@@ -123,7 +123,9 @@ def test_template_review_in_menu(operator: Mock, capsys: pytest.CaptureFixture[s
     templates = (
         '{"templates":{"network_templates":[{"name":"floor","networks":{"blue":{"vlan_id":7,'
         '"subnet6":"2001:db8:1::/80","gateway6":"2001:db8:1::7"}}}],'
-        '"services":[{"name":"tools","type":"custom","addresses":["2001:db8:1::/112"]}]}}'
+        '"services":[{"name":"tools","type":"custom","addresses":["2001:db8:1::/112"]}],'
+        '"device_pairs":[{"template":"floor","source":{"name":"live","type":"switch","role":"core","model":"QFX5120"},'
+        '"destination":{"name":"lab","type":"switch","role":"core","model":"QFX5120"}}]}}'
     )
     answers = ["1", "operator@example.com", "2001:db8:1::/64", "2001:db8:2::/63", "2001:db8:2::/64"]
     with patch("builtins.input", side_effect=[*answers, "templates", templates]):
@@ -131,6 +133,8 @@ def test_template_review_in_menu(operator: Mock, capsys: pytest.CaptureFixture[s
     terminal = capsys.readouterr().out
     assert '"gateway6": "2001:db8:2:1::7"' in terminal
     assert '"2001:db8:2:1::/112"' in terminal
+    assert '"name": "lab"' in terminal
+    assert terminal.count('"role": "core"') == 2
     assert '"gateways"' not in terminal
     operator.close_all.assert_called_once_with()
 

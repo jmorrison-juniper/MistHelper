@@ -64,6 +64,82 @@ def campus_templates(template_routing: tuple[dict[str, object], dict[str, object
     }
 
 
+def test_device_pairs_keep_template_scope_and_order(
+    campus_templates: dict[str, object], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Check both gateway peers and a switch against the correct template family."""
+    caplog.set_level(logging.DEBUG)
+    switch = {"type": "switch", "model": "EX4400-48P", "role": "access"}
+    gateway = {"type": "gateway", "model": "SRX345"}
+    pairs = [
+        {
+            "source": {**device, "name": f"live-{label}"},
+            "destination": {**device, "name": f"lab-{label}"},
+            "template": name,
+        }
+        for device, label, name in (
+            (gateway, "west", "branch"),
+            (switch, "floor", "floor"),
+            (gateway, "east", "branch"),
+        )
+    ]
+    campus_templates["device_pairs"] = pairs
+    preview = LabPreview.build("10.1.0.0/24,10.2.0.0/24", "172.20.0.0/22", "172.20.0.0/24", "")
+    result = preview.with_routing(json.dumps({"templates": campus_templates}))
+    translated = json.loads(result.routing)["templates"]
+    assert translated["device_pairs"] == pairs
+    assert translated["gateway_templates"][0]["router_id"] == "172.20.2.2"
+    assert all(value not in caplog.text + repr(result) for value in ("live-west", "lab-east", "EX4400-48P"))
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"model": "EX4100-48P"},
+        {"role": "border"},
+        {"role": "unknown"},
+        {"type": "gateway"},
+        {"name": "LIVE-ONE"},
+        {"name": "10.2.0.1"},
+        {"id": "private-marker"},
+        {"model": None},
+    ],
+)
+def test_invalid_device_pair_hides_the_whole_preview(
+    campus_templates: dict[str, object], change: dict[str, object]
+) -> None:
+    """Reject an unsafe pair without returning the caller's private fields."""
+    source = {"name": "live-one", "model": "EX4400-48P", "type": "switch", "role": "access"}
+    destination = {**source, "name": "lab-one", **change}
+    campus_templates["device_pairs"] = [{"source": source, "destination": destination, "template": "floor"}]
+    preview = LabPreview.build("10.1.0.0/24,10.2.0.0/24", "172.20.0.0/22", "172.20.0.0/24", "")
+    with pytest.raises(PreviewError, match="device") as failure:
+        preview.with_routing(json.dumps({"templates": campus_templates}))
+    assert failure.value.__context__ is None
+    assert "private-marker" not in str(failure.value)
+    assert preview.routing == ""
+
+
+@pytest.mark.parametrize("case", ["missing", "wrong-family", "duplicate", "reverse", "empty", "null", "role"])
+def test_device_assignment_must_be_unambiguous(campus_templates: dict[str, object], case: str) -> None:
+    """Do not borrow switch templates or reuse either endpoint for a second assignment."""
+    source = {"name": "live-a", "model": "SRX345", "type": "gateway"}
+    if case == "role":
+        source["role"] = "access"
+    target = {**source, "name": "lab-a"}
+    name = {"wrong-family": "floor", "missing": "unsupplied"}.get(case, "branch")
+    pair = {"source": source, "destination": target, "template": name}
+    pairs = [pair]
+    if case == "duplicate":
+        pairs.append({**pair, "source": {**source, "name": "live-b"}})
+    if case == "reverse":
+        pairs.append({**pair, "source": target, "destination": source})
+    campus_templates["device_pairs"] = {"empty": [], "null": None}.get(case, pairs)
+    preview = LabPreview.build("10.1.0.0/24,10.2.0.0/24", "172.20.0.0/22", "172.20.0.0/24", "")
+    with pytest.raises(PreviewError, match="device"):
+        preview.with_routing(json.dumps({"templates": campus_templates}))
+
+
 def test_template_relationships(campus_templates: dict[str, object], caplog: pytest.LogCaptureFixture) -> None:
     """Keep template boundaries, policy order, BFD, VLANs, and subnet offsets in one preview."""
     caplog.set_level(logging.DEBUG)

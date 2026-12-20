@@ -11,7 +11,7 @@ from src.interfaces.campus_clone.planning.routing.schema import NetworkReference
 
 
 class TemplateReferenceError(ValueError):
-    """Report only fixed reference failures, never a value from a template."""
+    """Report only fixed reference failures, never a value from a template or device."""
 
 
 @dataclass(frozen=True, repr=False)
