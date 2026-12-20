@@ -1,6 +1,7 @@
 """Check compatible read-only fabric previews against one address mapping."""
 
 import json
+import logging
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -10,11 +11,130 @@ import pytest
 from src.interfaces.campus_clone.discovery.evpn.factory import EvpnDiscoveryFactory
 from src.interfaces.campus_clone.discovery.evpn.schemas.records.scope import EvpnTopologyScope
 from src.interfaces.campus_clone.domain.addressing.address_translation import AddressTranslation
+from src.interfaces.campus_clone.planning.addressing.placement.preview import LabPreview, PreviewError
 from src.interfaces.campus_clone.planning.composition import NetworkDependencyComposition
 from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsPlanner
 from src.interfaces.campus_clone.planning.routing.gateway.planner import GatewayBgpPlanner
 from src.interfaces.campus_clone.planning.routing.network import NetworkPreviewPlanner
 from src.interfaces.campus_clone.planning.routing.switch_bgp import SwitchBgpError, SwitchBgpPlanner
+
+
+@pytest.fixture
+def template_routing() -> tuple[dict[str, object], dict[str, object]]:
+    """Share the same peer and prefix rule across the two template kinds."""
+    session = {
+        "type": "external",
+        "local_as": 64512,
+        "networks": ["users"],
+        "neighbors": {"10.2.0.1": {"neighbor_as": 64513, "import_policy": "edge"}},
+    }
+    policy = {"terms": [{"matching": {"prefix": ["10.1.0.128/25"]}, "actions": {"accept": True}}]}
+    return session, policy
+
+
+@pytest.fixture
+def campus_templates(template_routing: tuple[dict[str, object], dict[str, object]]) -> dict[str, object]:
+    """Use the same network name in separate switch and gateway scopes."""
+    session, policy = template_routing
+    switch = {
+        "bgp_config": {"uplink": session},
+        "routing_policies": {"edge": policy},
+        "name": "floor",
+        "networks": {"users": {"vlan_id": 30, "subnet": "10.1.0.0/24", "gateway": "10.1.0.1"}},
+    }
+    gateway = {
+        "bgp_config": {"transit": {**session, "via": "lan", "bfd_multiplier": 4}},
+        "routing_policies": {"edge": policy},
+        "name": "branch",
+        "type": "spoke",
+        "router_id": "10.2.0.2",
+        "networks": [{"name": "users", "subnet": "10.2.0.0/24"}],
+        "service_policies": [
+            {"name": "first", "action": "deny", "services": ["restricted"], "tenants": ["users"]},
+            {"name": "second", "action": "allow", "services": ["office"], "tenants": ["users"]},
+        ],
+    }
+    return {
+        "network_templates": [switch],
+        "gateway_templates": [gateway],
+        "services": [
+            {"name": "restricted", "type": "custom", "addresses": ["10.2.0.64/26"]},
+            {"name": "office", "type": "apps", "apps": ["office365"]},
+        ],
+    }
+
+
+def test_template_relationships(campus_templates: dict[str, object], caplog: pytest.LogCaptureFixture) -> None:
+    """Keep template boundaries, policy order, BFD, VLANs, and subnet offsets in one preview."""
+    caplog.set_level(logging.DEBUG)
+    text = json.dumps(
+        {"templates": campus_templates, "fabric": {"options": {"underlay": {"subnet": "10.2.0.0/26"}}, "networks": []}}
+    )
+    preview = LabPreview.build("10.1.0.0/24,10.2.0.0/24", "172.20.0.0/22", "172.20.0.0/24", "")
+    result = preview.with_routing(text)
+    expected = text.replace("10.1.0.", "172.20.1.").replace("10.2.0.", "172.20.2.")
+    assert json.loads(result.routing) == json.loads(expected)
+    assert all(value not in caplog.text + repr(result) for value in ("office365", "restricted", "172.20.", "10.2."))
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ('"name": "users"', '"name": "other"'),
+        ('"edge": {', '"other": {'),
+        ('"action": "deny"', '"action": "accept"'),
+        ('"tenants": ["users"]', '"tenants": ["missing"]'),
+        ('"services": ["office"]', '"services": ["missing"]'),
+        ('"name": "office"', '"name": "restricted"'),
+        ('"apps": ["office365"]', '"apps": ["office365", "office365"]'),
+        ('"apps": ["office365"]', '"apps": []'),
+        ('"type": "apps"', '"type": "urls"'),
+        ('"addresses": ["10.2.0.64/26"]', '"addresses": [null]'),
+        ('"addresses": ["10.2.0.64/26"]', '"addresses": ["10.2.0.64/26", "10.2.0.64/26"]'),
+        ('"name": "second"', '"name": "first"'),
+        ('"type": "spoke"', '"type": "other"'),
+        ('"type": "apps"', '"type": "custom"'),
+        ('"vlan_id": 30', '"vlan_id": true'),
+        ('"vlan_id": 30', '"vlan_id": 30, "name": "override"'),
+        ('"accept": true', '"next_term": true'),
+        ('"router_id": "10.2.0.2"', '"router_id": null'),
+        ("10.2.0.64/26", "10.3.0.64/26"),
+        ('"via": "lan"', '"via": "lan", "auth_key": "private-value"'),
+    ],
+)
+def test_block_invalid_template(campus_templates: dict[str, object], before: str, after: str) -> None:
+    """Do not resolve a missing local reference against a different template or expose partial results."""
+    text = json.dumps({"templates": campus_templates})
+    preview = LabPreview.build("10.1.0.0/24,10.2.0.0/24", "172.20.0.0/22", "172.20.0.0/24", "")
+    with pytest.raises(PreviewError, match="template") as caught:
+        preview.with_routing(text.replace(before, after, 1))
+    assert caught.value.__context__ is None
+    assert "private-value" not in str(caught.value)
+    assert preview.routing == ""
+
+
+@pytest.mark.parametrize(
+    "section",
+    [
+        None,
+        {},
+        {"services": []},
+        {"switches": []},
+        {"network_templates": {"name": "wrong shape"}},
+        {"network_templates": [{"name": "floor", "networks": []}]},
+        {"network_templates": [{"name": "floor", "networks": {"users": {"subnet": "10.1.0.0/24"}}}]},
+        {"gateway_templates": [{"name": "edge", "additional_config_cmds": ["private-value"]}]},
+        {"gateway_templates": [{"name": "{{branch}}", "router_id": "10.1.0.1"}]},
+    ],
+)
+def test_bad_template_section_blocks_fabric(section: object) -> None:
+    """A valid EVPN section must not hide an invalid or unsupported template."""
+    fabric = {"options": {"underlay": {"subnet": "10.1.0.0/25"}}, "networks": []}
+    preview = LabPreview.build("10.1.0.0/24", "192.0.2.0/23", "192.0.2.0/24", "")
+    with pytest.raises(PreviewError, match="template") as caught:
+        preview.with_routing(json.dumps({"fabric": fabric, "templates": section}))
+    assert "private-value" not in str(caught.value)
+    assert preview.routing == ""
 
 
 def test_discovered_topology_options_feed_the_incomplete_preview() -> None:

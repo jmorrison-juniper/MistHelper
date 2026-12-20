@@ -19,6 +19,7 @@ from src.interfaces.campus_clone.planning.addressing.placement.core import (
     SlotPlacer,
 )
 from src.interfaces.campus_clone.planning.addressing.validation import PlanningInputBuilder
+from src.interfaces.campus_clone.planning.composition.templates import TemplatePlanner
 from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsPlanner, EvpnOptionsSchema
 from src.interfaces.campus_clone.planning.mapping import AddressMappingPlanner
 from src.interfaces.campus_clone.planning.routing.gateway.planner import GatewayBgpPlanner
@@ -57,12 +58,7 @@ class GatewayPairComposition:
     def _gateway(self, document: GatewayDocument, settings: object) -> dict[str, object]:
         """Require the policy definitions for the gateway and each translated peer."""
         result = GatewayBgpPlanner().preview(settings, self.translate_host).configuration
-        document.require_policies(result)
-        neighbors = result["neighbors"]
-        if not isinstance(neighbors, dict):
-            raise ValueError("Invalid translated neighbors")
-        for peer in neighbors.values():
-            document.require_policies(peer)
+        document.require_policies(result, document.policies)
         return result
 
     def preview(self, text: str) -> str:
@@ -83,6 +79,9 @@ class GatewayPairComposition:
         result: dict[str, object] = {"gateways": gateways, "policies": policies} if gateways else {}
         if document.fabric is not None:
             result["fabric"] = self._fabric(document.fabric)
+        if document.templates is not None:
+            planner = TemplatePlanner(self.translate_host, self._subnet, NetworkDependencyComposition.require_all)
+            result["templates"] = planner.preview(document.templates)
         LOGGER.debug("Translated %d LAN gateways and %d routing policies.", len(gateways), len(policies))
         return json.dumps(result, indent=2, ensure_ascii=True, allow_nan=False)
 

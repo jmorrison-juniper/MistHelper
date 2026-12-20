@@ -9,6 +9,7 @@ from ipaddress import ip_network
 from src.interfaces.campus_clone.planning.addressing.rules import AddressPoolExhaustedError
 from src.interfaces.campus_clone.planning.addressing.schemas import LabAddressRequest, ProtectedPrefix
 from src.interfaces.campus_clone.planning.composition import AddressPlanningComposition, GatewayPairComposition
+from src.interfaces.campus_clone.planning.routing.gateway.schema import TemplateReferenceError
 
 LOGGER = logging.getLogger(__name__)
 
@@ -31,14 +32,18 @@ class LabPreview:
             return self
         try:
             routing = GatewayPairComposition(self.prefixes).preview(text)
+        except TemplateReferenceError as error:
+            message = str(error)
+            LOGGER.error("A required campus policy reference is missing.")
         except (ValueError, RecursionError):
             LOGGER.error("The campus configuration failed validation or address translation.")
+            message = (
+                "Check the EVPN options, network references, LAN gateway pair, BGP and BFD settings, "
+                "named policies, templates, application services, and source prefixes."
+            )
         else:
             return LabPreview(self.prefixes, self.hosts, routing)
-        raise PreviewError(
-            "Check the EVPN options, network references, LAN gateway pair, BGP and BFD settings, "
-            "named policies, and source prefixes."
-        )
+        raise PreviewError(message)
 
     @classmethod
     def build(cls, sources: str, pool: str, protected: str, hosts: str) -> LabPreview:

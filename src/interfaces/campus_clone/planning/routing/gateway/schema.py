@@ -1,12 +1,17 @@
 """Validate the secret-free subset of the Mist gateway BGP schema for via=lan."""
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import ClassVar
 
 from src.interfaces.campus_clone.planning.routing.gateway.errors import GatewayBgpError
 from src.interfaces.campus_clone.planning.routing.gateway.rules import GatewayAddress, GatewayBgpValue
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
+
+
+class TemplateReferenceError(ValueError):
+    """Report only fixed reference failures, never a value from a template."""
 
 
 @dataclass(frozen=True, repr=False)
@@ -34,6 +39,7 @@ class GatewayDocument:
     gateways: dict[str, object]
     policies: dict[str, object]
     fabric: FabricDocument | None
+    templates: dict[str, object] | None = None
 
     @staticmethod
     def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -52,12 +58,25 @@ class GatewayDocument:
         if not isinstance(data, dict):
             raise ValueError("Invalid gateway preview fields")
         fabric = FabricDocument.parse(data.pop("fabric")) if "fabric" in data else None
-        if fabric is not None and not data:
-            return cls({}, {}, fabric)
-        return cls._pair(data, fabric)
+        templates = cls._templates(data)
+        if not data and (fabric is not None or templates):
+            return cls({}, {}, fabric, templates)
+        return cls._pair(data, fabric, templates)
+
+    @staticmethod
+    def _templates(data: dict[str, object]) -> dict[str, object] | None:
+        """Distinguish an absent section from an empty or null template selection."""
+        if "templates" not in data:
+            return None
+        templates = data.pop("templates")
+        if not isinstance(templates, dict) or not templates:
+            raise ValueError("Supply a nonempty template object.")
+        return templates
 
     @classmethod
-    def _pair(cls, data: dict[str, object], fabric: FabricDocument | None) -> GatewayDocument:
+    def _pair(
+        cls, data: dict[str, object], fabric: FabricDocument | None, templates: dict[str, object] | None
+    ) -> GatewayDocument:
         """Keep the two-router requirement independent of optional EVPN settings."""
         if set(data) != {"gateways", "policies"}:
             raise ValueError("Supply both gateways and their policies.")
@@ -66,14 +85,18 @@ class GatewayDocument:
             raise ValueError("The preview requires two gateways")
         if not isinstance(policies, dict) or not all(NetworkReferenceNames.label(name) for name in policies):
             raise ValueError("Invalid routing policy names")
-        return cls(gateways, policies, fabric)
+        return cls(gateways, policies, fabric, templates)
 
-    def require_policies(self, settings: dict[str, object]) -> None:
+    @staticmethod
+    def require_policies(settings: dict[str, object], policies: Mapping[str, object]) -> None:
         """Reject missing policy references on a gateway or one of its neighbors."""
         fields = ("import", "export", "import_policy", "export_policy")
-        for key in fields:
-            if key in settings and settings[key] not in self.policies:
-                raise ValueError("A routing policy is missing")
+        neighbors = settings.get("neighbors", {})
+        if not isinstance(neighbors, dict):
+            raise ValueError("Invalid translated neighbors")
+        for record in (settings, *neighbors.values()):
+            if any(key in record and record[key] not in policies for key in fields):
+                raise TemplateReferenceError("Supply each routing policy in the same gateway pair or template.")
 
 
 class GatewayBgpSchema:

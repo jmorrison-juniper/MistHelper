@@ -144,8 +144,32 @@ def test_browser_preview(page: Page, campus_server: str, flask_app: Flask, monke
         expect(page.get_by_test_id("campus-routing-result")).to_contain_text("192.0.3.128/25")
         expect(page.get_by_test_id("campus-routing-result")).not_to_contain_text("10.1.0.")
         assert page.url == campus_server + PAGE
+        check_template_example(page)
     finally:
         service.close(opened.token)
     page.goto(campus_server + PAGE)
     expect(page.get_by_test_id("campus-form")).to_have_count(0)
     expect(page.get_by_test_id("campus-sign-in")).to_be_visible()
+
+
+def check_template_example(page: Page) -> None:
+    """Submit the visible help example so a stale template format fails in the browser."""
+    page.get_by_test_id("campus-routing-summary").click()
+    example = page.get_by_test_id("campus-routing-example").locator("pre").inner_text()
+    page.get_by_test_id("campus-sources").fill("10.10.0.0/24,10.20.0.0/24")
+    page.get_by_test_id("campus-pool").fill("192.0.0.0/16")
+    page.get_by_test_id("campus-protected").fill("192.0.0.0/24")
+    page.get_by_test_id("campus-routing").fill(example)
+    page.get_by_test_id("campus-preview").click()
+    result = page.get_by_test_id("campus-routing-result")
+    expect(result).to_contain_text("192.0.2.64/26")
+    expect(result).to_contain_text('"router_id": "192.0.2.2"')
+    expect(result).to_contain_text('"action": "allow"')
+    expect(result).not_to_contain_text("10.20.0.")
+    page.get_by_test_id("campus-sources").fill("10.10.0.0/24,10.20.0.0/24")
+    page.get_by_test_id("campus-pool").fill("192.0.0.0/16")
+    page.get_by_test_id("campus-protected").fill("192.0.0.0/24")
+    page.get_by_test_id("campus-routing").fill(example.replace('"services":["tools"]', '"services":["missing"]'))
+    page.get_by_test_id("campus-preview").click()
+    expect(page.get_by_test_id("campus-notice")).to_contain_text("Supply each service")
+    expect(page.get_by_test_id("campus-result")).to_have_count(0)
