@@ -50,6 +50,15 @@ The operator worker does not yet dispatch these commands. They are available onl
 | `organizations` | `msp_id` | `id`, `name` |
 | `sites` | `msp_id`, `org_id` | `id`, `name` |
 | `devices` | `msp_id`, `org_id`, `site_id` | `id`, `type` |
+| `templates` | `msp_id`, `org_id`, `site_id` | `field`, `state`, `id`, `derived_ids` |
+
+The template reply reports `complete=false`. It preserves `missing`, `null`, and `present` for each direct reference.
+For gateway, network, and site templates, `derived_ids` lists observed identifiers in response order, not inheritance order.
+For a router template, `derived_ids` is null because the reader has no verified lookup.
+The reader verifies the operator, MSP, organization, site, and direct references before each derived GET and before release.
+A changed reference, access failure, foreign record, duplicate identifier, or inconsistent page invalidates the entire result.
+The three lists together must contain at most 2,000 identifiers and fit the reply limit.
+No template configuration leaves the worker. These observations cannot authorize a write.
 
 The reader checks the current login and selected MSP before it lists organizations.
 Each site page requires a new organization membership check.

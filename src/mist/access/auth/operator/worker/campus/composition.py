@@ -18,6 +18,7 @@ from src.mist.access.auth.operator.identity.errors import OperatorAuthentication
 from src.mist.access.auth.operator.identity.identity import OperatorIdentity
 from src.mist.access.auth.operator.worker.campus.grants import OperatorGrants
 from src.mist.access.auth.operator.worker.campus.schema import AccessDenied, CampusRequest, CampusRows
+from src.mist.access.auth.operator.worker.campus.templates import TemplateReads
 
 LOGGER = logging.getLogger(__name__)
 
@@ -91,25 +92,26 @@ class CampusReads:
             return {"ok": False, "reason": "invalid_campus_request"}
         LOGGER.info("Reading campus selection choices for %s.", request.name)
         try:
-            rows = self._read(request)
-            reply = rows.reply(request.name)
+            reply = self._read(request)
         except (AccessDenied, OperatorAuthenticationError):
             LOGGER.error("Campus operator or selected scope no longer matches.")
             return {"ok": False, "reason": "campus_access_denied"}
         except (ValueError, OSError, RequestException) as error:
             LOGGER.error("Campus selection read failed with %s.", type(error).__name__)
             return {"ok": False, "reason": "campus_read_failed"}
-        LOGGER.debug("Prepared %d campus selection choices.", len(rows.entries))
+        LOGGER.debug("Prepared the bounded campus reply for %s.", request.name)
         return reply
 
-    def _read(self, request: CampusRequest) -> CampusRows:
-        """Dispatch only the four command shapes checked by the request schema."""
+    def _read(self, request: CampusRequest) -> dict[str, object]:
+        """Dispatch only command shapes checked by the request schema."""
         grants = OperatorGrants(self._session, self._operator)
         if request.name == "msps":
-            return grants.current()
+            return grants.current().reply(request.name)
         scope = ScopeReads(self._session, grants)
         if request.name == "organizations":
-            return scope.organizations(request.scope[0])
+            return scope.organizations(request.scope[0]).reply(request.name)
         if request.name == "sites":
-            return scope.sites(request.scope[0], request.scope[1])
-        return scope.devices(request.scope[0], request.scope[1], request.scope[2])
+            return scope.sites(request.scope[0], request.scope[1]).reply(request.name)
+        if request.name == "templates":
+            return TemplateReads(self._session, scope.sites).read(request).reply()
+        return scope.devices(request.scope[0], request.scope[1], request.scope[2]).reply(request.name)

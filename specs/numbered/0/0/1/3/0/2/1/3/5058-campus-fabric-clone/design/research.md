@@ -17,23 +17,48 @@
 - **Evidence**: `src/operations/execution/firmware_policy/recovery/backup.py` binds backup proof to a plan and verifies it before application.
 - **Alternative**: Confirm only the selected organization. Reject it because scope or destination state can change after review.
 
-## Mist SDK candidates
+## Mist SDK contracts
 
-The repository index `scripts/menu_api_map/reference/sdk_index.json` lists candidate methods. Their installed signatures, schemas, and guarantees remain unverified.
+The review compared the installed `mistapi` 0.64.1 methods with `documentation/mist-api-openapi31json.json`.
+Each method takes `mist_session` first. The tables omit that argument.
+The GET methods below use `mist_get`. The last column names the HTTP 200 schema, not a completeness guarantee.
 
-| Scope | Candidate methods |
-| - | - |
-| MSP organizations | `api.v1.msps.orgs.listMspOrgs`, `searchMspOrgs`, `getMspOrg` |
-| Sites | `api.v1.orgs.sites.listOrgSites`, `searchOrgSites`, `api.v1.sites.sites.getSiteInfo` |
-| EVPN topologies | `api.v1.orgs.evpn_topologies.listOrgEvpnTopologies`, `getOrgEvpnTopology`, `createOrgEvpnTopology` and site equivalents |
-| Networks | `api.v1.orgs.networks.listOrgNetworks`, `createOrgNetwork` |
-| Gateway templates | `api.v1.orgs.gatewaytemplates.listOrgGatewayTemplates`, `getOrgGatewayTemplate`, `createOrgGatewayTemplate` |
-| Network templates | `api.v1.orgs.networktemplates` methods |
-| Site templates | `api.v1.orgs.sitetemplates.listOrgSiteTemplates` |
+| GET method | Remaining arguments | Schema |
+| - | - | - |
+| `getSelf` | None | `admin` |
+| `listMspOrgs` | `msp_id` | `org_list` |
+| `listOrgSites` | `org_id, limit=None, page=None` | `sites` |
+| `getSiteInfo` | `site_id` | `site` |
+| `getSiteSetting` | `site_id` | `site_setting` |
+| `listSiteDevices` | `site_id, type=None, name=None, limit=None, page=None` | `config_devices` |
+| `getSiteDevice` | `site_id, device_id` | `mist_device` |
+| `listOrgEvpnTopologies` | `org_id, for_site=None, limit=None, page=None` | `evpn_topologies_response` |
+| `getOrgEvpnTopology` | `org_id, evpn_topology_id` | `evpn_topology` |
+| `listSiteEvpnTopologies` | `site_id, limit=None, page=None` | `evpn_topologies_response` |
+| `getSiteEvpnTopology` | `site_id, evpn_topology_id` | `evpn_topology` |
+| `listSiteGatewayTemplatesDerived` | `site_id, resolve=None` | `gateway_templates` |
+| `listSiteNetworkTemplatesDerived` | `site_id, resolve=None` | `network_template` |
+| `listSiteSiteTemplatesDerived` | `site_id, resolve=None` | `site_templates` |
 
-Switch template and routing policy coverage is not yet established. The organization clone endpoint is not a safe substitute without source-write and destination-conflict evidence.
+Each organization list below takes `org_id, limit=None, page=None`. Each detail GET takes `org_id` and the specified key.
+The list schema contains an array of the detail records.
 
-The installed `mistapi` 0.64.1 exposes `listMspOrgs(mist_session, msp_id)`, `listOrgSites(mist_session, org_id, limit, page)`, and `getSiteInfo(mist_session, site_id)`. It also exposes `createOrgEvpnTopology`, `createOrgNetwork`, and `createOrgGatewayTemplate`, each with `mist_session`, `org_id`, and `body` parameters. The EVPN create implementation calls `mist_post` without a conditional-create parameter. This inspection does not establish server-side uniqueness or isolation guarantees.
+| List GET | Detail GET | Key | List and detail schemas |
+| - | - | - | - |
+| `listOrgGatewayTemplates` | `getOrgGatewayTemplate` | `gatewaytemplate_id` | `gateway_templates`, `gateway_template` |
+| `listOrgNetworkTemplates` | `getOrgNetworkTemplate` | `networktemplate_id` | `network_templates`, `network_template` |
+| `listOrgNetworks` | `getOrgNetwork` | `network_id` | `networks`, `network` |
+| `listOrgServices` | `getOrgService` | `service_id` | `services`, `service` |
+| `listOrgServicePolicies` | `getOrgServicePolicy` | `servicepolicy_id` | `org_service_policies`, `org_service_policy` |
+| `listOrgSiteTemplates` | `getOrgSiteTemplate` | `sitetemplate_id` | `site_templates`, `site_template` |
+
+The GET paths, operation names, summaries, and descriptions mention service groups in the two service policy operations.
+They do not establish a separate lookup for service groups, path preferences, or router templates.
+Keep these dependencies unresolved. Do not substitute a gateway template or a single service.
+
+The SDK checks `next` in an object or computes a continuation from `X-Page-Total`, `X-Page-Limit`, and `X-Page-Page`.
+An absent continuation alone does not prove that the reader received all records.
+Check page counts, ownership, and duplicate identifiers. Separate GET requests do not form an atomic snapshot.
 
 The installed `listSiteDevices` method accepts `type`, `limit`, and `page`. Set `type="all"`
 to include the supported device types. A live GET returned paging headers and device identifiers.
@@ -51,11 +76,10 @@ no `routertemplate` match. These name checks do not exclude an operation with a 
 The installed `getOrgTemplate` documentation identifies a WLAN template, not a router template.
 The local API schema describes `routertemplate_id` and
 `gatewaytemplate_id` as separate site fields used by gateways. Do not treat them as equivalent.
-The local OpenAPI file lists site-level derived gateway and network template GET endpoints.
-The installed SDK exposes `listSiteGatewayTemplatesDerived(mist_session, site_id, resolve=None)`
-and `listSiteNetworkTemplatesDerived(mist_session, site_id, resolve=None)`. Their response
-semantics and use for dependency discovery remain unverified. Neither identifies a separate
-router-template endpoint.
+The derived gateway and site template schemas specify arrays.
+For network templates, the GET description says list, but `Networktemplate` references the object schema `network_template`.
+Earlier live GETs returned arrays. The reader accepts only bounded arrays and rejects a single object.
+It cannot infer inheritance order, exclusive ownership, or a complete configuration from these observations.
 The installed SDK omits the `resolve` query parameter when passed `False`. The local API contract
 does not state its default. Do not claim that these calls return unresolved values.
 The installed SDK can log a JSON response body on an HTTP error. The derived template reader
@@ -80,7 +104,8 @@ With mistapi 0.64.1, a password session has no API token to rotate after HTTP 42
 The override raises `RuntimeError`, which the SDK retry handler expects, instead of `IndexError`.
 It preserves SDK token rotation when a token exists. Recheck this private contract for SDK updates.
 This repair applies only to the isolated operator session, not to other SDK sessions.
-One live GET for each derived endpoint returned HTTP 200 and a list of objects for one site.
+Live GETs for derived gateway and network templates returned HTTP 200 and lists of objects for one site.
+The derived site template method has synthetic coverage only.
 Each returned object had a nonempty `id` and `org_id`, but none had `site_id` or `template_id`.
 A second GET for each endpoint found unique UUID identifiers and matching organization identifiers
 in every returned object. Neither response had a paging-total header or a next link.
@@ -136,6 +161,14 @@ The local `createSiteEvpnTopology` example also contains `overwrite=true`. The s
 The local site settings schema includes management credentials, SSH keys, arbitrary variables, routing policies, and EVPN options. Do not log or persist the raw settings response. A clone plan needs an explicit field allowlist and a separate secret-handling design before it can process these fields.
 
 ## Unresolved write safety
+
+Source inspection identified eight POST methods. The review did not send a POST request.
+`createOrgEvpnTopology`, `createOrgGatewayTemplate`, `createOrgNetworkTemplate`, `createOrgNetwork`,
+`createOrgService`, `createOrgServicePolicy`, and `createOrgSiteTemplate` take `org_id, body`.
+`createSiteEvpnTopology` takes `site_id, body`. Each HTTP 200 response uses the corresponding detail schema.
+The contracts list HTTP 400, 401, 403, 404, and 429, but not 409 or 412.
+None of these SDK methods accepts a conditional create parameter. The SDK can retry a POST after HTTP 429.
+Issue #5065 blocks live creation and attachment. A second GET cannot prevent a concurrent change.
 
 The available API index does not prove atomic create-if-absent behavior, name uniqueness, or isolation from existing sites. A recheck alone cannot prevent an external concurrent write. Each resource adapter must prove a server-side guarantee or remain disabled. Local locking alone cannot protect against other clients.
 
