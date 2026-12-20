@@ -29,6 +29,7 @@ class Responses:
         self.site = {"id": SITE, "org_id": ORG, "name": "West"}
         self.detail = self.site.copy()
         self.devices = [{"id": DEVICE, "site_id": SITE, "type": "gateway", "notes": "private-marker"}]
+        self.templates: dict[str, object] = {"gateway": [], "network": [], "site": []}
 
     def read(self, uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
         """Reject any read that does not belong to this exact MSP."""
@@ -39,8 +40,11 @@ class Responses:
             f"/api/v1/orgs/{ORG}/sites": [self.site],
             f"/api/v1/sites/{SITE}": self.detail,
             f"/api/v1/sites/{SITE}/devices": self.devices[:100],
+            **{f"/api/v1/sites/{SITE}/{kind}templates/derived": value for kind, value in self.templates.items()},
         }
         data = rows[uri]
+        if uri.endswith("templates/derived"):
+            return SimpleNamespace(status_code=200, proxy_error=False, headers={}, data=data, next=None)
         total = len(data) if isinstance(data, list) else 1
         if uri.endswith("/devices"):
             assert query and query["type"] == "all"
@@ -127,6 +131,74 @@ def test_revoked_access_discards_page_one() -> None:
     source.devices = [{**source.devices[0], "id": str(UUID(int=index))} for index in range(100, 201)]
     assert source.run("devices", SCOPE) == {"ok": False, "reason": "campus_access_denied"}
     assert source.paths[-2:] == [f"/api/v1/sites/{SITE}/devices", "/api/v1/self"]
+
+
+def test_template_evidence_keeps_explicit_and_derived_ids_separate(caplog: pytest.LogCaptureFixture) -> None:
+    """Do not infer inheritance from a missing assignment or an additional derived template."""
+    caplog.set_level(logging.DEBUG)
+    source = Responses()
+    source.detail.update({"gatewaytemplate_id": DEVICE, "sitetemplate_id": None})
+    record = {"id": OTHER, "org_id": ORG, "notes": "private-marker"}
+    source.templates.update(gateway=[record, {**record, "id": DEVICE}], network=[record])
+    assert source.run("templates", SCOPE) == {
+        "ok": True,
+        "complete": False,
+        "rows": [
+            {"field": "gatewaytemplate_id", "state": "present", "id": DEVICE, "derived_ids": [OTHER, DEVICE]},
+            {"field": "networktemplate_id", "state": "missing", "id": None, "derived_ids": [OTHER]},
+            {"field": "routertemplate_id", "state": "missing", "id": None, "derived_ids": None},
+            {"field": "sitetemplate_id", "state": "null", "id": None, "derived_ids": []},
+        ],
+    }
+    chain = ["/api/v1/self", f"/api/v1/msps/{MSP}/orgs", f"/api/v1/orgs/{ORG}/sites", f"/api/v1/sites/{SITE}"]
+    expected = [
+        path for kind in ("gateway", "network", "site") for path in [*chain, f"{chain[-1]}/{kind}templates/derived"]
+    ]
+    assert source.paths == expected + chain
+    assert not any(text in caplog.text for text in (OTHER, DEVICE, SITE, ORG, "private-marker"))
+
+
+@pytest.mark.parametrize("change", ["grant", "reference", "owner", "proxy"])
+def test_template_evidence_discards_changed_scope(change: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Discard the earlier lookups even if the last read changes the available evidence."""
+    source = Responses()
+    original = source.read
+
+    def changing_read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Change one field after the last derived read and before the final site check."""
+        response = original(uri, query)
+        if uri.endswith("/sitetemplates/derived"):
+            if change == "grant":
+                source.profile["privileges"] = []
+            elif change == "reference":
+                source.detail["networktemplate_id"] = OTHER
+            elif change == "owner":
+                source.detail["org_id"] = OTHER
+            else:
+                response.proxy_error = True
+        return response
+
+    monkeypatch.setattr(source, "read", changing_read)
+    result = source.run("templates", SCOPE)
+    assert result["ok"] is False and "rows" not in result
+    assert f"/api/v1/sites/{SITE}/sitetemplates/derived" in source.paths
+
+
+@pytest.mark.parametrize(
+    "records",
+    [
+        {"id": DEVICE, "org_id": ORG},
+        [{"id": DEVICE, "org_id": OTHER}],
+        [{"id": DEVICE, "org_id": ORG, "site_id": OTHER}],
+        [{"id": DEVICE, "org_id": ORG, "error": "private-marker"}],
+        [{"id": str(UUID(int=index)), "org_id": ORG} for index in range(1600)],
+    ],
+)
+def test_template_read_rejects_ambiguous_or_oversized_results(records: object) -> None:
+    """Never truncate a template list or unwrap an unproven singleton response."""
+    source = Responses()
+    source.templates["network"] = records
+    assert source.run("templates", SCOPE) == {"ok": False, "reason": "campus_read_failed"}
 
 
 def test_completed_challenge_and_matching_administrator_allow_selection() -> None:

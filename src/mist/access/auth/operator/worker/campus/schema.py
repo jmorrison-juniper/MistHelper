@@ -24,6 +24,7 @@ class CampusRequest:
         "organizations": ("msp_id",),
         "sites": ("msp_id", "org_id"),
         "devices": ("msp_id", "org_id", "site_id"),
+        "templates": ("msp_id", "org_id", "site_id"),
     }
 
     @classmethod
@@ -59,7 +60,11 @@ class CampusRows:
         rows = [{"id": identifier, label: text} for identifier, text in self.entries]
         if any(text is not None and len(text) > 256 for _, text in self.entries):
             raise ValueError("Campus label too long.")
-        reply = {"ok": True, "rows": rows}
+        return self.bounded({"ok": True, "rows": rows})
+
+    @staticmethod
+    def bounded(reply: dict[str, object]) -> dict[str, object]:
+        """Apply one wire limit to selections and template evidence."""
         if len(json.dumps(reply, ensure_ascii=True)) > 60_000:  # Keep the entire ASCII reply within one worker line.
             raise ValueError("Campus reply too large.")
         return reply

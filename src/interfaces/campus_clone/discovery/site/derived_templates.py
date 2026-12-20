@@ -7,11 +7,14 @@ Do not bind these lookups to an SDK session before that protection is establishe
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from uuid import UUID
 
 from requests import RequestException
+
+from src.interfaces.campus_clone.discovery.site.site_list.rules.paging.headers import HeaderRules
+from src.interfaces.campus_clone.discovery.site.site_list.schema.errors import SiteDiscoveryError
 
 
 class DerivedTemplateError(ValueError):
@@ -20,12 +23,13 @@ class DerivedTemplateError(ValueError):
 
 @dataclass(frozen=True)
 class DerivedTemplateInventory:
-    """Record identifiers from two unproven derived template lists."""
+    """Keep each template family separate without assuming inheritance order."""
 
     site_id: str = field(repr=False)
     org_id: str = field(repr=False)
     gateway_template_ids: tuple[str, ...] = field(repr=False)
     network_template_ids: tuple[str, ...] = field(repr=False)
+    site_template_ids: tuple[str, ...] = field(repr=False)
     complete: bool = field(init=False, default=False)
 
     @property
@@ -34,15 +38,44 @@ class DerivedTemplateInventory:
         return False
 
 
+class DerivedTemplatePage:
+    """Check optional paging evidence even when the SDK cannot construct a next link."""
+
+    @staticmethod
+    def has_metadata(headers: object) -> bool:
+        """Reject ambiguous header sets before deciding whether paging applies."""
+        if not isinstance(headers, Mapping) or not all(isinstance(key, str) for key in headers):
+            raise DerivedTemplateError("Invalid derived template headers")
+        names = {key.lower() for key in headers}
+        if "link" in names or len(names) != len(headers):
+            raise DerivedTemplateError("Ambiguous derived template headers")
+        return any(name.startswith("x-page-") for name in names)
+
+    @classmethod
+    def require_single(cls, response: object, count: int) -> None:
+        """Allow absent paging headers, but never an incomplete or inconsistent page."""
+        if not cls.has_metadata(getattr(response, "headers", None)):
+            return  # The derived GET methods do not require paging headers.
+        try:
+            page = HeaderRules.read_metadata(response)
+        except SiteDiscoveryError as error:
+            raise DerivedTemplateError("Invalid derived template paging headers") from error
+        if page.page != 1 or page.total != count or page.limit < max(1, count):
+            raise DerivedTemplateError("Expected one derived template page")
+
+
 class DerivedTemplateDiscovery:
     """Validate identifiers from injected site-scoped read-only template lookups."""
 
     LOGGER = logging.getLogger(__name__)
 
-    def __init__(self, gateway: Callable[[str], object], network: Callable[[str], object]) -> None:
+    def __init__(
+        self, gateway: Callable[[str], object], network: Callable[[str], object], site: Callable[[str], object]
+    ) -> None:
         """Store independent lookups without retaining a Mist session."""
         self._gateway = gateway
         self._network = network
+        self._site = site
 
     def read(self, site_id: str, org_id: str) -> DerivedTemplateInventory:
         """Return validated identifiers without proving site ownership or completeness."""
@@ -50,7 +83,8 @@ class DerivedTemplateDiscovery:
         org_id = self._uuid(org_id)
         gateways = self._read_one("gateway", self._gateway, site_id, org_id)
         networks = self._read_one("network", self._network, site_id, org_id)
-        return DerivedTemplateInventory(site_id, org_id, gateways, networks)
+        sites = self._read_one("site", self._site, site_id, org_id)
+        return DerivedTemplateInventory(site_id, org_id, gateways, networks, sites)
 
     def _read_one(self, kind: str, lookup: Callable[[str], object], site_id: str, org_id: str) -> tuple[str, ...]:
         """Reject failed, partial, malformed, or foreign-organization responses."""
@@ -64,25 +98,36 @@ class DerivedTemplateDiscovery:
         if read_failed:
             self.LOGGER.error("The derived %s template read failed", kind)
             raise DerivedTemplateError("Derived template read failed")
-        status = getattr(response, "status_code", None)
-        if isinstance(status, bool) or not isinstance(status, int) or status != 200:
-            raise DerivedTemplateError("Derived template read did not return HTTP 200")
-        if getattr(response, "next", None) not in (None, ""):
-            raise DerivedTemplateError("Derived template response has an unsupported next page")
-        identifiers = self._records(getattr(response, "data", None), org_id)
+        identifiers = self.validate_response(response, site_id, org_id)
         self.LOGGER.debug("Read %d derived %s template identifiers", len(identifiers), kind)
         return identifiers
 
     @classmethod
-    def _records(cls, data: object, org_id: str) -> tuple[str, ...]:
+    def validate_response(cls, response: object, site_id: str, org_id: str) -> tuple[str, ...]:
+        """Validate one SDK response without making another request or returning configuration."""
+        status = getattr(response, "status_code", None)
+        if isinstance(status, bool) or not isinstance(status, int) or status != 200:
+            raise DerivedTemplateError("Derived template read did not return HTTP 200")
+        if getattr(response, "proxy_error", None) is not False:
+            raise DerivedTemplateError("The proxy could not verify the derived template response")
+        if getattr(response, "next", None) not in (None, ""):
+            raise DerivedTemplateError("Derived template response has an unsupported next page")
+        identifiers = cls._records(getattr(response, "data", None), cls._uuid(org_id), cls._uuid(site_id))
+        DerivedTemplatePage.require_single(response, len(identifiers))
+        return identifiers
+
+    @classmethod
+    def _records(cls, data: object, org_id: str, site_id: str) -> tuple[str, ...]:
         """Check each bounded record and discard all configuration fields."""
         if not isinstance(data, list) or len(data) > 2000:
             raise DerivedTemplateError("Derived template response must be a bounded list")
         identifiers: list[str] = []
         seen: set[str] = set()
         for item in data:
-            if not isinstance(item, dict) or cls._uuid(item.get("org_id")) != org_id:
+            if not isinstance(item, dict) or "error" in item or cls._uuid(item.get("org_id")) != org_id:
                 raise DerivedTemplateError("Derived template organization does not match")
+            if "site_id" in item and cls._uuid(item["site_id"]) != site_id:
+                raise DerivedTemplateError("Derived template site does not match")
             identifier = cls._uuid(item.get("id"))
             if identifier in seen:
                 raise DerivedTemplateError("Derived template response contains a duplicate ID")

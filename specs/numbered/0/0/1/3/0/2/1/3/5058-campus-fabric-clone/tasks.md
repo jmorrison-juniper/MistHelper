@@ -9,7 +9,7 @@ description: "Tasks for the campus fabric clone"
 ## Phase 1: Setup
 
 - [X] T001 Confirm package capacity and file ownership before creating `src/interfaces/campus_clone/`.
-- [ ] T002 Record verified SDK signatures, API schemas, read completeness, and write semantics in `design/research.md`.
+- [X] T002 Record verified SDK signatures, API schemas, read completeness, and write semantics in `design/research.md`. Issue #5065 still blocks writes.
 - [X] T003 Avoid the ownership conflict for `web_portal/app.py` by registering the preview under `web_portal/routes/operations.py`.
 - [X] T004 Record a verified create-only path for site and device attachment in `design/research.md`. Leave the path blocked if no such path exists. Issue #5065 blocks attachment.
 
