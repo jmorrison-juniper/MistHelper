@@ -1,5 +1,6 @@
 """Use a private child process to exercise the CLI, session gate, and single-use switch command."""
 
+import json
 import sys
 from dataclasses import asdict
 from datetime import timedelta
@@ -42,7 +43,7 @@ BackupAccess.windows_document = Mock(return_value={
 })
 def send(line):
     if len(sys.argv) == 3 and cloud.session.mist_post.called and json.loads(line).get("status") == "created":
-        line = "" if sys.argv[2] == "empty" else '{"ok":true,'
+        line = sys.argv[2]
     print(line, file=out, flush=True)
 sys.exit(worker.run_stdio_worker(cloud.session, sys.stdin, send, export_directory=folder))
 """
@@ -109,15 +110,18 @@ def test_child_switch_replay(tmp_path: Path) -> None:
     assert (tmp_path / "operator_exports" / ".campus" / "results.sqlite3").is_file()
 
 
-@pytest.mark.parametrize("damage", ["empty", "truncated"])
-def test_empty_body_and_malformed_json_after_create(tmp_path: Path, damage: str) -> None:
+@pytest.mark.parametrize("damage", [b"", b'{"ok":true,'], ids=["empty", "truncated"])
+def test_empty_body_and_malformed_json_after_create(tmp_path: Path, damage: bytes) -> None:
     """Lose the actual child reply after creation. Only a new login can recover the saved result."""
 
     def interrupted(identifier: str, _email: str, directory: Path) -> WorkerClient:
         """Damage only the successful creation reply, not login, review, or history reads."""
-        command = [sys.executable, "-c", CHILD, str(directory), damage]
+        command = [sys.executable, "-c", CHILD, str(directory), damage.decode("ascii")]
         return WorkerClient(identifier, command=command, export_directory=directory)
 
+    with pytest.raises(json.JSONDecodeError) as invalid:
+        json.loads(damage)
+    assert invalid.value.pos == len(damage)
     service = OperatorSessionService(OperatorSessionStore(), interrupted, tmp_path)
     try:
         login = ("operator@example.invalid", workers.GOOD_PASSWORD, None, workers.PINNED_CLOUD_HOST)
