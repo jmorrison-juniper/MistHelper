@@ -31,7 +31,7 @@ def operator(monkeypatch: pytest.MonkeyPatch) -> Mock:
 def test_private_menu_exclusions() -> None:
     """Only an operator can start the private login. The shared portal runner cannot use it."""
     menus = MistHelper.menu_actions
-    assert menus["310"].category == "interactive"
+    assert menus["310"].category == "destructive" and menus["310"].destructive is True
     assert menus["310"].supports_fast is False
     assert "310" not in OperationRegistry.safe_options(menus)
     assert "310" not in OperationRegistry.interactive_safe_options(menus)
@@ -53,6 +53,14 @@ def test_private_cli_dispatch(operator: Mock, result: int) -> None:
         MistHelper.dispatch_main_mode(args)
     assert stopped.value.code == result
     operator.close_all.assert_called_once_with()
+
+
+def test_menu_dry_run() -> None:
+    """The private CLI path must not discard an explicit dry run."""
+    args = MistHelper.build_argument_parser().parse_args(["--menu", "310", "--dry-run"])
+    with patch("src.interfaces.campus_clone.cli.__main__.main", return_value=0) as campus, pytest.raises(SystemExit):
+        MistHelper.dispatch_main_mode(args)
+    campus.assert_called_once_with(dry_run=True)
 
 
 def test_interactive_cancel(operator: Mock) -> None:
@@ -135,6 +143,8 @@ def test_private_directory_child_process(tmp_path: Path) -> None:
     try:
         opened = harness.service.open(workers.EMAIL_A, workers.GOOD_PASSWORD, cloud_host=workers.PINNED_CLOUD_HOST)
         assert opened.ok is True and opened.token
+        selection = harness.service.run_campus(opened.token, {"op": "campus", "name": "msps", "args": {}})
+        assert selection == {"ok": True, "rows": [{"id": workers.MSP_ID, "name": None}]}
         selected = PreviewDirectory(harness.service, opened.token).page((source, lab, first, second))
         assert selected.labels == (
             f"Source: North ({source}) / East ({first})",

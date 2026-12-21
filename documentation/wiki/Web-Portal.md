@@ -38,7 +38,7 @@ Issue #4936 remains open for broader operations-portal integration.
 
 ## Campus fabric address preview
 
-Open **Operations** and select **Preview campus fabric lab addresses**.
+Open **Operations** and select **Campus fabric lab tools**.
 Use HTTPS or a local loopback connection. Shared environment mode cannot provide an operator session.
 If the portal requests an MSP account, use the sign-in link in a new tab.
 Return to the preview tab and select **Check MSP access**.

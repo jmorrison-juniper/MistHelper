@@ -1,4 +1,4 @@
-"""Long-lived operator worker that keeps one authenticated SDK session and answers allowlisted reads.
+"""Keep one authenticated SDK session for fixed reads and reviewed campus commands.
 
 The worker owns its SDK client. A caller sends JSON requests and receives JSON replies. Each
 reply holds a fixed reason code and bounded, projected data. It never holds a raw Mist error body.
@@ -25,6 +25,7 @@ from src.mist.access.auth.operator.identity.errors import OperatorAccessDenied, 
 from src.mist.access.auth.operator.identity.identity import OperatorIdentity
 from src.mist.access.auth.operator.identity.verifier import OperatorVerifier, build_self_fetcher
 from src.mist.access.auth.operator.login.sdk_login import REASON_AUTHENTICATED, login_operator_session
+from src.mist.access.auth.operator.worker.campus import CampusChannel
 from src.mist.access.auth.operator.worker.licensing import (
     LICENSING_COMMAND_DEADLINES,
     MAX_INLINE_REPLY_BYTES,
@@ -157,6 +158,7 @@ class OperatorWorker:
         self._request_timeout = request_timeout_seconds  # Bound on one command and on the wait for the lock
         self._lock = threading.Lock()  # Serializes commands, so concurrent callers never share a request
         self._licensing = LicensingCommands(api_session, export_directory)  # Fixed licensing commands
+        self._campus = CampusChannel(export_directory)  # Retain one review for this login only.
 
     @property
     def is_closed(self) -> bool:
@@ -206,7 +208,7 @@ class OperatorWorker:
             return LICENSING_COMMAND_DEADLINES[command]  # Its own, longer deadline
         if self._needs_msp_discovery(request):  # Discovery and the site read need a longer shared deadline.
             return MSP_SITE_READ_TIMEOUT_SECONDS  # Keep the operation bounded.
-        return self._request_timeout  # Every other command keeps the short deadline
+        return self._campus.deadline(request) or self._request_timeout
 
     def _needs_msp_discovery(self, request: dict[str, Any]) -> bool:
         """Return whether the requested site read needs an MSP authorization snapshot."""
@@ -230,6 +232,8 @@ class OperatorWorker:
             return self._login(request)  # Password and MFA path
         if operation == "read":  # Run an allowlisted read
             return self._read(request)  # Read path
+        if operation in ("campus", "campus_switch"):
+            return self._campus.run(self._api, self._identity, request)
         if operation == "licensing":  # Run one fixed licensing command
             return self._licensing_command(request)  # Licensing path
         return _refusal("unknown_command")  # Any other command is refused
@@ -253,6 +257,7 @@ class OperatorWorker:
     def _shutdown(self) -> dict[str, Any]:
         """Close the worker and drop its reference to the client."""
         self._closed = True  # Refuse every later command
+        self._campus.close()
         self._identity = None  # Drop the verified identity from memory
         logger.info("Operator worker shut down")  # Log the lifecycle change
         return {"ok": True, "reason": "shutdown"}  # Confirm the stop

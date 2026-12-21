@@ -386,6 +386,10 @@ class ScanCache:
         if rule is None:
             return
         LOGGER.debug("Applying the curated rule for %s", key)  # Log before the rule adds facts.
+        for dotted in rule.sdk_functions:
+            if dotted not in self.tools.sdk:
+                raise ValueError(f"Unknown SDK function in the curated rule for {key}: {dotted}")
+            finding.add_sdk(dotted, "curated")
         if rule.route_handlers_under:  # A registry that imports its route modules by name.
             for blueprint, handlers in self.tools.index.route_handlers.items():
                 if blueprint.startswith(rule.route_handlers_under):

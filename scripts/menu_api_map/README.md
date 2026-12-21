@@ -62,6 +62,9 @@ A unit test proves that each curated rule names code that exists. If you
 rename a class or a function that a rule names, change the rule in the same
 pull request.
 
+For a call through a private worker, list the exact SDK functions in `sdk_functions`.
+Do not use a package prefix when the worker permits only selected operations.
+
 ## Change the mistapi version
 
 The unit test `test_vendored_sdk_index_matches_the_installed_mistapi` compares

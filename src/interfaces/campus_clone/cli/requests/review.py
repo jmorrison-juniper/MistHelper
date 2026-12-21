@@ -124,10 +124,13 @@ class SwitchDisplay:
             review.warning,
         )
 
-    def terminal(self) -> dict[str, object]:
+    def terminal(self, *, dry_run: bool = False) -> dict[str, object]:
         """Send a cancellation instead of forwarding an incorrect or interrupted answer."""
         for line in self.lines():
             print(line.encode("ascii", "backslashreplace").decode("ascii"))
+        if dry_run:
+            print("Dry run. The worker will discard this review without a submission.")
+            return self.decision(self.reference, "")
         answer = InputUtils.safe_input("Type CONFIRM to create the template: ", context="campus", exact_terminal=True)
         return self.decision(self.reference, answer)
 

@@ -3,7 +3,7 @@
 The service opens a worker per login, verifies the identity the worker reports, stores the
 session in ``OperatorSessionStore``, and checks organization grants before any read. The
 browser holds only the store token. Each reply carries a fixed reason, and no secret
-reaches an error or a log line. Writes are not offered.
+reaches an error or a log line. Only a worker-owned switch review can authorize a campus creation.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import secrets
 import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, TypeGuard
 
@@ -28,6 +28,7 @@ from src.mist.access.auth.operator.sessions.session_store import (
     OperatorSession,
     OperatorSessionStore,
 )
+from src.mist.access.auth.operator.worker.campus import CampusChannel
 from src.mist.access.auth.operator.worker.licensing import LICENSING_COMMAND_DEADLINES
 from src.mist.access.auth.operator.worker.worker import MSP_SITE_READ_TIMEOUT_SECONDS
 from src.mist.access.auth.operator.worker.worker_client import WorkerClient
@@ -368,6 +369,44 @@ class OperatorSessionService:
             return None  # The parent cannot resolve a download
         client: WorkerClient = session.api_session  # The worker owned by this session alone
         return client.export_directory  # Only this operator's folder
+
+    def run_campus(self, token: str, message: dict[str, object]) -> dict[str, object]:
+        """Keep campus operations on the original worker and refuse competing requests."""
+        session = self._store.resolve(token)
+        if session is None or session.identity.msp_operator is not True:
+            return _refused(REASON_SESSION_NOT_FOUND)
+        seconds = CampusChannel.deadline(message)
+        if seconds is None:
+            return _refused("command_not_allowed")
+        if not session.gate.acquire(blocking=False):
+            return _refused(REASON_BUSY)
+        try:
+            deadline = seconds + GRACE_SECONDS
+            if self._store.resolve(token) is not session:
+                return _refused(REASON_SESSION_NOT_FOUND)
+            if message["name"] == "apply" and session.expires_at <= datetime.now(UTC) + timedelta(seconds=deadline):
+                return _refused("session_expiring")
+            return self._campus_exchange(token, session, message, deadline)
+        finally:
+            session.gate.release()
+
+    def _campus_exchange(
+        self, token: str, session: OperatorSession, message: dict[str, object], deadline: float
+    ) -> dict[str, object]:
+        """Close a lost worker and discard private results that arrive after logout."""
+        client: WorkerClient = session.api_session
+        logger.info("Sending a verified campus command to the private worker.")
+        reply = client.request(client.session_id, message, deadline)
+        logger.debug("The private campus worker replied. Processed: %s.", reply.get("ok") is True)
+        if self._store.resolve(token) is not session:
+            return _refused(REASON_SESSION_NOT_FOUND)
+        if reply.get("reason") in WORKER_FAILURE_REASONS:
+            try:
+                self._store.close_session(token)
+            except OperatorCleanupError:
+                logger.error("The failed campus worker did not release all private resources.")
+                return _refused(REASON_CLEANUP_FAILED)
+        return reply
 
     def run_licensing(self, token: str | None, command: str, payload: Any) -> dict[str, Any]:
         """Run one fixed licensing command for the session that owns ``token``, under its command deadline."""

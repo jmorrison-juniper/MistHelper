@@ -1,7 +1,8 @@
-"""Run a manual lab address preview in a private, short-lived MSP session."""
+"""Preview lab settings or review one unattached switch template in a private MSP session."""
 
 from __future__ import annotations
 
+import argparse
 import getpass
 import logging
 import warnings
@@ -9,11 +10,14 @@ from pathlib import Path
 
 from src.foundation.support.utils.input_utils import InputUtils
 from src.interfaces.campus_clone.cli.requests.directory import Choices, PreviewDirectory
+from src.interfaces.campus_clone.cli.requests.switch import SwitchFlow, SwitchOutcome
 from src.interfaces.campus_clone.cli.validation import ChoiceValidator, SelectionValidationError
+from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import LabPreview, PreviewError
 from src.mist.access.auth.operator.login.clouds import OperatorCloudCatalog
 from src.mist.access.auth.operator.sessions.operator_sessions import OperatorSessionService
 from src.mist.access.auth.operator.sessions.session_store import OperatorCleanupError, OperatorSessionStore
+from src.mist.access.auth.operator.worker.campus.staging.schema import Allocation, SwitchRequest, SwitchScope
 from src.mist.access.auth.operator.worker.worker_client import WorkerClient
 
 LOGGER = logging.getLogger(__name__)
@@ -93,12 +97,16 @@ class CampusConsole:
         return source, target, first, second
 
     @classmethod
-    def preview(cls, service: OperatorSessionService) -> None:
+    def preview(cls, service: OperatorSessionService, *, dry_run: bool = False) -> None:
         """Use the same input limits, exclusions, and translation rules as the web form."""
         directory = PreviewDirectory(service, cls.sign_in(service))
         directory.require_access()
         print("MSP access verified. Use one IP family. Separate entries with commas. An empty answer cancels.")
-        sources = cls.ask("Source prefixes (1 to 32), or sites to select organizations and sites first: ")
+        print("Enter sites for preview labels, switch for an unattached lab template, or result for a saved status.")
+        sources = cls.ask("Source prefixes (1 to 32), sites, switch, or result: ")
+        if sources in ("switch", "result"):
+            SwitchConsole.run(directory, sources, dry_run=dry_run)
+            return
         selection = cls.select(directory) if sources == "sites" else ()
         if selection:
             sources = cls.ask("Source prefixes (1 to 32): ")
@@ -138,21 +146,71 @@ class CampusConsole:
         return LabPreview.build(sources, pool, protected, "" if hosts == "-" else hosts).with_routing(routing)
 
 
-def main() -> int:
+class SwitchConsole:
+    """Keep the selected MSP and both sites in scope for one operation."""
+
+    @staticmethod
+    def select(flow: SwitchFlow, directory: PreviewDirectory) -> SwitchScope:
+        """Bind both organizations to one verified MSP before reading either site list."""
+        choose = CampusConsole.choose
+        print("Reading MSP grants for this login.")
+        msp = choose("MSP", flow.choices(), directory)
+        print("Reading organizations under the selected MSP.")
+        choices = flow.choices(msp_id=msp)
+        source = choose("Source organization (read only)", choices, directory)
+        target = choose("Destination lab organization", choices, directory)
+        print("Checking membership and reading sites in both organizations.")
+        sites = flow.sites(msp, source, target).sites
+        first = SiteScope(source, choose("Source site", sites[0], directory))
+        second = SiteScope(target, choose("Destination lab site", sites[1], directory))
+        name = CampusConsole.ask("Lab switch template name (starts with lab-): ")
+        return SwitchScope(msp, first, second, name)
+
+    @staticmethod
+    def run(directory: PreviewDirectory, operation: str, *, dry_run: bool) -> None:
+        """Show the verified proposal before approval. A status read never prepares a submission."""
+        flow = SwitchFlow(directory.service, directory.token)
+        scope = SwitchConsole.select(flow, directory)
+        if operation == "switch":
+            allocation = Allocation(
+                CampusConsole.ask("Source prefixes (1 to 32): "),
+                CampusConsole.ask("Lab pool (one prefix): "),
+                CampusConsole.ask("Protected prefixes, including all lab management and transit routes: "),
+            )
+            scope = SwitchRequest(scope.msp, scope.source, scope.destination, scope.name, allocation)
+            print("Reading the source switch template. Checking the lab networks, assignments, and template names.")
+        result = flow.inspect(scope)
+        if isinstance(result, str):
+            print(result)
+            return
+        decision = result.terminal(dry_run=dry_run)
+        if decision["name"] == "apply":
+            print("Checking the lab again before one submission. If interrupted, check the saved result.")
+        outcome = flow.submit(decision)
+        if outcome not in (SwitchOutcome.MESSAGES["created"], SwitchOutcome.MESSAGES["canceled"]):
+            raise PreviewError(outcome)
+        print(outcome)
+
+
+def main(*, dry_run: bool = False) -> int:
     """Own the complete session lifetime, including cancellation and sign-in failure."""
-    print("Campus fabric address preview. Site selection reads names and IDs only. This tool does not change Mist.")
+    print("Campus fabric preview and switch template review. Only switch with exact CONFIRM can change Mist.")
     try:
         service = CampusConsole.service()
         try:
-            CampusConsole.preview(service)
+            CampusConsole.preview(service, dry_run=dry_run)
         finally:
             service.close_all()
     except (KeyboardInterrupt, EOFError):
-        print("Campus preview canceled.")
+        print("Campus operation interrupted. If you confirmed creation, check the saved result before any new review.")
         return 1
     except PreviewError as error:
         LOGGER.error("The campus preview stopped before completion.")
         print(str(error))
+        return 1
+    except ValueError:
+        LOGGER.error("The campus scope or private worker reply failed validation.")
+        print("Check the MSP, both sites, the lab name, and the address fields.")
         return 1
     except (OSError, OperatorCleanupError, getpass.GetPassWarning) as error:
         LOGGER.error("Campus operator session failure: %s", type(error).__name__)
@@ -162,4 +220,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    parser = argparse.ArgumentParser(description="Preview campus settings or review a lab switch template.")
+    parser.add_argument("--dry-run", action="store_true", help="Show the template without an approval prompt.")
+    raise SystemExit(main(dry_run=parser.parse_args().dry_run))

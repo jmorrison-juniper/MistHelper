@@ -13,6 +13,7 @@ from src.interfaces.portals.licensing_comparison.export.operator_access.operator
     OperatorPortalRuntime,
     OperatorPortalSetup,
 )
+from src.interfaces.campus_clone.cli.requests.switch import SwitchOutcome
 from web_portal.routes.campus_clone.switch import SwitchForm, SwitchPage
 
 LOGGER = logging.getLogger(__name__)
@@ -114,13 +115,21 @@ class CampusPreview:
             return cls._render(403, "The switch review does not match this login.")
         except PreviewError as error:
             LOGGER.error("The private switch operation did not complete.")
-            return cls._render(*(cls.refusal() or (422, str(error))))
+            return cls._switch_error(step, error)
         except (TypeError, ValueError, RecursionError):
             LOGGER.error("The switch selection or worker reply failed validation.")
             return cls._render(*(cls.refusal() or (422, "Check the MSP, sites, lab name, and address inputs.")))
         refusal = cls.refusal()
         LOGGER.debug("Processed the private switch form: %s.", step)
         return cls._render(*refusal) if refusal else cls._render(200, switch=page)
+
+    @classmethod
+    def _switch_error(cls, step: str, error: PreviewError) -> Response:
+        """Only the fixed recovery warning can survive the loss of the original login."""
+        refusal = cls.refusal()
+        if refusal and step == "apply" and str(error) == SwitchOutcome.UNKNOWN:
+            return cls._render(refusal[0], SwitchOutcome.UNKNOWN)
+        return cls._render(*(refusal or (422, str(error))))
 
     @staticmethod
     def _selection() -> tuple[str, ...] | None:

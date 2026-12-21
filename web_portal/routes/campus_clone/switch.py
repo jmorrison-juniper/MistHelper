@@ -36,6 +36,8 @@ class SwitchForm:
         runtime = OperatorPortalRuntime.current()
         token = runtime.token()
         if token and runtime.bridge and isinstance(runtime.bridge.service, CampusService):
+            if not callable(runtime.bridge.service.run_campus):
+                return None
             return SwitchFlow(runtime.bridge.service, token)
         return None
 

@@ -14,7 +14,7 @@ never runs in an automated test pass.
 ## Important Notes
 
 - Options 14, 18-19, 59, 97-101, 153, 309 are resource intensive. They can run for a long time on a large org.
-- Options 154-187, 189-191, 194, 206-208, 239, 281, 286-287, 291-293, 305-306 are destructive. They change the Mist cloud configuration.
+- Options 154-187, 189-191, 194, 206-208, 239, 281, 286-287, 291-293, 305-306, 310 are destructive. They change the Mist cloud configuration.
 - Warning: Do not script a destructive option unattended. Each one needs a typed
   confirmation from a human operator.
 
@@ -24,8 +24,8 @@ never runs in an automated test pass.
 |---|---|---|
 | 60-96, 195-203, 209-229, 235-238, 240-242, 244-247, 254, 256-268, 270, 288-289, 294-304 | Interactive safe | 106 operations. They prompt for a choice, such as a site, a device, or a mode. Most of them only read data. An operation that can change Mist data first asks for a typed value, such as a token or a count. The --testinteractive run includes them. |
 | 1-13, 15-17, 20-58, 188, 193, 204-205, 230-234, 243, 248-253, 255, 269, 271-280, 282, 307-308 | Safe org exports | 86 operations. Read-only org exports. The --test run includes them. |
-| 154-187, 189-191, 194, 206-208, 239, 281, 286-287, 291-293, 305-306 | Destructive | 50 operations. They change the Mist cloud configuration. Each one needs a typed confirmation. |
-| 0, 124-150, 192, 283-285, 290, 310 | Interactive | 34 operations. They prompt the operator, so no automated run includes them. |
+| 154-187, 189-191, 194, 206-208, 239, 281, 286-287, 291-293, 305-306, 310 | Destructive | 51 operations. They change the Mist cloud configuration. Each one needs a typed confirmation. |
+| 0, 124-150, 192, 283-285, 290 | Interactive | 33 operations. They prompt the operator, so no automated run includes them. |
 | 102-123 | WebSocket | 22 operations. They open a WebSocket stream to a device. |
 | 14, 18-19, 59, 97-101, 153, 309 | Resource intensive | 11 operations. They run long or fetch a large payload. |
 | 151 | Continuous loop | 1 operations. They loop until the operator stops them. |
@@ -343,7 +343,7 @@ never runs in an automated test pass.
 | 307 | Export AP warning and error codes across all sites | Safe org exports | `ApWarningReport.run` |
 | 308 | Export cross-org subscription, entitlement, and stock inventory report | Safe org exports | `CrossOrgSubscriptionInventoryReport.run` |
 | 309 | Collect EX switch hardware inventory into one CSV report and one XML file | Resource intensive | `ExHardwareInventoryReport.run` |
-| 310 | Preview campus fabric lab addresses with a private MSP login | Interactive | `lambda: _preview_campus_addresses()` |
+| 310 | Preview campus fabric settings or create an unattached lab switch template | Destructive | `lambda dry_run=None: _preview_campus_addresses(dry_run)` |
 
 ### Endpoint family sub-menus (259-268)
 
