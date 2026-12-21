@@ -35,8 +35,8 @@ Preserve these keys and TTLs. Do not change them in this migration. Do not reser
 
 - Reuse the existing #4252 snapshot shape and keys.
 - Mark new worker snapshots with `data_source: "live"`. Accept earlier envelopes without this field, and reject an explicit unknown or synthetic source.
-- Keep the static synthetic example outside Redis snapshots and live overview rows.
-- Keep the static synthetic example separate when live data is current, stale, unavailable, or in an error state.
+- Keep fictional records in automated tests only. Never publish them to Redis or display a preview on the dashboard.
+- Without a complete snapshot, show unavailable data instead of sample metrics or gateway rows.
 - Validate organization, site, gateway, and port identity before publication.
 - Publish a complete snapshot only after all required bulk pages pass validation.
 - On a rate limit, failed page, incomplete dataset, Redis failure, or lease failure, preserve the last complete snapshot, mark it stale, show a safe refresh error, and publish no partial data.

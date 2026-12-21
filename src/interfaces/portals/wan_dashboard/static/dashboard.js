@@ -12,6 +12,7 @@
         activeTrafficRange: "7d",
         activeInsightRange: "24h",
         peersByPort: {},
+        overviewReady: false, // A pending or failed read cannot supply gateway counts.
     };
 
     const elements = {
@@ -90,9 +91,13 @@
             elements.refreshPhase.textContent = result.current_phase || "Idle"; // Show the current bulk read.
             elements.refreshPages.textContent = pageSummary || "None"; // Show only validated page counts.
             elements.refreshTime.textContent = displayTimestamp(result.last_complete_at); // Show the latest full snapshot.
+            const disabledNotice = status === "disabled" // A missing snapshot alone does not prove the collector is disabled.
+                ? "The WAN collector is disabled. A browser reload does not collect data from Mist. " +
+                  "The dashboard requires a complete cached snapshot."
+                : "";
             elements.refreshError.textContent = result.safe_error
                 ? `Refresh failed (${result.safe_error}). The last complete snapshot remains stale.`
-                : result.notice || ""; // Keep errors bounded to the worker status contract.
+                : result.notice || disabledNotice; // Preserve specific worker notices.
         } catch {
             elements.refreshState.textContent = "Unavailable"; // Do not imply a status read succeeded.
             elements.refreshPhase.textContent = "Unavailable"; // Do not infer an active phase.
@@ -195,6 +200,7 @@
     }
 
     function renderGateways() {
+        if (!state.overviewReady) return; // Do not turn a missing snapshot into zero counts.
         const gateways = filteredGateways();
         elements.rows.replaceChildren();
         elements.empty.hidden = gateways.length > 0;
@@ -228,13 +234,23 @@
             if (result.data_source !== undefined && result.data_source !== "live") { // Reject any explicit non-live source marker.
                 throw new Error("Synthetic data cannot appear as live dashboard data."); // Keep synthetic rows out of live views.
             }
-            state.gateways = Array.isArray(result.data) ? result.data : [];
+            if (!["ok", "stale", "empty"].includes(result.status) || !Array.isArray(result.data)) {
+                throw new Error("Gateway data is unavailable."); // Do not count an incomplete response as an empty snapshot.
+            }
+            state.gateways = result.data;
+            state.overviewReady = true; // A complete snapshot can have zero gateways.
             populateSites();
             renderGateways();
             if (result.notice) setStatus(result.notice, result.status);
             else if (result.status === "empty") setStatus("No gateways are available.", "empty");
             else setStatus(`${state.gateways.length} gateways loaded.`);
         } catch (error) {
+            state.overviewReady = false; // Keep later filter changes from replacing the failure state.
+            elements.empty.hidden = true; // A failed read is not an empty filter result.
+            const row = node("tr");
+            row.append(node("td", "Gateway data is unavailable.", "wan-empty"));
+            row.firstChild.colSpan = 8;
+            elements.rows.replaceChildren(row); // Replace the loading placeholder with the failure state.
             setStatus(error.message, error.status === 429 ? "rate_limited" : "error");
         }
     }

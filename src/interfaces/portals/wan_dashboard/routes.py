@@ -200,7 +200,7 @@ class DashboardExportRoutes:
 
     @staticmethod
     def gateways() -> tuple[Any, int] | Any:
-        """Export only overview rows selected by the current filters."""
+        """Export selected overview rows, labeling a verified stale snapshot in the file name and headers."""
         service = DashboardServiceProvider.get()  # Use the existing organization-scoped cache service.
         if service is None:  # A missing organization is unavailable, not an empty CSV.
             return DashboardReadRoutes._unavailable()
@@ -212,10 +212,14 @@ class DashboardExportRoutes:
         if False in filters.values():  # Reject the same unsafe filters as the overview.
             return DashboardReadRoutes._invalid("Export filter is invalid.")
         result = service.export_cached_gateways(**filters)  # Read only the selected cached overview rows.
-        if result.get("status") not in {"ok", "empty"}:  # Do not export a failed or stale response as current.
+        if result.get("status") in {"ok", "empty"}:  # A current result keeps the export-time file name.
+            content = CsvExporter.gateway_csv(result["data"])  # Neutralize formulas and quote cells.
+            return DashboardExportRoutes._response(content, "wan_gateways")
+        snapshot_time = DashboardExportRoutes._stale_snapshot_time(result)  # Accept only a verified stale time.
+        if snapshot_time is None:  # Partial, unavailable, error, and unverified stale states stay JSON.
             return DashboardReadRoutes._result(result)  # Preserve the explicit service state.
-        content = CsvExporter.gateway_csv(result["data"])  # Neutralize formulas and quote cells.
-        return DashboardExportRoutes._response(content, "wan_gateways")
+        content = CsvExporter.gateway_csv(result["data"])  # Keep the same header and cell layout as a current file.
+        return DashboardExportRoutes._stale_response(content, "wan_gateways", snapshot_time)
 
     @staticmethod
     def hourly(gateway_id: str, port_id: str) -> tuple[Any, int] | Any:
@@ -239,6 +243,40 @@ class DashboardExportRoutes:
         """Send a CSV attachment with a fixed, safe filename."""
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")  # Use the required UTC timestamp format.
         filename = prefix + "_" + stamp + ".csv"  # Keep user input out of the download name.
+        return DashboardExportRoutes._attachment(content, filename)  # Reuse the shared attachment sender.
+
+    @staticmethod
+    def _stale_response(content: str, prefix: str, snapshot_time: datetime) -> Any:
+        """Send a stale CSV whose file name and headers state the snapshot time."""
+        stamp = snapshot_time.strftime("%Y%m%dT%H%M%SZ")  # Use the same UTC format for the snapshot time.
+        filename = prefix + "_stale_snapshot_" + stamp + ".csv"  # Mark the stale state in the download name.
+        logger.info("wan dashboard stale CSV export selected")  # Record the state choice without row data.
+        response = DashboardExportRoutes._attachment(content, filename)  # Reuse the shared attachment sender.
+        response.headers["X-WAN-Data-Status"] = "stale"  # Expose the freshness state to API clients.
+        response.headers["X-WAN-Snapshot-Collected-At"] = snapshot_time.isoformat()  # Expose the UTC snapshot time.
+        return response  # Return the labeled attachment.
+
+    @staticmethod
+    def _stale_snapshot_time(result: dict[str, Any]) -> datetime | None:
+        """Return the UTC collection time of a stale snapshot that may become a labeled CSV."""
+        if result.get("status") != "stale":  # Only the stale cache state can use the labeled file.
+            return None  # Keep every other state on the JSON path.
+        if not isinstance(result.get("data"), list):  # Require a row list before writing a table.
+            return None  # Reject a scalar or object that cannot form a complete CSV.
+        collected_at = result.get("collected_at")  # Read the collection time that the service verified.
+        if not isinstance(collected_at, str):  # A legacy snapshot has no collection time to name the file.
+            return None  # Keep a timestamp-free snapshot out of CSV.
+        try:  # A malformed time must not produce a file name or header.
+            parsed = datetime.fromisoformat(collected_at)  # Parse the worker's ISO 8601 collection time.
+        except ValueError:  # Reject text that is not a timestamp.
+            return None  # Keep the unreadable time on the JSON path.
+        if parsed.utcoffset() is None:  # A naive time cannot prove that the snapshot time is UTC.
+            return None  # Keep the ambiguous time out of the file name.
+        return parsed.astimezone(UTC)  # Use one UTC value for the file name and the header.
+
+    @staticmethod
+    def _attachment(content: str, filename: str) -> Any:
+        """Send one in-memory CSV attachment with a prepared, safe file name."""
         stream = io.BytesIO(content.encode("utf-8"))  # Stream a bounded in-memory export.
         logger.info("wan dashboard CSV export started")  # Mark the file output without logging its contents.
         return send_file(stream, mimetype="text/csv; charset=utf-8", as_attachment=True, download_name=filename)

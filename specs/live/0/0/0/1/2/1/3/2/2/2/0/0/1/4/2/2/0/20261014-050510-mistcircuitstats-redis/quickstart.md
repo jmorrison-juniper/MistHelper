@@ -1,6 +1,6 @@
 # Quickstart: MistCircuitStats Redis Dashboard Migration
 
-**Status**: PRs #4332 and #4337 delivered cache-only reads and the fail-closed worker. Scheduled collection remains disabled. This branch's offline synthetic-data changes are not yet validated.
+**Status**: PRs #4332 and #4337 delivered cache-only reads and the fail-closed worker. Scheduled collection remains disabled. The dashboard has no synthetic preview.
 
 ## Preconditions
 
@@ -10,17 +10,18 @@
 - Verify source settings and worker behavior against source code and tests.
 - Verify each selected `mistapi` method and schema in [contracts/mist-api.md](contracts/mist-api.md).
 - Approve the Redis namespace, ownership, serialization, TTL, and outage policy in [contracts/redis-cache.md](contracts/redis-cache.md).
-- Use only mocked Mist responses and fictional records. Do not provide production credentials.
+- For automated tests, use mocked Mist responses and fictional records. Do not provide production credentials.
+- For live validation, read only the lab portal overview and refresh status. Do not request collection or publish a snapshot.
 
 ## Validation Scenarios
 
-1. **Site and gateway view**: Load synthetic records for two sites. Select one site and verify that no record from the other site appears.
+1. **Site and gateway view**: In an automated test, load fictional records for two sites. Select one site and verify that no record from the other site appears.
 2. **WAN port and peer detail**: Open one gateway and verify its accepted port and peer views have one owner and one data collection path.
 3. **Freshness**: Load records with known collection times. Verify current, stale, unavailable, and refresh-error states. Reject partial snapshots.
 4. **Mist failure**: Return a 4xx, 5xx, timeout, rate limit, and malformed page. Verify bounded requests and no invalid snapshot publication.
 5. **Redis failure**: Fail cache reads and writes. Verify an unexpired complete local snapshot appears as stale, or the page reports unavailable data when none exists. Make no live fallback call.
 6. **Partial refresh**: Fail one collection stage after earlier stages succeed. Verify the prior complete snapshot remains readable as stale and the refresh reports a safe error. Publish no partial snapshot.
-7. **Synthetic preview**: Disable external network access. Verify the labeled example stays separate from current, stale, unavailable, and refresh-error live states.
+7. **Missing snapshot**: If the lab cache has no complete snapshot, verify that the page reports unavailable data. A browser reload reads the cache again. It does not collect data from Mist. Verify that the page shows no sample rows, metric values, or preview.
 8. **Secret redaction**: Use fake token strings. Verify test logs and error messages contain none of them.
 
 ## Commands
@@ -378,3 +379,37 @@ env -u MIST_APITOKEN -u MIST_API_TOKEN -u GH_TOKEN -u GITHUB_TOKEN PYTHON_DOTENV
 The repository-wide command `.venv/bin/speckit-task-audit --root .` exited with code 1. It examined 841 feature records, 364 task files, and 10,346 task markers: 6,970 checked, 3,340 unchecked, and 36 malformed. It lists other delivered records with open tasks. The #4220 record has two open tasks and no malformed task marker.
 
 No production load test, live Mist request, Redis service, or credential was used. T004 and T027 remain open until the approved maintenance-window test provides safe timing. Keep the worker disabled, and leave the refresh interval and lease unset. Per-port Insights parity remains separate in issue #4330.
+
+## Issue #5316 Unavailable Gateway Table Evidence
+
+The gateway table kept `Loading gateways.` after `/wan-dashboard/api/overview` returned HTTP 503. Task T033 repairs that state. The runs below used mocked browser responses and fictional records. No production Mist request was made.
+
+- Before the repair, `.venv\Scripts\python.exe -m pytest tests/e2e/web_portal/test_wan_dashboard_cache_only.py -q` reported `3 failed, 4 passed`. The 503 journey kept `Loading gateways.`. The filter-change journey showed `No gateways match these filters.`. The synthetic-source journey failed its new table assertion.
+- After the first repair, the same command reported `7 passed`. A filter change before a failed overview response left `#wan-empty-state` visible. The new journey `test_filter_before_failed_overview_hides_filter_message` failed on that element before the fix. After the filter-order repair, the same command reported `8 passed`.
+- `.venv\Scripts\python.exe -m pytest tests/e2e/web_portal/test_portal_smoke.py -k wan_dashboard_navigation_and_page_shell -q` reported `1 passed`. This test covers the empty filter result after a successful load.
+- `.venv\Scripts\python.exe -m pytest tests/guardrails/test_changelog_fragment_policy.py tests/guardrails/test_spec_route_contract.py -q` reported `63 passed, 2 skipped`.
+- `.venv\Scripts\python.exe -m ruff check tests/e2e/web_portal/test_wan_dashboard_cache_only.py` reported `All checks passed!`.
+- `.venv\Scripts\python.exe -m black --check tests/e2e/web_portal/test_wan_dashboard_cache_only.py` reported `1 file would be left unchanged.`
+- `node --check src/interfaces/portals/wan_dashboard/static/dashboard.js` exited with code 0.
+- `.venv\Scripts\test-quality-analyzer.exe --gate --roots tests/e2e/web_portal` reported `gate: 0 new findings vs baseline`.
+- `.venv\Scripts\ste-linter.exe` scored `tasks.md` at 96 out of 100, and the changelog fragment at 100 out of 100.
+
+## Gateway CSV Export
+
+A complete stale worker snapshot can produce a gateway CSV. The file name contains `stale_snapshot`. The response includes `X-WAN-Data-Status: stale` and `X-WAN-Snapshot-Collected-At`.
+
+The export keeps the source CSV columns. Expired, synthetic, malformed, legacy, partial, and unavailable snapshots do not produce a stale CSV.
+
+## Live dashboard without a sample preview: 2026-12-21
+
+Chromium used the HTML and JavaScript from the worktree with the existing lab portal on port 8055. The browser read the actual overview and refresh status on page load and reload. No deployment or collection ran.
+
+Both reads returned HTTP 200 `disabled` for refresh status and HTTP 503 `unavailable` for the overview. The page showed `Gateway data is unavailable.` It showed zero gateway rows, no preview, and `--` for all four counts. The lab had no complete cached snapshot, so this check did not verify populated rows.
+
+The separate automated tests used fictional records. Before the change, the preview and pending filter tests reported `2 failed, 8 deselected, 2 warnings in 22.51s`. After the change, the following command reported `14 passed, 2 warnings in 22.85s`.
+
+```powershell
+rtk proxy .venv\Scripts\python.exe -m pytest -q tests\e2e\web_portal\test_wan_dashboard_cache_only.py tests\e2e\web_portal\test_wan_gateway_table_headings.py tests\e2e\web_portal\test_portal_smoke.py::TestDashboardPage::test_wan_dashboard_navigation_and_page_shell --tb=short --show-capture=no
+```
+
+T004 and T027 remain open. The 17-gateway lab does not meet the production scale requirement.

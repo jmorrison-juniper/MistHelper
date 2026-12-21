@@ -131,11 +131,11 @@ The source owner authorized reuse with documented attribution. Preserve the sour
 
 **Alternative rejected**: Call Mist from a dashboard route or show expired in-memory data. Both choices violate the cache-only and maximum-age requirements.
 
-### Decision 10: Keep offline examples separate from all live states
+### Decision 10: Restrict fictional records to automated tests
 
-**Decision**: Use fictional records only in a labeled static example panel. Cover current, stale, unavailable, and refresh-error states with offline browser tests. Reject synthetic or unknown explicit source markers from live overview data.
+**Decision**: Remove the static example panel. Cover current, stale, unavailable, and refresh-error states with offline browser tests. Reject synthetic or unknown explicit source markers from live overview data.
 
-**Rationale**: Operators and reviewers need safe examples without Mist credentials or network access. Synthetic values must never appear to be live data.
+**Rationale**: Operators can mistake a labeled example for network data. Use only the actual lab cache for live validation.
 
 **Alternative rejected**: Use example records as fallback data when live data is missing. That would hide unavailable or failed live data.
 

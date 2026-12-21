@@ -58,19 +58,19 @@ An operator checks the collection time and state of cached data.
 5. **Given** a complete snapshot is more than 24 hours old, **When** an operator opens the dashboard, **Then** the page reports unavailable data and does not show the expired snapshot.
 6. **Given** a refresh fails and no complete snapshot exists, **When** an operator opens the dashboard, **Then** the page reports unavailable data and shows a safe refresh error.
 
-### User Story 4 - Review Synthetic Examples (Priority: P3)
+### User Story 4 - Show Only Cached Network Data (Priority: P3)
 
-An operator or reviewer uses fictional examples without Mist credentials or live requests.
+An operator sees only network records from a complete cached snapshot. Automated tests can use fictional records.
 
-**Why this priority**: Synthetic data supports safe review and automated tests.
+**Why this priority**: An example on a live page can hide the absence of network data.
 
-**Independent Test**: Use only fictional data. Verify that the offline example remains labeled synthetic and cannot satisfy a live request.
+**Independent Test**: Verify that the page contains no example panel. Reject a synthetic response and show no gateway metrics.
 
 **Acceptance Scenarios**:
 
-1. **Given** the offline example, **When** an operator opens it, **Then** the page identifies every record as synthetic.
+1. **Given** no complete cached snapshot, **When** an operator opens or reloads the dashboard, **Then** the page shows unavailable data without sample rows or counts.
 2. **Given** a live request without Mist access, **When** the request fails, **Then** the page does not substitute synthetic records.
-3. **Given** live data is current, stale, unavailable, or in an error state, **When** the page shows the offline example, **Then** no synthetic record appears in a live overview or live detail view.
+3. **Given** current, stale, unavailable, or failed data, **When** the dashboard opens, **Then** no synthetic preview appears anywhere on the page.
 4. **Given** automated tests use synthetic responses, **When** live dashboard routes serve their result, **Then** the synthetic response cannot satisfy the live request.
 
 ### Edge Cases
@@ -110,8 +110,8 @@ An operator or reviewer uses fictional examples without Mist credentials or live
 - **FR-011**: Treat 5,000 API calls per hour per token as the current documented Mist limit. Keep the worker inside shared request admission and the measured budget.
 - **FR-012**: Treat the 12–35+ request estimate per full refresh as unmeasured. Include additional non-WAN port pages in the load test.
 - **FR-013**: A rate-limited, failed, or incomplete refresh MUST preserve the last complete snapshot, mark it stale, show a safe refresh error, and publish no partial data.
-- **FR-014**: The dashboard MUST distinguish current, stale, synthetic, and unavailable data. It MUST NOT expose a partial snapshot.
-- **FR-015**: A static, fictional example MUST remain visibly separate from live data in current, stale, unavailable, and error states. It MUST NOT enter the live cache or satisfy a live request.
+- **FR-014**: The dashboard MUST distinguish current, stale, and unavailable data. It MUST NOT expose a partial or synthetic snapshot.
+- **FR-015**: Only automated tests may use synthetic records. The dashboard MUST NOT show sample rows, sample metrics, or a synthetic preview. Without a complete cached snapshot, show unavailable data. When the collector is disabled, explain that a browser reload does not collect data.
 - **FR-016**: Preserve MistCircuitStats-Redis provenance and its CC BY-NC-SA 4.0 license. The repository owner has authorized reuse with documented attribution.
 - **FR-017**: Add no application, service, Compose group, public port, Redis service, or application database.
 - **FR-018**: Record lab evidence and its limits. A lab query returned 67 port rows, 7 WAN rows, and 2 gateway MACs. This is not production evidence.
@@ -179,4 +179,4 @@ Source-specific per-port Insights observations are not entities in this migratio
 - Issue #4330 tracks source-specific per-port Insights parity outside this migration. Do not add its request path here.
 - The refresh interval and renewable worker lease remain unapproved until T004 runs during a scheduled maintenance window.
 - A process-local memory snapshot is the only Redis-outage fallback in this plan. The serving Gunicorn process uses it only when it holds a complete snapshot from an earlier successful read. No local file or new persistent store is added.
-- The offline example is fixed fictional presentation content. It is not an API response, cache value, or fallback for live data.
+- Live validation uses the lab portal cache. An unavailable snapshot does not justify a sample or a new collection.
