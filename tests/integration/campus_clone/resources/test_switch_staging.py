@@ -32,6 +32,7 @@ POOL = Allocation("10.0.0.0/24", "172.20.0.0/22", "172.20.0.0/24")
 REQUEST = SwitchRequest(MSP, SOURCE, TARGET, "lab-floor", POOL)
 DESTINATION = f"/api/v1/orgs/{LAB}/networktemplates"
 LAB_NETWORKS = f"/api/v1/orgs/{LAB}/networks"
+LAB_DERIVED = f"/api/v1/sites/{EAST}/networktemplates/derived"
 TRANSLATED = {"name": "lab-floor", "networks": {"users": {"vlan_id": 40, "subnet": "172.20.1.0/24"}}}
 
 
@@ -63,6 +64,7 @@ class Cloud:
         self.networks: list[dict[str, object]] = []
         self.lab_site = {"id": EAST, "org_id": LAB}
         self.derived = [{"id": FLOOR, "org_id": PROD}]
+        self.lab_derived: list[dict[str, object]] = []
         self.paths: list[str] = []
         self.staging = SwitchStaging(self.session, self.identity, directory)
 
@@ -84,7 +86,8 @@ class Cloud:
             f"/api/v1/orgs/{PROD}/networktemplates/{FLOOR}": self.detail,
             DESTINATION: self.target,
             LAB_NETWORKS: self.networks,
-            f"{DESTINATION}/{NEW}": self.target[0] if self.target else None,
+            LAB_DERIVED: self.lab_derived,
+            **{f"{DESTINATION}/{row['id']}": row for row in self.target},
         }
         data = rows[uri]
         total = len(data) if isinstance(data, list) else 1
@@ -574,6 +577,108 @@ def test_uncertain_result_and_revoked_access(tmp_path: Path) -> None:
     cloud.grant["role"] = "read"
     assert exchange(commands, "result", **scope) == {"ok": False, "reason": "switch_unavailable"}
     cloud.session.mist_post.assert_called_once_with(uri=DESTINATION, body=TRANSLATED)
+
+
+@pytest.fixture
+def inherited(tmp_path: Path) -> Cloud:
+    """Use a lab switch template with a transit subnet absent from the organization networks."""
+    cloud = Cloud(tmp_path)
+    networks = {"transit": {"vlan_id": 10, "subnet": "172.20.1.0/24", "gateway": "172.20.1.1"}}
+    cloud.lab_derived.append({"id": OTHER, "org_id": LAB})
+    cloud.target.append({"id": OTHER, "org_id": LAB, "name": "private", "networks": networks})
+    return cloud
+
+
+@pytest.mark.parametrize("direct", [True, False])
+def test_lab_template_protection(inherited: Cloud, direct: bool) -> None:
+    """Protect both kinds of assignment and combine them with the existing network exclusions."""
+    if direct:
+        inherited.lab_site["networktemplate_id"] = OTHER
+    inherited.networks.append({"org_id": LAB, "id": WEST, "name": "lab", "subnet": "172.20.2.0/24"})
+    expected = {"name": "lab-floor", "networks": {"users": {"vlan_id": 40, "subnet": "172.20.3.0/24"}}}
+
+    def create(uri: str, body: dict[str, object]) -> SimpleNamespace:
+        """Persist the exact new object without replacing the existing lab template."""
+        assert uri == inherited.paths[-1] == DESTINATION and body == expected
+        inherited.target.append({"id": NEW, "org_id": LAB, **body})
+        return SimpleNamespace(status_code=200, proxy_error=False, data=inherited.target[-1], next=None)
+
+    inherited.session.mist_post.side_effect = create
+    review = inherited.staging.prepare(REQUEST)
+    assert review.exclusions == ("172.20.1.0/24", "172.20.2.0/24")
+    assert all(text not in json.dumps(asdict(review)) for text in ("private", "transit", OTHER, "172.20.1.1"))
+    assert inherited.staging.apply(review, "CONFIRM") == "created"
+    inherited.session.mist_post.assert_called_once_with(uri=DESTINATION, body=expected)
+    assert inherited.paths.count(LAB_DERIVED) == inherited.paths.count(f"{DESTINATION}/{OTHER}") == 3
+
+
+@pytest.mark.parametrize("case", ["missing", "foreign", "inconsistent", "unsupported", "invalid", "excess"])
+def test_lab_template_requires_complete_evidence(inherited: Cloud, case: str) -> None:
+    """Never proceed on contradictory inheritance, unsupported settings, or absent organization evidence."""
+    if case == "missing":
+        inherited.lab_site["networktemplate_id"] = FLOOR
+    if case == "foreign":
+        inherited.target[0]["org_id"] = PROD
+    if case == "inconsistent":
+        inherited.lab_derived[0]["networks"] = {}
+    if case == "unsupported":
+        inherited.target[0]["switch_mgmt"] = {"ip": "private"}
+    if case == "invalid":
+        inherited.target[0]["networks"] = {"transit": {"vlan_id": 5, "subnet": "172.20.1.5/24"}}
+    if case == "excess":
+        inherited.lab_derived.extend({"id": str(UUID(int=index)), "org_id": LAB} for index in range(10, 15))
+    assert exchange(SwitchCommands(inherited.staging), "review", **asdict(REQUEST)) == {
+        "ok": False,
+        "reason": "switch_unavailable",
+    }
+    inherited.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ["absent", "revoked", "assignment"])
+def test_lab_template_access_change(inherited: Cloud, case: str) -> None:
+    """Detect a lost grant, a missing list entry, or a new assignment during the lab reads."""
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Change one response after the worker verifies the lab site."""
+        reply = inherited.read(uri, query)
+        if case == "absent" and uri == DESTINATION:
+            reply.data = []
+            reply.headers["X-Page-Total"] = "0"
+        if case == "revoked" and uri == LAB_DERIVED:
+            inherited.grant["role"] = "read"
+        if case == "assignment" and uri == f"{DESTINATION}/{OTHER}":
+            inherited.lab_site["networktemplate_id"] = OTHER
+        return reply
+
+    inherited.session.mist_get.side_effect = read
+    with pytest.raises(ValueError, match="Check the MSP grant"):
+        inherited.staging.prepare(REQUEST)
+    if case == "revoked":
+        assert f"{DESTINATION}/{OTHER}" not in inherited.paths
+    inherited.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("after", [False, True])
+def test_lab_template_change_invalidates_snapshot(inherited: Cloud, after: bool) -> None:
+    """A change outside the pool still invalidates the reviewed template settings."""
+    inherited.target[0]["networks"] = {"users": {"vlan_id": 44, "subnet": "192.0.2.0/24"}}
+    review = inherited.staging.prepare(REQUEST)
+
+    def change() -> None:
+        """Retain the ID and name but change a setting that does not affect allocation."""
+        inherited.target[0]["networks"] = {"users": {"vlan_id": 45, "subnet": "192.0.2.0/24"}}
+
+    def create(uri: str, body: dict[str, object]) -> SimpleNamespace:
+        """Model a concurrent change after the final lab check."""
+        change()
+        return inherited.create(uri, body)
+
+    if after:
+        inherited.session.mist_post.side_effect = create
+    else:
+        change()
+    assert inherited.staging.apply(review, "CONFIRM") == ("unknown" if after else "blocked")
+    assert inherited.session.mist_post.call_count == int(after)
 
 
 def test_destination_subnets_extend_the_operator_exclusions(tmp_path: Path) -> None:

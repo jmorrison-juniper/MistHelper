@@ -22,6 +22,7 @@ from src.interfaces.campus_clone.discovery.site.template_references import (
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import LabPreview
 from src.interfaces.campus_clone.planning.composition.names import TemplateNames
+from src.interfaces.campus_clone.planning.composition.templates import TemplateFields
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields
 from src.interfaces.campus_clone.planning.routing.network_source import NetworkSourceProjector
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
@@ -100,15 +101,15 @@ class LabNetworks:
             raise ValueError("The lab has unsupported network settings.")
         records = {item.resource_id: item.configuration() for item in result.networks}
         evidence = tuple(sorted((key, json.dumps(value, sort_keys=True)) for key, value in records.items()))
-        return cls(evidence, cls._overlaps(request.allocation, records))
+        return cls(evidence, cls.overlaps(request.allocation, tuple(records.values())))
 
     @staticmethod
-    def _overlaps(allocation: Allocation, records: dict[str, dict[str, object]]) -> tuple[str, ...]:
+    def overlaps(allocation: Allocation, records: tuple[dict[str, object], ...]) -> tuple[str, ...]:
         """Exclude only canonical subnets that can intersect this allocation."""
         pool = ip_network(allocation.pool.strip())
         field = "subnet" if pool.version == 4 else "subnet6"
         protected = {item.strip() for item in allocation.protected.split(",")}
-        subnets = {NetworkFields.network(record[field], pool.version) for record in records.values() if field in record}
+        subnets = {NetworkFields.network(record[field], pool.version) for record in records if field in record}
         return tuple(sorted(str(net) for net in subnets if net.overlaps(pool) and str(net) not in protected))
 
     @staticmethod
@@ -116,6 +117,35 @@ class LabNetworks:
         """Keep the operator exclusions and refuse a combined list above the planner bound."""
         protected = ",".join((allocation.protected, *exclusions))
         return LabPreview.build(allocation.sources, allocation.pool, protected, "")
+
+
+@dataclass(frozen=True, repr=False)
+class LabTemplates:
+    """Keep the identity and settings of each lab switch template inside the worker."""
+
+    evidence: tuple[tuple[str, str, str], ...]
+    exclusions: tuple[str, ...]
+
+    @staticmethod
+    def settings(derived: dict[str, object], detail: dict[str, object]) -> dict[str, object]:
+        """Accept only network settings whose address use the lab planner can verify."""
+        settings = Record.settings(detail)
+        if set(settings) != {"name", "networks"}:
+            raise ValueError("The lab switch template has unsupported settings.")
+        TemplateFields.validate(settings, switch=True)
+        supplied = Record.settings(derived)
+        supplied.pop("site_id", None)  # The derived reader already checked the site owner.
+        if json.dumps({**settings, **supplied}, sort_keys=True, allow_nan=False) != json.dumps(
+            settings, sort_keys=True, allow_nan=False
+        ):
+            raise ValueError("The derived switch template differs from its organization record.")
+        return settings
+
+    def require_membership(self, inventory: tuple[tuple[str, str], ...]) -> None:
+        """Reject a stale or foreign detail even when its name does not collide."""
+        names = dict(inventory)
+        if any(names.get(identifier) != name for identifier, name, _ in self.evidence):
+            raise ValueError("The lab template list does not match the site.")
 
 
 @dataclass(frozen=True, repr=False)
@@ -160,32 +190,62 @@ class Inventory:
         LOGGER.debug("Checked %d destination templates.", len(rows))
         return rows
 
+    def lab_templates(self, request: SwitchRequest, assignment: SiteTemplateReference) -> LabTemplates:
+        """Protect all derived switch networks without selecting an inheritance order."""
+        scope = request.destination
+        self.grants.current(admin_msp=request.msp)
+        LOGGER.info("Checking the destination switch template assignments.")
+        response = listSiteNetworkTemplatesDerived(self.session, scope.site_id)
+        identifiers = DerivedTemplateDiscovery.validate_response(response, scope.site_id, scope.org_id)
+        if len(identifiers) > 5 or (assignment.template_id and assignment.template_id not in identifiers):
+            raise ValueError("Cannot verify all destination switch templates.")
+        evidence = []
+        exclusions: set[str] = set()
+        for key, row in zip(identifiers, response.data, strict=True):
+            self.grants.current(admin_msp=request.msp)
+            if self.site(request.msp, scope)[1] != assignment:
+                raise AccessDenied
+            settings = LabTemplates.settings(row, self.template(scope, key))
+            networks = tuple(NetworkFields.validate(item) for item in TemplateFields.networks(settings, switch=True))
+            exclusions.update(LabNetworks.overlaps(request.allocation, networks))
+            evidence.append((key, Record.name(settings["name"]), json.dumps(settings, sort_keys=True, allow_nan=False)))
+        if self.site(request.msp, scope)[1] != assignment:
+            raise AccessDenied
+        LOGGER.debug("Checked %d destination switch templates.", len(evidence))
+        return LabTemplates(tuple(evidence), tuple(sorted(exclusions)))
+
     def collect(self, request: SwitchRequest, require_free: Callable[[SwitchRequest], None]) -> Snapshot:
         """Repeat the same reads for operator review and for the final preflight."""
-        preview = LabNetworks.preview(request.allocation)
-        source, reference = self.site(request.msp, request.source)
-        identifier = reference.template_id
-        if identifier is None:
-            raise ValueError("Select a site with a directly assigned switch template.")
-        original = self._source(request, identifier)
+        LabNetworks.preview(request.allocation)  # Reject invalid inputs before the first cloud request.
+        source, template, original = self._source(request)
         destination, assignment = self.site(request.msp, request.destination)
         self.grants.current(admin_msp=request.msp)
         require_free(request)  # An ambiguous inventory must not hide an unresolved submission.
         networks = LabNetworks.read(self.session, self.grants, request)
-        if networks.exclusions:
-            preview = LabNetworks.preview(request.allocation, networks.exclusions)
+        templates = self.lab_templates(request, assignment)
+        exclusions = tuple(sorted(set(networks.exclusions).union(templates.exclusions)))
+        preview = LabNetworks.preview(request.allocation, exclusions)
         body = Record.translate(original, request.name, preview)
         inventory = self.targets(request)
+        templates.require_membership(inventory)
         TemplateNames.require_free("switch", (request.name,), [name for _, name in inventory])
-        template = (identifier, Record.name(original.get("name")))
-        review = SwitchReview(request, source, destination, template, preview.prefixes, body, networks.exclusions)
+        review = SwitchReview(request, source, destination, template, preview.prefixes, body, exclusions)
         return Snapshot(
-            review, json.dumps(original, sort_keys=True, allow_nan=False), inventory, assignment, networks.evidence
+            review,
+            json.dumps(original, sort_keys=True, allow_nan=False),
+            inventory,
+            assignment,
+            networks.evidence,
+            templates.evidence,
         )
 
-    def _source(self, request: SwitchRequest, identifier: str) -> dict[str, object]:
+    def _source(self, request: SwitchRequest) -> tuple[tuple[str, str], tuple[str, str], dict[str, object]]:
         """Do not flatten unresolved inheritance or trust a stale assignment."""
         scope = request.source
+        source, reference = self.site(request.msp, scope)
+        identifier = reference.template_id
+        if identifier is None:
+            raise ValueError("Select a site with a directly assigned switch template.")
         LOGGER.info("Checking the derived switch template against the site assignment.")
         response = listSiteNetworkTemplatesDerived(self.session, scope.site_id)
         if DerivedTemplateDiscovery.validate_response(response, scope.site_id, scope.org_id) != (identifier,):
@@ -194,4 +254,4 @@ class Inventory:
         data = self.template(scope, CampusRequest.identifier(identifier))
         if self.site(request.msp, scope)[1].template_id != identifier:
             raise AccessDenied
-        return data
+        return source, (identifier, Record.name(data.get("name"))), data

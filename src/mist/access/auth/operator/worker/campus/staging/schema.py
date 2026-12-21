@@ -85,3 +85,4 @@ class Snapshot:
     inventory: tuple[tuple[str, str], ...]
     assignment: SiteTemplateReference
     networks: tuple[tuple[str, str], ...]
+    templates: tuple[tuple[str, str, str], ...]
