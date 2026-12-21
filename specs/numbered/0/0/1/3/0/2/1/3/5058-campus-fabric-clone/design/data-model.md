@@ -189,8 +189,17 @@ The worker reads the assigned source template. It rejects unresolved inheritance
 `Snapshot` also retains the original settings, destination template names and IDs, and the destination switch assignment.
 The assignment distinguishes a missing field from an explicit null and an assigned ID.
 The worker compares the full snapshot before submission. Only the same worker can consume the original review within 300 seconds.
-An uncertain result blocks another review in that worker. This memory does not survive a restart.
-The operator must check the destination before another attempt. The review never authorizes a site or device assignment.
+The pending review does not survive a restart. The review never authorizes a site or device assignment.
+
+## Switch submission history
+
+The local SQLite record uses the destination organization and case-insensitive template name for each reservation.
+The owner key includes the operator ID, MSP, source organization, source site, and destination site.
+The database stores both keys as fingerprints. It stores no address, credential, template body, or raw identifier from Mist.
+Each attempt has a random ID, a UTC time, and a status. The worker commits `unknown` before the POST.
+Only a verified creation changes the status to `created`. A definite rejection or expiry before submission permits a new review.
+An interruption leaves the name reserved. A new worker can inspect the status after it verifies the original operator and both sites.
+Other names remain available. The reservation does not cover a different data directory or an external Mist client.
 
 ## Action and Result
 

@@ -96,3 +96,11 @@ An operation failure blocks its dependents. An uncertain result blocks retries a
 ## Reporting
 
 The CLI and portal report each action as created, skipped, blocked, failed, or unknown. Reports show dependency failures and recovery guidance. Reports and logs do not disclose secrets.
+
+Before the switch POST, commit an `unknown` result and verify it with a separate read.
+Block another attempt for the same destination organization and normalized switch template name across workers that share the store.
+A definite rejection records `failed`. Expiry before submission records `blocked`. Both require a new review.
+Never infer failure from a timeout or a restart.
+Only the original operator with current MSP access and matching site evidence can inspect the result.
+An unavailable store blocks submission. A failed final update leaves the outcome uncertain.
+The local record cannot prevent another client from writing to Mist.

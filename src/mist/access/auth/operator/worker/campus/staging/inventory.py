@@ -2,6 +2,7 @@
 
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from mistapi import APISession
@@ -106,7 +107,7 @@ class Inventory:
         LOGGER.debug("Checked %d destination templates.", len(rows))
         return rows
 
-    def collect(self, request: SwitchRequest) -> Snapshot:
+    def collect(self, request: SwitchRequest, require_free: Callable[[SwitchRequest], None]) -> Snapshot:
         """Repeat the same reads for operator review and for the final preflight."""
         allocation = request.allocation
         preview = LabPreview.build(allocation.sources, allocation.pool, allocation.protected, "")
@@ -117,6 +118,8 @@ class Inventory:
         original = self._source(request, identifier)
         body = Record.translate(original, request.name, preview)
         destination, assignment = self.site(request.msp, request.destination)
+        self.grants.current(admin_msp=request.msp)
+        require_free(request)  # An ambiguous inventory must not hide an unresolved submission.
         inventory = self.targets(request)
         TemplateNames.require_free("switch", (request.name,), [name for _, name in inventory])
         template = (identifier, Record.name(original.get("name")))

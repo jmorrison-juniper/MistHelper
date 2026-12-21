@@ -47,4 +47,13 @@ It rejects unknown fields and does not establish a safe destination or authorize
 4. Test invalid confirmation, stale evidence, a conflicting resource, an unknown response, and an exhausted pool.
 5. Confirm that each affected write is blocked and that independent safe work is reported.
 6. Confirm that the source receives no writes in every test.
+
+### Check recovery after an interrupted switch request
+
+Run `python -m pytest tests/integration/campus_clone/resources/test_switch_staging.py` with the project environment.
+The tests use temporary SQLite files and simulated Mist responses. On Windows, the tests supply a private access report.
+Check actual Windows access separately with the repair in #5274. Without verified access, the worker must refuse submission.
+Confirm that only one worker reserves the same name. Restart the worker after an interrupted POST.
+Check that the original operator sees `unknown` and that a second operator cannot read that result.
+Check that a different template name remains available. Do not remove an unresolved record to permit another attempt.
 7. For a live change, verify the specific lab target and require exact `CONFIRM` after review.

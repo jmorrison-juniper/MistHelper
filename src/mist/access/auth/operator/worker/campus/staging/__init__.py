@@ -2,6 +2,8 @@
 
 import json
 import logging
+import sqlite3
+from pathlib import Path
 from threading import Lock
 from time import monotonic
 
@@ -13,38 +15,51 @@ from src.mist.access.auth.operator.identity.errors import OperatorAuthentication
 from src.mist.access.auth.operator.identity.identity import OperatorIdentity
 from src.mist.access.auth.operator.worker.campus.grants import OperatorGrants
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest
+from src.mist.access.auth.operator.worker.campus.staging.history import ReservedTemplate, SwitchHistory
 from src.mist.access.auth.operator.worker.campus.staging.inventory import Inventory, Record
 from src.mist.access.auth.operator.worker.campus.staging.schema import Snapshot, SwitchRequest, SwitchReview
 from src.operations.execution.firmware.org_upgrade_service import OrgUpgradeService
-from src.operations.execution.firmware_policy.sdk import SettingsRequestGuard
+from src.operations.execution.firmware_policy.sdk import PolicyError, SettingsRequestGuard
 
 LOGGER = logging.getLogger(__name__)
 READ_ERRORS = (OperatorAuthenticationError, ValueError, OSError, RequestException, TypeError, RecursionError)
+STORE_ERRORS = (sqlite3.Error, PolicyError, OSError)
 
 
 class SwitchStaging:
     """Keep a single expiring review inside the process that owns the operator login."""
 
-    def __init__(self, session: APISession, operator: OperatorIdentity) -> None:
+    def __init__(self, session: APISession, operator: OperatorIdentity, data: Path) -> None:
         """Never accept a replacement session or a caller-supplied write body."""
         self._inventory = Inventory(session, OperatorGrants(session, operator))
         self._lock = Lock()
         self._pending: Snapshot | None = None
         self._deadline = 0.0
-        self._uncertain = False
+        self._history = SwitchHistory(data, operator.mist_user_id)
+
+    def result(self, request: SwitchRequest) -> str | None:
+        """Recheck both scopes and the administrator grant before reporting a previous result."""
+        with self._lock, SettingsRequestGuard(self._inventory.session):
+            self._inventory.site(request.msp, request.source)
+            self._inventory.site(request.msp, request.destination)
+            self._inventory.grants.current(admin_msp=request.msp)
+            return self._history.result(request)
 
     def prepare(self, request: SwitchRequest) -> SwitchReview:
         """Invalidate the previous review even when the replacement request fails."""
         with self._lock:
             self._pending = None
-            if self._uncertain or not isinstance(request, SwitchRequest):
-                raise ValueError("Resolve any uncertain creation before a new review.")
+            if not isinstance(request, SwitchRequest):
+                raise ValueError("Supply a switch template request.")
             self._deadline = monotonic() + 300  # Bound the age of the first observation, not the last.
             LOGGER.info("Checking the source switch template and the lab inventory.")
             try:
                 with SettingsRequestGuard(self._inventory.session):
-                    snapshot = self._inventory.collect(request)
-            except READ_ERRORS as error:
+                    snapshot = self._inventory.collect(request, self._history.require_free)
+            except ReservedTemplate:
+                LOGGER.error("A previous switch template submission requires inspection.")
+                raise
+            except READ_ERRORS + STORE_ERRORS as error:
                 LOGGER.error("Switch template review failed with %s.", type(error).__name__)
             else:
                 if monotonic() < self._deadline:
@@ -65,14 +80,23 @@ class SwitchStaging:
             try:
                 with SettingsRequestGuard(session, write=True):
                     transport = self._transport()
-                    if monotonic() >= self._deadline or self._inventory.collect(review.request) != pending:
-                        raise ValueError("The review expired or the inventory changed.")
-                    if monotonic() >= self._deadline:  # Reads can consume the rest of the approval lifetime.
-                        raise ValueError("The review expired during verification.")
-                    return self._submit(pending, transport)
-            except READ_ERRORS as error:
+                    self._recheck(pending)
+                    attempt = self._history.reserve(review.request)
+                    if monotonic() >= self._deadline:
+                        self._history.finish(attempt, "blocked")
+                        return "blocked"
+                    return self._submit(pending, transport, attempt)
+            except READ_ERRORS + STORE_ERRORS as error:
                 LOGGER.error("Switch template operation stopped with %s.", type(error).__name__)
-                return "unknown" if self._uncertain else "blocked"
+                return "blocked"
+
+    def _recheck(self, pending: Snapshot) -> None:
+        """Check the original deadline on both sides of the final inventory refresh."""
+        if monotonic() >= self._deadline:
+            raise ValueError("The review expired.")
+        current = self._inventory.collect(pending.review.request, self._history.require_free)
+        if current != pending or monotonic() >= self._deadline:
+            raise ValueError("The review expired or the inventory changed.")
 
     def _transport(self) -> Session:
         """Verify the pinned SDK transport before applying the redirect limit."""
@@ -83,13 +107,22 @@ class SwitchStaging:
         OrgUpgradeService.check_write_session(session)
         return transport
 
-    def _submit(self, pending: Snapshot, transport: Session) -> str:
+    def _submit(self, pending: Snapshot, transport: Session, attempt: str) -> str:
+        """Keep the durable unknown result if submission, verification, or final recording fails."""
+        try:
+            result = self._create(pending, transport)
+            self._history.finish(attempt, result)
+            return result
+        except READ_ERRORS + STORE_ERRORS as error:
+            LOGGER.error("The switch template outcome is uncertain after %s.", type(error).__name__)
+            return "unknown"
+
+    def _create(self, pending: Snapshot, transport: Session) -> str:
         """Do not follow a redirect or repeat a POST after any ambiguous response."""
         session = self._inventory.session
         previous = transport.max_redirects
         target = pending.review.request.destination.org_id
         LOGGER.info("Submitting one unattached switch template to the lab.")
-        self._uncertain = True  # A transport failure does not prove the server rejected the change.
         try:
             transport.max_redirects = 0
             reply = createOrgNetworkTemplate(session, target, json.loads(pending.review.body))
@@ -98,11 +131,9 @@ class SwitchStaging:
         LOGGER.debug("Received the switch template submission response.")
         status = getattr(reply, "status_code", None)
         if getattr(reply, "proxy_error", None) is False and status in (400, 401, 403, 404):
-            self._uncertain = False
             LOGGER.error("Mist rejected the switch template with HTTP %d.", reply.status_code)
             return "failed"
         self._verify(pending, Record.detail(reply))
-        self._uncertain = False
         return "created"
 
     def _verify(self, pending: Snapshot, created: dict[str, object]) -> None:
