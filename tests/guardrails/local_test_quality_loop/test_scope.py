@@ -649,6 +649,23 @@ class TestFixtureSafety:  # Prove repository isolation and fresh-process observa
             not (tmp_path / "foreign").exists() and not (tmp_path / "foreign-index").exists()
         )  # Do not mutate foreign state.
 
+    def test_copied_seed_matches_fresh_seed_and_stays_isolated(
+        self, tmp_path: Path
+    ) -> None:  # Prove copies are real, isolated repositories.
+        copied = AnalyzerFixture(tmp_path / "copied")  # Copy the committed seed into one test root.
+        fresh = FixtureRepository(tmp_path / "fresh")  # Build the same seed through the full Git setup.
+        fresh_base = fresh.seed(copied.explicit_paths)  # Commit the identical valid inputs.
+        fresh.git("update-ref", "refs/remotes/origin/intended", fresh_base)  # Represent the same fetched base.
+        copied_tree = copied.repository.git("ls-tree", "-r", "HEAD")  # List the copied files and blobs.
+        assert copied_tree == fresh.git("ls-tree", "-r", "HEAD")  # Require the same files and blobs as a fresh seed.
+        assert copied.repository.git("rev-parse", "--verify", "origin/intended") == copied.base  # Same base endpoint.
+        toplevel = copied.repository.git("rev-parse", "--show-toplevel")  # Read the root that Git reports for the copy.
+        assert Path(toplevel).resolve() == (tmp_path / "copied").resolve()  # The copy is its own repository.
+        copied.repository.files.write("tests/test_isolated.py", "value = 1\n")  # Change only the copied root.
+        other = AnalyzerFixture(tmp_path / "other")  # Copy the same template for another test root.
+        assert not (fresh.root / "tests" / "test_isolated.py").exists()  # The fresh repository stays unchanged.
+        assert not (other.repository.root / "tests" / "test_isolated.py").exists()  # The other copy stays unchanged.
+
     def test_active_interpreter_and_unique_outputs(  # Prevent stale reports or a different interpreter from passing.
         self, tmp_path: Path
     ) -> None:  # Prove fresh installed processes and reports.
