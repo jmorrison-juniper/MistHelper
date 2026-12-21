@@ -1,14 +1,19 @@
 """Check the terminal workflow with isolated sessions and no real Mist requests."""
 
 import logging
-from unittest.mock import Mock, patch
+from pathlib import Path
+from unittest.mock import Mock, call, patch
+from uuid import UUID
 
 import pytest
 
 import MistHelper
 from src.foundation.support.utils.operation_registry import OperationRegistry
 from src.interfaces.campus_clone.cli.__main__ import CampusConsole, main
+from src.interfaces.campus_clone.cli.requests.directory import PreviewDirectory
+from src.interfaces.campus_clone.planning.addressing.placement.preview import PreviewError
 from src.mist.access.auth.operator.sessions.operator_sessions import OpenedSession, OperatorSessionService
+from tests.unit.mist_access_auth_operator.sessions import test_operator_sessions as workers
 from web_portal.menu_registry import MENU_DESCRIPTIONS
 
 
@@ -89,6 +94,108 @@ def test_cli_expiry(operator: Mock, capsys: pytest.CaptureFixture[str]) -> None:
         assert main() != 0
     assert "192.0.3.0/24" not in capsys.readouterr().out
     operator.close_all.assert_called_once_with()
+
+
+@pytest.fixture
+def directory(operator: Mock) -> Mock:
+    """Expose two organizations and two distinct sites through the existing operator reads."""
+    source, target, first, second = (str(UUID(int=index)) for index in range(1, 5))
+    operator.run_licensing.return_value = {
+        "ok": True,
+        "reason": "organizations",
+        "organizations": [
+            {"org_id": source, "name": "Production", "source": "msp"},
+            {"org_id": target, "name": "Lab", "source": "msp"},
+        ],
+        "discovery_errors": [],
+    }
+    sites = {source: {"id": first, "name": "East"}, target: {"id": second, "name": "West"}}
+    operator.read_org_sites.side_effect = lambda token, org: {
+        "ok": True,
+        "reason": "read",
+        "truncated": False,
+        "data": [sites[org]],
+    }
+    return operator
+
+
+def test_private_directory_child_process(tmp_path: Path) -> None:
+    """Run a real isolated operator worker with synthetic HTTP and no network access."""
+    source, lab, first, second, user = (str(UUID(int=index)) for index in range(1, 6))
+    routes = workers._operator_routes(user, workers.EMAIL_A, source, msp=True)
+    routes["/api/v1/self"][1]["privileges"] = [{"scope": "msp", "msp_id": workers.MSP_ID, "role": "read"}]
+    routes[f"/api/v1/msps/{workers.MSP_ID}/orgs"] = [
+        200,
+        [{"id": source, "name": "North"}, {"id": lab, "name": "Lab"}],
+        {"X-Page-Total": "2", "X-Page-Limit": "2", "X-Page-Page": "1"},
+    ]
+    for org, site, name in ((source, first, "East"), (lab, second, "West")):
+        routes[f"/api/v1/orgs/{org}/sites"] = [200, [{"id": site, "org_id": org, "name": name}]]
+    harness = workers.Harness(tmp_path, {workers.EMAIL_A: routes})
+    try:
+        opened = harness.service.open(workers.EMAIL_A, workers.GOOD_PASSWORD, cloud_host=workers.PINNED_CLOUD_HOST)
+        assert opened.ok is True and opened.token
+        selected = PreviewDirectory(harness.service, opened.token).page((source, lab, first, second))
+        assert selected.labels == (
+            f"Source: North ({source}) / East ({first})",
+            f"Destination: Lab ({lab}) / West ({second})",
+        )
+    finally:
+        harness.service.close_all()
+
+
+@pytest.mark.parametrize("failure", ["foreign", "malformed", "error", "duplicate"])
+def test_invalid_directory_data(directory: Mock, failure: str) -> None:
+    """Reject unverified rows and site IDs submitted under the opposite organization."""
+    listing = directory.run_licensing.return_value
+    if failure == "malformed":
+        listing["organizations"] = [None]
+    if failure == "error":
+        listing["discovery_errors"] = [{"error": "private"}]
+    if failure == "duplicate":
+        listing["organizations"].append(listing["organizations"][0])
+    with pytest.raises(PreviewError) as problem:
+        PreviewDirectory(directory, "private-session").page(tuple(str(UUID(int=i)) for i in (1, 2, 4, 3)))
+    assert "private" not in str(problem.value)
+    assert directory.read_org_sites.call_count == (2 if failure == "foreign" else 0)
+
+
+def test_cli_site_labels(directory: Mock, capsys: pytest.CaptureFixture[str]) -> None:
+    """Recheck the chosen site pair before displaying a manual translation."""
+    choices = ["1", "operator@example.invalid", "sites", "1", "2", "1", "1"]
+    with patch("builtins.input", side_effect=[*choices, "10.1.0.0/24", "192.0.2.0/23", "192.0.2.0/24", "-"]):
+        assert main() == 0
+    output = capsys.readouterr().out
+    assert "Source: Production" in output and "East" in output
+    assert "Destination: Lab" in output and "West" in output
+    assert "10.1.0.0/24 -> 192.0.3.0/24" in output
+    assert directory.run_licensing.call_args_list == [call("private-session", "organizations", {})] * 3
+    assert directory.read_org_sites.call_args_list == [
+        call("private-session", str(UUID(int=index))) for index in (1, 2, 1, 2)
+    ]
+    directory.close_all.assert_called_once_with()
+
+
+@pytest.mark.parametrize("stop", ["same", "cancel", "stale", "incomplete", "expired"])
+def test_cli_site_selection_stops(directory: Mock, stop: str, capsys: pytest.CaptureFixture[str]) -> None:
+    """Never print an address proposal for a refused or interrupted pair."""
+    replies = ["1", "operator@example.invalid", "sites", "1", "1" if stop == "same" else "2"]
+    if stop == "stale":
+        reply = directory.run_licensing.return_value
+        directory.run_licensing.side_effect = [reply, reply, {**reply, "organizations": reply["organizations"][:1]}]
+    if stop == "incomplete":
+        directory.read_org_sites.side_effect = None
+        directory.read_org_sites.return_value = {"ok": True, "reason": "read", "truncated": True, "data": []}
+    if stop == "expired":
+        directory.status.side_effect = [directory.status.return_value] * 2 + [{"signed_in": False}]
+    answers = [EOFError] if stop == "cancel" else ["1", "1", "10.1.0.0/24", "192.0.2.0/23", "192.0.2.0/24", "-"]
+    with patch("builtins.input", side_effect=[*replies, *answers]):
+        assert main() == 1
+    output = capsys.readouterr().out
+    assert "192.0.3.0/24" not in output
+    if stop == "expired":
+        assert "Production" not in output
+    directory.close_all.assert_called_once_with()
 
 
 def test_gateway_review_in_menu(operator: Mock, capsys: pytest.CaptureFixture[str]) -> None:

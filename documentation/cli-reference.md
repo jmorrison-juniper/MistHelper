@@ -52,10 +52,16 @@ For the browser procedure, see [Web Portal](wiki/Web-Portal.md#campus-fabric-add
 1. Select the Mist cloud.
 2. Enter your MSP email address and password at the prompts.
 3. If your account requires a verification code, enter the code.
-4. Enter up to 32 source prefixes in allocation order.
-5. Enter one lab pool in CIDR notation.
-6. Enter 1 to 128 protected lab prefixes. Include the management and transit routes.
-7. Enter up to 128 hosts, `fabric`, `bgp`, `templates`, or `-` for prefixes only.
+4. To label the preview, enter `sites` at the first prefix prompt.
+5. If you entered `sites`, select two different organizations and one site from each list.
+6. Enter up to 32 source prefixes in allocation order.
+7. Enter one lab pool in CIDR notation.
+8. Enter 1 to 128 protected lab prefixes. Include the management and transit routes.
+9. Enter up to 128 hosts, `fabric`, `bgp`, `templates`, or `-` for prefixes only.
+
+The optional directory combines MSP grants. It accepts up to 200 organizations and one complete page of up to 100 sites per organization.
+The preview checks the selected identifiers again before it shows the organization and site names with the result.
+The selection does not verify a common MSP, read site settings, or authorize a change.
 
 Separate entries with commas. Use IPv4 or IPv6 in one routing domain per preview.
 Use canonical network prefixes. Each field accepts up to 8192 characters.

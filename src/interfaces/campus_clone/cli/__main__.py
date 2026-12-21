@@ -8,6 +8,8 @@ import warnings
 from pathlib import Path
 
 from src.foundation.support.utils.input_utils import InputUtils
+from src.interfaces.campus_clone.cli.requests.directory import Choices, PreviewDirectory
+from src.interfaces.campus_clone.cli.validation import ChoiceValidator, SelectionValidationError
 from src.interfaces.campus_clone.planning.addressing.placement.preview import LabPreview, PreviewError
 from src.mist.access.auth.operator.login.clouds import OperatorCloudCatalog
 from src.mist.access.auth.operator.sessions.operator_sessions import OperatorSessionService
@@ -64,20 +66,59 @@ class CampusConsole:
             raise PreviewError("Mist did not verify MSP access. Check the cloud, account, and verification code.")
         return opened.token
 
-    @staticmethod
-    def require_msp(service: OperatorSessionService, token: str) -> None:
-        """Check the live store again before showing private addresses."""
-        status = service.status(token)
-        if status.get("signed_in") is not True or status.get("msp_operator") is not True:
-            raise PreviewError("The MSP session is unavailable. Sign in again.")
+    @classmethod
+    def choose(cls, label: str, choices: Choices, directory: PreviewDirectory) -> str:
+        """Bind the entered number to the exact list that the operator saw."""
+        directory.require_access()
+        for number, item in enumerate(choices, 1):
+            print(f"{number}. {ascii(item.name)} ({item.scope_id})")
+        answer = cls.ask(f"{label} number: ")
+        try:
+            return choices[ChoiceValidator().menu_index(answer, len(choices))].scope_id
+        except SelectionValidationError:
+            LOGGER.error("The operator did not select a listed item.")
+        raise PreviewError("Select a number from the list.")
+
+    @classmethod
+    def select(cls, directory: PreviewDirectory) -> tuple[str, ...]:
+        """Select two different organizations and one site from each."""
+        print("Reading the MSP directory. Site labels do not verify connectivity or authorize a change.")
+        choices = directory.page(()).organizations
+        source = cls.choose("Source organization", choices, directory)
+        target = cls.choose("Destination organization", choices, directory)
+        print("Checking organization access and reading both site lists.")
+        sites = directory.page((source, target)).sites
+        first = cls.choose("Source site", sites[0], directory)
+        second = cls.choose("Destination site", sites[1], directory)
+        return source, target, first, second
 
     @classmethod
     def preview(cls, service: OperatorSessionService) -> None:
         """Use the same input limits, exclusions, and translation rules as the web form."""
-        token = cls.sign_in(service)
-        cls.require_msp(service, token)
+        directory = PreviewDirectory(service, cls.sign_in(service))
+        directory.require_access()
         print("MSP access verified. Use one IP family. Separate entries with commas. An empty answer cancels.")
-        sources = cls.ask("Source prefixes (1 to 32): ")
+        sources = cls.ask("Source prefixes (1 to 32), or sites to select organizations and sites first: ")
+        selection = cls.select(directory) if sources == "sites" else ()
+        if selection:
+            sources = cls.ask("Source prefixes (1 to 32): ")
+        preview = cls.calculate(sources)
+        if selection:
+            print("Checking the selected organizations and sites again.")
+            for label in directory.page(selection).labels:
+                print(label.encode("ascii", "backslashreplace").decode("ascii"))
+        directory.require_access()
+        for kind, pairs in (("Prefix", preview.prefixes), ("Host", preview.hosts)):
+            for source, target in pairs:
+                print(f"{kind}: {source} -> {target}")
+        if preview.routing:
+            print("Proposed campus settings. Lab inventory and connectivity are not verified.")
+            print(preview.routing)
+        print("Check the proposals against the current lab routes. This preview cannot authorize a clone.")
+
+    @classmethod
+    def calculate(cls, sources: str) -> LabPreview:
+        """Translate only the operator inputs, never the settings of a selected site."""
         pool = cls.ask("Lab pool (one prefix): ")
         protected = cls.ask("Protected lab prefixes, including management and transit routes (1 to 128): ")
         hosts = cls.ask("Enter up to 128 hosts, fabric, bgp, templates, or - for none: ")
@@ -91,20 +132,12 @@ class CampusConsole:
             routing = cls.ask("Enter one JSON line with fabric, templates, gateways and policies, or a combination: ")
             hosts = "-"
         print("Checking the source prefixes and excluding protected routes.")
-        preview = LabPreview.build(sources, pool, protected, "" if hosts == "-" else hosts).with_routing(routing)
-        cls.require_msp(service, token)
-        for kind, pairs in (("Prefix", preview.prefixes), ("Host", preview.hosts)):
-            for source, target in pairs:
-                print(f"{kind}: {source} -> {target}")
-        if preview.routing:
-            print("Proposed campus settings. Lab inventory and connectivity are not verified.")
-            print(preview.routing)
-        print("Check the proposals against the current lab routes. This preview cannot authorize a clone.")
+        return LabPreview.build(sources, pool, protected, "" if hosts == "-" else hosts).with_routing(routing)
 
 
 def main() -> int:
     """Own the complete session lifetime, including cancellation and sign-in failure."""
-    print("Campus fabric address preview. This tool does not read lab inventory, reserve addresses, or change Mist.")
+    print("Campus fabric address preview. Site selection reads names and IDs only. This tool does not change Mist.")
     try:
         service = CampusConsole.service()
         try:

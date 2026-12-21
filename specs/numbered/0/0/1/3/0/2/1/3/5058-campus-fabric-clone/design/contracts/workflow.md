@@ -131,3 +131,13 @@ Never infer failure from a timeout or a restart.
 Only the original operator with current MSP access and matching site evidence can inspect the result.
 An unavailable store blocks submission. A failed final update leaves the outcome uncertain.
 The local record cannot prevent another client from writing to Mist.
+
+## Optional site labels for a manual preview
+
+Use the private operator directory to list organizations available to the MSP account.
+The directory combines MSP grants. It does not prove membership in one selected MSP.
+Accept two different organizations. Read each site list through the authenticated worker.
+Reject incomplete lists, invalid names, duplicate identifiers, or a site outside the selected organization.
+Read the lists again before the final display. Check the original login after each worker response.
+Keep identifiers in the form body, not the URL. Do not store the selection.
+The selection labels a manual address proposal only. Never use it for staging, authorization, or address protection.
