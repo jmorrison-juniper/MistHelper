@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from src.interfaces.campus_clone.planning.composition.devices import DevicePairs
+from src.interfaces.campus_clone.planning.composition.names import TemplateNames
 from src.interfaces.campus_clone.planning.composition.services import ApplicationServices, NamedRecords
 from src.interfaces.campus_clone.planning.routing.gateway.planner import GatewayBgpPlanner
 from src.interfaces.campus_clone.planning.routing.gateway.policy import GatewayPolicyPlanner
@@ -26,7 +27,7 @@ class TemplateFields:
         """Reject source identifiers, implicit defaults, and unsupported commands."""
         common = {"name", "bgp_config", "routing_policies", "networks"}
         allowed = common if switch else common | {"type", "router_id", "service_policies"}
-        if set(record) - allowed or len(record) == 1:
+        if set(record) - allowed or not any(record.get(field) for field in allowed - {"name", "type"}):
             raise ValueError("Unsupported or missing template fields.")
         if "type" in record and record["type"] not in ("spoke", "standalone"):
             raise ValueError("Unsupported gateway template type.")
@@ -78,7 +79,7 @@ class TemplatePlanner:
     def preview(self, source: Settings) -> Settings:
         """Return all supplied resources only after every template passes validation."""
         LOGGER.info("Checking supplied switch and gateway templates.")
-        if set(source) - {"network_templates", "gateway_templates", "services", "device_pairs"}:
+        if set(source) - {"network_templates", "gateway_templates", "services", "device_pairs", "destination_names"}:
             raise ValueError("Unknown template section.")
         services = NamedRecords.index(source.get("services", []))
         service_names = set(services)
@@ -94,6 +95,8 @@ class TemplatePlanner:
         count = len(names["switch"]) + len(names["gateway"])
         if not count:
             raise ValueError("Supply at least one template.")
+        if "destination_names" in source:
+            TemplateNames.check(names, source["destination_names"])
         if "device_pairs" in source:
             result["device_pairs"] = DevicePairs.preview(source["device_pairs"], names)
         LOGGER.debug("Translated %d templates and %d services.", count, len(services))

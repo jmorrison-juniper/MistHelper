@@ -196,12 +196,25 @@ def check_template_example(page: Page) -> None:
     expect(result).to_contain_text('"name": "lab-access"')
     expect(result).to_contain_text('"template": "floor"')
     expect(result).not_to_contain_text("10.20.0.")
+    expect(result).not_to_contain_text("destination_names")
+    check_name_conflict(page, example)
     page.get_by_test_id("campus-sources").fill("10.10.0.0/24,10.20.0.0/24")
     page.get_by_test_id("campus-pool").fill("192.0.0.0/16")
     page.get_by_test_id("campus-protected").fill("192.0.0.0/24")
     page.get_by_test_id("campus-routing").fill(example.replace('"services":["tools"]', '"services":["missing"]'))
     page.get_by_test_id("campus-preview").click()
     expect(page.get_by_test_id("campus-notice")).to_contain_text("Supply each service")
+    expect(page.get_by_test_id("campus-result")).to_have_count(0)
+
+
+def check_name_conflict(page: Page, example: str) -> None:
+    """Use the visible example to verify that a destination conflict hides the entire result."""
+    page.get_by_test_id("campus-sources").fill("10.10.0.0/24,10.20.0.0/24")
+    page.get_by_test_id("campus-pool").fill("192.0.0.0/16")
+    page.get_by_test_id("campus-protected").fill("192.0.0.0/24")
+    page.get_by_test_id("campus-routing").fill(example.replace("existing-switch", "FLOOR"))
+    page.get_by_test_id("campus-preview").click()
+    expect(page.get_by_test_id("campus-notice")).to_contain_text("already has a switch template name")
     expect(page.get_by_test_id("campus-result")).to_have_count(0)
 
 

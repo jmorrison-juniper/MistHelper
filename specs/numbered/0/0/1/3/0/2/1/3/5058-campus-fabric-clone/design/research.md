@@ -168,9 +168,12 @@ Source inspection identified eight POST methods. The review did not send a POST 
 `createSiteEvpnTopology` takes `site_id, body`. Each HTTP 200 response uses the corresponding detail schema.
 The contracts list HTTP 400, 401, 403, 404, and 429, but not 409 or 412.
 None of these SDK methods accepts a conditional create parameter. The SDK can retry a POST after HTTP 429.
-Issue #5065 blocks live creation and attachment. A second GET cannot prevent a concurrent change.
+On 2026-12-21, the owner accepted the concurrent write risk in issue #5065. A second GET cannot prevent a concurrent change.
 
-The available API index does not prove atomic create-if-absent behavior, name uniqueness, or isolation from existing sites. A recheck alone cannot prevent an external concurrent write. Each resource adapter must prove a server-side guarantee or remain disabled. Local locking alone cannot protect against other clients.
+The available API index does not prove atomic creation or name uniqueness. Local locking alone cannot protect against other clients.
+Use a new unattached template, compare fresh inventory before submission, and verify the destination list and detail afterward.
+The installed SDK loops over `_MAX_429_RETRIES + 1` attempts. The existing `SettingsRequestGuard` can limit this to one attempt.
+Check the transport retry settings and prevent redirects during submission. Do not retry an uncertain result.
 
 The local OpenAPI 3.1 file lists only the `org_id` path parameter for the create operations for
 EVPN topologies, gateway templates, networks, and network templates. None documents a conditional

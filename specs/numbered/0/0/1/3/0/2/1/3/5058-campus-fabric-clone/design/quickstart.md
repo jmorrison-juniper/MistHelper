@@ -15,8 +15,8 @@ component categories. A request does not establish support or identify dependenc
 These components are not connected to a menu.
 After selection, the CLI shows the source, destination, devices, and requested components together.
 This summary is not a clone plan and does not authorize writes.
-The current modules do not write to Mist.
-The destination write guarantees remain unresolved in issue #5065.
+Neither preview sends changes to Mist. Test the separate destination operation with synthetic HTTP responses.
+Simulate a duplicate after the final check. Verify an unknown result and exactly one submission.
 Do not expose SDK-backed selection until the worker verifies each organization through the selected MSP.
 
 The default analyzer excludes tests that import `mistapi`.
@@ -47,4 +47,4 @@ It rejects unknown fields and does not establish a safe destination or authorize
 4. Test invalid confirmation, stale evidence, a conflicting resource, an unknown response, and an exhausted pool.
 5. Confirm that each affected write is blocked and that independent safe work is reported.
 6. Confirm that the source receives no writes in every test.
-7. Do not run a live clone until the user authorizes a separate test.
+7. For a live change, verify the specific lab target and require exact `CONFIRM` after review.

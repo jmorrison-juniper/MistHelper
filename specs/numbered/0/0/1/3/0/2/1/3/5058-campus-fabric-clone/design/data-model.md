@@ -181,6 +181,17 @@ The review checks the observation time before confirmation and again before it c
 Only the review that issued the approval can consume it. An invalid attempt ends that review.
 The review does not verify a live session or permit a Mist write.
 
+## Private switch template review
+
+`SwitchRequest` binds one MSP, two different organizations and sites, a new `lab-` name, and the operator's address inputs.
+The worker reads the assigned source template. It rejects unresolved inheritance and empty settings.
+`SwitchReview` contains the request, organization and site names, source template identity, prefix pairs, and exact translated settings.
+`Snapshot` also retains the original settings, destination template names and IDs, and the destination switch assignment.
+The assignment distinguishes a missing field from an explicit null and an assigned ID.
+The worker compares the full snapshot before submission. Only the same worker can consume the original review within 300 seconds.
+An uncertain result blocks another review in that worker. This memory does not survive a restart.
+The operator must check the destination before another attempt. The review never authorizes a site or device assignment.
+
 ## Action and Result
 
 `Action.scope` identifies the destination. `Action.dependencies` names prerequisite actions. `Action.kind` names a verified create-only operation. `Result.status` is planned, blocked, created, skipped, failed, or unknown. Unknown outcomes block dependent work.

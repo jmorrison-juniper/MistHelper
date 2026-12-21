@@ -9,7 +9,7 @@ description: "Tasks for the campus fabric clone"
 ## Phase 1: Setup
 
 - [X] T001 Confirm package capacity and file ownership before creating `src/interfaces/campus_clone/`.
-- [X] T002 Record verified SDK signatures, API schemas, read completeness, and write semantics in `design/research.md`. Issue #5065 still blocks writes.
+- [X] T002 Record verified SDK signatures, API schemas, read completeness, and write semantics in `design/research.md`. The owner accepts the concurrent write risk under #5065.
 - [X] T003 Avoid the ownership conflict for `web_portal/app.py` by registering the preview under `web_portal/routes/operations.py`.
 - [X] T004 Record a verified create-only path for site and device attachment in `design/research.md`. Leave the path blocked if no such path exists. Issue #5065 blocks attachment.
 
@@ -42,7 +42,9 @@ description: "Tasks for the campus fabric clone"
 - [X] T019 [P] [US2] Test conflicts, concurrent actors, unknown outcomes, and dependency failures in `tests/integration/campus_clone/test_execution.py`.
 - [ ] T020 [US2] Implement single-use plan approval in `src/interfaces/campus_clone/execution/approval.py`.
 - [ ] T021 [US2] Implement scoped execution and per-action evidence in `src/interfaces/campus_clone/execution/`.
-- [ ] T022 [US2] Implement only destination adapters whose create, collision, isolation, and retry guarantees are verified in `src/interfaces/campus_clone/adapters/`.
+- [ ] T022 [US2] Implement destination operations in the private worker. Refuse known conflicts, disclose the concurrent write risk, submit once, and verify each result.
+- [X] T038 [US2] Test and implement one unattached switch template under `src/mist/access/auth/operator/worker/campus/staging/`. Bind the translated settings to both sites and fresh inventory.
+- [ ] T039 [US2] Connect the private switch review to both interfaces after the shared worker handoff. Keep the confirmation and the review in the same operator session.
 - [ ] T023 [US2] Add exact `CONFIRM` and source and destination review to the CLI and portal under `src/interfaces/campus_clone/` and `web_portal/`.
 
 ## Phase 5: User Story 3 - Translate a campus fabric
@@ -69,7 +71,7 @@ description: "Tasks for the campus fabric clone"
 - [ ] T033 Update `README.md`, relevant `documentation/` pages, generated wiki references, and `changelog.d/` for the supported behavior and limits.
 - [ ] T034 Run focused unit, integration, contract, and browser tests and the applicable local gates from `.github/copilot-instructions.md`.
 - [ ] T035 Run the Spec Kit consistency analysis against `spec.md`, `plan.md`, and `tasks.md`.
-- [ ] T036 Commit the verified feature, push the branch, and inspect remote CI. Live Mist GET requests are authorized. Do not send live Mist write requests.
+- [ ] T036 Commit the verified feature, push the branch, and inspect remote CI. Require a reviewed lab target and exact confirmation for each live change.
 - [ ] T037 Divide the discovery and address modules so their structures meet the repository limits before integration.
 
 ## Dependencies and Execution Order

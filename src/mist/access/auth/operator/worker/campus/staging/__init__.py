@@ -1,0 +1,127 @@
+"""Stage one translated switch template without assigning it to any site or device."""
+
+import json
+import logging
+from threading import Lock
+from time import monotonic
+
+from mistapi import APISession
+from mistapi.api.v1.orgs.networktemplates import createOrgNetworkTemplate
+from requests import RequestException, Session
+
+from src.mist.access.auth.operator.identity.errors import OperatorAuthenticationError
+from src.mist.access.auth.operator.identity.identity import OperatorIdentity
+from src.mist.access.auth.operator.worker.campus.grants import OperatorGrants
+from src.mist.access.auth.operator.worker.campus.schema import CampusRequest
+from src.mist.access.auth.operator.worker.campus.staging.inventory import Inventory, Record
+from src.mist.access.auth.operator.worker.campus.staging.schema import Snapshot, SwitchRequest, SwitchReview
+from src.operations.execution.firmware.org_upgrade_service import OrgUpgradeService
+from src.operations.execution.firmware_policy.sdk import SettingsRequestGuard
+
+LOGGER = logging.getLogger(__name__)
+READ_ERRORS = (OperatorAuthenticationError, ValueError, OSError, RequestException, TypeError, RecursionError)
+
+
+class SwitchStaging:
+    """Keep a single expiring review inside the process that owns the operator login."""
+
+    def __init__(self, session: APISession, operator: OperatorIdentity) -> None:
+        """Never accept a replacement session or a caller-supplied write body."""
+        self._inventory = Inventory(session, OperatorGrants(session, operator))
+        self._lock = Lock()
+        self._pending: Snapshot | None = None
+        self._deadline = 0.0
+        self._uncertain = False
+
+    def prepare(self, request: SwitchRequest) -> SwitchReview:
+        """Invalidate the previous review even when the replacement request fails."""
+        with self._lock:
+            self._pending = None
+            if self._uncertain or not isinstance(request, SwitchRequest):
+                raise ValueError("Resolve any uncertain creation before a new review.")
+            self._deadline = monotonic() + 300  # Bound the age of the first observation, not the last.
+            LOGGER.info("Checking the source switch template and the lab inventory.")
+            try:
+                with SettingsRequestGuard(self._inventory.session):
+                    snapshot = self._inventory.collect(request)
+            except READ_ERRORS as error:
+                LOGGER.error("Switch template review failed with %s.", type(error).__name__)
+            else:
+                if monotonic() < self._deadline:
+                    self._pending = snapshot
+                    LOGGER.debug("Prepared one unattached switch template for review.")
+                    return snapshot.review
+        raise ValueError("Check the MSP grant, site assignments, template fields, address pool, and lab name.")
+
+    def apply(self, review: SwitchReview, answer: object) -> str:
+        """Consume the exact displayed review once, even if preflight or confirmation fails."""
+        with self._lock:
+            pending, self._pending = self._pending, None
+            if pending is None or pending.review is not review or not isinstance(answer, str) or answer != "CONFIRM":
+                LOGGER.error("The switch template review or confirmation did not match.")
+                return "blocked"
+            LOGGER.info("Checking the current switch template and destination before creation.")
+            session = self._inventory.session
+            try:
+                with SettingsRequestGuard(session, write=True):
+                    transport = self._transport()
+                    if monotonic() >= self._deadline or self._inventory.collect(review.request) != pending:
+                        raise ValueError("The review expired or the inventory changed.")
+                    if monotonic() >= self._deadline:  # Reads can consume the rest of the approval lifetime.
+                        raise ValueError("The review expired during verification.")
+                    return self._submit(pending, transport)
+            except READ_ERRORS as error:
+                LOGGER.error("Switch template operation stopped with %s.", type(error).__name__)
+                return "unknown" if self._uncertain else "blocked"
+
+    def _transport(self) -> Session:
+        """Verify the pinned SDK transport before applying the redirect limit."""
+        session = self._inventory.session
+        transport = getattr(session, "_session", None)
+        if not isinstance(transport, Session) or "https://" not in transport.adapters:
+            raise ValueError("The SDK transport cannot verify the retry limit.")
+        OrgUpgradeService.check_write_session(session)
+        return transport
+
+    def _submit(self, pending: Snapshot, transport: Session) -> str:
+        """Do not follow a redirect or repeat a POST after any ambiguous response."""
+        session = self._inventory.session
+        previous = transport.max_redirects
+        target = pending.review.request.destination.org_id
+        LOGGER.info("Submitting one unattached switch template to the lab.")
+        self._uncertain = True  # A transport failure does not prove the server rejected the change.
+        try:
+            transport.max_redirects = 0
+            reply = createOrgNetworkTemplate(session, target, json.loads(pending.review.body))
+        finally:
+            transport.max_redirects = previous
+        LOGGER.debug("Received the switch template submission response.")
+        status = getattr(reply, "status_code", None)
+        if getattr(reply, "proxy_error", None) is False and status in (400, 401, 403, 404):
+            self._uncertain = False
+            LOGGER.error("Mist rejected the switch template with HTTP %d.", reply.status_code)
+            return "failed"
+        self._verify(pending, Record.detail(reply))
+        self._uncertain = False
+        return "created"
+
+    def _verify(self, pending: Snapshot, created: dict[str, object]) -> None:
+        """Require one new ID, no competing name, unchanged neighbors, and identical settings."""
+        review = pending.review
+        request = review.request
+        target = request.destination
+        identifier = CampusRequest.identifier(created.get("id"))
+        if created.get("org_id") != target.org_id or created.get("name") != request.name:
+            raise ValueError("Unexpected template owner or name.")
+        if identifier in dict(pending.inventory):
+            raise ValueError("The template identifier was already present.")
+        LOGGER.info("Verifying the new template and the destination inventory.")
+        if self._inventory.site(request.msp, target) != (review.destination, pending.assignment):
+            raise ValueError("The destination changed.")
+        expected = tuple(sorted((*pending.inventory, (identifier, request.name))))
+        if self._inventory.targets(request) != expected:
+            raise ValueError("The destination inventory changed.")
+        detail = self._inventory.template(target, identifier)
+        if json.dumps(Record.settings(detail), sort_keys=True, allow_nan=False) != review.body:
+            raise ValueError("The new template settings do not match the review.")
+        LOGGER.debug("Verified one new switch template.")

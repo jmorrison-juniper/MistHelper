@@ -140,6 +140,41 @@ def test_device_assignment_must_be_unambiguous(campus_templates: dict[str, objec
         preview.with_routing(json.dumps({"templates": campus_templates}))
 
 
+@pytest.mark.parametrize(
+    "occupied",
+    [
+        {"switch": ["FLOOR"], "gateway": []},
+        {"switch": [], "gateway": ["Branch"]},
+        {"switch": []},
+        {"switch": [], "gateway": [None]},
+        {"switch": [], "gateway": [], "other": []},
+        {"switch": ["x", "X"], "gateway": []},
+        {"switch": "floor", "gateway": []},
+        None,
+    ],
+)
+def test_destination_names_must_be_complete_and_free(campus_templates: dict[str, object], occupied: object) -> None:
+    """Reject partial family lists, invalid names, and collisions without disclosing the inventory."""
+    campus_templates["destination_names"] = occupied
+    preview = LabPreview.build("10.1.0.0/24,10.2.0.0/24", "172.20.0.0/22", "172.20.0.0/24", "")
+    with pytest.raises(PreviewError, match="template name") as failure:
+        preview.with_routing(json.dumps({"templates": campus_templates}))
+    assert failure.value.__context__ is None
+    assert "FLOOR" not in str(failure.value)
+    assert preview.routing == ""
+
+
+def test_destination_names_do_not_enter_the_translated_body(campus_templates: dict[str, object]) -> None:
+    """Keep switch and gateway namespaces independent and remove supplied inventory from proposals."""
+    names = {"switch": ["branch"], "gateway": ["floor", "private-target"]}
+    preview = LabPreview.build("10.1.0.0/24,10.2.0.0/24", "172.20.0.0/22", "172.20.0.0/24", "")
+    expected = preview.with_routing(json.dumps({"templates": campus_templates}))
+    campus_templates["destination_names"] = names
+    checked = preview.with_routing(json.dumps({"templates": campus_templates}))
+    assert checked.routing == expected.routing
+    assert "private-target" not in checked.routing
+
+
 def test_template_relationships(campus_templates: dict[str, object], caplog: pytest.LogCaptureFixture) -> None:
     """Keep template boundaries, policy order, BFD, VLANs, and subnet offsets in one preview."""
     caplog.set_level(logging.DEBUG)
