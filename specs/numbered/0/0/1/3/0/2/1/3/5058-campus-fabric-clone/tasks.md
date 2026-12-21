@@ -64,6 +64,7 @@ description: "Tasks for the campus fabric clone"
 
 - [ ] T030 [P] [US4] Test partial results, interruption, authorization, and secret redaction in `tests/integration/campus_clone/test_results.py`.
 - [ ] T031 [US4] Implement protected result persistence and recovery in `src/interfaces/campus_clone/execution/`.
+- [X] T040 [US4] Persist the switch submission decision in the private worker under `src/mist/access/auth/operator/worker/campus/staging/`. Test interruption, restart, ownership, and independent names.
 - [ ] T032 [US4] Display action progress and final results in `src/interfaces/campus_clone/` and `web_portal/`.
 
 ## Phase 7: Documentation and validation

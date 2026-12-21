@@ -12,7 +12,10 @@ Build a shared, schema-driven clone workflow for the CLI and web portal. Separat
 
 **Primary Dependencies**: The repository's supported `mistapi` SDK and existing portal libraries. Do not add a dependency without a compatibility review.
 
-**Storage**: Use only an established protected operational store if durable jobs require it. Define retention, recovery, ownership, and verified persistence before use.
+**Storage**: Store switch creation results in private SQLite storage under `data/operator_exports/.campus`.
+Use a separate directory from temporary login exports. Verify private access before use.
+Keep only fingerprints, a random attempt ID, UTC times, and fixed states. Do not expire unresolved attempts.
+Retain completed attempts for operator inspection. Do not remove them when a session ends.
 
 **Testing**: Use simulated Mist responses for unit, integration, contract, and browser tests. For a live change, use the reviewed lab target and exact `CONFIRM`.
 
