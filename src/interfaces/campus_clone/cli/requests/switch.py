@@ -99,7 +99,12 @@ class SwitchFlow:
             if message["name"] == "apply":
                 raise PreviewError(SwitchOutcome.UNKNOWN) from None
             raise PreviewError("The campus worker did not respond. Check your login.") from None
-        self._require_login()
+        try:
+            self._require_login()
+        except PreviewError:
+            if message["name"] == "apply":
+                raise PreviewError(SwitchOutcome.UNKNOWN) from None
+            raise
         LOGGER.debug("Received the campus reply for the original login.")
         return reply
 
@@ -148,5 +153,11 @@ class SwitchFlow:
     def decide(self, reference: str, answer: str) -> str:
         """Only the worker can resolve the reference or use its original settings."""
         message = SwitchDisplay.decision(reference, answer)
+        return self.submit(message)
+
+    def submit(self, message: dict[str, object]) -> str:
+        """Accept only terminal or browser decisions and interpret the private outcome."""
+        if message.get("name") not in ("apply", "cancel"):
+            raise PreviewError("Submit only a switch decision.")
         SwitchCommand.parse(message)
         return SwitchOutcome.describe(str(message["name"]), self._send(message))

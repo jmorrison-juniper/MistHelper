@@ -541,8 +541,8 @@ class OperationRegistry:
             ),
         },
         "310": {
-            "category": "interactive",
-            "skip_reason": "The campus address preview requires a private MSP login and manual address input.",
+            "category": "destructive",
+            "skip_reason": "DESTRUCTIVE: A new lab switch template requires an MSP login and typed CONFIRM.",
         },
         "238": {"category": "interactive_safe", "skip_reason": "Requires an MSP ID"},
         "240": {

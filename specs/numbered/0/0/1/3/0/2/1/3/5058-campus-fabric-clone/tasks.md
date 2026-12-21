@@ -32,7 +32,7 @@ description: "Tasks for the campus fabric clone"
 - [ ] T014 [US1] Implement source and destination inventory and dependency collection in `src/interfaces/campus_clone/discovery/`.
 - [ ] T015 [US1] Implement read-only plan construction in `src/interfaces/campus_clone/planning/`.
 - [X] T043 [US1] Select two organizations and their sites for the manual preview in `src/interfaces/campus_clone/cli/requests/directory.py` and `web_portal/routes/campus_clone/`. Test fresh membership, expiry, cancellation, and both displays.
-- [ ] T016 [US1] Integrate the destructive menu entry in `MistHelper.py` and `src/foundation/support/utils/operation_registry.py`. Menu 310 currently supports only an interactive address preview.
+- [X] T016 [US1] Integrate the destructive menu entry in `MistHelper.py` and `src/foundation/support/utils/operation_registry.py`. Preserve `--dry-run` for a review without submission.
 - [ ] T017 [US1] Implement a protected portal review flow in `web_portal/routes/` and `web_portal/templates/` without weakening the existing destructive gate.
 
 ## Phase 4: User Story 2 - Apply safe destination changes
@@ -45,11 +45,11 @@ description: "Tasks for the campus fabric clone"
 - [ ] T021 [US2] Implement scoped execution and per-action evidence in `src/interfaces/campus_clone/execution/`.
 - [ ] T022 [US2] Implement destination operations in the private worker. Refuse known conflicts, disclose the concurrent write risk, submit once, and verify each result.
 - [X] T038 [US2] Test and implement one unattached switch template under `src/mist/access/auth/operator/worker/campus/staging/`. Bind the translated settings to both sites and fresh inventory.
-- [ ] T039 [US2] Connect the private switch review to both interfaces after the shared worker handoff. Keep the confirmation and the review in the same operator session.
+- [X] T039 [US2] Connect the private switch review to both interfaces through the original operator worker. Test both interfaces with isolated child processes.
 - [X] T044 [US2] Protect destination switch template subnets in `src/mist/access/auth/operator/worker/campus/staging/inventory.py`. Test direct and inherited templates, changed evidence, and incomplete reads in `tests/integration/campus_clone/resources/test_switch_staging.py`.
 - [X] T041 [US2] Bind a single switch review to one private worker in `src/mist/access/auth/operator/worker/campus/staging/commands.py`. Test JSON transport, cancellation, replacement, and status after restart.
 - [X] T042 [US2] Exclude destination organization networks in `src/mist/access/auth/operator/worker/campus/staging/inventory.py`. Test changed networks, access, incomplete pages, unsupported records, and exhausted pools.
-- [ ] T023 [US2] Add exact `CONFIRM` and source and destination review to the CLI and portal under `src/interfaces/campus_clone/` and `web_portal/`.
+- [X] T023 [US2] Add exact `CONFIRM` and source and destination review to the CLI and portal under `src/interfaces/campus_clone/` and `web_portal/`.
 - [X] T045 [US2] Validate private switch review replies for both interfaces in `src/interfaces/campus_clone/cli/requests/review.py`. Add exact terminal input to `src/foundation/support/utils/input_utils.py`. Test malformed replies, cancellation, automation, and one submission.
 - [X] T046 [US2] Implement the protected portal switch review in `web_portal/routes/campus_clone/`. Test MSP and site choices, review, exact confirmation, cancellation, result lookup, and expired sessions in `tests/e2e/web_portal/test_campus_clone.py`. Do not offer the flow without authenticated campus dispatch.
 

@@ -1,0 +1,153 @@
+"""Use a private child process to exercise the CLI, session gate, and single-use switch command."""
+
+import sys
+from dataclasses import asdict
+from datetime import timedelta
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import pytest
+
+from src.foundation.support.utils.input_utils import InputUtils
+from src.interfaces.campus_clone.cli.__main__ import CampusConsole, main
+from src.mist.access.auth.operator.login.clouds import OperatorCloudCatalog
+from src.mist.access.auth.operator.sessions.operator_sessions import OperatorSessionService
+from src.mist.access.auth.operator.sessions.session_store import OperatorSessionStore
+from src.mist.access.auth.operator.worker.campus import CampusChannel
+from src.mist.access.auth.operator.worker.worker import OperatorWorker
+from src.mist.access.auth.operator.worker.worker_client import WorkerClient
+from tests.integration.campus_clone.resources import test_switch_staging as staging
+from tests.unit.mist_access_auth_operator.sessions import test_operator_sessions as workers
+
+CHILD = """
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
+out, sys.stdout = sys.stdout, sys.stderr
+from tests.unit.mist_access_auth_operator.worker.fake_mist_http import install_network_block
+install_network_block()
+from tests.integration.campus_clone.resources.test_switch_staging import Cloud, BackupAccess
+from src.mist.access.auth.operator.worker import worker
+folder = Path(sys.argv[1])
+cloud = Cloud(folder.parent.parent)
+cloud.session.get_cloud.return_value = "api.mist.com"
+worker.login_operator_session = Mock(return_value=SimpleNamespace(reason=worker.REASON_AUTHENTICATED))
+owner = "S-1-5-21-1"
+BackupAccess.windows_document = Mock(return_value={
+    "current": owner, "owner": owner, "null_dacl": False, "rules": [{"sid": owner, "allowed": True, "rights": 1}]
+})
+def send(line):
+    print(line, file=out, flush=True)
+sys.exit(worker.run_stdio_worker(cloud.session, sys.stdin, send, export_directory=folder))
+"""
+
+
+def private_client(identifier: str, _email: str, directory: Path) -> WorkerClient:
+    """Keep the parent transport and replace only the child login and Mist responses."""
+    return WorkerClient(identifier, command=[sys.executable, "-c", CHILD, str(directory)], export_directory=directory)
+
+
+def test_worker_gate(tmp_path: Path) -> None:
+    """Reject an unauthenticated request, a general operation, and a late approval."""
+    cloud = staging.Cloud(tmp_path)
+    command = {"op": "campus_switch", "name": "review", "args": asdict(staging.REQUEST)}
+    assert OperatorWorker(cloud.session).handle(command) == {"ok": False, "reason": "not_authenticated"}
+    store = OperatorSessionStore(ttl=timedelta(seconds=60))
+    service = OperatorSessionService(store, private_client, tmp_path)
+    client = Mock(spec=WorkerClient)
+    client.export_directory = None
+    token = store.open_session(cloud.identity, client)
+    assert service.run_campus(token, {"op": "shutdown"})["reason"] == "command_not_allowed"
+    session = store.resolve(token)
+    with session.gate:
+        assert service.run_campus(token, command)["reason"] == "busy"
+    decision = {"op": "campus_switch", "name": "apply", "args": {"reference": "a" * 64, "answer": "CONFIRM"}}
+    assert service.run_campus(token, decision)["reason"] == "session_expiring"
+    client.request.assert_not_called()
+    service.close(token)
+    assert service.run_campus(token, command)["reason"] == "session_not_found"
+    cloud.session.mist_get.assert_not_called()
+
+
+def test_missing_private_storage(tmp_path: Path) -> None:
+    """Missing or misplaced session directories cannot select a result database."""
+    cloud = staging.Cloud(tmp_path)
+    message = {"op": "campus_switch", "name": "review", "args": asdict(staging.REQUEST)}
+    for directory in (None, tmp_path, tmp_path / "operator_exports" / "missing"):
+        reply = CampusChannel(directory).run(cloud.session, cloud.identity, message)
+        assert reply == {"ok": False, "reason": "switch_unavailable"}
+    cloud.session.mist_get.assert_not_called()
+    cloud.session.mist_post.assert_not_called()
+
+
+def test_child_switch_replay(tmp_path: Path) -> None:
+    """Run selection, approval, and recovery through the real bounded process protocol."""
+    service = OperatorSessionService(OperatorSessionStore(), private_client, tmp_path)
+    try:
+        opened = service.open("operator@example.invalid", workers.GOOD_PASSWORD, cloud_host=workers.PINNED_CLOUD_HOST)
+        assert opened.ok is True and opened.token
+        command = {"op": "campus_switch", "name": "review", "args": asdict(staging.REQUEST)}
+        review = service.run_campus(opened.token, command)
+        assert review["ok"] is True and review["review"]["source"] == ["Production", "West"]
+        args = {"reference": review["reference"], "answer": "CONFIRM"}
+        decision = {"op": "campus_switch", "name": "apply", "args": args}
+        invalid = {**decision, "args": {**args, "body": staging.TRANSLATED}}
+        assert service.run_campus(opened.token, invalid)["reason"] == "command_not_allowed"
+        other = service.open("other@example.invalid", workers.GOOD_PASSWORD, cloud_host=workers.PINNED_CLOUD_HOST)
+        assert other.ok is True and other.token != opened.token
+        assert service.run_campus(other.token, decision)["reason"] == "invalid_switch_review"
+        assert service.run_campus(opened.token, decision) == {"ok": True, "status": "created"}
+        assert service.run_campus(opened.token, decision)["reason"] == "invalid_switch_review"
+    finally:
+        service.close_all()
+    assert (tmp_path / "operator_exports" / ".campus" / "results.sqlite3").is_file()
+
+
+@pytest.mark.parametrize("loss", ["timeout", "logout"])
+def test_lost_worker(tmp_path: Path, loss: str) -> None:
+    """A failed worker loses its session. Logout during a read also hides the late result."""
+    cloud = staging.Cloud(tmp_path)
+    store = OperatorSessionStore()
+    service = OperatorSessionService(store, private_client, tmp_path)
+    client = Mock(spec=WorkerClient, export_directory=None, session_id="test-worker")
+    token = store.open_session(cloud.identity, client)
+    message = {"op": "campus", "name": "msps", "args": {}}
+
+    def exchange(*_args: object) -> dict[str, object]:
+        """Simulate an operator logout after dispatch, before the private reply arrives."""
+        if loss == "timeout":
+            return {"ok": False, "reason": "timeout"}
+        service.close(token)
+        return {"ok": True, "rows": [{"id": staging.MSP, "name": "private"}]}
+
+    client.request.side_effect = exchange
+    reason = "timeout" if loss == "timeout" else "session_not_found"
+    assert service.run_campus(token, message) == {"ok": False, "reason": reason}
+    assert service.status(token) == {"signed_in": False}
+    client.request.assert_called_once_with("test-worker", message, 150.0)
+    client.close.assert_called_once()
+
+
+@pytest.mark.parametrize("answer", ["CONFIRM", " CONFIRM", "", "dry-run"])
+def test_cli_switch(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: str) -> None:
+    """Only the final exact terminal prompt can submit. A new login reads the saved status."""
+    service = OperatorSessionService(OperatorSessionStore(), private_client, tmp_path)
+    location = ["1", "1", "2", "1", "1", "lab-floor"]
+    inputs = [*location, staging.POOL.sources, staging.POOL.pool, staging.POOL.protected]
+    clouds = [entry["host"] for entry in OperatorCloudCatalog.choices()]
+    login = [str(clouds.index(workers.PINNED_CLOUD_HOST) + 1), "operator@example.invalid"]
+    prompts = [*login, "switch", *inputs, *login, "result", *location]
+    with (
+        patch.object(CampusConsole, "service", return_value=service),
+        patch("getpass.getpass", side_effect=[workers.GOOD_PASSWORD, ""] * 2),
+        patch("builtins.input", side_effect=prompts),
+        patch.object(InputUtils, "_terminal_line", return_value=answer) as terminal,
+    ):
+        assert main(dry_run=answer == "dry-run") == 0
+        output = capsys.readouterr().out
+        assert "172.20.1.0/24" in output and "Production" in output and "Another client" in output
+        assert ("Created and verified" if answer == "CONFIRM" else "Canceled") in output
+        assert main() == 0
+        assert ("Created and verified" if answer == "CONFIRM" else "No result exists") in capsys.readouterr().out
+        assert terminal.call_count == (0 if answer == "dry-run" else 1)

@@ -11,7 +11,7 @@ EXPECTED_MENU_ENTRY_COUNT = 310  # Include exit 0 and menu 310 without permittin
 EXPECTED_DESTRUCTIVE_NUMBERS = frozenset(  # WHY: operators rely on these numbers as write-capable actions.
     {str(number) for number in range(154, 188)}
     | {str(number) for number in range(189, 192)}
-    | {"194", "206", "207", "208", "281", "286", "287", "291", "292", "293", "305", "306"}
+    | {"194", "206", "207", "208", "281", "286", "287", "291", "292", "293", "305", "306", "310"}
 )
 DESTRUCTIVE_BOUNDARY_CASES = (  # WHY: test every edge of the discontinuous destructive set.
     ("153", False),
@@ -43,7 +43,7 @@ DESTRUCTIVE_BOUNDARY_CASES = (  # WHY: test every edge of the discontinuous dest
     ("307", False),
     ("308", False),
     ("309", False),
-    ("310", False),
+    ("310", True),
 )
 
 

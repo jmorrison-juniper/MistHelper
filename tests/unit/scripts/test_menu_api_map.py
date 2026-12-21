@@ -478,8 +478,20 @@ def test_curated_rules_match_the_source_tree() -> None:
     functions = [rule.function for rule in curated.dynamic_calls.values()]  # The dynamic call keys.
     absent = [key for key in functions if key not in index.functions]  # A renamed function.
     assert absent == [], f"curated.json names dynamic calls that do not exist: {absent}"  # Functions exist.
+    sdk = SdkIndex.load()
+    for rule in curated.dynamic_calls.values():
+        assert set(rule.sdk_functions) <= sdk.by_dotted.keys(), rule.function
     menu_ids = {str(option.menu_id) for option in MenuRegistryReader(index).read()}  # The real menu numbers.
     assert set(curated.no_endpoint_reasons) <= menu_ids  # Each reason names a real menu option.
+
+
+def test_private_worker_map_only_creates_switch_templates() -> None:
+    """The cross-process call must include the POST without other organization mutations."""
+    page = (REPO_ROOT / "documentation/menu-api/destructive.md").read_text(encoding="utf-8")
+    section = page.split("## Menu 310\n", 1)[1].split("\n## ", 1)[0]
+    writes = [line for line in section.splitlines() if line.startswith(("| POST", "| PUT", "| DELETE", "| PATCH"))]
+    assert len(writes) == 1 and "createOrgNetworkTemplate" in writes[0]
+    assert "listMspOrgs" in section and "listSiteNetworkTemplatesDerived" in section
 
 
 def test_sdk_index_load_stops_on_malformed_json(tmp_path: Path) -> None:

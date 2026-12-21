@@ -118,6 +118,16 @@ Never accept a body or a destination on a decision. An incorrect answer cancels 
 Withhold late results after logout. Treat an unverified submission result as unknown, not as permission to retry.
 Use the same login scope and template name to check the latest result without a new submission.
 
+### Authenticated command transport
+
+Send only validated `campus` and `campus_switch` messages over the original private worker pipe.
+Check the session before and after the exchange. Refuse a busy worker instead of waiting in a queue.
+Allow 120 seconds for a directory request and 240 seconds for a switch request.
+Give the parent 30 more seconds to receive the result. Refuse approval if the login can expire during this interval.
+Discard the pending review on shutdown. If the worker fails during submission, check the saved result after a new login.
+Use only the application export directory to locate private storage. Reject a missing or redirected directory.
+Menu 310 is destructive. Only `switch` requests a review. The `result` command reads a saved status without a review.
+
 ## Execution
 
 The source adapter exposes read operations only. The destination adapter exposes only verified create operations. A destination operation cannot run when object isolation, conflict detection, permission, or address safety is unknown.

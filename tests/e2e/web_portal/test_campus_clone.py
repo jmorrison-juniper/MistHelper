@@ -19,6 +19,7 @@ from src.mist.access.auth.operator.sessions.session_store import SESSION_COOKIE_
 from src.mist.access.auth.operator.worker.campus.composition import CampusReads
 from src.mist.access.auth.operator.worker.campus.staging.commands import SwitchCommands
 from tests.integration.campus_clone.resources import test_switch_staging as staging
+from tests.integration.campus_clone.resources.test_dispatch import private_client
 from tests.integration.web_portal.licensing_comparison.access.test_operator_routes import SyntheticLicensingWorker
 
 PAGE = "/operations/campus-clone"
@@ -82,9 +83,13 @@ def decision_fields(client: FlaskClient) -> dict[str, str]:
     return {**proofs, **fields, "switch": "apply", "answer": "CONFIRM"}
 
 
-def test_switch_requires_authenticated_dispatch(operator_client: tuple[FlaskClient, Mock]) -> None:
+def test_switch_requires_authenticated_dispatch(
+    operator_client: tuple[FlaskClient, Mock], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The manual directory cannot authorize the separate switch workflow."""
     client, _ = operator_client
+    service = client.application.extensions[RUNTIME_KEY].bridge.service
+    monkeypatch.setattr(service, "run_campus", None)
     page = client.get(PAGE)
     assert b"campus-switch-start" not in page.data
     refused = client.post(PAGE, data={**form_proofs(page.data), **switch_fields()})
@@ -169,6 +174,29 @@ def test_switch_uncertain_reply(
     switch_cloud.session.mist_post.assert_not_called()
 
 
+def test_lost_login_after_submission(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A lost reply must preserve the recovery instruction, but no private result or approval."""
+    client, status = operator_client
+    fields = decision_fields(client)
+    service = client.application.extensions[RUNTIME_KEY].bridge.service
+    dispatch = service.run_campus
+
+    def interrupt(token: str, message: dict[str, object]) -> dict[str, object]:
+        """End the login between the single POST and the parent response."""
+        reply = dispatch(token, message)
+        status.return_value = {"signed_in": False}
+        return reply
+
+    monkeypatch.setattr(service, "run_campus", interrupt)
+    response = client.post(PAGE, data=fields)
+    assert response.status_code == 401 and response.cache_control.no_store is True
+    assert b"Do not submit again" in response.data and b"Created and verified" not in response.data
+    assert b"lab-floor" not in response.data and fields["reference"].encode() not in response.data
+    switch_cloud.session.mist_post.assert_called_once_with(uri=staging.DESTINATION, body=staging.TRANSLATED)
+
+
 def test_switch_scope_and_empty_result(operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud) -> None:
     """Reject a foreign organization and show an empty result without requiring an allocation."""
     client, _ = operator_client
@@ -183,12 +211,13 @@ def test_switch_scope_and_empty_result(operator_client: tuple[FlaskClient, Mock]
 
 
 def test_switch_browser_review(
-    page: Page, campus_server: str, flask_app: Flask, monkeypatch: pytest.MonkeyPatch, switch_cloud: staging.Cloud
+    page: Page, campus_server: str, flask_app: Flask, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Select a single MSP and verify a real browser cancellation discards the proposal."""
+    """Exercise the production portal and worker pipe with synthetic Mist responses in the child."""
     service = flask_app.extensions[RUNTIME_KEY].bridge.service
-    monkeypatch.setattr(service, "_worker_factory", SyntheticLicensingWorker)
-    opened = service.open("operator@example.invalid", "synthetic-password")
+    monkeypatch.setattr(service, "_worker_factory", private_client)
+    monkeypatch.setattr(service, "_export_root", tmp_path / "operator_exports")
+    opened = service.open("operator@example.invalid", "synthetic-password", cloud_host="api.mist.com")
     assert opened.ok is True
     try:
         page.context.add_cookies([{"name": SESSION_COOKIE_NAME, "value": opened.token, "url": campus_server}])
@@ -204,19 +233,26 @@ def test_switch_browser_review(
         expect(page.get_by_test_id("campus-switch-status")).to_contain_text("Canceled")
         expect(review).to_have_count(0)
         assert page.url == campus_server + PAGE
-        switch_cloud.session.mist_post.assert_not_called()
-        page.get_by_test_id("campus-switch-back").click()
-        page.get_by_test_id("campus-switch-start").click()
-        select_switch_scope(page)
-        page.get_by_test_id("campus-switch-answer").fill("CONFIRM")
-        page.get_by_test_id("campus-switch-apply").click()
-        expect(page.get_by_test_id("campus-switch-status")).to_contain_text("Created and verified")
-        switch_cloud.session.mist_post.assert_called_once_with(uri=staging.DESTINATION, body=staging.TRANSLATED)
+        confirm_and_check_result(page)
     finally:
         service.close(opened.token)
 
 
-def select_switch_scope(page: Page) -> None:
+def confirm_and_check_result(page: Page) -> None:
+    """A fresh review can submit once after cancellation. The saved result needs no address inputs."""
+    page.get_by_test_id("campus-switch-back").click()
+    page.get_by_test_id("campus-switch-start").click()
+    select_switch_scope(page)
+    page.get_by_test_id("campus-switch-answer").fill("CONFIRM")
+    page.get_by_test_id("campus-switch-apply").click()
+    expect(page.get_by_test_id("campus-switch-status")).to_contain_text("Created and verified")
+    page.get_by_test_id("campus-switch-back").click()
+    page.get_by_test_id("campus-switch-start").click()
+    select_switch_scope(page, lookup=True)
+    expect(page.get_by_test_id("campus-switch-status")).to_contain_text("Created and verified")
+
+
+def select_switch_scope(page: Page, *, lookup: bool = False) -> None:
     """Exercise only named choices and never submit a write body."""
     fields = switch_fields()
     for step, keys in (("organizations", ["msp"]), ("sites", ["source_org", "destination_org"])):
@@ -225,7 +261,11 @@ def select_switch_scope(page: Page) -> None:
         page.get_by_test_id("campus-switch-" + step).click()
     for key in ("source_site", "destination_site"):
         page.get_by_test_id("campus-switch-" + key).select_option(fields[key])
-    for key in ("name", "sources", "pool", "protected"):
+    page.get_by_test_id("campus-switch-name").fill(fields["name"])
+    if lookup:
+        page.get_by_test_id("campus-switch-result").click()
+        return
+    for key in ("sources", "pool", "protected"):
         page.get_by_test_id("campus-switch-" + key).fill(fields[key])
     page.get_by_test_id("campus-switch-prepare").click()
 

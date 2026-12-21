@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from src.mist.access.auth.operator.worker.campus import CampusChannel
 from src.mist.access.auth.operator.worker.licensing import (
     HANDOFF_FILE_PATTERN,
     HANDOFF_KIND_BY_COMMAND,
@@ -264,8 +265,8 @@ class WorkerClient:  # pylint: disable=too-many-instance-attributes  # Each attr
         if session_id != self._session_id:  # Another operator must not reach this worker
             logger.info("Refused a request for another operator session")  # Log the refusal only
             return _refusal("session_mismatch")  # Nothing is sent
-        if not self._is_allowed(operation):  # Writes and unlisted reads are not part of this client
-            logger.info("Refused an operation outside the read-only allowlist")  # Log the refusal only
+        if not self._is_allowed(operation):
+            logger.info("Refused an operation outside the private worker command list.")
             return _refusal("operation_not_allowed")  # Nothing is sent
         if timeout_seconds is not None and not _is_valid_timeout(timeout_seconds):  # A bad deadline cannot bound a wait
             logger.info("Refused a request with an invalid timeout")  # Fact only, no value
@@ -317,7 +318,7 @@ class WorkerClient:  # pylint: disable=too-many-instance-attributes  # Each attr
 
     @staticmethod
     def _is_allowed(operation: dict[str, Any]) -> bool:
-        """Return True only for login, shutdown, and reads named on the worker allowlist."""
+        """Permit only lifecycle commands, fixed reads, licensing, and validated campus commands."""
         name = operation.get("op")  # The command the caller asked for
         if name in ("login", "shutdown"):  # Lifecycle commands
             return True  # Allowed
@@ -325,7 +326,7 @@ class WorkerClient:  # pylint: disable=too-many-instance-attributes  # Each attr
             return operation.get("name") in READ_OPERATIONS  # Only the worker allowlist passes
         if name == "licensing":  # Licensing runs only the fixed command table
             return operation.get("command") in LICENSING_COMMAND_DEADLINES  # Unlisted commands are refused
-        return False  # Writes and any other command are refused
+        return CampusChannel.deadline(operation) is not None
 
     def _exchange(self, operation: dict[str, Any], timeout_seconds: float | None = None) -> dict[str, Any]:
         """Start the process if needed, send one request, and wait for its reply under a deadline."""

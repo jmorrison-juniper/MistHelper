@@ -4843,10 +4843,10 @@ menu_actions: dict[str, Any] = {
     ),
     "310": GlobalImportManager.MenuEntry(
         menu_id="310",
-        handler=lambda: _preview_campus_addresses(),
-        title="Preview campus fabric lab addresses with a private MSP login",
+        handler=lambda dry_run=None: _preview_campus_addresses(dry_run),
+        title="Preview campus fabric settings or create an unattached lab switch template",
         category=OperationRegistry.skip_category("310"),
-        destructive=False,
+        destructive=True,
         supports_fast=False,
     ),
     "238": GlobalImportManager.MenuEntry(  # Use named fields for menu 238.
@@ -7822,13 +7822,15 @@ def _run_tui_event_loop(
         _handle_tui_exception(args.debug, error)  # Log + print + exit(1)
 
 
-def _preview_campus_addresses() -> int:
+def _preview_campus_addresses(dry_run: bool | None = None) -> int:
     """Load the operator worker only after startup checks the Mist SDK."""
     from src.interfaces.campus_clone.cli.__main__ import main
 
-    logger.info("Starting the private campus address preview.")
-    status = main()
-    logger.debug("The campus address preview returned status %d.", status)
+    logger.info("Starting the private campus operation.")
+    if dry_run is None:
+        dry_run = getattr(globals().get("args"), "dry_run", False)
+    status = main(dry_run=bool(dry_run))
+    logger.debug("The campus operation returned status %d.", status)
     return status
 
 
@@ -7837,7 +7839,7 @@ def _run_cli_mode(args: argparse.Namespace) -> None:  # Preserve the existing be
     # The application context owns this state, so no global declaration is needed.
     logger.info("CLI arguments detected, running in non-interactive mode.")  # Log before CLI dispatch.
     if args.menu == "310":  # The private session must not resolve or log shared account targets.
-        sys.exit(menu_actions["310"].handler())
+        sys.exit(menu_actions["310"].handler(dry_run=args.dry_run))
     _log_cli_invocation(args)  # Verbose log of every parsed CLI flag for diagnostics.
     MainEntrypoint.context.org_id = _resolve_cli_org_id(args)  # Use --org if given, otherwise prompt/cache.
     site_id = _resolve_cli_site_id(args, MainEntrypoint.context.org_id)  # Resolve --site name -> site_id (or None).

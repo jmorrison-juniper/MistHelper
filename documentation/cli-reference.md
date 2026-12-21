@@ -49,6 +49,33 @@ It ignores `--org`, `--site`, and `--device`. Neither test mode starts this prev
 You can also select menu 310 in an existing session or run `python -m src.interfaces.campus_clone.cli`.
 For the browser procedure, see [Web Portal](wiki/Web-Portal.md#campus-fabric-address-preview).
 
+### Copy one switch template
+
+For a review without creation, run `python MistHelper.py --menu 310 --dry-run`.
+The standalone module also accepts `--dry-run`. A dry run discards the review without a confirmation prompt.
+
+1. Sign in as an administrator of the MSP that manages both organizations.
+2. At the first prefix prompt, enter `switch`.
+3. Select the MSP, source organization, and lab organization. Check each identifier.
+4. Select a source site and a different lab site.
+5. Enter a new template name that starts with `lab-`.
+6. Enter the source prefixes, lab pool, and protected prefixes. Include all management and transit routes.
+7. Check the source template, destination, excluded subnets, prefix translations, and proposed settings.
+8. To create one unattached template, type `CONFIRM` at the terminal. Any other answer cancels the review.
+
+The source site must have one direct switch template that agrees with its derived template.
+The worker checks destination organization networks and supported switch templates at the lab site.
+It refuses unsupported settings, unverified ownership, name conflicts, and changes to the reviewed inventory.
+The review expires five minutes after the first check starts. The operation does not assign a template or change existing resources.
+
+Warning: Another client can create a conflict after the final check. This operation does not verify connectivity.
+If the result is unknown or the connection ends after confirmation, do not repeat the submission.
+Sign in again with the same account. Enter `result` instead of `switch`.
+Select the same MSP, organizations, and sites. Enter the original lab template name.
+Check the saved result and the lab inventory. A missing result does not prove that no creation occurred.
+
+### Preview supplied settings
+
 1. Select the Mist cloud.
 2. Enter your MSP email address and password at the prompts.
 3. If your account requires a verification code, enter the code.
