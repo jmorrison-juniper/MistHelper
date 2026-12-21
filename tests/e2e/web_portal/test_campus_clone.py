@@ -230,6 +230,7 @@ def test_browser_preview(page: Page, campus_server: str, flask_app: Flask, monke
         expect(page.get_by_test_id("campus-routing-result")).to_contain_text("192.0.3.2")
         expect(page.get_by_test_id("campus-routing-result")).to_contain_text("192.0.3.128/25")
         expect(page.get_by_test_id("campus-routing-result")).not_to_contain_text("10.1.0.")
+        expect(page.get_by_test_id("campus-design")).to_contain_text("Layer 3 eBGP comparison unavailable")
         assert page.url == campus_server + PAGE
         check_template_example(page)
     finally:
@@ -256,6 +257,9 @@ def check_template_example(page: Page) -> None:
     expect(result).to_contain_text('"template": "floor"')
     expect(result).not_to_contain_text("10.20.0.")
     expect(result).not_to_contain_text("destination_names")
+    expect(result).not_to_contain_text("MX example")
+    expect(page.get_by_test_id("campus-design")).to_contain_text("local AS 65001")
+    expect(page.get_by_test_id("campus-design")).to_contain_text("BFD multiplier unavailable")
     check_name_conflict(page, example)
     page.get_by_test_id("campus-sources").fill("10.10.0.0/24,10.20.0.0/24")
     page.get_by_test_id("campus-pool").fill("192.0.0.0/16")

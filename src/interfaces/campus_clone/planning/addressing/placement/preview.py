@@ -6,6 +6,7 @@ import logging
 from dataclasses import dataclass
 from ipaddress import ip_network
 
+from src.interfaces.campus_clone.planning.addressing.placement.advisory import WanComparison
 from src.interfaces.campus_clone.planning.addressing.rules import AddressPoolExhaustedError
 from src.interfaces.campus_clone.planning.addressing.schemas import LabAddressRequest, ProtectedPrefix
 from src.interfaces.campus_clone.planning.composition import AddressPlanningComposition, GatewayPairComposition
@@ -25,6 +26,7 @@ class LabPreview:
     prefixes: tuple[tuple[str, str], ...]
     hosts: tuple[tuple[str, str], ...]
     routing: str = ""
+    advisories: tuple[str, ...] = ()
 
     def with_routing(self, text: str) -> LabPreview:
         """Translate the supplied fabric and routing settings without partial results."""
@@ -42,7 +44,7 @@ class LabPreview:
                 "named policies, templates, application services, and source prefixes."
             )
         else:
-            return LabPreview(self.prefixes, self.hosts, routing)
+            return LabPreview(self.prefixes, self.hosts, routing, WanComparison.describe(routing))
         raise PreviewError(message)
 
     @classmethod

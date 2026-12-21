@@ -114,6 +114,9 @@ class CampusConsole:
         if preview.routing:
             print("Proposed campus settings. Lab inventory and connectivity are not verified.")
             print(preview.routing)
+            print("Reference design comparison only. The proposal stays unchanged.")
+            for note in preview.advisories:
+                print(note)
         print("Check the proposals against the current lab routes. This preview cannot authorize a clone.")
 
     @classmethod

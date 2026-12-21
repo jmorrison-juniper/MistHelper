@@ -54,6 +54,48 @@ def test_gateway_pair_uses_one_allocation(gateway_pair: str, caplog: pytest.LogC
     assert "172.20." not in repr(result) + caplog.text
 
 
+def test_design_comparison_never_corrects_source(gateway_pair: str) -> None:
+    """Keep the observed AS and timers, even when they differ from the MX example."""
+    document = json.loads(gateway_pair)
+    first, second = document["gateways"].values()
+    first.update(local_as=65000, hold_time=0, bfd_multiplier=5)
+    second.update(local_as=64999, bfd_multiplier=None, hold_time=90)
+    second["neighbors"]["10.1.0.1"]["neighbor_as"] = 65000
+    preview = LabPreview.build("10.1.0.0/24,10.2.0.0/24", "172.20.0.0/22", "172.20.0.0/24", "")
+    result = preview.with_routing(json.dumps(document))
+    notes = "\n".join(result.advisories)
+    assert "172.20.1.1: local AS 65000" in notes
+    assert "group hold time 0" in notes and "BFD multiplier 5" in notes
+    assert "172.20.2.2: BFD multiplier unavailable" in notes and "64999" not in notes
+    assert json.loads(result.routing) == json.loads(
+        json.dumps(document).replace("10.1.0.", "172.20.1.").replace("10.2.0.", "172.20.2.")
+    )
+
+
+def test_design_comparison_distinguishes_disabled_and_missing(gateway_pair: str) -> None:
+    """Never treat absence as a default or a match as operational evidence."""
+    document = json.loads(gateway_pair)
+    first, second = document["gateways"].values()
+    first.update(local_as=64512, hold_time=90)
+    second.update(local_as=64902, disable_bfd=True)
+    del second["bfd_minimum_interval"]
+    preview = LabPreview.build("10.1.0.0/24,10.2.0.0/24", "172.20.0.0/22", "172.20.0.0/24", "")
+    result = preview.with_routing(json.dumps(document))
+    notes = "\n".join(result.advisories)
+    assert "172.20.1.1: No difference" in notes
+    assert "172.20.2.2: BFD is disabled" in notes
+    assert "group hold time unavailable" in notes and "BFD multiplier unavailable" not in notes
+    assert "peer state" in notes
+
+
+def test_no_ipv4_design_claim_for_ipv6(gateway_pair: str) -> None:
+    """An IPv6 pair cannot establish the IPv4 MX design."""
+    pair = gateway_pair.replace("10.1.0.1", "2001:db8:1::1").replace("10.2.0.2", "2001:db8:1::2")
+    preview = LabPreview.build("2001:db8:1::/64", "2001:db8:2::/63", "2001:db8:2::/64", "")
+    result = preview.with_routing(pair.replace("10.2.0.128/25", "2001:db8:1::80/121"))
+    assert "unavailable" in result.advisories[0] and "local AS" not in str(result.advisories)
+
+
 def test_shared_fabric_allocation(gateway_pair: str, caplog: pytest.LogCaptureFixture) -> None:
     """Resolve network names across EVPN, BGP, policy terms, and routed networks."""
     caplog.set_level(logging.DEBUG)

@@ -122,6 +122,24 @@ To preview both groups, put `fabric`, `gateways`, and `policies` in the same JSO
 All sections use the same allocation.
 The preview does not verify template inheritance, peer reachability, or lab connectivity.
 
+### Compare Layer 3 eBGP settings
+
+Menu 310 and the Operations portal show a separate comparison after translation.
+The reference is the MX example in Juniper's *Campus Fabric WAN Router Integration* (May 22, 2026).
+For two external IPv4 LAN gateway groups, the preview compares three settings:
+
+| Gateway field | MX example |
+| - | - |
+| `local_as` | A private AS from 64512 through 64999 |
+| `hold_time` | 90 seconds for the group |
+| `bfd_multiplier` | 3 with BFD enabled |
+
+In the example above, both local AS numbers differ from the reference range.
+Neither group supplies a hold time. The second group supplies no BFD multiplier.
+The report distinguishes missing values from explicit differences. It never changes the proposal.
+Other inputs show that the comparison is unavailable.
+This report does not identify the hardware or verify the BGP peer state, negotiated timers, or active routes.
+
 ### Preview templates and application policies
 
 At the router prompt, enter `templates`. Use the example prefixes, pool, and protected route above.
