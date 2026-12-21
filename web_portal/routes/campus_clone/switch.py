@@ -1,0 +1,103 @@
+"""Accept one protected form at each step of a private switch template review."""
+
+from __future__ import annotations
+
+import hmac
+from dataclasses import dataclass
+
+from flask import current_app, request
+
+from src.interfaces.campus_clone.cli.requests.directory import Choices, DirectoryPage
+from src.interfaces.campus_clone.cli.requests.review import SwitchDisplay
+from src.interfaces.campus_clone.cli.requests.switch import CampusService, SwitchFlow
+from src.interfaces.campus_clone.domain.selection import SiteScope
+from src.interfaces.portals.licensing_comparison.export.operator_access.operator_routes import OperatorPortalRuntime
+from src.mist.access.auth.operator.worker.campus.staging.commands import Decision
+from src.mist.access.auth.operator.worker.campus.staging.schema import Allocation, SwitchRequest, SwitchScope
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class SwitchPage:
+    """Keep only the choices or verified result needed by the current page."""
+
+    msp: str = ""
+    choices: Choices = ()
+    directory: DirectoryPage | None = None
+    review: SwitchDisplay | None = None
+    result: str = ""
+
+
+class SwitchForm:
+    """Reject mixed scopes and bind each decision to a review that passed display validation."""
+
+    @staticmethod
+    def current() -> SwitchFlow | None:
+        """Never substitute a shared account or the aggregate directory for authenticated campus dispatch."""
+        runtime = OperatorPortalRuntime.current()
+        token = runtime.token()
+        if token and runtime.bridge and isinstance(runtime.bridge.service, CampusService):
+            return SwitchFlow(runtime.bridge.service, token)
+        return None
+
+    @staticmethod
+    def proof(flow: SwitchFlow, reference: str) -> str:
+        """Use a separate domain so the browser login proof cannot sign a replacement reference."""
+        secret = current_app.secret_key
+        if not secret:
+            raise RuntimeError("Missing portal signing context.")
+        key = secret.encode() if isinstance(secret, str) else secret
+        data = b"campus-switch\0" + flow.token.encode() + b"\0" + reference.encode("ascii")
+        return hmac.digest(key, data, "sha256").hex()
+
+    @staticmethod
+    def step() -> str:
+        """Accept only the listed fields, including exactly one CSRF token and login proof."""
+        form = request.form
+        step = form["switch"]
+        orgs = {"msp", "source_org", "destination_org"}
+        scope = orgs | {"source_site", "destination_site", "name"}
+        address = {"sources", "pool", "protected"}
+        decision = {"reference", "review_proof", "answer"}
+        fields = {
+            "msps": set(),
+            "organizations": {"msp"},
+            "sites": orgs,
+            "review": scope | address,
+            "result": scope,
+            "cancel": decision,
+            "apply": decision,
+        }
+        keys = set(form)
+        if step == "result" and all(form.get(key) == "" for key in address):
+            keys -= address  # A browser submits the empty allocation controls with a result lookup.
+        if step not in fields or keys != fields[step] | {"csrf_token", "campus_binding", "switch"}:
+            raise ValueError("Invalid switch form.")
+        if request.files or any(len(form.getlist(key)) != 1 for key in form):
+            raise ValueError("Repeated switch field.")
+        return step
+
+    @classmethod
+    def submit(cls, flow: SwitchFlow, step: str) -> SwitchPage:
+        """Never send a browser-supplied template body or operator identifier to the worker."""
+        form = request.form
+        if step == "msps":
+            return SwitchPage(choices=flow.choices())
+        if step == "organizations":
+            return SwitchPage(form["msp"], flow.choices(msp_id=form["msp"]))
+        if step == "sites":
+            sites = flow.sites(form["msp"], form["source_org"], form["destination_org"])
+            return SwitchPage(form["msp"], directory=sites)
+        if step in ("apply", "cancel"):
+            reference = Decision.parse("cancel", {"reference": form["reference"]}).reference
+            proof = form["review_proof"]
+            if not proof.isascii() or not hmac.compare_digest(proof, cls.proof(flow, reference)):
+                raise PermissionError("Invalid switch proof.")
+            return SwitchPage(result=flow.decide(reference, form["answer"] if step == "apply" else ""))
+        source = SiteScope(form["source_org"], form["source_site"])
+        lab = SiteScope(form["destination_org"], form["destination_site"])
+        scope = SwitchScope(form["msp"], source, lab, form["name"])
+        if step == "review":
+            inputs = Allocation(form["sources"], form["pool"], form["protected"])
+            scope = SwitchRequest(scope.msp, source, lab, scope.name, inputs)
+        result = flow.inspect(scope)
+        return SwitchPage(result=result) if isinstance(result, str) else SwitchPage(review=result)

@@ -1,0 +1,152 @@
+"""Keep the selected MSP separate from the aggregate directory for manual previews."""
+
+from __future__ import annotations
+
+import logging
+from abc import abstractmethod
+from dataclasses import asdict, dataclass
+from typing import Protocol, runtime_checkable
+
+from src.interfaces.campus_clone.cli.requests.directory import Choices, DirectoryPage
+from src.interfaces.campus_clone.cli.requests.review import SwitchDisplay
+from src.interfaces.campus_clone.cli.validation import ChoiceValidator
+from src.interfaces.campus_clone.planning.addressing.placement.preview import PreviewError
+from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows
+from src.mist.access.auth.operator.worker.campus.staging.commands import SwitchCommand
+from src.mist.access.auth.operator.worker.campus.staging.schema import SwitchRequest, SwitchScope
+
+LOGGER = logging.getLogger(__name__)
+
+
+@runtime_checkable
+class CampusService(Protocol):
+    """Require a private operator command channel, not a general Mist API client."""
+
+    @abstractmethod
+    def run_campus(self, token: str, message: dict[str, object]) -> dict[str, object]:
+        """Run one fixed operation in the worker that owns this login."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def status(self, token: str) -> dict[str, object]:
+        """Check the same login before and after each exchange."""
+        raise NotImplementedError
+
+
+class SwitchOutcome:
+    """Never interpret a processed command as proof of a successful submission."""
+
+    UNKNOWN = "Unknown result. Check the lab and the saved result. Do not submit again."
+    MESSAGES = {
+        "created": "Created and verified one unattached switch template. No site or device changed.",
+        "failed": "Mist rejected the request. Check the account and settings before a new review.",
+        "blocked": "The review expired or a check failed. Check the lab and start a new review.",
+        "unknown": UNKNOWN,
+        "canceled": "Canceled the review. No template was submitted.",
+    }
+
+    @classmethod
+    def validate(cls, operation: str, reply: object) -> str | None:
+        """A cancellation, a submission, and a history read have different valid results."""
+        envelope = SwitchCommand.fields(reply, {"ok", "status"})
+        status = envelope["status"]
+        if envelope["ok"] is not True:
+            raise ValueError("Invalid result.")
+        if operation == "result" and status is None:
+            return None
+        if not isinstance(status, str) or status not in cls.MESSAGES:
+            raise ValueError("Invalid status.")
+        if (operation == "cancel") != (status == "canceled"):
+            raise ValueError("Unexpected status.")
+        return status
+
+    @classmethod
+    def describe(cls, operation: str, reply: object) -> str:
+        """A lost or inconsistent submission reply must not invite a second attempt."""
+        try:
+            status = cls.validate(operation, reply)
+        except ValueError:
+            LOGGER.error("The private switch command has no verified result.")
+            if operation == "apply" and reply != {"ok": False, "reason": "invalid_switch_review"}:
+                return cls.UNKNOWN
+            raise PreviewError("Cannot verify the review or result. Check the lab before a new review.") from None
+        if status is None:
+            return "No result exists for this operator, scope, and name. Check the lab before a new review."
+        return cls.MESSAGES[status]
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class SwitchFlow:
+    """Bind every list and decision to the original operator."""
+
+    service: CampusService
+    token: str
+
+    def _require_login(self) -> None:
+        """Reject stale replies and sessions without a verified MSP grant."""
+        state = self.service.status(self.token)
+        if state.get("signed_in") is not True or state.get("msp_operator") is not True:
+            raise PreviewError("The MSP session ended. Sign in again.")
+
+    def _send(self, message: dict[str, object]) -> dict[str, object]:
+        """Use fixed operation names only and never repeat an uncertain submission."""
+        self._require_login()
+        LOGGER.info("Requesting a private campus operation.")
+        try:
+            reply = self.service.run_campus(self.token, message)
+        except (OSError, EOFError) as error:
+            LOGGER.error("The campus worker connection failed with %s.", type(error).__name__)
+            if message["name"] == "apply":
+                raise PreviewError(SwitchOutcome.UNKNOWN) from None
+            raise PreviewError("The campus worker did not respond. Check your login.") from None
+        self._require_login()
+        LOGGER.debug("Received the campus reply for the original login.")
+        return reply
+
+    def choices(self, **scope: str) -> Choices:
+        """Use the explicit MSP grant for organization and site selection."""
+        if len(scope) > 2:
+            raise PreviewError("Select one MSP and at most one organization per site list.")
+        name = ("msps", "organizations", "sites")[len(scope)]
+        message: dict[str, object] = {"op": "campus", "name": name, "args": scope}
+        CampusRequest.parse(message)
+        reply = SwitchCommand.fields(self._send(message), {"ok", "rows"})
+        CampusRows.bounded(reply)
+        rows = reply["rows"]
+        if reply["ok"] is not True or not isinstance(rows, list):
+            raise PreviewError("Mist could not verify the complete list.")
+        records = [SwitchCommand.fields(row, {"id", "name"}) for row in rows]
+        validator = ChoiceValidator()
+        if name == "msps":
+            return validator.msp_choices(
+                [{**row, "name": "Name unavailable" if row["name"] is None else row["name"]} for row in records]
+            )
+        if name == "sites":
+            org = scope["org_id"]
+            return validator.site_choices([{**row, "org_id": org} for row in records], org)
+        return validator.org_choices(records)
+
+    def sites(self, msp: str, source: str, destination: str) -> DirectoryPage:
+        """Show only the sites of two different organizations in this MSP."""
+        choices = self.choices(msp_id=msp)
+        selected = tuple(item for key in (source, destination) for item in choices if item.scope_id == key)
+        if len(selected) != 2:
+            raise PreviewError("An organization is no longer available under this MSP.")
+        ChoiceValidator.require_distinct("organization", *selected)
+        return DirectoryPage(selected, tuple(self.choices(msp_id=msp, org_id=item.scope_id) for item in selected))
+
+    def inspect(self, scope: SwitchScope) -> SwitchDisplay | str:
+        """Only a complete allocation can request a new review. A result never authorizes a submission."""
+        operation = "review" if isinstance(scope, SwitchRequest) else "result"
+        reply = self._send({"op": "campus_switch", "name": operation, "args": asdict(scope)})
+        if not isinstance(scope, SwitchRequest):
+            return SwitchOutcome.describe(operation, reply)
+        if reply == {"ok": False, "reason": "switch_reserved"}:
+            raise PreviewError("A previous submission reserves this name. Check the saved result and the lab.")
+        return SwitchDisplay.parse(scope, reply)
+
+    def decide(self, reference: str, answer: str) -> str:
+        """Only the worker can resolve the reference or use its original settings."""
+        message = SwitchDisplay.decision(reference, answer)
+        SwitchCommand.parse(message)
+        return SwitchOutcome.describe(str(message["name"]), self._send(message))

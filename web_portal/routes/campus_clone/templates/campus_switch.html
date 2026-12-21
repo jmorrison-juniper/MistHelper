@@ -1,0 +1,57 @@
+{% macro select_choice(key, label, choices) %}
+<label class="form-label" for="campus-switch-{{ key }}">{{ label }}</label>
+<select class="form-select mb-3" id="campus-switch-{{ key }}" data-testid="campus-switch-{{ key }}" name="{{ key }}" required>
+  <option value="">Select one</option>
+  {% for item in choices %}<option value="{{ item.scope_id }}">{{ item.name }} ({{ item.scope_id }})</option>{% endfor %}
+</select>
+{% endmacro %}
+<form method="post" autocomplete="off" action="{{ url_for('.preview') }}" data-testid="campus-switch-form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="campus_binding" value="{{ binding }}">
+  {% if switch.result %}
+  <p class="alert alert-info" role="status" data-testid="campus-switch-status">{{ switch.result }}</p>
+  {% elif switch.review %}
+  <section data-testid="campus-switch-review" aria-labelledby="campus-switch-title">
+    <h2 class="h4" id="campus-switch-title">Check the source, destination, and exact settings</h2>
+    {% for line in switch.review.lines() %}
+    {% if loop.last %}<p class="alert alert-warning" role="alert">{{ line }}</p>
+    {% else %}<pre class="text-wrap text-break">{{ line }}</pre>{% endif %}
+    {% endfor %}
+  </section>
+  <input type="hidden" name="reference" value="{{ switch.review.reference }}">
+  <input type="hidden" name="review_proof" value="{{ proof }}">
+  <label class="form-label" for="campus-switch-answer">Type CONFIRM to create this template. Any other answer cancels the review.</label>
+  <input class="form-control mb-3" id="campus-switch-answer" data-testid="campus-switch-answer"
+         name="answer" maxlength="128" spellcheck="false" autocapitalize="off">
+  <button class="btn btn-secondary" type="submit" name="switch" value="cancel" data-testid="campus-switch-cancel">Cancel review</button>
+  <button class="btn btn-danger" type="submit" name="switch" value="apply" data-testid="campus-switch-apply">Create one unattached template</button>
+  {% elif not switch.msp %}
+  {{ select_choice("msp", "MSP that manages both organizations", switch.choices) }}
+  <button class="btn btn-primary" type="submit" name="switch" value="organizations" data-testid="campus-switch-organizations">Read organizations</button>
+  {% else %}
+  <p>MSP: {{ switch.msp }}</p>
+  <input type="hidden" name="msp" value="{{ switch.msp }}">
+  {% if not switch.directory %}
+  {{ select_choice("source_org", "Source organization (read only)", switch.choices) }}
+  {{ select_choice("destination_org", "Destination lab organization", switch.choices) }}
+  <button class="btn btn-primary" type="submit" name="switch" value="sites" data-testid="campus-switch-sites">Read sites</button>
+  {% else %}
+  {% for side in ["source", "destination"] %}
+  {% set org = switch.directory.organizations[loop.index0] %}
+  <input type="hidden" name="{{ side }}_org" value="{{ org.scope_id }}">
+  {{ select_choice(side ~ "_site", side|capitalize ~ " site in " ~ org.name ~ " (" ~ org.scope_id ~ ")", switch.directory.sites[loop.index0]) }}
+  {% endfor %}
+  <label class="form-label" for="campus-switch-name">New template name (lab- followed by a letter or number, then letters, numbers, hyphens, or underscores)</label>
+  <input class="form-control mb-3" id="campus-switch-name" data-testid="campus-switch-name" name="name" required maxlength="63">
+  <p>For a saved result, leave the address fields empty. Use the same account, sites, and template name.</p>
+  <p>For a review, supply all three fields. Use one address family and separate prefixes with commas.</p>
+  {% for key, label in [("sources", "Source prefixes"), ("pool", "Lab pool"), ("protected", "Protected lab prefixes, including management and transit routes")] %}
+  <label class="form-label" for="campus-switch-{{ key }}">{{ label }}</label>
+  <input class="form-control mb-3" id="campus-switch-{{ key }}" data-testid="campus-switch-{{ key }}" name="{{ key }}" maxlength="8192">
+  {% endfor %}
+  <button class="btn btn-primary" type="submit" name="switch" value="review" data-testid="campus-switch-prepare">Check the lab and review settings</button>
+  <button class="btn btn-outline-primary" type="submit" name="switch" value="result" data-testid="campus-switch-result">Check saved result</button>
+  {% endif %}
+  {% endif %}
+  {% if not switch.review %}<a class="btn btn-link" href="{{ url_for('.preview') }}" data-testid="campus-switch-back">Return to the address preview</a>{% endif %}
+</form>

@@ -51,6 +51,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T042 [US2] Exclude destination organization networks in `src/mist/access/auth/operator/worker/campus/staging/inventory.py`. Test changed networks, access, incomplete pages, unsupported records, and exhausted pools.
 - [ ] T023 [US2] Add exact `CONFIRM` and source and destination review to the CLI and portal under `src/interfaces/campus_clone/` and `web_portal/`.
 - [X] T045 [US2] Validate private switch review replies for both interfaces in `src/interfaces/campus_clone/cli/requests/review.py`. Add exact terminal input to `src/foundation/support/utils/input_utils.py`. Test malformed replies, cancellation, automation, and one submission.
+- [X] T046 [US2] Implement the protected portal switch review in `web_portal/routes/campus_clone/`. Test MSP and site choices, review, exact confirmation, cancellation, result lookup, and expired sessions in `tests/e2e/web_portal/test_campus_clone.py`. Do not offer the flow without authenticated campus dispatch.
 
 ## Phase 5: User Story 3 - Translate a campus fabric
 
