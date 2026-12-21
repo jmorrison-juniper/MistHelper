@@ -18,6 +18,44 @@ from tests.contract.container.gunicorn_control_support import (
 )
 
 
+class ControlConnectionDouble:
+    """Stand in for a Unix control socket on Windows, which has no AF_UNIX."""
+
+    def __init__(self) -> None:
+        """Start open, as a new socket does."""
+        self._open = True  # A new connection holds one open descriptor.
+
+    def settimeout(self, seconds: float) -> None:
+        """Accept the probe timeout, because the double never blocks."""
+
+    def connect(self, address: str) -> None:
+        """Fail the way a connect to an absent Unix socket path fails."""
+        raise FileNotFoundError(f"No Unix control socket at {address}")
+
+    def fileno(self) -> int:
+        """Return -1 after close, as a real socket does."""
+        return 3 if self._open else -1  # Any positive descriptor marks an open connection.
+
+    def close(self) -> None:
+        """Mark the double closed."""
+        self._open = False
+
+    def __enter__(self) -> ControlConnectionDouble:
+        """Return the double to the with statement."""
+        return self
+
+    def __exit__(self, *_exception_details: object) -> None:
+        """Close the double on every exit path, as the probe requires."""
+        self.close()
+
+
+def new_control_connection() -> ControlConnectionDouble | socket.socket:
+    """Return a real Unix socket on Unix hosts and the double on Windows."""
+    if os.name == "nt":  # Windows has no AF_UNIX, so the double records the same close behavior.
+        return ControlConnectionDouble()
+    return socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)  # Unix keeps the real socket, and a missing AF_UNIX fails.
+
+
 class TestGunicornStartupControls:
     """Reject shared defaults and preserve every unrelated startup option."""
 
@@ -129,18 +167,34 @@ class TestGunicornStartupControls:
 
     def test_failed_control_connection_closes_the_socket(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """An unavailable control socket must not leave an open descriptor."""
-        with tempfile.TemporaryDirectory(prefix="mh3370-", dir=Path(os.sep) / "tmp") as folder:
-            connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            monkeypatch.setattr(socket, "socket", lambda *_arguments: connection)
-            try:
-                with pytest.raises(FileNotFoundError):
-                    GunicornProbe.control(Path(folder) / "absent.ctl", "show stats")
-                assert connection.fileno() == -1
+        connection = new_control_connection()  # A real Unix socket on Unix, and the double on Windows.
+        monkeypatch.setattr(GunicornProbe, "open_control_socket", lambda: connection)  # Route the probe to it.
+        socket_root = None if os.name == "nt" else Path(os.sep) / "tmp"  # Unix socket paths must stay short.
+        with tempfile.TemporaryDirectory(prefix="mh3370-", dir=socket_root) as folder:
+            try:  # Close the connection even when an assertion fails.
+                with pytest.raises(FileNotFoundError):  # An absent socket path must fail the connect call.
+                    GunicornProbe.control(Path(folder) / "absent.ctl", "show stats")  # Read through the probe.
+                assert connection.fileno() == -1  # The probe must leave no open descriptor.
             finally:
-                connection.close()
+                connection.close()  # Release the connection after the check.
         print("The failed connection guard checked 1 socket descriptor.")
 
 
+class TestGunicornCapabilityGuard:
+    """Refuse the real-process proof on a host without Unix capabilities."""
+
+    def test_missing_unix_capability_reports_a_failure(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        """A host without Unix sockets must fail the proof, not pass it."""
+        monkeypatch.delattr(socket, "AF_UNIX", raising=False)  # Hide AF_UNIX here, and leave Windows unchanged.
+        with pytest.raises(RuntimeError, match="Unix process and socket capabilities"):  # The guard must raise.
+            with GunicornPair.running(GunicornStartup.read(), tmp_path):  # Enter the proof before any process starts.
+                pass  # The body is unreachable, because the guard raises first.
+
+
+@pytest.mark.skipif(
+    os.name == "nt",
+    reason="Gunicorn masters need Unix sockets and posix_spawn. Windows runs TestGunicornCapabilityGuard instead.",
+)
 class TestGunicornRealControls:
     """Verify the identity of each master after both reload orders."""
 
