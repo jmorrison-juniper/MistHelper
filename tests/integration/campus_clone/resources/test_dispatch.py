@@ -10,6 +10,8 @@ import pytest
 
 from src.foundation.support.utils.input_utils import InputUtils
 from src.interfaces.campus_clone.cli.__main__ import CampusConsole, main
+from src.interfaces.campus_clone.cli.requests.switch import SwitchFlow
+from src.interfaces.campus_clone.planning.addressing.placement.preview import PreviewError
 from src.mist.access.auth.operator.login.clouds import OperatorCloudCatalog
 from src.mist.access.auth.operator.sessions.operator_sessions import OperatorSessionService
 from src.mist.access.auth.operator.sessions.session_store import OperatorSessionStore
@@ -20,6 +22,7 @@ from tests.integration.campus_clone.resources import test_switch_staging as stag
 from tests.unit.mist_access_auth_operator.sessions import test_operator_sessions as workers
 
 CHILD = """
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -38,6 +41,8 @@ BackupAccess.windows_document = Mock(return_value={
     "current": owner, "owner": owner, "null_dacl": False, "rules": [{"sid": owner, "allowed": True, "rights": 1}]
 })
 def send(line):
+    if len(sys.argv) == 3 and cloud.session.mist_post.called and json.loads(line).get("status") == "created":
+        line = "" if sys.argv[2] == "empty" else '{"ok":true,'
     print(line, file=out, flush=True)
 sys.exit(worker.run_stdio_worker(cloud.session, sys.stdin, send, export_directory=folder))
 """
@@ -102,6 +107,34 @@ def test_child_switch_replay(tmp_path: Path) -> None:
     finally:
         service.close_all()
     assert (tmp_path / "operator_exports" / ".campus" / "results.sqlite3").is_file()
+
+
+@pytest.mark.parametrize("damage", ["empty", "truncated"])
+def test_empty_body_and_malformed_json_after_create(tmp_path: Path, damage: str) -> None:
+    """Lose the actual child reply after creation. Only a new login can recover the saved result."""
+
+    def interrupted(identifier: str, _email: str, directory: Path) -> WorkerClient:
+        """Damage only the successful creation reply, not login, review, or history reads."""
+        command = [sys.executable, "-c", CHILD, str(directory), damage]
+        return WorkerClient(identifier, command=command, export_directory=directory)
+
+    service = OperatorSessionService(OperatorSessionStore(), interrupted, tmp_path)
+    try:
+        login = ("operator@example.invalid", workers.GOOD_PASSWORD, None, workers.PINNED_CLOUD_HOST)
+        opened = service.open(*login)
+        flow = SwitchFlow(service, opened.token)
+        review = flow.inspect(staging.REQUEST)
+        assert not isinstance(review, str)
+        with pytest.raises(PreviewError, match="Do not submit again"):
+            flow.decide(review.reference, "CONFIRM")
+        assert service.status(opened.token) == {"signed_in": False}
+        fresh = service.open(*login)
+        scope = asdict(staging.REQUEST)
+        del scope["allocation"]
+        reply = service.run_campus(fresh.token, {"op": "campus_switch", "name": "result", "args": scope})
+        assert reply == {"ok": True, "status": "created"}
+    finally:
+        service.close_all()
 
 
 @pytest.mark.parametrize("loss", ["timeout", "logout"])
