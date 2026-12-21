@@ -76,7 +76,7 @@ Users need consistent authorization, offline isolation, errors, and bounded refr
 
 **Acceptance Scenarios**:
 
-1. **Given** synthetic preview data, **When** users navigate every page, **Then** each page identifies synthetic data and performs no live collection.
+1. **Given** no live cache, **When** users navigate every live page, **Then** each page states that live data is unavailable and performs no live collection.
 2. **Given** denied access or invalid identifiers, **When** a user opens a detail link, **Then** the portal denies access without collection or disclosure.
 3. **Given** throttling or storage failure, **When** refresh runs, **Then** bounded retries and explicit unavailable states preserve existing portal operation.
 

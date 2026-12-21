@@ -31,7 +31,7 @@ Independent test: denied and synthetic requests perform no live collection or li
 - [X] T008 [US1] Map every gateway identity, panel, port, and peer transition in design/contracts/parity.md.
 - [X] T009 [US1] Map every encoded port route, control, metric, and state in design/contracts/parity.md.
 - [X] T010 [US1] Map every peer route, tunnel field, quality metric, and state in design/contracts/parity.md.
-- [X] T011 [US1] Add failing four-journey navigation, query, scope, and direct-link assertions in tests/e2e/web_portal/test_wan_performance_offline.py.
+- [X] T011 [US1] Add failing four-journey navigation, query, scope, and direct-link assertions in tests/e2e/web_portal/test_wan_performance_offline.py. The file was removed with the synthetic preview.
 - [ ] T012 [US1] Repair verified journey differences in src/interfaces/wan_performance/presentation/ after T007-T011 and E1 pass.
 
 Goal: prove equivalent user actions rather than page-load success.
@@ -79,7 +79,7 @@ Independent test: each approved scope and window matches independent results wit
 
 - [X] T033 [US1] Record written rights or the explicit runtime-comparison blocker and approved evidence method in design/research.md.
 - [X] T034 [US1] Inventory layout, typography, colors, chart semantics, table behavior, and responsive differences in design/contracts/parity.md.
-- [X] T035 [US1] Add failing layout, keyboard, overlap, and selector assertions in tests/e2e/web_portal/test_wan_performance_offline.py.
+- [X] T035 [US1] Add failing layout, keyboard, overlap, and selector assertions in tests/e2e/web_portal/test_wan_performance_offline.py. The file was removed with the synthetic preview.
 - [ ] T036 [US1] Repair approved visual differences in web_portal/static/css/wan_performance.css and src/interfaces/wan_performance/presentation/templates/wan_performance/ after T033-T035 pass.
 
 Goal: preserve reviewed appearance without reproducing protected material.
@@ -127,7 +127,7 @@ These tasks do not replace source-parity acceptance or authorize source executio
 - [X] T063 Validate thirteen calendar months of independently authored synthetic records through temporary SQLite and mocked Arango in tests/unit/wan_performance/test_history_repository.py, preserving provenance, gaps, exact identity, boundaries, and repeat-write behavior.
 - [x] T064 Implement bounded cached/retained observation ranking in inspection/reports.py and the live view, with exact units, stable identity/time ties, missing counts, and unit/browser tests.
 - [x] T065 Implement scoped operator-declaration validation, process-lifetime storage, and export in the existing integration and inspection modules, with no network changes.
-- [x] T066 Implement bounded archive validation, isolated synthetic import/export, and trusted-review atomic live append in the existing integration and inspection modules, with native SQLite and mocked Arango tests. Admit replacement requests before CSRF with route-specific body and multipart limits.
+- [x] T066 Implement bounded archive validation and trusted-review atomic live append in the existing integration and inspection modules, with native SQLite and mocked Arango tests. The synthetic import and export were removed later. Admit replacement requests before CSRF with route-specific body and multipart limits.
 
 ## Dependencies and execution order
 

@@ -1,11 +1,11 @@
-"""Check that WAN preview data stays synthetic and offline."""
+"""Check that the synthetic WAN fixture stays labeled synthetic and offline."""
 
 import ast  # Inspect the preview module for live-client dependencies.
 from inspect import getsourcefile  # Locate the fixture code without importing other modules.
 from pathlib import Path  # Read the fixture module through a platform-safe path.
 
-from src.interfaces.wan_performance.presentation.offline_preview import (
-    OfflinePreviewFactory,  # Reuse the production preview factory.
+from tests.unit.wan_performance.offline_preview_fixture import (
+    OfflinePreviewFactory,  # Reuse the synthetic fixture factory.
 )
 
 FORBIDDEN_IMPORT_ROOTS = frozenset(  # Keep offline fixtures separate from service clients.

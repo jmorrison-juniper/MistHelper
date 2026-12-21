@@ -12,7 +12,7 @@ from src.interfaces.wan_performance.domain.summary import (
     LinkEventSummary,
     StateObservationSummary,
 )
-from src.interfaces.wan_performance.presentation.offline_preview import OfflinePreviewFactory
+from tests.unit.wan_performance.offline_preview_fixture import OfflinePreviewFactory
 
 
 @pytest.mark.parametrize(

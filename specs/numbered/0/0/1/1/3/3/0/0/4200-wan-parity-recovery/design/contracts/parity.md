@@ -326,7 +326,7 @@ Its configured ceiling is 5,000 requests per hour, and a configured Redis outage
 Each snapshot endpoint reads at most five pages of 100 rows and marks partial coverage.
 The refresh lease lasts 300 seconds, and the snapshot cache expires after 3,600 seconds.
 These limits describe the current integration and do not prove complete inventory or justify a new retry policy.
-Keep synthetic previews separate from collection, live storage, and live status.
+Keep synthetic test fixtures out of operator pages, collection, live storage, and live status.
 
 ## Browser acceptance
 
@@ -369,7 +369,7 @@ Each row still needs exact source locations, destination assertions, and a revie
 | P17 | ProjectGoals.md: executive/engineering/SLE views, goal | Audience parity unverified | T031-T032 |
 | P18 | ProjectGoals.md: exportable top-offender tables, goal | Export behavior unverified | T003, T031-T032 |
 | P19 | ProjectGoals.md: region-to-site-to-circuit drilldown, goal | Complete navigation chain unverified | T007-T012, T031-T032 |
-| P20 | docs/screens.md: synthetic captures at 1440-by-1100, documented | Destination synthetic pages exist; visual approval absent | T033-T036 |
+| P20 | docs/screens.md: synthetic captures at 1440-by-1100, documented | Destination synthetic pages were removed; visual approval absent | T033-T036 |
 
 For P01-P04, enumerate every control rather than using one page row as acceptance.
 The detailed rows below use pinned documentation, active page definitions, source test names, and destination assertions.
@@ -387,7 +387,7 @@ They do not establish source runtime behavior or visual parity.
 | --- | --- | --- | --- | --- |
 | P21 | D01, active overview code | Site health summary | `wan-overview-status`, `wan-overview-kpis`; offline route tests | Synthetic content only. Population and denominator remain unknown. |
 | P22 | D01, active overview code | Gateway state, circuit summary, and failovers | `wan-overview-kpis`, `wan-top-congested-circuits`; live state tests | Live snapshots exist. Historical failover behavior remains unverified. |
-| P23 | D01, D03, active overview code | Current alerts and degraded sites | `wan-active-alerts`, `wan-sle-degraded-sites`; offline route tests | Selectors exist in synthetic preview. Scope and alert rules remain unknown. |
+| P23 | D01, D03, active overview code | Current alerts and degraded sites | `wan-active-alerts`, `wan-sle-degraded-sites`; removed offline route tests | Selectors existed in the removed synthetic preview. Scope and alert rules remain unknown. |
 | P24 | D02, active overview code | Ranked table with rank, site, port, speed, utilization, and status | `wan-top-congested-circuits`, `wan-gateway-link`, `wan-port-link` | Destination renders a synthetic table and links. Ranking and precision are not accepted. |
 | P25 | D02, active overview code | Ten-row pagination | `wan-table-next`, `wan-table-previous`; cached page tests | Independent ten-row cached pages exist. Source ranking-table equivalence remains unverified. |
 | P26 | D03, active overview code | Alert and degraded-SLE tables | `wan-active-alerts`, `wan-sle-degraded-sites` | Synthetic panels exist. Live SLE data is not established. |
@@ -518,7 +518,7 @@ They do not use a production Redis store or a live Mist session.
 | Scenario | Required assertion | Evidence destination |
 | --- | --- | --- |
 | Four-way navigation | Correct identity, query preservation, back navigation, and return path | Offline browser tests |
-| Synthetic preview | Origin visible on every page, zero live calls, zero live-store writes | Offline unit and browser tests |
+| Synthetic fixtures | Test-only; no operator page shows fixture data | Fixture unit tests and `test_wan_performance_no_preview.py` |
 | Authorized live mode | Authorization precedes collection; site/gateway/port/peer scope matches | Live service and browser tests |
 | Wrong scope or identifier | Denial or explicit input error with zero collection | Live browser tests |
 | Empty or stale records | Visible state, absent-value reason, no invented metrics | Both browser modes |

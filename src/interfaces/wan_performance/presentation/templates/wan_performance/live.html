@@ -449,7 +449,6 @@
     </details>
     {% endif %}
     <a data-testid="wan-live-back-link" href="{{ url_for('wan_performance.live.overview', window=window.key if window else none) }}">Return to the WAN overview</a>
-    <a data-testid="wan-offline-link" href="{{ url_for('wan_performance.overview') }}">Open the isolated synthetic preview</a>
 </section>
 {% if plots %}
 <script>

@@ -15,7 +15,6 @@ from src.interfaces.wan_performance.domain.measurement import MeasurementIdentit
 from src.interfaces.wan_performance.integration.history_repository import (
     ArchiveImporter,
     OperatorDeclarations,
-    SyntheticArchiveStore,
 )
 from src.interfaces.wan_performance.presentation.inspection.reports import SleReader, SleResult
 
@@ -99,11 +98,8 @@ class ReplacementPages:
     def _action(self, identities: tuple[MeasurementIdentity, ...], org_id: str) -> str | Response | None:
         """Accept typed metadata confirmation or export existing isolated declarations."""
         store = current_app.extensions.setdefault("wan_operator_declarations", OperatorDeclarations())
-        synthetic = current_app.extensions.setdefault("wan_synthetic_archives", SyntheticArchiveStore())
         if not isinstance(store, OperatorDeclarations):
             raise TypeError("The operator declaration store has an invalid type.")
-        if not isinstance(synthetic, SyntheticArchiveStore):
-            raise TypeError("The synthetic archive store has an invalid type.")
         if request.method == "POST" and request.form.get("action", "declaration") not in {"declaration", "archive"}:
             raise ValueError("Select a supported declaration or archive action.")
         if request.args.get("download") == "declarations":
@@ -112,32 +108,23 @@ class ReplacementPages:
                 mimetype="application/json",
                 headers={"Content-Disposition": 'attachment; filename="wan-operator-declarations.json"'},
             )
-        if request.args.get("download") == "synthetic":
-            return Response(
-                synthetic.export(org_id, request.args.get("digest", "")),
-                mimetype="application/json",
-                headers={"Content-Disposition": 'attachment; filename="wan-synthetic-archive.json"'},
-            )
         if request.method == "POST" and request.form.get("action") == "archive":
-            return self._archive(identities, synthetic)
+            return self._archive(identities)
         if request.method == "POST":
             return store.accept(
                 request.form.get("declaration", "").encode(), identities, request.form.get("confirmation", "")
             )
         return None
 
-    def _archive(self, identities: tuple[MeasurementIdentity, ...], synthetic: SyntheticArchiveStore) -> str:
-        """Read one bounded upload and keep synthetic state separate from reviewed live append admission."""
+    def _archive(self, identities: tuple[MeasurementIdentity, ...]) -> str:
+        """Read one bounded upload and pass only typed live provenance to reviewed append admission."""
         upload = request.files.get("archive")
         if upload is None:
             raise ValueError("Select one UTF-8 projection archive.")
         payload = upload.stream.read(8 * 1024 * 1024 + 1)
         confirmation = request.form.get("archive_confirmation", "")
-        if confirmation == "IMPORT_SYNTHETIC":
-            digest = synthetic.accept(payload, identities, confirmation)
-            return f"Synthetic archive retained in process state. Export digest: {digest}."
         if confirmation != "IMPORT":
-            raise ValueError("Type IMPORT_SYNTHETIC or IMPORT for the matching archive provenance.")
+            raise ValueError("Type IMPORT for the matching live archive provenance.")
         importer = ArchiveImporter(lambda: self.service().history, current_app.config.get("WAN_ARCHIVE_REVIEWS", {}))
         return importer.apply(payload, identities, confirmation)
 

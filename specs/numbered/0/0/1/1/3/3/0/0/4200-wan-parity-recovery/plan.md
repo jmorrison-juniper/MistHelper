@@ -191,7 +191,7 @@ Their future division remains a separate ownership-approved task.
 The next bounded destination increment adds independent discrete plots to the existing retained-window view.
 It changes `presentation/inspection/windows.py`, `presentation/live_routes.py`, the existing live template, and their existing tests.
 The existing feature records, operator guide, and PR fragment record the behavior and evidence.
-Reuse the destination SVG chart classes without importing synthetic preview types into live views.
+Reuse the destination SVG chart classes without importing synthetic fixture types into live views.
 Do not connect points across gaps or merge different units.
 Use the existing single scoped history read without collection, raw-sample reads, writes, or new aggregates.
 

@@ -1,4 +1,4 @@
-"""Build a labeled WAN preview without Mist, storage, or worker clients."""
+"""Build synthetic WAN records for automated tests only. No portal route renders this data."""
 
 import logging
 from collections.abc import Mapping
@@ -14,12 +14,12 @@ from src.interfaces.wan_performance.domain.identity import (
 )
 from src.interfaces.wan_performance.domain.measurement import HourlyMeasurement, MetricMeasurement
 
-logger = logging.getLogger(__name__)  # Keep offline preview records on the feature logger.
+logger = logging.getLogger(__name__)  # Keep fixture records on the test logger.
 
 
 @dataclass(frozen=True, slots=True)
 class OfflineDashboard:
-    """Group synthetic route identities and measurements for portal preview pages."""
+    """Group synthetic identities and measurements for test assertions."""
 
     @dataclass(frozen=True, slots=True)
     class Metric:

@@ -211,7 +211,7 @@ class WebPortalApp:
         app.register_blueprint(settings_bp)  # Keep portal settings available.
         app.register_blueprint(licensing_comparison_bp)  # Add licensing comparison to the existing process.
         app.register_blueprint(wan_dashboard_bp)  # Add the WAN dashboard to the existing portal.
-        app.register_blueprint(wan_performance_bp)  # Add the WAN performance preview to the existing portal.
+        app.register_blueprint(wan_performance_bp)  # Add the WAN performance live pages to the existing portal.
         app.config["WAN_DASHBOARD_NAV_ENABLED"] = (
             "wan_dashboard.page" in app.view_functions
         )  # Render the navigation only when the dashboard route is registered.
@@ -219,8 +219,8 @@ class WebPortalApp:
             "licensing_comparison.comparison_page" in app.view_functions
         )  # Render the navigation only when the feature route is registered.
         app.config["WAN_PERFORMANCE_NAV_ENABLED"] = (
-            "wan_performance.overview" in app.view_functions
-        )  # Render the navigation only when the overview route is registered.
+            "wan_performance.live.overview" in app.view_functions
+        )  # Render the navigation only when the live overview route is registered.
         WebPortalApp._register_webhook_blueprint(app)  # Keep the configured Mist webhook route.
         logger.debug("Registered web portal blueprints")  # Confirm that route registration completed.
 

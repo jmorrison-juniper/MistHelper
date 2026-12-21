@@ -140,7 +140,7 @@ These are implementation observations, not end-to-end acceptance.
 | --- | --- | --- |
 | web_portal/app.py:187-222 | WAN blueprint registers in the existing Flask application | Preserve other blueprints and ownership handoffs |
 | web_portal/templates/base.html | Navigation targets the live overview behind WAN navigation configuration | Test discoverability and intentional offline/live separation |
-| presentation/routes.py: overview and detail routes | Synthetic pages use a fixed preview provider and scoped identity checks | Verify no live client or store writes across all pages |
+| presentation/routes.py: overview and detail routes | Synthetic pages used a fixed preview provider and scoped identity checks | Verify no live client or store writes across all pages |
 | presentation/live_routes.py:LivePages.service | Reads server-selected organization and existing API session; requires admitted transport | Verify actual portal access middleware and unauthorized behavior |
 | presentation/live_routes.py:LivePages.render | Reads cached data without starting collection | Test explicit refresh separately from GET navigation |
 | integration/history_repository.py:HistorySelection.open | SQLite selection reuses configured database path; csv selection chooses configured ArangoDB | Do not assume csv means a new CSV history store |

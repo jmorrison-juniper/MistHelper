@@ -26,7 +26,7 @@ This process uses the local skills but does not reproduce every PowerShell prere
 Use the worktree environment:
 
 ```bash
-.venv/bin/python -m pytest tests/unit/wan_performance tests/e2e/web_portal/test_wan_performance_offline.py tests/e2e/web_portal/test_wan_performance_live.py tests/guardrails/test_e2e_shard_partition.py tests/e2e/web_portal/test_portal_smoke.py tests/integration/web_portal/cisco_config_converter/test_routes.py tests/unit/websocket_streams/web/test_ws_blueprint_routes.py
+.venv/bin/python -m pytest tests/unit/wan_performance tests/e2e/web_portal/test_wan_performance_no_preview.py tests/e2e/web_portal/test_wan_performance_live.py tests/guardrails/test_e2e_shard_partition.py tests/e2e/web_portal/test_portal_smoke.py tests/integration/web_portal/cisco_config_converter/test_routes.py tests/unit/websocket_streams/web/test_ws_blueprint_routes.py
 .venv/bin/python -m ruff check src/interfaces/wan_performance tests/unit/wan_performance
 .venv/bin/python -m black --check src/interfaces/wan_performance tests/unit/wan_performance
 git diff --check

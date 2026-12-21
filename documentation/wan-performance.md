@@ -23,7 +23,7 @@ The [replacement contract](../specs/numbered/0/0/1/1/3/3/0/0/4200-wan-parity-rec
 
 The same replacement page accepts UTF-8 JSON archives for one current cached full identity.
 Required envelope fields are `version`, `provenance`, `identity`, `window`, and `records`.
-Version is integer one. Provenance is `synthetic` or reviewed `live`.
+Version is integer one. Provenance must be reviewed `live`. Synthetic provenance is refused.
 Window fields are `start_utc`, `end_utc`, and `complete: false`.
 Bounds use explicit UTC and an increasing half-open interval. Completeness remains unknown.
 Each row requires matching identity and provenance, `hour_start_utc`, `collected_at_utc`, `metrics`, and `is_up_observation`.
@@ -31,12 +31,6 @@ Preserve supplied hour buckets and collection times. They do not establish sourc
 Each metric requires a finite value or an explained absence, and an exact unit.
 Raw arrays, duplicate JSON fields, excessive parser depth, unsupported fields, and duplicate hour keys are rejected.
 Limits are eight MiB per archive, 1 through 9528 unique hours, and 397 days.
-
-Type `IMPORT_SYNTHETIC` to retain original bytes in a separate process namespace.
-Export the original archive through its displayed SHA-256 digest before a restart.
-Synthetic organization state permits 9528 distinct hour keys and eight MiB of combined archive and record bytes.
-Conflicting overlapping hours reject without changing state. Exact replay changes nothing.
-This namespace never opens application history or becomes live data.
 
 Live import is unavailable by default. An upload cannot approve itself.
 Trusted `WAN_ARCHIVE_REVIEWS` configuration maps full `MeasurementIdentity.natural_key` tuples to immutable `frozenset` digest sets.
@@ -48,7 +42,7 @@ Identical projections remain unchanged. Conflicting stored projections reject th
 Storage errors remain explicit. An unconfirmed commit requires datastore review rather than an assumed rollback.
 These operations never write into Mist, retrieve historical Mist data, delete records, or manufacture missing hours.
 
-Native validation uses temporary SQLite and synthetic payloads only. The live application codec still rejects those payloads.
+Native validation uses temporary SQLite and independent test payloads only. Live import refuses synthetic provenance.
 Live admission and Arango transactions use mocks. They do not prove actual live history or executed Arango persistence.
 Before CSRF reads the form, replacement POST admission bounds the body to eight MiB plus 64 KiB.
 Unknown lengths return HTTP 411 without stream reads. Excessive declared lengths return HTTP 413 before parsing or cache access.
@@ -58,21 +52,12 @@ Deployment limits remain useful for server buffering outside the application.
 
 Select **WAN Performance** in the existing portal navigation.
 The tab opens the read-only live overview.
-Select **Open the isolated synthetic preview** to view the four source-shaped sample pages.
 The overview links to the gateway, WAN port, and VPN peer.
 Each detail page has a return link.
 The existing portal access controls protect these pages.
 
-## Synthetic data
+## Calendar summary rules
 
-Each page identifies its records as synthetic.
-The preview creates no Mist, database, Redis, or background refresh client.
-Synthetic records do not enter the configured application store.
-The preview does not represent the state of a production network.
-
-The synthetic overview, gateway, WAN-port, and VPN-peer pages show the current destination layout.
-They use independent sample data for KPI cards, tables, gauges, and charts.
-The WAN port shows one synthetic measurement hour and calendar summaries.
 The periods use UTC days, ISO weeks that start on Monday, and calendar months.
 Each interval includes its start and excludes its end.
 Observed hours count distinct records, not measured duration.
@@ -84,30 +69,11 @@ Weekly and monthly means give each available daily mean equal weight.
 This rule gives each available calendar day equal weight.
 It is not a sample-weighted mean or a duration-weighted mean.
 Maxima use the largest available hourly value.
-The preview does not calculate percentiles, availability, congestion duration, or live utilization.
 
-## Destination screenshot evidence
+## Independent design provenance
 
-Browser tests capture the four destination pages under `test-artifacts/wan-performance/`.
-The tests use a 1440-pixel width and a 1100-pixel viewport.
-The screenshots show only MistHelper pages with a synthetic-state banner.
-The overview uses two columns for summary tables and charts.
-Single-chart detail views use the available content width.
-Migrated history summaries stay collapsed until the operator opens them.
-
-These images do not compare the source interface.
 The user later authorized isolated source execution and internal captures.
 Those separate private captures do not establish visual parity or authorize importing protected assets.
-
-| Page | Destination image size | Visible destination content |
-| - | - | - |
-| Overview | 1440 x 2352 | The 25 KPI cards, three tables, charts, and site controls show 12.5 percent utilization and 1.0 Gbps total bandwidth. |
-| Gateway | 1440 x 1100 | Six KPI cards, two tables, and two charts show 125 Mbps receive, 50 Mbps transmit, 0.25 percent loss, 33.3 ms latency, and 4.5 ms jitter. |
-| WAN port | 1440 x 1377 | Six KPI cards, a utilization gauge, detail tables, a bandwidth chart, and collapsed history show the selected port and its synthetic values. |
-| VPN peer | 1440 x 1378 | Six KPI cards, three scale-defined gauges, a quality chart, and two detail tables show peer identity and a scalar MOS value. |
-
-The MistHelper shell and synthetic-state banner add shared navigation and state labels.
-The sample data does not establish live connectivity, availability, or congestion duration.
 
 The independent implementation uses behavior reviewed at source commit
 `2d1c2199fa1e31c129ef1e051c5389349a207785`.
@@ -120,14 +86,14 @@ The collection boundary validates fields from the bundled
 [VPN peer API schema](api/orgs/GET_orgs_org_id_stats_vpn_peers_search.md).
 Latency and jitter use milliseconds.
 Loss uses percent, from 0 through 100.
-The schema bounds MOS from zero through five without quality categories. The preview displays a scalar score without a categorized gauge.
+The schema bounds MOS from zero through five without quality categories.
 The validator preserves measured zero and rejects invalid values.
 An absent value remains unknown.
 Retained missing MOS values with unknown units remain readable beside later scores.
 Summaries use the documented score unit when one exists. Incompatible measured units still cause an error.
 This repair does not rewrite retained records.
 The validator does not infer an hourly interval, coverage, utilization, or availability.
-This boundary makes no API call and is not connected to the preview.
+This boundary makes no API call.
 
 ## Cached gateway statistics
 
@@ -543,13 +509,10 @@ The 13-month history view does not backfill missing hours or restore data that M
 
 ### Browser evidence
 
-The web-portal CI shard uploads the `wan-performance-browser-evidence` artifact.
-It contains four synthetic page captures and two completed navigation captures from `test-artifacts/wan-performance/`.
-The page files are `wan-overview-destination.png`, `wan-gateway-destination.png`, `port-destination.png`, and `peer-destination.png`.
-The navigation files are `port-journey.png` and `peer-journey.png`.
-These captures contain synthetic data only. They do not verify live API response mapping or full source parity.
-The upload warns when no capture exists.
+The web-portal CI shard no longer uploads a WAN Performance browser artifact.
+The synthetic page captures that it retained are removed with the preview.
+The live browser tests use mocked live service boundaries. They do not verify live API response mapping or full source parity.
 
-The preview adds no database, Snowflake connection, service, Compose group, public port, or credential store.
+The WAN pages add no database, Snowflake connection, service, Compose group, public port, or credential store.
 PR #4205 has a separate, unmerged WAN implementation.
-This preview does not use that implementation.
+The WAN pages do not use that implementation.

@@ -15,7 +15,7 @@ from src.interfaces.wan_performance.domain.measurement import MetricMeasurement,
 from src.interfaces.wan_performance.integration.arango_history import ArangoArchive, ArangoHistory
 from src.interfaces.wan_performance.integration.history_repository import HistorySelection
 from src.interfaces.wan_performance.integration.sqlite_history import SQLiteArchive, SQLiteHistory
-from src.interfaces.wan_performance.presentation.offline_preview import OfflinePreviewFactory
+from tests.unit.wan_performance.offline_preview_fixture import OfflinePreviewFactory
 
 
 @pytest.fixture
@@ -329,9 +329,8 @@ def test_declaration_codec_exact_input_byte_bound(declaration_payload, extra_byt
         assert DeclarationCodec.decode(payload)["values"] == declaration["values"]
 
 
-def test_synthetic_archive_exact_record_cap_and_append_rejection():
-    """Validate 9528 independent hours below the byte cap and reject a 9529th process-state hour."""
-    from src.interfaces.wan_performance.integration.history_repository import SyntheticArchiveStore
+def test_archive_codec_exact_record_cap_rejects_a_9529th_hour():
+    """Accept 9528 independent hours below the byte cap and reject a 9529th hour in the archive codec."""
     from src.interfaces.wan_performance.integration.record_codec import ArchiveCodec
 
     identity = {"org_id": "o", "site_id": "s", "gateway_id": "g", "port_name": "p"}
@@ -358,61 +357,21 @@ def test_synthetic_archive_exact_record_cap_and_append_rejection():
     payload = json.dumps(body).encode()
     archive = ArchiveCodec.decode(payload)
     assert len(archive["records"]) == 9528 and len(payload) < 8 * 1024 * 1024
-    store = SyntheticArchiveStore()
-    digest = store.accept(payload, (archive["identity"],), "IMPORT_SYNTHETIC")
     body["records"] = [*records, records[0]]
     assert len(json.dumps(body).encode()) < 8 * 1024 * 1024
     with pytest.raises(ValueError, match="9528"):
         ArchiveCodec.decode(json.dumps(body).encode())
-    body["window"] = {
-        "start_utc": end.isoformat(),
-        "end_utc": (end + timedelta(hours=1)).isoformat(),
-        "complete": False,
-    }
-    body["records"] = [{**records[0], "hour_start_utc": end.isoformat(), "collected_at_utc": end.isoformat()}]
-    with pytest.raises(ValueError, match="9528"):
-        store.accept(json.dumps(body).encode(), (archive["identity"],), "IMPORT_SYNTHETIC")
-    assert store.export("o", digest) == payload
 
 
-@pytest.mark.parametrize("extra_byte", [0, 1])
-def test_synthetic_archive_exact_combined_state_byte_bound(archive_payload, extra_byte):
-    """Reject one byte beyond the real combined archive and projection-state limit without eviction."""
-    from src.interfaces.wan_performance.integration.history_repository import SyntheticArchiveStore
-    from src.interfaces.wan_performance.integration.record_codec import ArchiveCodec
-
-    original = json.dumps(archive_payload).encode()
-    archive = ArchiveCodec.decode(original)
-    row_bytes = json.dumps(archive["records"][0].to_dict(), sort_keys=True, allow_nan=False).encode()
-    payload = original + b" " * (8 * 1024 * 1024 - len(original) - len(row_bytes) + extra_byte)
-    store = SyntheticArchiveStore()
-    if extra_byte:
-        with pytest.raises(ValueError, match="eight MiB"):
-            store.accept(payload, (archive["identity"],), "IMPORT_SYNTHETIC")
-        assert store.entries == {}
-    else:
-        digest = store.accept(payload, (archive["identity"],), "IMPORT_SYNTHETIC")
-        assert store.export(archive["identity"].to_dict()["org_id"], digest) == payload
-
-
-def test_synthetic_archive_import_export_and_live_codec_isolation(archive_payload):
-    """Retain exact archive bytes and provenance without enabling application history admission."""
-    import hashlib
-
-    from src.interfaces.wan_performance.integration.history_repository import SyntheticArchiveStore
+def test_archive_codec_marks_synthetic_records_unusable_for_live_history(archive_payload):
+    """Decode a synthetic archive and refuse its records in the live history codec."""
     from src.interfaces.wan_performance.integration.record_codec import ArchiveCodec, RecordCodec
 
-    payload = json.dumps(archive_payload).encode()
-    archive = ArchiveCodec.decode(payload)
-    store = SyntheticArchiveStore()
-    digest = store.accept(payload, (archive["identity"],), "IMPORT_SYNTHETIC")
-    assert digest == hashlib.sha256(payload).hexdigest()
-    assert store.accept(payload, (archive["identity"],), "IMPORT_SYNTHETIC") == digest
-    assert store.export(archive["identity"].to_dict()["org_id"], digest) == payload
-    with pytest.raises(ValueError, match="synthetic"):
+    payload = json.dumps(archive_payload).encode()  # Serialize the independent synthetic fixture archive.
+    archive = ArchiveCodec.decode(payload)  # Decode the archive through the live archive codec.
+    assert archive["provenance"] == "synthetic"  # Keep the fixture labeled synthetic after decoding.
+    with pytest.raises(ValueError, match="synthetic"):  # Refuse a synthetic record in live history.
         RecordCodec.encode(archive["records"][0])
-    with pytest.raises(ValueError, match="unavailable"):
-        store.export("foreign", digest)
 
 
 @pytest.mark.parametrize(

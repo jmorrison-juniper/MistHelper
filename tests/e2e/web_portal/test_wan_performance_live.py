@@ -168,11 +168,10 @@ def test_replacement_route_rejects_unsupported_action_without_mutation(client, l
 
 
 @pytest.fixture
-def synthetic_archive_json(client, live_service):
-    """Provide independent synthetic bytes and restore only this test's process namespace."""
+def synthetic_archive_json(live_service):
+    """Provide independent synthetic bytes that the live archive import must refuse."""
     from src.interfaces.wan_performance.collection.snapshot_records import SnapshotRecords
 
-    previous = client.application.extensions.pop("wan_synthetic_archives", None)
     identity = SnapshotRecords.build(live_service.store.cached.return_value)[0].identity.to_dict()
     body = {
         "version": 1,
@@ -190,16 +189,11 @@ def synthetic_archive_json(client, live_service):
             }
         ],
     }
-    try:
-        yield json.dumps(body).encode()
-    finally:
-        client.application.extensions.pop("wan_synthetic_archives", None)
-        if previous is not None:
-            client.application.extensions["wan_synthetic_archives"] = previous
+    yield json.dumps(body).encode()
 
 
-def test_synthetic_archive_route_exports_original_bytes_without_history(client, live_service, synthetic_archive_json):
-    """Import and export exact synthetic provenance and bounds without application history writes."""
+def test_synthetic_archive_import_is_refused(client, live_service, synthetic_archive_json):
+    """Refuse synthetic archive confirmation without history writes, retained state, or a synthetic download."""
     import hashlib
     from io import BytesIO
 
@@ -214,11 +208,12 @@ def test_synthetic_archive_route_exports_original_bytes_without_history(client, 
             "archive": (BytesIO(synthetic_archive_json), "independent.json"),
         },
     )
+    assert response.status_code == 400
+    assert 'data-testid="wan-replacement-error"' in response.get_data(as_text=True)
     digest = hashlib.sha256(synthetic_archive_json).hexdigest()
-    assert response.status_code == 200 and digest in response.get_data(as_text=True)
     exported = client.get(path, query_string={"download": "synthetic", "digest": digest})
-    assert exported.status_code == 200 and exported.data == synthetic_archive_json
-    assert exported.json["window"]["complete"] is False and exported.json["provenance"] == "synthetic"
+    assert exported.status_code == 200 and exported.mimetype == "text/html"
+    assert "wan_synthetic_archives" not in client.application.extensions
     live_service.history.upsert.assert_not_called()
     live_service.history.read.assert_not_called()
     live_service.store.acquire.assert_not_called()
@@ -226,27 +221,15 @@ def test_synthetic_archive_route_exports_original_bytes_without_history(client, 
 
 
 @pytest.fixture
-def admitted_replacements(client, live_service, operator_json, synthetic_archive_json):
-    """Preserve nonempty independent process stores while testing rejected requests."""
-    from io import BytesIO
-
+def admitted_replacements(client, live_service, operator_json):
+    """Preserve one nonempty independent declaration store while testing rejected requests."""
     path = "/wan-performance/live/replacements"
     token = re.findall(r'name="csrf_token" value="([^"]+)"', client.get(path).get_data(as_text=True))[0]
     declaration = client.post(path, data={"csrf_token": token, "declaration": operator_json, "confirmation": "DECLARE"})
-    archive = client.post(
-        path,
-        data={
-            "csrf_token": token,
-            "action": "archive",
-            "archive_confirmation": "IMPORT_SYNTHETIC",
-            "archive": (BytesIO(synthetic_archive_json), "independent.json"),
-        },
-    )
-    assert declaration.status_code == archive.status_code == 200
+    assert declaration.status_code == 200
     declarations = client.application.extensions["wan_operator_declarations"]
-    archives = client.application.extensions["wan_synthetic_archives"]
     live_service.store.cached.reset_mock()
-    return declarations, declarations.export("org-one"), archives, dict(archives.entries)
+    return declarations, declarations.export("org-one"), dict(declarations.entries)
 
 
 @pytest.mark.parametrize("length", [8 * 1024 * 1024 + 65537, None])
@@ -278,9 +261,9 @@ def test_replacement_upload_rejected_before_csrf_parsing(
         response = client.open(WsgiRequest(environ))
     assert response.status_code == (411 if length is None else 413)
     assert client.application.extensions == previous
-    declarations, original, archives, entries = admitted_replacements
+    declarations, original, entries = admitted_replacements
     assert declarations.export("org-one") == original
-    assert archives.entries == entries
+    assert dict(declarations.entries) == entries
     live_service.store.cached.assert_not_called()
     assert live_service.history.mock_calls == []
     assert live_service.session.mock_calls == []
@@ -297,9 +280,9 @@ def test_replacement_multipart_limits_precede_membership(client, live_service, a
     )
     response = client.post("/wan-performance/live/replacements", data=data)
     assert response.status_code == 413
-    declarations, original, archives, entries = admitted_replacements
+    declarations, original, entries = admitted_replacements
     assert declarations.export("org-one") == original
-    assert archives.entries == entries
+    assert dict(declarations.entries) == entries
     live_service.store.cached.assert_not_called()
     assert live_service.history.mock_calls == []
     assert live_service.session.mock_calls == []
@@ -324,9 +307,9 @@ def test_replacement_terminated_stream_cannot_exceed_body_limit(client, live_ser
     response = client.open(WsgiRequest(environ))
     assert response.status_code == 413
     assert environ["wsgi.input"].tell() <= bound
-    declarations, original, archives, entries = admitted_replacements
+    declarations, original, entries = admitted_replacements
     assert declarations.export("org-one") == original
-    assert archives.entries == entries
+    assert dict(declarations.entries) == entries
     live_service.store.cached.assert_not_called()
     assert live_service.history.mock_calls == []
     builder.close()
@@ -378,12 +361,11 @@ def test_replacement_bounded_upload_still_requires_csrf(client, live_service, op
     assert live_service.history.mock_calls == []
 
 
-def test_replacement_accepts_bounded_file_larger_than_parser_memory(client, live_service, synthetic_archive_json):
-    """Allow a bounded streamed file beyond field memory without relaxing parser or archive admission."""
-    import hashlib
+def test_replacement_refuses_synthetic_file_beyond_parser_memory(client, live_service, synthetic_archive_json):
+    """Admit a bounded streamed file beyond field memory and refuse its synthetic provenance without history writes."""
     from io import BytesIO
 
-    payload = synthetic_archive_json + b" " * (1024 * 1024)
+    payload = synthetic_archive_json + b" " * (1024 * 1024)  # Exceed field memory within the upload bound.
     path = "/wan-performance/live/replacements"
     token = re.findall(r'name="csrf_token" value="([^"]+)"', client.get(path).get_data(as_text=True))[0]
     response = client.post(
@@ -391,13 +373,12 @@ def test_replacement_accepts_bounded_file_larger_than_parser_memory(client, live
         data={
             "csrf_token": token,
             "action": "archive",
-            "archive_confirmation": "IMPORT_SYNTHETIC",
+            "archive_confirmation": "IMPORT",
             "archive": (BytesIO(payload), "independent.json"),
         },
     )
-    assert response.status_code == 200
-    exported = client.get(path, query_string={"download": "synthetic", "digest": hashlib.sha256(payload).hexdigest()})
-    assert exported.status_code == 200 and exported.data == payload
+    assert response.status_code == 400  # Admission accepted the bounded file, and provenance refused it.
+    assert 'data-testid="wan-replacement-error"' in response.get_data(as_text=True)
     assert live_service.history.mock_calls == []
     assert live_service.session.mock_calls == []
 
@@ -434,49 +415,13 @@ def test_replacement_routes_reject_parser_depth_and_duplicate_fields_without_mut
         else {
             "csrf_token": token,
             "action": "archive",
-            "archive_confirmation": "IMPORT_SYNTHETIC",
+            "archive_confirmation": "IMPORT",
             "archive": (BytesIO(malformed.encode()), "invalid.json"),
         }
     )
     response = client.post(path, data=data)
     assert response.status_code == 400 and 'data-testid="wan-replacement-error"' in response.get_data(as_text=True)
     assert client.get(path + "?download=declarations").json["declarations"] == [json.loads(operator_json)]
-    assert client.application.extensions["wan_synthetic_archives"].entries == {}
-    live_service.history.upsert.assert_not_called()
-    live_service.session.assert_not_called()
-
-
-@pytest.mark.parametrize("viewport", [(1440, 900), (1280, 800), (390, 844)])
-def test_browser_synthetic_archive_import_and_export(
-    page: Page,
-    live_browser_url: str,
-    synthetic_archive_json,
-    viewport,
-    wan_browser_artifacts: Path,
-    live_service,
-):
-    """Exercise actual file upload, typed confirmation, and exact synthetic download with responsive evidence."""
-    import hashlib
-
-    page.set_viewport_size({"width": viewport[0], "height": viewport[1]})
-    page.goto(live_browser_url + "/wan-performance/live/replacements")
-    expect(page.get_by_test_id("wan-live-import-policy")).to_contain_text("Live import is unavailable by default.")
-    page.screenshot(path=str(wan_browser_artifacts / f"archive-before-{viewport[0]}.png"), full_page=True)
-    page.get_by_test_id("wan-archive-file").set_input_files(
-        {"name": "independent.json", "mimeType": "application/json", "buffer": synthetic_archive_json}
-    )
-    page.get_by_test_id("wan-archive-confirmation").fill("IMPORT_SYNTHETIC")
-    page.get_by_test_id("wan-archive-confirmation").press("Enter")
-    digest = hashlib.sha256(synthetic_archive_json).hexdigest()
-    expect(page.get_by_test_id("wan-replacement-result")).to_contain_text(digest)
-    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth") is True
-    page.get_by_test_id("wan-archive-digest").fill(digest)
-    with page.expect_download() as download:
-        page.get_by_test_id("wan-archive-export").click()
-    artifact = wan_browser_artifacts / f"synthetic-archive-{viewport[0]}.json"
-    download.value.save_as(str(artifact))
-    assert artifact.read_bytes() == synthetic_archive_json
-    page.screenshot(path=str(wan_browser_artifacts / f"archive-after-{viewport[0]}.png"), full_page=True)
     live_service.history.upsert.assert_not_called()
     live_service.session.assert_not_called()
 
@@ -1999,7 +1944,7 @@ def test_portal_startup_with_hidden_transport_refuses_refresh(monkeypatch, caplo
         assert response.status_code == 503
         assert "WAN refresh failed" in response.get_data(as_text=True)
         assert "Configure shared Redis admission" in caplog.text
-        assert client.get("/wan-performance/").status_code == 200
+        assert client.get("/wan-performance/").status_code == 404  # Removed preview root serves no samples.
         assert ("SDK session transport" if unavailable == "transport" else "ARANGO_USERNAME") in caplog.text
         assert app.config["APISESSION"] is session
     finally:
