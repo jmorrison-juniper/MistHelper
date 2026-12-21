@@ -9,6 +9,7 @@ EOF degradation, and KeyboardInterrupt cancellation.
 from __future__ import annotations  # WHY: PEP 604 unions module-wide
 
 import logging  # WHY: emit before/after action logs per project contract
+import sys
 from typing import Any  # WHY: annotate monkeypatched stubs with a broad type
 from unittest.mock import MagicMock  # WHY: build a stand-in for the _tqdm import
 
@@ -70,6 +71,43 @@ class TestSafeInputNormalPath:
         monkeypatch.setattr("builtins.input", lambda _prompt: "  hello  ")  # WHY: patched input returns padded string
         result = InputUtils.safe_input("Enter: ", context="testctx")  # WHY: exercise normal path
         assert result == "hello"  # WHY: strip() removes surrounding whitespace
+
+
+class TestTerminalInput:
+    """Keep exact decisions separate from automated answers and ordinary trimmed prompts."""
+
+    @pytest.mark.parametrize("line", ["CONFIRM\n", " CONFIRM\n", "CONFIRM \n", "confirm\n", "\n", "", "CONFIRM"])
+    def test_complete_line_only(self, monkeypatch: pytest.MonkeyPatch, line: str) -> None:
+        """Preserve all characters except the terminal newline and never return the default."""
+        terminal = MagicMock()
+        terminal.readline.return_value = line
+        monkeypatch.setattr(sys, "stdin", terminal)
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+        monkeypatch.setattr("builtins.input", MagicMock(side_effect=AssertionError("Queued input")))
+        answer = InputUtils.safe_input("Decision: ", default_value="CONFIRM", exact_terminal=True)
+        assert answer == (line[:-1] if line.endswith("\n") else "")
+
+    @pytest.mark.parametrize("error", [KeyboardInterrupt, EOFError, OSError])
+    def test_interrupted(self, error: type[BaseException], monkeypatch: pytest.MonkeyPatch) -> None:
+        """A lost terminal cannot authorize an operation through a default value."""
+        terminal = MagicMock()
+        terminal.readline.side_effect = error
+        monkeypatch.setattr(sys, "stdin", terminal)
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+        assert InputUtils.safe_input("Decision: ", "CONFIRM", exact_terminal=True) == ""
+        terminal.readline.assert_called_once()
+
+    @pytest.mark.parametrize("case", ["context", "pipe", "hidden"])
+    def test_automated(self, case: str, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Do not prompt if the operator cannot see the review or cannot supply the answer directly."""
+        terminal = MagicMock()
+        terminal.isatty.return_value = case != "pipe"
+        terminal.readline.return_value = "CONFIRM\n"
+        monkeypatch.setattr(sys, "stdin", terminal)
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: case != "hidden")
+        with InputUtils.use_context_answers({"decision": "CONFIRM"} if case == "context" else None):
+            assert InputUtils.safe_input("Decision: ", "CONFIRM", context="decision", exact_terminal=True) == ""
+        terminal.readline.assert_not_called()
 
 
 class TestSafeInputEmptyBranches:

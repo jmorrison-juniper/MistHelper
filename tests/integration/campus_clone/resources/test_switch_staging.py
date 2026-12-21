@@ -17,6 +17,7 @@ import requests
 from mistapi import APISession
 from mistapi.__api_request import APIRequest
 
+from src.interfaces.campus_clone.cli.requests.review import SwitchDisplay
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.mist.access.auth.operator.identity.identity import OperatorIdentity
 from src.mist.access.auth.operator.worker.campus.staging import SwitchStaging
@@ -466,6 +467,73 @@ def exchange(commands: SwitchCommands, operation: str, **args: object) -> dict:
     return json.loads(json.dumps(commands.run(json.loads(json.dumps(message)))))
 
 
+@pytest.mark.parametrize("answer", ["CONFIRM", "confirm", " CONFIRM", "CONFIRM ", "", "CONFIRM\t"])
+def test_display_and_decision(
+    answer: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Verify the displayed evidence and pass only a final decision to the worker."""
+    cloud = Cloud(tmp_path)
+    commands = SwitchCommands(cloud.staging)
+    reply = exchange(commands, "review", **asdict(REQUEST))
+    display = SwitchDisplay.parse(REQUEST, reply)
+    stream = Mock()
+    stream.readline.return_value = answer + "\n"
+    monkeypatch.setattr(sys, "stdin", stream)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    decision = display.terminal()
+    text = capsys.readouterr().out
+    assert all(value in text for value in (MSP, PROD, LAB, WEST, EAST, FLOOR, REQUEST.name, POOL.protected, POOL.pool))
+    assert all(value in text for value in ("Production", "West", "Test", "East", reply["warning"], "172.20.1.0/24"))
+    assert reply["reference"] not in text and reply["review"]["body"] in text
+    assert set(decision["args"]) == ({"reference", "answer"} if answer == "CONFIRM" else {"reference"})
+    expected = "created" if answer == "CONFIRM" else "canceled"
+    assert commands.run(decision) == {"ok": True, "status": expected}
+    assert commands.run(decision) == {"ok": False, "reason": "invalid_switch_review"}
+    assert cloud.session.mist_post.call_count == int(answer == "CONFIRM")
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("request", asdict(replace(REQUEST, name="lab-other"))),
+        ("source", ["Production", "West\nDestination: Lab"]),
+        ("destination", ["Lab"]),
+        ("source_template", ["not-an-id", "name"]),
+        ("prefixes", [[POOL.sources, POOL.protected]]),
+        ("exclusions", None),
+        ("exclusions", ["192.0.2.0/24"]),
+        ("exclusions", ["172.20.1.0/24"]),
+        ("exclusions", ["172.20.1.0/24,172.20.2.0/24"]),
+        ("body", None),
+        ("body", json.dumps({**TRANSLATED, "name": "lab-other"}, sort_keys=True)),
+        ("body", json.dumps({**TRANSLATED, "password": "private-marker"}, sort_keys=True)),
+        ("body", json.dumps(TRANSLATED, sort_keys=True).replace("172.20.1.0", "172.20.0.0")),
+        ("body", '{"name":"hidden", ' + json.dumps(TRANSLATED)[1:]),
+        ("original", "private-marker"),
+    ],
+)
+def test_invalid_display(field: str, value: object, tmp_path: Path) -> None:
+    """Withhold altered scopes, address evidence, unsafe settings, and private fields."""
+    cloud = Cloud(tmp_path)
+    reply = exchange(SwitchCommands(cloud.staging), "review", **asdict(REQUEST))
+    reply["review"][field] = value
+    with pytest.raises(ValueError, match="Cannot verify the switch review") as failure:
+        SwitchDisplay.parse(REQUEST, reply)
+    assert failure.value.__context__ is None
+    cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("field,value", [("ok", 1), ("warning", ""), ("reference", "a" * 63), ("extra", "hidden")])
+def test_reject_partial_review_envelope(field: str, value: object, tmp_path: Path) -> None:
+    """Only the original risk warning and a complete reference can support a decision."""
+    cloud = Cloud(tmp_path)
+    reply = exchange(SwitchCommands(cloud.staging), "review", **asdict(REQUEST))
+    reply[field] = value
+    with pytest.raises(ValueError, match="Cannot verify the switch review"):
+        SwitchDisplay.parse(REQUEST, reply)
+    cloud.session.mist_post.assert_not_called()
+
+
 def test_worker_review_and_recovery(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     """Only the worker keeps the original template and its neighboring inventory."""
     caplog.set_level(logging.DEBUG)
@@ -692,6 +760,7 @@ def test_destination_subnets_extend_the_operator_exclusions(tmp_path: Path) -> N
     review = reply["review"]
     assert review["exclusions"] == ["172.20.1.128/25"]
     assert review["prefixes"] == [["10.0.0.0/24", "172.20.2.0/24"]]
+    assert "Additional lab exclusions: 172.20.1.128/25" in SwitchDisplay.parse(REQUEST, reply).lines()
     assert json.loads(review["body"])["networks"]["users"]["subnet"] == "172.20.2.0/24"
     assert all(value not in json.dumps(reply) for value in ("private", "192.0.2.", "2001:db8", OTHER))
     assert cloud.paths.count(LAB_NETWORKS) == 1

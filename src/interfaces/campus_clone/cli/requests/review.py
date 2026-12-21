@@ -1,0 +1,134 @@
+"""Check a private switch review before the terminal or portal presents a decision."""
+
+import json
+import logging
+from dataclasses import asdict, dataclass, fields
+from ipaddress import ip_network
+
+from src.foundation.support.utils.input_utils import InputUtils
+from src.interfaces.campus_clone.planning.addressing.placement.preview import LabPreview, PreviewError
+from src.interfaces.campus_clone.planning.composition import GatewayPairComposition
+from src.interfaces.campus_clone.planning.routing.network import NetworkFields
+from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
+from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows
+from src.mist.access.auth.operator.worker.campus.staging.commands import Decision, SwitchCommand
+from src.mist.access.auth.operator.worker.campus.staging.schema import SwitchRequest, SwitchReview
+
+LOGGER = logging.getLogger(__name__)
+
+
+class ReviewFields:
+    """Validate the returned labels, exclusions, and translated switch settings."""
+
+    @staticmethod
+    def pair(value: object) -> tuple[str, str]:
+        """Reject control characters and empty labels before either interface can display them."""
+        if not isinstance(value, list) or len(value) != 2 or not all(map(NetworkReferenceNames.label, value)):
+            raise ValueError("Invalid review labels.")
+        return value[0], value[1]
+
+    @staticmethod
+    def allocation(request: SwitchRequest, value: object) -> LabPreview:
+        """Repeat the allocation with the lab exclusions in addition to the original protections."""
+        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+            raise ValueError("Invalid lab exclusions.")
+        inputs = request.allocation
+        pool = ip_network(inputs.pool.strip())
+        if value != sorted(set(value)) or any(
+            not NetworkFields.network(item, pool.version).overlaps(pool) for item in value
+        ):
+            raise ValueError("Inconsistent lab exclusions.")
+        return LabPreview.build(inputs.sources, inputs.pool, ",".join((inputs.protected, *value)), "")
+
+    @staticmethod
+    def body(name: str, preview: LabPreview, text: object) -> str:
+        """Require each translated address to map back to a reviewed source block."""
+        if not isinstance(text, str):
+            raise ValueError("Missing template settings.")
+        record = json.loads(text)
+        if not isinstance(record, dict) or record.get("name") != name:
+            raise ValueError("Unexpected destination template.")
+        if json.dumps(record, sort_keys=True, allow_nan=False) != text:
+            raise ValueError("The switch body is not canonical.")
+        document = json.dumps({"templates": {"network_templates": [record]}}, allow_nan=False)
+        reverse = GatewayPairComposition(tuple((lab, source) for source, lab in preview.prefixes))
+        reverse.preview(document)  # The planner requires disjoint source and lab ranges in either direction.
+        return text
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class SwitchDisplay:
+    """Keep the private reference separate from the operator text."""
+
+    reference: str
+    review: SwitchReview
+
+    @classmethod
+    def parse(cls, request: SwitchRequest, reply: object) -> SwitchDisplay:
+        """Accept a complete, bounded reply for this exact request or return no private detail."""
+        LOGGER.info("Checking the private switch review.")
+        try:
+            envelope = SwitchCommand.fields(reply, {"ok", "reference", "review", "warning"})
+            CampusRows.bounded(envelope)
+            if envelope["ok"] is not True or envelope["warning"] != SwitchReview.warning:
+                raise ValueError("The switch review is incomplete.")
+            reference = Decision.parse("cancel", {"reference": envelope["reference"]}).reference
+            data = SwitchCommand.fields(envelope["review"], {field.name for field in fields(SwitchReview)})
+            if data["request"] != asdict(request):
+                raise ValueError("The switch scope changed.")
+            review = cls._verified(request, data)
+        except (ValueError, TypeError, RecursionError):
+            LOGGER.error("Rejected an inconsistent switch review.")
+        else:
+            LOGGER.debug("Checked %d prefix pairs for the switch review.", len(review.prefixes))
+            return cls(reference, review)
+        raise PreviewError("Cannot verify the switch review. Start a new review.")
+
+    @staticmethod
+    def _verified(request: SwitchRequest, data: dict[str, object]) -> SwitchReview:
+        """Do not trust supplied address pairs, source identifiers, or translated addresses."""
+        template = ReviewFields.pair(data["source_template"])
+        CampusRequest.identifier(template[0])
+        exclusions = data["exclusions"]
+        preview = ReviewFields.allocation(request, exclusions)
+        if not isinstance(exclusions, list) or data["prefixes"] != [list(pair) for pair in preview.prefixes]:
+            raise ValueError("The lab allocation changed.")
+        return SwitchReview(
+            request,
+            ReviewFields.pair(data["source"]),
+            ReviewFields.pair(data["destination"]),
+            template,
+            preview.prefixes,
+            ReviewFields.body(request.name, preview, data["body"]),
+            tuple(exclusions),
+        )
+
+    def lines(self) -> tuple[str, ...]:
+        """Show both owners, all proposed changes, and the limits of this one submission."""
+        review = self.review
+        request = review.request
+        source, target = request.source, request.destination
+        return (
+            f"MSP: {request.msp}",
+            f"Source: {review.source[0]} ({source.org_id}) / {review.source[1]} ({source.site_id})",
+            f"Destination: {review.destination[0]} ({target.org_id}) / {review.destination[1]} ({target.site_id})",
+            f"Source switch template: {review.source_template[1]} ({review.source_template[0]})",
+            f"Create one unattached switch template: {request.name}",
+            "The source is read-only. No existing site, device, or template will change.",
+            f"Lab pool: {request.allocation.pool}",
+            f"Operator protections: {request.allocation.protected}",
+            f"Additional lab exclusions: {', '.join(review.exclusions) or 'none observed'}",
+            *(f"Prefix: {original} -> {lab}" for original, lab in review.prefixes),
+            "Exact settings:",
+            review.body,
+            review.warning,
+        )
+
+    def terminal(self) -> dict[str, object]:
+        """Send a cancellation instead of forwarding an incorrect or interrupted answer."""
+        for line in self.lines():
+            print(line.encode("ascii", "backslashreplace").decode("ascii"))
+        answer = InputUtils.safe_input("Type CONFIRM to create the template: ", context="campus", exact_terminal=True)
+        if answer != "CONFIRM":
+            return {"op": "campus_switch", "name": "cancel", "args": {"reference": self.reference}}
+        return {"op": "campus_switch", "name": "apply", "args": {"reference": self.reference, "answer": answer}}

@@ -97,6 +97,15 @@ After a restart, the operator needs no address inputs to check a result. A resul
 
 The CLI and portal show the full review before accepting exact `CONFIRM`. Approval belongs to the authenticated operator and exact plan fingerprint. A changed plan, expired evidence, another operator, or a different destination invalidates approval.
 
+For a switch review, compare the returned scope and address inputs with the original request.
+Verify the warning and the complete set of reply fields. Recalculate the prefix pairs with the extra exclusions.
+Validate the translated switch settings against the destination prefixes. Never display an unchecked worker reply.
+Show the MSP, both organization and site names and IDs, the original template, and the new name.
+Show the pool, both exclusion lists, address pairs, exact settings, and concurrent write warning.
+Do not print the private reference. Send only the reference and the exact decision to the original worker.
+Use a terminal for CLI confirmation. Reject browser answers, redirected streams, incomplete lines, and padded text.
+End the review on cancellation. Never substitute a default answer.
+
 ## Execution
 
 The source adapter exposes read operations only. The destination adapter exposes only verified create operations. A destination operation cannot run when object isolation, conflict detection, permission, or address safety is unknown.
