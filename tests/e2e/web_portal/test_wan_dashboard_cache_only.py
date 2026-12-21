@@ -238,10 +238,8 @@ def test_refresh_button_queues_work_with_csrf_header(page: Any, dashboard_url: s
     assert queued_requests == [{"method": "POST", "csrf": csrf_token}]  # Send one CSRF-protected request.
 
 
-def test_offline_example_stays_labeled_when_live_overview_is_unavailable(
-    page: Any, dashboard_url: str, flask_app: Any
-) -> None:
-    """Keep the fictional example separate when no live snapshot exists."""
+def test_missing_snapshot_shows_no_preview_or_metrics(page: Any, dashboard_url: str, flask_app: Any) -> None:
+    """Show only the unavailable state when the cache has no complete snapshot."""
     flask_app.extensions.pop("wan_dashboard_worker", None)  # Keep refresh disabled and offline.
     observed_paths: list[str] = []  # Record only browser requests to dashboard routes.
     page.on(
@@ -267,21 +265,20 @@ def test_offline_example_stays_labeled_when_live_overview_is_unavailable(
 
     page.goto(f"{dashboard_url}/wan-dashboard", wait_until="networkidle", timeout=15000)  # Open the offline page.
 
-    expect(page.get_by_test_id("wan-synthetic-example")).to_contain_text(
-        "Offline example (synthetic data)"
-    )  # Show example label.
-    expect(page.get_by_test_id("wan-synthetic-example-row")).to_contain_text("Synthetic")  # Mark the example row.
+    expect(page.get_by_test_id("wan-synthetic-example")).to_have_count(0)  # Do not ship a hidden preview.
+    expect(page.get_by_test_id("wan-gateway-row")).to_have_count(0)  # Do not substitute example rows.
+    expect(page.locator(".wan-summary-card strong")).to_have_text(["--"] * 4)  # Missing counts are not zero.
     expect(page.get_by_test_id("wan-status")).to_have_text(
         "No complete cached snapshot is available."
     )  # Show unavailable.
     expect(page.locator("#wan-gateway-rows")).to_have_text(
         "Gateway data is unavailable."
     )  # Replace the loading placeholder with the failure state.
-    expect(page.locator("#wan-gateway-rows")).not_to_contain_text("Example Gateway")  # Exclude example from live rows.
+    expect(page.get_by_test_id("wan-dashboard")).not_to_contain_text("Example Gateway")  # Check the whole page.
     assert observed_paths == [
         "/wan-dashboard/api/overview",
         "/wan-dashboard/api/refresh-status",
-    ]  # The example adds no live detail or refresh request.
+    ]  # Missing data must not trigger a detail or refresh request.
 
 
 def test_disabled_collector_explains_reload_without_a_snapshot(
@@ -342,8 +339,8 @@ def wait_for_held_route(page: Any, held_routes: list[Any]) -> Any:
     raise AssertionError("The overview request did not reach the test router.")  # Name the missing request.
 
 
-def test_filter_before_failed_overview_hides_filter_message(page: Any, dashboard_url: str, flask_app: Any) -> None:
-    """Hide the filter message when the overview fails after an operator filters the empty table."""
+def test_filter_before_failed_overview_keeps_metrics_unavailable(page: Any, dashboard_url: str, flask_app: Any) -> None:
+    """Do not calculate gateway counts before the dashboard receives a complete snapshot."""
     flask_app.extensions.pop("wan_dashboard_worker", None)  # Keep the browser journey offline.
     held_overview_routes: list[Any] = []  # Keep the overview request open until the test responds.
     page.route(
@@ -358,24 +355,35 @@ def test_filter_before_failed_overview_hides_filter_message(page: Any, dashboard
     page.goto(f"{dashboard_url}/wan-dashboard", wait_until="load", timeout=15000)  # Do not wait for the held request.
     overview_route = wait_for_held_route(page, held_overview_routes)  # Wait until the overview request is pending.
     page.get_by_test_id("wan-gateway-search").fill("Gateway")  # Filter the empty table before the response fails.
-    expect(page.locator("#wan-empty-state")).to_be_visible()  # Show the filter message before the failure.
-    filter_text = page.locator("#wan-gateway-rows").inner_text()  # Read the filtered table before the failure.
-    assert filter_text == "No gateways match these filters."  # Confirm the filter result before the failure.
+    expect(page.locator("#wan-gateway-rows")).to_have_text("Loading gateways.")  # Keep the pending state.
+    expect(page.locator(".wan-summary-card strong")).to_have_text(["--"] * 4)  # A pending read has no counts.
 
     overview_route.fulfill(
         status=503, content_type="application/json", body=UNAVAILABLE_OVERVIEW_RESPONSE
     )  # Fail the held overview request.
     expect(page.locator("#wan-gateway-rows")).to_have_text("Gateway data is unavailable.")  # Show the failure state.
-    expect(page.locator("#wan-empty-state")).to_be_hidden()  # Remove the filter message after the failure.
+    expect(page.locator("#wan-empty-state")).to_be_hidden()  # A failed read is not an empty filter result.
+    expect(page.locator(".wan-summary-card strong")).to_have_text(["--"] * 4)  # A failed read has no counts.
 
 
-def test_synthetic_overview_response_is_rejected_from_live_table(page: Any, dashboard_url: str, flask_app: Any) -> None:
-    """Reject a synthetic API envelope while keeping the offline example visible."""
+@pytest.mark.parametrize(
+    ("response", "message"),
+    [
+        (SYNTHETIC_OVERVIEW_RESPONSE, "Synthetic data cannot appear as live dashboard data."),
+        (json.dumps({"status": "partial", "data": [{"name": "Example Gateway"}]}), "Gateway data is unavailable."),
+        (json.dumps({"status": "ok", "data": None}), "Gateway data is unavailable."),
+    ],
+    ids=["synthetic", "partial", "missing-rows"],
+)
+def test_invalid_overview_shows_no_rows_or_metrics(
+    page: Any, dashboard_url: str, flask_app: Any, response: str, message: str
+) -> None:
+    """Reject non-live and incomplete responses before the dashboard calculates counts."""
     flask_app.extensions.pop("wan_dashboard_worker", None)  # Keep the browser flow offline.
     page.route(
         "**/wan-dashboard/api/overview",
-        lambda route: route.fulfill(status=200, content_type="application/json", body=SYNTHETIC_OVERVIEW_RESPONSE),
-    )  # Supply a source marker that the live dashboard must reject.
+        lambda route: route.fulfill(status=200, content_type="application/json", body=response),
+    )  # A successful HTTP response does not prove that the snapshot is complete.
     page.route(
         "**/wan-dashboard/api/refresh-status",
         lambda route: route.fulfill(status=200, content_type="application/json", body=REFRESH_STATUS_RESPONSE),
@@ -383,23 +391,16 @@ def test_synthetic_overview_response_is_rejected_from_live_table(page: Any, dash
 
     page.goto(f"{dashboard_url}/wan-dashboard", wait_until="networkidle", timeout=15000)  # Open the local page.
 
-    assert page.get_by_test_id("wan-status").inner_text() == (
-        "Synthetic data cannot appear as live dashboard data."
-    )  # Require a stable status value in the rejected-source journey.
-    expect(page.get_by_test_id("wan-status")).to_have_text(
-        "Synthetic data cannot appear as live dashboard data."
-    )  # Report the rejected source safely.
-    expect(page.locator("#wan-gateway-rows")).not_to_contain_text("Example Gateway")  # Exclude synthetic live rows.
+    expect(page.get_by_test_id("wan-status")).to_have_text(message)  # Report the reason for rejection.
+    expect(page.get_by_test_id("wan-dashboard")).not_to_contain_text("Example Gateway")  # Exclude the rejected row.
     expect(page.locator("#wan-gateway-rows")).to_have_text(
         "Gateway data is unavailable."
     )  # Replace the loading placeholder when live data is rejected.
-    expect(page.get_by_test_id("wan-synthetic-example-row")).to_contain_text("Example Gateway")  # Keep example visible.
+    expect(page.locator(".wan-summary-card strong")).to_have_text(["--"] * 4)  # Never count rejected rows.
 
 
-def test_refresh_error_keeps_stale_live_rows_and_separates_example(
-    page: Any, dashboard_url: str, flask_app: Any
-) -> None:
-    """Show a safe refresh error while the stale live snapshot stays separate."""
+def test_refresh_error_keeps_only_stale_live_rows(page: Any, dashboard_url: str, flask_app: Any) -> None:
+    """Show a safe refresh error and only the last complete snapshot."""
     flask_app.extensions.pop("wan_dashboard_worker", None)  # Keep the test independent from a live worker.
     page.route(
         "**/wan-dashboard/api/overview",
@@ -418,12 +419,11 @@ def test_refresh_error_keeps_stale_live_rows_and_separates_example(
         "Refresh failed (rate_limited). The last complete snapshot remains stale."
     )  # Show the safe refresh failure.
     expect(page.get_by_test_id("wan-gateway-row")).to_contain_text("Gateway A")  # Preserve the complete snapshot.
-    expect(page.locator("#wan-gateway-rows")).not_to_contain_text("Example Gateway")  # Exclude example from live rows.
-    expect(page.get_by_test_id("wan-synthetic-example-row")).to_contain_text("Example Gateway")  # Keep example visible.
+    expect(page.get_by_test_id("wan-dashboard")).not_to_contain_text("Example Gateway")  # Exclude sample data.
 
 
-def test_offline_example_stays_separate_from_current_live_rows(page: Any, dashboard_url: str, flask_app: Any) -> None:
-    """Keep the static example separate when current live data exists."""
+def test_current_snapshot_shows_only_cached_rows(page: Any, dashboard_url: str, flask_app: Any) -> None:
+    """Display the current snapshot without a sample panel."""
     flask_app.extensions.pop("wan_dashboard_worker", None)  # Keep the browser journey offline.
     page.route(
         "**/wan-dashboard/api/overview",
@@ -436,7 +436,6 @@ def test_offline_example_stays_separate_from_current_live_rows(page: Any, dashbo
 
     page.goto(f"{dashboard_url}/wan-dashboard", wait_until="networkidle", timeout=15000)  # Load the local portal.
 
-    assert page.get_by_test_id("wan-synthetic-example").is_visible()  # Keep the example panel visible.
+    expect(page.get_by_test_id("wan-synthetic-example")).to_have_count(0)  # No preview with current data.
     expect(page.get_by_test_id("wan-gateway-row")).to_contain_text("Gateway A")  # Show current live data.
-    expect(page.locator("#wan-gateway-rows")).not_to_contain_text("Example Gateway")  # Exclude example rows.
-    expect(page.get_by_test_id("wan-synthetic-example-row")).to_contain_text("Example Gateway")  # Keep example visible.
+    expect(page.get_by_test_id("wan-dashboard")).not_to_contain_text("Example Gateway")  # Exclude sample data.

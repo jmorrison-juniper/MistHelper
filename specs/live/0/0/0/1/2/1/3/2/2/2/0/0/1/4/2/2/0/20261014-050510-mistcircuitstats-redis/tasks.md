@@ -66,7 +66,7 @@ description: "Implementation tasks for the MistCircuitStats Redis dashboard migr
 
 ## Phase 5: User Story 3 - Judge Data Freshness (Priority: P2)
 
-**Goal**: Show the snapshot time and distinguish current, stale, partial, synthetic, and unavailable data.
+**Goal**: Show the snapshot time and distinguish current, stale, and unavailable data. Reject partial and synthetic snapshots.
 
 **Independent Test**: Use fixed synthetic timestamps and simulated Mist or Redis failures. Verify explicit state and safe retention of the last valid snapshot.
 
@@ -80,19 +80,19 @@ description: "Implementation tasks for the MistCircuitStats Redis dashboard migr
 - [x] T021 [US3] Return refresh state, current bulk-read phase, completed page counts, timestamps, safe error status, and complete snapshot state from the existing cache service in `src/interfaces/portals/wan_dashboard/services/__init__.py` and `src/interfaces/portals/wan_dashboard/services/worker.py`. (delivered: `src/interfaces/portals/wan_dashboard/services/__init__.py`, `src/interfaces/portals/wan_dashboard/services/worker.py`)
 - [x] T022 [US3] Render progress, refresh errors, freshness, and unavailable states. Never present synthetic, expired, or stale values as current in `src/interfaces/portals/wan_dashboard/templates/wan_dashboard/dashboard.html` and `src/interfaces/portals/wan_dashboard/static/dashboard.js`. (delivered: `src/interfaces/portals/wan_dashboard/templates/wan_dashboard/dashboard.html`, `src/interfaces/portals/wan_dashboard/static/dashboard.js`)
 
-## Phase 6: User Story 4 - Review Synthetic Examples (Priority: P3)
+## Phase 6: User Story 4 - Show Only Cached Network Data (Priority: P3)
 
-**Goal**: Keep fictional examples separate from live telemetry.
+**Goal**: Restrict fictional records to automated tests.
 
-**Independent Test**: Use synthetic records without Mist credentials or network access. Verify that the portal labels them as synthetic and never uses them for live requests.
+**Independent Test**: Reject a synthetic response. Verify that the page has no example panel, gateway rows, or metric values.
 
 ### Tests for User Story 4
 
-- [x] T023 [US4] Test that a labeled fictional example remains separate from current, stale, unavailable, and refresh-error live states in `tests/e2e/web_portal/test_wan_dashboard_cache_only.py`. (delivered: `tests/e2e/web_portal/test_wan_dashboard_cache_only.py`)
+- [x] T023 [US4] Check that current, stale, unavailable, and refresh-error states show no sample records in `tests/e2e/web_portal/test_wan_dashboard_cache_only.py`. (delivered: `tests/e2e/web_portal/test_wan_dashboard_cache_only.py`)
 
 ### Implementation for User Story 4
 
-- [x] T024 [US4] Keep the labeled static synthetic example separate from live rows. Mark worker snapshots as live and reject explicit non-live source markers in `src/interfaces/portals/wan_dashboard/templates/wan_dashboard/dashboard.html`, `src/interfaces/portals/wan_dashboard/static/dashboard.js`, and `src/interfaces/portals/wan_dashboard/services/__init__.py`. (delivered: `src/interfaces/portals/wan_dashboard/templates/wan_dashboard/dashboard.html`, `src/interfaces/portals/wan_dashboard/static/dashboard.js`, `src/interfaces/portals/wan_dashboard/services/__init__.py`)
+- [x] T024 [US4] Remove the static example. Show counts only after a complete overview read. Mark worker snapshots as live and reject explicit non-live source markers. (delivered: `src/interfaces/portals/wan_dashboard/templates/wan_dashboard/dashboard.html`, `src/interfaces/portals/wan_dashboard/static/dashboard.js`, `src/interfaces/portals/wan_dashboard/services/__init__.py`)
 
 ## Phase 7: Polish and Cross-Cutting Concerns
 
@@ -130,7 +130,7 @@ description: "Implementation tasks for the MistCircuitStats Redis dashboard migr
 - **User Story 1 (P1)**: Uses the four bulk SDK reads and existing cache only.
 - **User Story 2 (P1)**: Builds the single worker and queue on the User Story 1 cache contract.
 - **User Story 3 (P2)**: Uses the snapshot state produced by User Story 2.
-- **User Story 4 (P3)**: Uses a static synthetic example that cannot enter live cache values.
+- **User Story 4 (P3)**: Uses fictional records only in automated tests.
 - **Per-port Insights parity**: Not a task in this feature. Issue #4330 tracks that separate scope.
 
 ### Parallel Opportunities
@@ -158,7 +158,7 @@ Task: T013 Test cache retention after incomplete refresh (coordinate with T012 b
 2. Establish the SDK contract and cache-only route tests.
 3. Move the four approved bulk reads into one worker and remove Mist calls from dashboard routes.
 4. Add the Refresh queue and freshness states.
-5. Keep the static synthetic example visibly separate from live cache values, including stale, unavailable, and refresh-error states.
+5. Verify that no dashboard state displays a sample record or a synthetic preview.
 6. Run T004 during a scheduled maintenance window before selecting any refresh interval or renewable lease.
 
 ### Incremental Delivery

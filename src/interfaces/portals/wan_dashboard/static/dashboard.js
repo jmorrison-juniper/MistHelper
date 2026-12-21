@@ -12,7 +12,7 @@
         activeTrafficRange: "7d",
         activeInsightRange: "24h",
         peersByPort: {},
-        overviewUnavailable: false, // Mark a failed overview read so filters keep the failure state.
+        overviewReady: false, // A pending or failed read cannot supply gateway counts.
     };
 
     const elements = {
@@ -200,7 +200,7 @@
     }
 
     function renderGateways() {
-        if (state.overviewUnavailable) return; // Keep the failure state instead of filter results.
+        if (!state.overviewReady) return; // Do not turn a missing snapshot into zero counts.
         const gateways = filteredGateways();
         elements.rows.replaceChildren();
         elements.empty.hidden = gateways.length > 0;
@@ -234,16 +234,19 @@
             if (result.data_source !== undefined && result.data_source !== "live") { // Reject any explicit non-live source marker.
                 throw new Error("Synthetic data cannot appear as live dashboard data."); // Keep synthetic rows out of live views.
             }
-            state.overviewUnavailable = false; // Clear any earlier failure after a complete live read.
-            state.gateways = Array.isArray(result.data) ? result.data : [];
+            if (!["ok", "stale", "empty"].includes(result.status) || !Array.isArray(result.data)) {
+                throw new Error("Gateway data is unavailable."); // Do not count an incomplete response as an empty snapshot.
+            }
+            state.gateways = result.data;
+            state.overviewReady = true; // A complete snapshot can have zero gateways.
             populateSites();
             renderGateways();
             if (result.notice) setStatus(result.notice, result.status);
             else if (result.status === "empty") setStatus("No gateways are available.", "empty");
             else setStatus(`${state.gateways.length} gateways loaded.`);
         } catch (error) {
-            state.overviewUnavailable = true; // Keep later filter changes from replacing the failure state.
-            elements.empty.hidden = true; // Hide a filter message that a filter change showed before this failure.
+            state.overviewReady = false; // Keep later filter changes from replacing the failure state.
+            elements.empty.hidden = true; // A failed read is not an empty filter result.
             const row = node("tr");
             row.append(node("td", "Gateway data is unavailable.", "wan-empty"));
             row.firstChild.colSpan = 8;

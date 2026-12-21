@@ -99,7 +99,7 @@ See [data-model.md](data-model.md), [contracts/mist-api.md](contracts/mist-api.m
 8. **Fail-closed configuration**: Keep collection disabled unless `WAN_DASHBOARD_LOAD_TEST_APPROVED` and `WAN_DASHBOARD_REFRESH_ENABLED` are true and both timing keys hold positive application configuration values.
 9. **Unapproved timing**: The lease mechanism is approved, but its duration and the refresh interval remain unset until the production-scale load test measures full refresh time, shared request usage, and failure recovery during a scheduled maintenance window.
 10. **Insights boundary**: Exclude source-specific per-port Insights parity. Issue #4330 owns that future contract review.
-11. **Synthetic example**: Keep the fictional example in a separate static panel. Mark live worker snapshots with `data_source: "live"` and reject any other explicit source marker from live cache reads. Test that stale, unavailable, and error states never expose synthetic rows as live data.
+11. **Live dashboard**: Keep fictional records in automated tests only. Mark worker snapshots with `data_source: "live"` and reject any other explicit source marker. Show unavailable data without sample records or counts when the cache has no complete snapshot.
 12. **Maintenance window**: Run T004 only during a scheduled maintenance window. Keep collection disabled and both timing values unset until the test is complete.
 13. **Source attribution**: Record the source repository, pinned evidence revision, owner authorization, and CC BY-NC-SA 4.0 license. Copy no source artifacts in this PR.
 

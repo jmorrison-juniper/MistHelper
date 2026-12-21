@@ -60,8 +60,8 @@ The worker reads port records through the existing organization-wide paginated `
 | `site_id` | Mist site identifier or organization scope | Preserve the existing cache key scope. |
 | `record_type` | Existing cache type | Use the current dashboard cache contract. |
 | `record_id` | Mist natural identifier or stable tuple | Use the source identifier. Do not generate a random identifier. |
-| `state` | Enumerated text | Use the existing state contract for current, stale, unavailable, or synthetic data. Never publish a partial snapshot. |
-| `data_source` | Enumerated text | New worker snapshots use `live`. A synthetic example is not a cache snapshot. |
+| `state` | Enumerated text | Use the existing state contract for current, stale, or unavailable data. Never publish a partial snapshot. |
+| `data_source` | Enumerated text | New worker snapshots use `live`. Reject explicit non-live sources. |
 | `collected_at` | UTC timestamp | Required for live data. |
 | `expires_at` | UTC timestamp | Preserve the existing 300-, 600-, or 86,400-second TTL by record type. |
 | `records` | List of observations | Validate shape and ownership before publication. |
