@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from src.mist.access.auth.operator.worker.campus.staging.schema import SwitchRequest
+from src.mist.access.auth.operator.worker.campus.staging.schema import SwitchRequest, SwitchScope
 from src.mist.access.auth.operator.worker.campus.staging.storage import ResultStorage
 
 LOGGER = logging.getLogger(__name__)
@@ -25,7 +25,7 @@ class SwitchHistory:
         self._storage = ResultStorage(data)
         self._operator = operator.lower()
 
-    def _keys(self, request: SwitchRequest) -> tuple[str, str]:
+    def _keys(self, request: SwitchScope) -> tuple[str, str]:
         """An organization template can conflict across sites, MSP grants, or operators."""
         source, destination = request.source, request.destination
         target = [destination.org_id, request.name.casefold()]
@@ -67,9 +67,12 @@ class SwitchHistory:
         if saved != status:
             raise ValueError("Cannot verify the final switch template result.")
 
-    def result(self, request: SwitchRequest) -> str | None:
+    def result(self, request: SwitchScope) -> str | None:
         """Return only the latest status for this operator and this exact site pair."""
-        return self._storage.execute(
+        status = self._storage.execute(
             "SELECT status FROM attempts WHERE resource = ? AND owner = ? ORDER BY rowid DESC LIMIT 1",
             self._keys(request),
         )
+        if status not in (None, "unknown", "created", "failed", "blocked"):
+            raise ValueError("Invalid switch template history.")
+        return status

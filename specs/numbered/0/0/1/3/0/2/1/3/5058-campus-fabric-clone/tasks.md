@@ -45,6 +45,8 @@ description: "Tasks for the campus fabric clone"
 - [ ] T022 [US2] Implement destination operations in the private worker. Refuse known conflicts, disclose the concurrent write risk, submit once, and verify each result.
 - [X] T038 [US2] Test and implement one unattached switch template under `src/mist/access/auth/operator/worker/campus/staging/`. Bind the translated settings to both sites and fresh inventory.
 - [ ] T039 [US2] Connect the private switch review to both interfaces after the shared worker handoff. Keep the confirmation and the review in the same operator session.
+- [X] T041 [US2] Bind a single switch review to one private worker in `src/mist/access/auth/operator/worker/campus/staging/commands.py`. Test JSON transport, cancellation, replacement, and status after restart.
+- [X] T042 [US2] Exclude destination organization networks in `src/mist/access/auth/operator/worker/campus/staging/inventory.py`. Test changed networks, access, incomplete pages, unsupported records, and exhausted pools.
 - [ ] T023 [US2] Add exact `CONFIRM` and source and destination review to the CLI and portal under `src/interfaces/campus_clone/` and `web_portal/`.
 
 ## Phase 5: User Story 3 - Translate a campus fabric

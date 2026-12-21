@@ -74,6 +74,27 @@ It returns no rows after a failed check. The reader does not prove a consistent 
 
 ## Authorization
 
+### Private switch commands
+
+Use `op=campus_switch` with one `name` and one `args` object. Reject extra fields at every level.
+Only the worker that owns the login keeps the source evidence and the pending review.
+The parent supplies no path, operator identity, template ID, or write body.
+
+| Name | Exact argument fields | Result |
+| - | - | - |
+| `review` | `msp`, `source`, `destination`, `name`, `allocation` | One random reference, the warning, and the complete operator review |
+| `apply` | `reference`, `answer` | One submission status |
+| `cancel` | `reference` | Confirmation that the worker discarded the review |
+| `result` | `msp`, `source`, `destination`, `name` | The original operator's latest status or null |
+
+Each site uses `org_id` and `site_id`. The allocation uses `sources`, `pool`, and `protected`.
+The review includes the translated settings, not the raw source or the destination inventory.
+A new review invalidates the old reference. Each confirmation attempt consumes the reference before any submission.
+Never put a reference in a URL or a log. Discard it when the operator session ends.
+After a restart, the operator needs no address inputs to check a result. A result never authorizes another submission.
+
+### Operator confirmation
+
 The CLI and portal show the full review before accepting exact `CONFIRM`. Approval belongs to the authenticated operator and exact plan fingerprint. A changed plan, expired evidence, another operator, or a different destination invalidates approval.
 
 ## Execution
@@ -88,6 +109,12 @@ Read the new resource and compare its supported settings with the reviewed setti
 The first operation copies one directly assigned switch template with matching derived evidence.
 Require separate source and destination organizations and sites under one selected MSP.
 Use a new `lab-` name. Translate only supported fields through the same address planner as the preview.
+Read the destination organization networks with fresh MSP and organization checks for each page.
+Reject inconsistent pages, foreign networks, proxy errors, and unsupported records.
+Add explicit destination subnets that overlap the selected pool to the operator exclusions.
+Show the added exclusions in the review. Never replace the operator's protected routes.
+Compare the supported network settings before and after submission. A change blocks submission or makes the result uncertain.
+This check does not discover all routes, management interfaces, site settings, or other template assignments.
 Do not attach the template or modify any existing site, device, or shared template.
 The operator must verify connectivity and address use separately before any later attachment.
 

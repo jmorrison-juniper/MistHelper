@@ -25,14 +25,13 @@ class Allocation:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
-class SwitchRequest:
-    """Name a new lab object, never a caller-supplied template ID or request body."""
+class SwitchScope:
+    """Identify a private result without asking the operator to retain the address plan."""
 
     msp: str
     source: SiteScope
     destination: SiteScope
     name: str
-    allocation: Allocation
 
     def __post_init__(self) -> None:
         """Require two different organizations and sites before building any SDK path."""
@@ -45,6 +44,17 @@ class SwitchRequest:
                     raise ValueError("Use lowercase campus identifiers.")
         if not isinstance(self.name, str) or not re.fullmatch(r"lab-[A-Za-z0-9][A-Za-z0-9_-]{0,58}", self.name):
             raise ValueError("Use a new lab- template name.")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class SwitchRequest(SwitchScope):
+    """Require explicit address inputs for a new review, never a caller-supplied write body."""
+
+    allocation: Allocation
+
+    def __post_init__(self) -> None:
+        """Verify both sites before accepting the allocation for translation."""
+        SwitchScope.__post_init__(self)  # A slotted dataclass replaces its class during decoration.
         if not isinstance(self.allocation, Allocation):
             raise ValueError("Supply the lab address inputs.")
 
@@ -59,6 +69,7 @@ class SwitchReview:
     source_template: tuple[str, str]
     prefixes: tuple[tuple[str, str], ...]
     body: str
+    exclusions: tuple[str, ...]
     warning: ClassVar[str] = (
         "Warning: Another client can create a conflicting template after the final check. "
         "This operation creates one unattached template. It does not verify lab connectivity."
@@ -73,3 +84,4 @@ class Snapshot:
     original: str
     inventory: tuple[tuple[str, str], ...]
     assignment: SiteTemplateReference
+    networks: tuple[tuple[str, str], ...]
