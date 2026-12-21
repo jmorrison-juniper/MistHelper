@@ -307,27 +307,29 @@ class WebPortalApp:
 
     @staticmethod
     def _start_wan_refresh_worker(app: Flask) -> None:
-        """Start one shared-admission worker when the portal session and history exist."""
-        setting = os.environ.get("WAN_BACKGROUND_REFRESH", "true").strip().lower()
-        if setting == "false":
-            logger.info("WAN background refresh is disabled by configuration.")
-            return
-        if setting != "true":
-            logger.error("WAN_BACKGROUND_REFRESH must be true or false.")
-            return
-        if app.config.get("APISESSION") is None:
-            logger.info("WAN background refresh is disabled because no Mist session exists.")
-            return
-        from src.interfaces.wan_performance.background_refresh import (
+        """Start one shared-admission worker only when the setting is true and the services exist."""
+        setting = os.environ.get("WAN_BACKGROUND_REFRESH", "false").strip().lower()  # Absent means off.
+        if setting == "false":  # The worker is off.
+            logger.info("WAN background refresh is disabled by configuration.")  # Explain why no worker starts.
+            return  # Start no worker.
+        if setting != "true":  # Reject any other value.
+            logger.error("WAN_BACKGROUND_REFRESH must be true or false.")  # Name the accepted values.
+            return  # Start no worker after an invalid value.
+        if app.config.get("APISESSION") is None:  # The worker needs the Mist session.
+            logger.info("WAN background refresh is disabled because no Mist session exists.")  # Explain the skip.
+            return  # Start no worker without a session.
+        from src.interfaces.wan_performance.background_refresh import (  # Load the worker after the gates pass.
             WanBackgroundRefreshWorker,
         )
 
-        service = WebPortalApp._get_wan_refresh_service(app)
-        if service is None:
-            return
-        worker = WanBackgroundRefreshWorker(service)
-        app.config["WAN_BACKGROUND_REFRESH_WORKER"] = worker
-        worker.start()
+        service = WebPortalApp._get_wan_refresh_service(app)  # Resolve the shared services.
+        if service is None:  # The service gate already logged the cause.
+            return  # Start no worker without shared services.
+        worker = WanBackgroundRefreshWorker(service)  # Create the worker that runs the refresh loop.
+        app.config["WAN_BACKGROUND_REFRESH_WORKER"] = worker  # Keep a handle for shutdown.
+        logger.info("Start the WAN background refresh worker.")  # Log before the thread starts.
+        worker.start()  # Start the refresh thread after every gate passed.
+        logger.debug("WAN background refresh worker thread started.")  # Confirm the thread start.
 
     @staticmethod
     def _get_wan_refresh_service(app: Flask) -> Any | None:

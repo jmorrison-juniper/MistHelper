@@ -222,3 +222,26 @@ def test_portal_skips_worker_when_shared_admission_is_disabled(monkeypatch: pyte
         WebPortalApp._start_wan_refresh_worker(app)
 
     assert "WAN_BACKGROUND_REFRESH_WORKER" not in app.config
+
+
+def test_missing_setting_keeps_the_worker_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the worker off when the setting is absent, even with every prerequisite present."""
+    from src.interfaces.wan_performance.background_refresh import (
+        WanBackgroundRefreshWorker,
+    )  # Import the worker class so the test can patch its start method.
+
+    monkeypatch.delenv("WAN_BACKGROUND_REFRESH", raising=False)  # Remove any inherited setting so the default applies.
+    service = MagicMock()  # Stand in for the selected live service.
+    service.history = MagicMock()  # Provide a history store so only the setting can block the worker.
+    app = Flask(__name__)  # Build a minimal portal application for the startup gate.
+    app.config["APISESSION"] = object()  # Provide a Mist session so only the setting can block the worker.
+
+    with (
+        patch.object(RequestLedger, "enabled", return_value=True),  # Report shared Redis admission as ready.
+        patch.object(LivePages, "service", return_value=service),  # Report the selected history store as ready.
+        patch.object(WanBackgroundRefreshWorker, "start") as start,  # Record any attempt to start the worker thread.
+    ):
+        WebPortalApp._start_wan_refresh_worker(app)  # Run the startup gate with the setting absent.
+
+    start.assert_not_called()  # The default must keep the worker thread from starting.
+    assert "WAN_BACKGROUND_REFRESH_WORKER" not in app.config  # No worker object is registered.

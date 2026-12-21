@@ -266,9 +266,10 @@ An absent session, unsupported transport, missing store, or Redis outage prevent
 An unsupported session transport or incomplete admission configuration does not stop portal startup.
 The portal logs the limitation, and live refresh returns an unavailable response.
 Common API session initialization still refuses an unaccounted transport.
-Set `WAN_BACKGROUND_REFRESH=false` to disable the worker.
-The default is true when the Mist session, shared Redis admission, and selected history store are ready.
-Each portal process starts a worker thread, but a Redis lease elects one process for the organization.
+The worker is off by default. An absent `WAN_BACKGROUND_REFRESH` keeps it off.
+Set `WAN_BACKGROUND_REFRESH=true` to start the worker.
+When the setting is `true`, the worker starts only when the Mist session, shared Redis admission, and selected history store are ready.
+When the worker is enabled, each portal process starts a worker thread, but a Redis lease elects one process for the organization.
 The elected process runs an immediate bounded refresh, then waits 300 seconds after each attempt.
 The worker uses the same request ledger, five-minute organization cooldown, cache, and configured history store as manual refresh.
 It never creates a second database or Redis service.
