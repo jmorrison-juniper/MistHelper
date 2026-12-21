@@ -107,6 +107,12 @@ description: "Implementation tasks for the MistCircuitStats Redis dashboard migr
 - [x] T031 Run the focused offline browser, service, and SDK-contract tests for T020, T023, and T024. Record exact results and any remaining failure in `specs/live/0/0/0/1/2/1/3/2/2/2/0/0/1/4/2/2/0/20261014-050510-mistcircuitstats-redis/quickstart.md`. (delivered: `quickstart.md`)
 - [x] T032 Run the feature-scoped Spec Kit prerequisites, read-only checklist review, analysis, repository task audit, Markdown link check, and STE gate. Record the feature result and repository-wide audit result in `specs/live/0/0/0/1/2/1/3/2/2/2/0/0/1/4/2/2/0/20261014-050510-mistcircuitstats-redis/analysis.md` and `specs/live/0/0/0/1/2/1/3/2/2/2/0/0/1/4/2/2/0/20261014-050510-mistcircuitstats-redis/quickstart.md`. (delivered: `analysis.md`, `quickstart.md`)
 
+## Phase 8: Repair - Unavailable Gateway Table (Issue #5316)
+
+**Purpose**: Keep the gateway table out of its loading state after a failed overview read. The requirement is User Story 3, scenario 6.
+
+- [x] T033 [US3] Replace the loading placeholder with an unavailable state after a failed or non-live overview read. Hide the filter message when a filter change ran before the failure. Keep that state through later filter changes in `src/interfaces/portals/wan_dashboard/static/dashboard.js`. Cover the HTTP 503, filter-change, filter-before-failure, and synthetic-rejection journeys in `tests/e2e/web_portal/test_wan_dashboard_cache_only.py`. (delivered: `src/interfaces/portals/wan_dashboard/static/dashboard.js`, `tests/e2e/web_portal/test_wan_dashboard_cache_only.py`, `changelog.d/issue-5316-wan-unavailable-table.md`)
+
 ## Dependencies and Execution Order
 
 ### Phase Dependencies

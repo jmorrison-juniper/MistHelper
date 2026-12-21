@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import csv
 import json  # Build fixed local API responses for the browser.
 import logging  # Record the local test server lifecycle.
 import socket  # Select an unused local port.
 import threading  # Serve Flask while Playwright loads the page.
 from collections.abc import Iterator  # Type the server fixture lifetime.
+from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any  # Type the shared Flask and browser fixtures.
+from unittest.mock import MagicMock
 from urllib.parse import urlsplit  # Compare route paths without host details.
 
 import pytest  # Provide fixtures and the optional browser dependency.
@@ -91,6 +96,9 @@ SYNTHETIC_OVERVIEW_RESPONSE = json.dumps(  # Keep the rejected live-route respon
         ],
     }
 )
+UNAVAILABLE_OVERVIEW_RESPONSE = json.dumps(  # Keep the failed live-route response fictional and offline.
+    {"status": "unavailable", "data": [], "notice": "No complete cached snapshot is available."}
+)
 
 
 @pytest.fixture(scope="module")
@@ -156,6 +164,47 @@ def test_cached_dashboard_disables_refresh_and_reports_missing_details(
     ]
 
 
+def test_stale_gateway_export_downloads_selected_cache_rows(
+    page: Any, dashboard_url: str, flask_app: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Download a labeled stale CSV through the real cache-only dashboard routes."""
+    from src.interfaces.portals.wan_dashboard.services import WanDashboardService
+
+    collected_at = datetime.now(UTC).replace(microsecond=0)
+    snapshot = {
+        "schema_version": 1,
+        "org_id": "org-local",
+        "data_source": "live",
+        "collected_at": collected_at.isoformat(),
+        "data": [
+            {"device_id": "gw-a", "site_id": "site-a", "site_name": "North", "name": "=Gateway A", "status": "up"},
+            {"device_id": "gw-b", "site_id": "site-b", "site_name": "South", "name": "Gateway B", "status": "up"},
+        ],
+    }
+    service = WanDashboardService(None, "org-local", cache=SimpleNamespace(get=lambda _key: snapshot))
+    collector = MagicMock(side_effect=AssertionError("A browser request must not collect Mist data."))
+    monkeypatch.setattr(service, "_read_all", collector)
+    monkeypatch.setitem(flask_app.config, "WAN_DASHBOARD_SERVICE", service)
+    monkeypatch.delitem(flask_app.extensions, "wan_dashboard_worker", raising=False)
+
+    page.goto(f"{dashboard_url}/wan-dashboard", wait_until="networkidle", timeout=15000)
+    expect(page.get_by_test_id("wan-gateway-row")).to_have_count(2)
+    page.get_by_test_id("wan-gateway-search").fill("North")
+    expect(page.get_by_test_id("wan-gateway-row")).to_have_count(1)
+    with page.expect_download() as download_event:
+        page.get_by_test_id("wan-gateway-export").click()
+    download = download_event.value
+    download_path = download.path()
+
+    assert download.suggested_filename == f"wan_gateways_stale_snapshot_{collected_at:%Y%m%dT%H%M%SZ}.csv"
+    rows = list(csv.reader(Path(download_path).read_text(encoding="utf-8").splitlines()))
+    assert rows == [
+        ["gateway", "site", "model", "status", "wan_ports"],
+        ["'=Gateway A", "North", "", "up", ""],
+    ]
+    collector.assert_not_called()
+
+
 def test_refresh_button_queues_work_with_csrf_header(page: Any, dashboard_url: str, flask_app: Any) -> None:
     """An enabled Refresh control posts one queue request with its CSRF token."""
     flask_app.extensions["wan_dashboard_worker"] = object()  # Enable only the page control in this test.
@@ -208,7 +257,7 @@ def test_offline_example_stays_labeled_when_live_overview_is_unavailable(
         lambda route: route.fulfill(
             status=503,
             content_type="application/json",
-            body='{"status":"unavailable","data":[],"notice":"No complete cached snapshot is available."}',
+            body=UNAVAILABLE_OVERVIEW_RESPONSE,
         ),
     )  # Model an unavailable live cache without contacting Mist.
     page.route(
@@ -225,11 +274,72 @@ def test_offline_example_stays_labeled_when_live_overview_is_unavailable(
     expect(page.get_by_test_id("wan-status")).to_have_text(
         "No complete cached snapshot is available."
     )  # Show unavailable.
+    expect(page.locator("#wan-gateway-rows")).to_have_text(
+        "Gateway data is unavailable."
+    )  # Replace the loading placeholder with the failure state.
     expect(page.locator("#wan-gateway-rows")).not_to_contain_text("Example Gateway")  # Exclude example from live rows.
     assert observed_paths == [
         "/wan-dashboard/api/overview",
         "/wan-dashboard/api/refresh-status",
     ]  # The example adds no live detail or refresh request.
+
+
+def test_unavailable_overview_keeps_table_state_after_filter_change(
+    page: Any, dashboard_url: str, flask_app: Any
+) -> None:
+    """Keep the unavailable table state when an operator filters after a failed overview read."""
+    flask_app.extensions.pop("wan_dashboard_worker", None)  # Keep the browser journey offline.
+    page.route(
+        "**/wan-dashboard/api/overview",
+        lambda route: route.fulfill(status=503, content_type="application/json", body=UNAVAILABLE_OVERVIEW_RESPONSE),
+    )  # Model an unavailable live cache without contacting Mist.
+    page.route(
+        "**/wan-dashboard/api/refresh-status",
+        lambda route: route.fulfill(status=200, content_type="application/json", body=REFRESH_STATUS_RESPONSE),
+    )  # Keep the worker status local and disabled.
+
+    page.goto(f"{dashboard_url}/wan-dashboard", wait_until="networkidle", timeout=15000)  # Open the local page.
+    page.get_by_test_id("wan-gateway-search").fill("Gateway")  # Apply a filter after the failed read.
+    assert page.get_by_test_id("wan-gateway-search").input_value() == "Gateway"  # Prove the filter reached the page.
+
+    expect(page.locator("#wan-gateway-rows")).to_have_text("Gateway data is unavailable.")  # Keep the failure state.
+    expect(page.locator("#wan-empty-state")).to_be_hidden()  # Do not present a failed read as an empty filter result.
+
+
+def wait_for_held_route(page: Any, held_routes: list[Any]) -> Any:
+    """Return the first held overview route after the browser sends its request."""
+    for _ in range(100):  # Poll for up to five seconds in 50 millisecond steps.
+        if held_routes:  # Stop once the test router has captured the request.
+            return held_routes[0]  # Return the route for a later response.
+        page.wait_for_timeout(50)  # Let Playwright process pending browser events.
+    raise AssertionError("The overview request did not reach the test router.")  # Name the missing request.
+
+
+def test_filter_before_failed_overview_hides_filter_message(page: Any, dashboard_url: str, flask_app: Any) -> None:
+    """Hide the filter message when the overview fails after an operator filters the empty table."""
+    flask_app.extensions.pop("wan_dashboard_worker", None)  # Keep the browser journey offline.
+    held_overview_routes: list[Any] = []  # Keep the overview request open until the test responds.
+    page.route(
+        "**/wan-dashboard/api/overview",
+        lambda route: held_overview_routes.append(route),
+    )  # Hold the overview response so the filter runs before the failure.
+    page.route(
+        "**/wan-dashboard/api/refresh-status",
+        lambda route: route.fulfill(status=200, content_type="application/json", body=REFRESH_STATUS_RESPONSE),
+    )  # Keep the worker status local and disabled.
+
+    page.goto(f"{dashboard_url}/wan-dashboard", wait_until="load", timeout=15000)  # Do not wait for the held request.
+    overview_route = wait_for_held_route(page, held_overview_routes)  # Wait until the overview request is pending.
+    page.get_by_test_id("wan-gateway-search").fill("Gateway")  # Filter the empty table before the response fails.
+    expect(page.locator("#wan-empty-state")).to_be_visible()  # Show the filter message before the failure.
+    filter_text = page.locator("#wan-gateway-rows").inner_text()  # Read the filtered table before the failure.
+    assert filter_text == "No gateways match these filters."  # Confirm the filter result before the failure.
+
+    overview_route.fulfill(
+        status=503, content_type="application/json", body=UNAVAILABLE_OVERVIEW_RESPONSE
+    )  # Fail the held overview request.
+    expect(page.locator("#wan-gateway-rows")).to_have_text("Gateway data is unavailable.")  # Show the failure state.
+    expect(page.locator("#wan-empty-state")).to_be_hidden()  # Remove the filter message after the failure.
 
 
 def test_synthetic_overview_response_is_rejected_from_live_table(page: Any, dashboard_url: str, flask_app: Any) -> None:
@@ -253,6 +363,9 @@ def test_synthetic_overview_response_is_rejected_from_live_table(page: Any, dash
         "Synthetic data cannot appear as live dashboard data."
     )  # Report the rejected source safely.
     expect(page.locator("#wan-gateway-rows")).not_to_contain_text("Example Gateway")  # Exclude synthetic live rows.
+    expect(page.locator("#wan-gateway-rows")).to_have_text(
+        "Gateway data is unavailable."
+    )  # Replace the loading placeholder when live data is rejected.
     expect(page.get_by_test_id("wan-synthetic-example-row")).to_contain_text("Example Gateway")  # Keep example visible.
 
 

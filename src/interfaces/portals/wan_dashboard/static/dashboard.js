@@ -12,6 +12,7 @@
         activeTrafficRange: "7d",
         activeInsightRange: "24h",
         peersByPort: {},
+        overviewUnavailable: false, // Mark a failed overview read so filters keep the failure state.
     };
 
     const elements = {
@@ -195,6 +196,7 @@
     }
 
     function renderGateways() {
+        if (state.overviewUnavailable) return; // Keep the failure state instead of filter results.
         const gateways = filteredGateways();
         elements.rows.replaceChildren();
         elements.empty.hidden = gateways.length > 0;
@@ -228,6 +230,7 @@
             if (result.data_source !== undefined && result.data_source !== "live") { // Reject any explicit non-live source marker.
                 throw new Error("Synthetic data cannot appear as live dashboard data."); // Keep synthetic rows out of live views.
             }
+            state.overviewUnavailable = false; // Clear any earlier failure after a complete live read.
             state.gateways = Array.isArray(result.data) ? result.data : [];
             populateSites();
             renderGateways();
@@ -235,6 +238,12 @@
             else if (result.status === "empty") setStatus("No gateways are available.", "empty");
             else setStatus(`${state.gateways.length} gateways loaded.`);
         } catch (error) {
+            state.overviewUnavailable = true; // Keep later filter changes from replacing the failure state.
+            elements.empty.hidden = true; // Hide a filter message that a filter change showed before this failure.
+            const row = node("tr");
+            row.append(node("td", "Gateway data is unavailable.", "wan-empty"));
+            row.firstChild.colSpan = 8;
+            elements.rows.replaceChildren(row); // Replace the loading placeholder with the failure state.
             setStatus(error.message, error.status === 429 ? "rate_limited" : "error");
         }
     }

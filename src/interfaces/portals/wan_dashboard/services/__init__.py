@@ -559,7 +559,13 @@ class WanDashboardService:
     def remember_worker_snapshot(self, snapshot: dict[str, Any]) -> None:
         """Keep the worker's complete snapshot in process memory for Redis outages."""
         key = self.CACHE_PREFIX + "overview:" + self._org_id  # Reuse the canonical overview key.
-        self._remember(key, snapshot)  # Bound the local fallback by the existing stale TTL.
+        collected_at = snapshot.get("collected_at")  # Read the collection time that starts the snapshot age.
+        if not isinstance(collected_at, str) or not self._valid_utc_timestamp(collected_at):  # Require UTC text.
+            logger.warning("wan dashboard snapshot was not kept in process memory")  # Report the skipped copy.
+            return  # Never age a process-local copy from its storage time.
+        logger.info("wan dashboard snapshot memory update started")  # Record the local copy before storing it.
+        self._remember(key, snapshot, datetime.fromisoformat(collected_at))  # Bound memory by collection time.
+        logger.debug("wan dashboard snapshot memory update completed")  # Confirm the local copy is stored.
 
     def get_cached_overview(
         self, site_id: str | None = None, gateway_id: str | None = None, search: str | None = None
@@ -573,6 +579,9 @@ class WanDashboardService:
         rows, collected_at = self._cached_snapshot_rows(result["data"])  # Accept the current snapshot and legacy rows.
         if rows is None:  # Reject malformed envelopes and malformed records as one unavailable snapshot.
             return self._result("unavailable", [], "The cached overview is invalid.")  # Reject the entire snapshot.
+        if collected_at is not None and not self._collection_is_current(collected_at):  # Age starts at collection.
+            logger.info("wan dashboard cached overview is outside its age limit")  # Log the state without values.
+            return self._result("unavailable", [], "The cached overview is outside its age limit.")  # Hide old data.
         rows = self._filter_cached_overview(rows, site_id, gateway_id, search)
         result["data"] = rows  # Apply validated filters only after a complete snapshot is available.
         result["data_source"] = "live"  # Keep legacy live cache rows distinct from the static synthetic example.
@@ -837,6 +846,13 @@ class WanDashboardService:
         except ValueError:  # Reject text that is not a timestamp.
             return False  # Keep the cache state unavailable.
         return parsed.tzinfo is not None and parsed.utcoffset() == UTC.utcoffset(parsed)  # Require UTC.
+
+    @classmethod
+    def _collection_is_current(cls, collected_at: str) -> bool:
+        """Check that a worker collection time is not in the future and not older than the stale limit."""
+        collected = datetime.fromisoformat(collected_at)  # Parse the timestamp that already passed UTC validation.
+        age_seconds = (datetime.now(UTC) - collected).total_seconds()  # Measure from collection, not from storage.
+        return 0 <= age_seconds <= cls.STALE_TTL  # Reject future times and snapshots past the fixed limit.
 
     def _request(self, function: Callable[..., Any], *args: Any, **kwargs: Any) -> tuple[Any | None, str | None]:
         """Run one SDK operation and map its status to a safe internal result."""
@@ -1241,11 +1257,12 @@ class WanDashboardService:
             self._remember(key, data)  # Keep a local copy if Redis is unavailable.
         return result  # Return the same envelope that the browser receives.
 
-    def _remember(self, key: str, value: Any) -> None:
+    def _remember(self, key: str, value: Any, collected_at: datetime | None = None) -> None:
         """Save a deep copy of one complete result for this worker."""
         with self._stale_guard:  # Prevent one request from exposing a changing payload.
             self._last_success[key] = copy.deepcopy(value)  # Store data without a secret or API response object.
-            self._last_success_at[key] = datetime.now(UTC)  # Enforce the stale age limit for process memory.
+            stored_at = collected_at if collected_at is not None else datetime.now(UTC)  # Age from collection time.
+            self._last_success_at[key] = stored_at  # Enforce the stale age limit for process memory.
 
     def _local_snapshot(self, key: str) -> Any | None:
         """Return a process-local snapshot only while its collection age remains valid."""

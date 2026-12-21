@@ -378,3 +378,23 @@ env -u MIST_APITOKEN -u MIST_API_TOKEN -u GH_TOKEN -u GITHUB_TOKEN PYTHON_DOTENV
 The repository-wide command `.venv/bin/speckit-task-audit --root .` exited with code 1. It examined 841 feature records, 364 task files, and 10,346 task markers: 6,970 checked, 3,340 unchecked, and 36 malformed. It lists other delivered records with open tasks. The #4220 record has two open tasks and no malformed task marker.
 
 No production load test, live Mist request, Redis service, or credential was used. T004 and T027 remain open until the approved maintenance-window test provides safe timing. Keep the worker disabled, and leave the refresh interval and lease unset. Per-port Insights parity remains separate in issue #4330.
+
+## Issue #5316 Unavailable Gateway Table Evidence
+
+The gateway table kept `Loading gateways.` after `/wan-dashboard/api/overview` returned HTTP 503. Task T033 repairs that state. The runs below used mocked browser responses and fictional records. No production Mist request was made.
+
+- Before the repair, `.venv\Scripts\python.exe -m pytest tests/e2e/web_portal/test_wan_dashboard_cache_only.py -q` reported `3 failed, 4 passed`. The 503 journey kept `Loading gateways.`. The filter-change journey showed `No gateways match these filters.`. The synthetic-source journey failed its new table assertion.
+- After the first repair, the same command reported `7 passed`. A filter change before a failed overview response left `#wan-empty-state` visible. The new journey `test_filter_before_failed_overview_hides_filter_message` failed on that element before the fix. After the filter-order repair, the same command reported `8 passed`.
+- `.venv\Scripts\python.exe -m pytest tests/e2e/web_portal/test_portal_smoke.py -k wan_dashboard_navigation_and_page_shell -q` reported `1 passed`. This test covers the empty filter result after a successful load.
+- `.venv\Scripts\python.exe -m pytest tests/guardrails/test_changelog_fragment_policy.py tests/guardrails/test_spec_route_contract.py -q` reported `63 passed, 2 skipped`.
+- `.venv\Scripts\python.exe -m ruff check tests/e2e/web_portal/test_wan_dashboard_cache_only.py` reported `All checks passed!`.
+- `.venv\Scripts\python.exe -m black --check tests/e2e/web_portal/test_wan_dashboard_cache_only.py` reported `1 file would be left unchanged.`
+- `node --check src/interfaces/portals/wan_dashboard/static/dashboard.js` exited with code 0.
+- `.venv\Scripts\test-quality-analyzer.exe --gate --roots tests/e2e/web_portal` reported `gate: 0 new findings vs baseline`.
+- `.venv\Scripts\ste-linter.exe` scored `tasks.md` at 96 out of 100, and the changelog fragment at 100 out of 100.
+
+## Gateway CSV Export
+
+A complete stale worker snapshot can produce a gateway CSV. The file name contains `stale_snapshot`. The response includes `X-WAN-Data-Status: stale` and `X-WAN-Snapshot-Collected-At`.
+
+The export keeps the source CSV columns. Expired, synthetic, malformed, legacy, partial, and unavailable snapshots do not produce a stale CSV.

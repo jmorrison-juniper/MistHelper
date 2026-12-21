@@ -354,11 +354,12 @@ class TestCacheOnlyReads:
     ) -> None:
         """Reject a synthetic source marker before cached rows reach a live route."""
         dashboard_service, cache = service  # Keep the check inside the isolated cache boundary.
+        recent_collection = (datetime.now(UTC) - timedelta(seconds=60)).isoformat()  # Keep the age inside the limit.
         cache.values["wan-dashboard:v1:overview:org-local:last-success"] = {
             "schema_version": 1,  # Match the live envelope version.
             "org_id": "org-local",  # Match the current test organization.
             "data_source": "synthetic",  # Mark the envelope as fictional.
-            "collected_at": "2026-10-20T12:00:00+00:00",  # Use a fixed UTC test timestamp.
+            "collected_at": recent_collection,  # Keep the age valid so only the source rule rejects it.
             "data": [{"device_id": "example-gateway"}],
         }  # Model an offline example accidentally written to the live key.
 
@@ -366,6 +367,78 @@ class TestCacheOnlyReads:
 
         assert result["status"] == "unavailable"  # Do not render a synthetic cache entry as live.
         assert result["data"] == []  # Reject the entire source envelope.
+
+    @staticmethod
+    def _envelope(collected_at: datetime) -> dict[str, object]:
+        """Build one live worker envelope with one fictional complete row."""
+        return {
+            "schema_version": 1,  # Match the live envelope version.
+            "org_id": "org-local",  # Match the current test organization.
+            "data_source": "live",  # Mark the fixture as collected from the SDK boundary.
+            "collected_at": collected_at.isoformat(),  # Store the collection instant, not the storage instant.
+            "data": [{"device_id": "gw-a", "site_id": "site-a"}],  # Keep one complete fictional gateway row.
+        }
+
+    @pytest.mark.parametrize("path", ["redis", "process"])  # Cover the shared cache and process-local memory.
+    @pytest.mark.parametrize(
+        ("seconds_before_now", "shown"),
+        [(86_000, True), (86_401, False), (-60, False)],  # Recent, expired, and future collection times.
+        ids=["recent", "expired", "future"],
+    )
+    def test_envelope_is_shown_only_inside_the_collection_age_limit(
+        self,
+        service: tuple[WanDashboardService, FakeCache],
+        path: str,
+        seconds_before_now: int,
+        shown: bool,
+    ) -> None:
+        """Measure age from the collection time even when storage happens later."""
+        dashboard_service, cache = service  # Use the isolated service and in-memory cache fake.
+        collected_at = datetime.now(UTC) - timedelta(seconds=seconds_before_now)  # Place collection at the test age.
+        envelope = self._envelope(collected_at)  # Build the live envelope under test.
+        if path == "redis":  # Model a late-stored value that the shared cache still returns.
+            cache.values["wan-dashboard:v1:overview:org-local:last-success"] = envelope  # Use the shared key.
+        else:  # Model the same envelope in this worker process memory.
+            dashboard_service.remember_worker_snapshot(envelope)  # Store it now, while the age starts at collection.
+
+        result = dashboard_service.get_cached_overview()  # Read through the cache-only dashboard path.
+
+        if shown:  # Recent collections keep the existing stale-data state.
+            assert result["status"] == "stale"  # A worker snapshot is never labeled as current from cache.
+            assert result["data"] == [{"device_id": "gw-a", "site_id": "site-a"}]  # Return the complete rows.
+            assert result["collected_at"] == collected_at.isoformat()  # Show collection time, not storage time.
+        else:  # An expired or future collection time is not safe to display.
+            assert result["status"] == "unavailable"  # Report unavailable data for the rejected snapshot.
+            assert result["data"] == []  # Expose no row from the rejected snapshot.
+            assert "collected_at" not in result  # Do not show an age for rejected data.
+
+    def test_expired_envelope_leaves_process_memory_on_the_next_read(
+        self, service: tuple[WanDashboardService, FakeCache]
+    ) -> None:
+        """An envelope past its collection limit is removed from memory, not only hidden."""
+        dashboard_service, _cache = service  # Use a local service without a shared value.
+        expired_at = datetime.now(UTC) - timedelta(seconds=86_401)  # Collect one second beyond the limit.
+        dashboard_service.remember_worker_snapshot(self._envelope(expired_at))  # Store it in memory.
+
+        result = dashboard_service.get_cached_overview()  # Attempt the normal dashboard read.
+
+        assert result["status"] == "unavailable"  # Do not show the expired process-memory copy.
+        assert "wan-dashboard:v1:overview:org-local" not in dashboard_service._last_success  # Remove expired rows.
+        assert "wan-dashboard:v1:overview:org-local" not in dashboard_service._last_success_at  # Remove timestamp too.
+
+    def test_worker_envelope_without_utc_collection_time_is_not_kept_in_memory(
+        self, service: tuple[WanDashboardService, FakeCache]
+    ) -> None:
+        """A collection time without a UTC offset cannot age a process-local copy."""
+        dashboard_service, _cache = service  # Use a local service without a shared value.
+        envelope = self._envelope(datetime.now(UTC))  # Start from a valid live envelope.
+        envelope["collected_at"] = datetime.now(UTC).replace(tzinfo=None).isoformat()  # Drop the UTC offset.
+
+        dashboard_service.remember_worker_snapshot(envelope)  # Try to store an invalid copy.
+        result = dashboard_service.get_cached_overview()  # Read through the cache-only dashboard path.
+
+        assert "wan-dashboard:v1:overview:org-local" not in dashboard_service._last_success  # Store no invalid copy.
+        assert result["status"] == "unavailable"  # Report unavailable data when no valid copy exists.
 
 
 class TestTokenRotation:
