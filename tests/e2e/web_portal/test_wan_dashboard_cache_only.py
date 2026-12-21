@@ -356,7 +356,7 @@ def test_filter_before_failed_overview_keeps_metrics_unavailable(page: Any, dash
     overview_route = wait_for_held_route(page, held_overview_routes)  # Wait until the overview request is pending.
     page.get_by_test_id("wan-gateway-search").fill("Gateway")  # Filter the empty table before the response fails.
     expect(page.locator("#wan-gateway-rows")).to_have_text("Loading gateways.")  # Keep the pending state.
-    expect(page.locator(".wan-summary-card strong")).to_have_text(["--"] * 4)  # A pending read has no counts.
+    assert page.locator(".wan-summary-card strong").all_text_contents() == ["--"] * 4  # No counts while pending.
 
     overview_route.fulfill(
         status=503, content_type="application/json", body=UNAVAILABLE_OVERVIEW_RESPONSE
@@ -396,7 +396,7 @@ def test_invalid_overview_shows_no_rows_or_metrics(
     expect(page.locator("#wan-gateway-rows")).to_have_text(
         "Gateway data is unavailable."
     )  # Replace the loading placeholder when live data is rejected.
-    expect(page.locator(".wan-summary-card strong")).to_have_text(["--"] * 4)  # Never count rejected rows.
+    assert page.locator(".wan-summary-card strong").all_text_contents() == ["--"] * 4  # Never count rejected rows.
 
 
 def test_refresh_error_keeps_only_stale_live_rows(page: Any, dashboard_url: str, flask_app: Any) -> None:
@@ -436,6 +436,6 @@ def test_current_snapshot_shows_only_cached_rows(page: Any, dashboard_url: str, 
 
     page.goto(f"{dashboard_url}/wan-dashboard", wait_until="networkidle", timeout=15000)  # Load the local portal.
 
-    expect(page.get_by_test_id("wan-synthetic-example")).to_have_count(0)  # No preview with current data.
+    assert page.get_by_test_id("wan-synthetic-example").count() == 0  # No preview with current data.
     expect(page.get_by_test_id("wan-gateway-row")).to_contain_text("Gateway A")  # Show current live data.
     expect(page.get_by_test_id("wan-dashboard")).not_to_contain_text("Example Gateway")  # Exclude sample data.
