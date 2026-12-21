@@ -210,7 +210,9 @@ class TestStaleGatewayExport:
         disposition = response.headers["Content-Disposition"]  # Read the file name that the route chose.
 
         assert response.status_code == 200  # A current export still succeeds.
-        assert re.search(r"wan_gateways_\d{8}T\d{6}Z\.csv", disposition) is not None  # Keep the export-time format.
+        assert re.fullmatch(
+            r"attachment; filename=wan_gateways_\d{8}T\d{6}Z\.csv", disposition
+        )  # Require the complete header and its export-time file name.
         assert "stale" not in disposition  # Do not label a current export as stale.
         assert "X-WAN-Data-Status" not in response.headers  # Add stale headers only to a stale export.
 
