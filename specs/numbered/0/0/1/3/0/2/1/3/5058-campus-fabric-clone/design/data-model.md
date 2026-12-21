@@ -191,6 +191,9 @@ The private command returns one random reference. A decision contains only the r
 The worker consumes the reference once. Cancellation or sign-out removes the pending review.
 `Snapshot` also retains the original settings, destination template names and IDs, and the destination switch assignment.
 It retains the destination network IDs and their supported settings for comparison, not for the operator report.
+The private `templates` tuple records each derived lab switch template ID, name, and canonical settings in response order.
+Up to five templates can contribute explicit IPv4 and IPv6 subnets. Only network settings are supported for these templates.
+The worker compares the private records even if a change does not affect the selected pool.
 The worker checks up to two pages of 1,000 networks each. The combined exclusion list cannot exceed 128 prefixes.
 The assignment distinguishes a missing field from an explicit null and an assigned ID.
 The worker compares the full snapshot before submission. Only the same worker can consume the original review within 300 seconds.

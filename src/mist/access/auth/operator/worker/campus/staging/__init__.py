@@ -162,6 +162,9 @@ class SwitchStaging:
         networks = LabNetworks.read(self._inventory.session, self._inventory.grants, request)
         if networks.evidence != pending.networks:
             raise ValueError("The destination networks changed.")
+        templates = self._inventory.lab_templates(request, pending.assignment)
+        if templates.evidence != pending.templates:
+            raise ValueError("The destination switch templates changed.")
         expected = tuple(sorted((*pending.inventory, (identifier, request.name))))
         if self._inventory.targets(request) != expected:
             raise ValueError("The destination inventory changed.")

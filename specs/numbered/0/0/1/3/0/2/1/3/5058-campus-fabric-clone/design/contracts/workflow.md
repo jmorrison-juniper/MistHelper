@@ -114,7 +114,13 @@ Reject inconsistent pages, foreign networks, proxy errors, and unsupported recor
 Add explicit destination subnets that overlap the selected pool to the operator exclusions.
 Show the added exclusions in the review. Never replace the operator's protected routes.
 Compare the supported network settings before and after submission. A change blocks submission or makes the result uncertain.
-This check does not discover all routes, management interfaces, site settings, or other template assignments.
+Read the destination site's derived switch templates. Require the direct assignment, if present, in that list.
+Check up to five distinct template details against the lab organization. Refuse larger lists without truncation.
+Require the organization list to confirm each derived template ID and name.
+Protect the union of their supported subnets without assuming inheritance order.
+Refuse conflicting derived settings, unresolved fields, or an assignment change during discovery.
+Compare the template evidence again before and after submission. Never display unrelated template settings.
+This check does not discover all routes, management interfaces, site settings, or gateway template assignments.
 Do not attach the template or modify any existing site, device, or shared template.
 The operator must verify connectivity and address use separately before any later attachment.
 
