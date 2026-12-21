@@ -7,6 +7,7 @@ import logging
 
 from flask import Blueprint, Response, current_app, make_response, render_template, request
 
+from src.interfaces.campus_clone.cli.requests.directory import DirectoryPage, PreviewDirectory
 from src.interfaces.campus_clone.planning.addressing.placement.preview import LabPreview, PreviewError
 from src.interfaces.portals.licensing_comparison.export.operator_access.operator_routes import (
     OperatorPortalRuntime,
@@ -84,31 +85,70 @@ class CampusPreview:
             return cls._render(*refusal)
         if request.method != "POST":
             return cls._render(200)
-        fields = ("sources", "pool", "protected", "hosts")
         form = request.form
         if not CampusSession.matches(form.getlist("campus_binding")):
             return cls._render(403, "The MSP session changed. Open a new preview from Operations.")
-        unexpected = set(form) - {*fields, "routing", "csrf_token", "campus_binding"}
-        if unexpected or len(form.getlist("routing")) > 1 or any(len(form.getlist(key)) != 1 for key in fields):
+        try:
+            selection = cls._selection()
+        except ValueError:
             return cls._render(400, "Submit one value per field. Reload the form and try again.")
+        return cls._submit(selection)
+
+    @staticmethod
+    def _selection() -> tuple[str, ...] | None:
+        """Separate directory posts from calculations and refuse any mixed or repeated fields."""
+        form = request.form
+        orgs = ("source_org", "destination_org")
+        steps = {None: (), "organizations": (), "sites": orgs, "preview": (*orgs, "source_site", "destination_site")}
+        step = form.get("scope")
+        if step not in steps:
+            raise ValueError("Unknown directory step.")
+        keys = steps[step]
+        expected = {"campus_binding", *keys}
+        if step:
+            expected.add("scope")
+        if step in (None, "preview"):
+            expected.update(("sources", "pool", "protected", "hosts"))
+            expected.update({"routing"}.intersection(form))
+        if set(form) - {"csrf_token"} != expected or any(len(form.getlist(key)) != 1 for key in form):
+            raise ValueError("Invalid directory fields.")
+        return tuple(form[key] for key in keys) if step else None
+
+    @classmethod
+    def _submit(cls, selection: tuple[str, ...] | None) -> Response:
+        """Recheck the original session after each read and before displaying private data."""
+        form = request.form
+        directory = None
+        preview = None
         LOGGER.info("Preparing a manual campus address preview.")
         try:
-            preview = LabPreview.build(form["sources"], form["pool"], form["protected"], form["hosts"])
-            preview = preview.with_routing(form.get("routing", ""))
+            if selection is None or len(selection) == 4:
+                preview = LabPreview.build(form["sources"], form["pool"], form["protected"], form["hosts"])
+                preview = preview.with_routing(form.get("routing", ""))
+            if selection is not None:
+                runtime = OperatorPortalRuntime.current()
+                token = runtime.token()
+                if not token or runtime.bridge is None:
+                    return cls._render(401, "Sign in again.")
+                directory = PreviewDirectory(runtime.bridge.service, token).page(selection)
         except PreviewError as error:
             LOGGER.error("The campus address form failed validation.")
-            return cls._render(422, str(error))
+            return cls._render(*(cls.refusal() or (422, str(error))))
         refusal = cls.refusal()
         if refusal:
             return cls._render(*refusal)
-        LOGGER.debug("The campus preview contains %d prefix pairs.", len(preview.prefixes))
-        return cls._render(200, preview=preview)
+        LOGGER.debug("The campus preview contains %d prefix pairs.", len(preview.prefixes) if preview else 0)
+        return cls._render(200, preview=preview, directory=directory)
 
     @staticmethod
-    def _render(status: int, message: str = "", preview: LabPreview | None = None) -> Response:
+    def _render(
+        status: int, message: str = "", preview: LabPreview | None = None, directory: DirectoryPage | None = None
+    ) -> Response:
         """Keep all results out of browser and proxy caches."""
         binding = CampusSession.binding() if status in (200, 400, 422) else None
-        page = render_template("campus_clone.html", status=status, message=message, preview=preview, binding=binding)
+        page = render_template(
+            "campus_clone.html", status=status, message=message, preview=preview, binding=binding, directory=directory
+        )
         response = make_response(page, status)
         response.cache_control.no_store = True
         response.headers["Referrer-Policy"] = "no-referrer"

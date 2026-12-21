@@ -4,6 +4,7 @@ import re
 from collections.abc import Iterator
 from threading import Thread
 from unittest.mock import Mock
+from uuid import UUID
 
 import pytest
 from flask import Flask
@@ -142,6 +143,64 @@ def campus_server(flask_app: Flask) -> Iterator[str]:
         finally:
             server.shutdown()
             thread.join(timeout=5)
+
+
+def test_browser_site_selection(
+    page: Page, campus_server: str, flask_app: Flask, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Use live form posts, but keep all organization and site reads synthetic."""
+    service = flask_app.extensions[RUNTIME_KEY].bridge.service
+    monkeypatch.setattr(service, "_worker_factory", SyntheticLicensingWorker)
+    source, target, first, second = (str(UUID(int=index)) for index in range(1, 5))
+    choices = [{"org_id": source, "name": "North", "source": "msp"}, {"org_id": target, "name": "Lab", "source": "msp"}]
+    directory = {"ok": True, "reason": "organizations", "organizations": choices, "discovery_errors": []}
+    monkeypatch.setattr(service, "run_licensing", Mock(return_value=directory))
+    sites = {source: {"id": first, "name": "East"}, target: {"id": second, "name": "West"}}
+    reads = Mock(
+        side_effect=lambda token, org: {"ok": True, "reason": "read", "truncated": False, "data": [sites[org]]}
+    )
+    monkeypatch.setattr(service, "read_org_sites", reads)
+    opened = service.open("operator@example.invalid", "synthetic-password")
+    assert opened.ok is True
+    try:
+        page.context.add_cookies([{"name": SESSION_COOKIE_NAME, "value": opened.token, "url": campus_server}])
+        page.goto(campus_server + PAGE)
+        page.get_by_test_id("campus-select-sites").click()
+        check_site_choices(page, (source, target, first, second))
+        assert page.url == campus_server + PAGE
+        assert [item.args for item in reads.call_args_list] == [(opened.token, source), (opened.token, target)] * 2
+    finally:
+        service.close(opened.token)
+
+
+def check_site_choices(page: Page, values: tuple[str, ...]) -> None:
+    """Choose both organizations before their sites and show the pair with the address translation."""
+    source, target, first, second = values
+    page.get_by_test_id("campus-source-org").select_option(source)
+    page.get_by_test_id("campus-destination-org").select_option(target)
+    page.get_by_test_id("campus-list-sites").click()
+    page.get_by_test_id("campus-source-site").select_option(first)
+    page.get_by_test_id("campus-destination-site").select_option(second)
+    page.get_by_test_id("campus-sources").fill("10.1.0.0/24")
+    page.get_by_test_id("campus-pool").fill("192.0.2.0/23")
+    page.get_by_test_id("campus-protected").fill("192.0.2.0/24")
+    page.get_by_test_id("campus-preview").click()
+    result = page.get_by_test_id("campus-result")
+    for text in ("North", "East", "Lab", "West", source, target, first, second, "192.0.3.0/24"):
+        expect(result).to_contain_text(text)
+
+
+def test_site_directory_binding(operator_client: tuple[FlaskClient, Mock], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reject a duplicate field or a replaced login before the first worker read."""
+    client, _ = operator_client
+    service = client.application.extensions[RUNTIME_KEY].bridge.service
+    reader = Mock()
+    monkeypatch.setattr(service, "run_licensing", reader)
+    data = {**form_proofs(client.get(PAGE).data), "scope": "organizations"}
+    assert client.post(PAGE, data={**data, "scope": ["organizations", "sites"]}).status_code == 400
+    client.set_cookie(SESSION_COOKIE_NAME, "replacement-session")
+    assert client.post(PAGE, data=data).status_code == 403
+    reader.assert_not_called()
 
 
 def test_browser_preview(page: Page, campus_server: str, flask_app: Flask, monkeypatch: pytest.MonkeyPatch) -> None:

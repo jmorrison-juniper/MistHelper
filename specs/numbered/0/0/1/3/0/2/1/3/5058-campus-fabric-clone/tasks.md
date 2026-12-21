@@ -31,6 +31,7 @@ description: "Tasks for the campus fabric clone"
 - [ ] T013 [P] [US1] Test portal selection, review, authorization, and stable controls in `tests/e2e/web_portal/test_campus_clone.py`.
 - [ ] T014 [US1] Implement source and destination inventory and dependency collection in `src/interfaces/campus_clone/discovery/`.
 - [ ] T015 [US1] Implement read-only plan construction in `src/interfaces/campus_clone/planning/`.
+- [X] T043 [US1] Select two organizations and their sites for the manual preview in `src/interfaces/campus_clone/cli/requests/directory.py` and `web_portal/routes/campus_clone/`. Test fresh membership, expiry, cancellation, and both displays.
 - [ ] T016 [US1] Integrate the destructive menu entry in `MistHelper.py` and `src/foundation/support/utils/operation_registry.py`. Menu 310 currently supports only an interactive address preview.
 - [ ] T017 [US1] Implement a protected portal review flow in `web_portal/routes/` and `web_portal/templates/` without weakening the existing destructive gate.
 

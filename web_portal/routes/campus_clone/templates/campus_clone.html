@@ -4,7 +4,7 @@
 <section class="portal-card mx-auto col-xl-9" aria-labelledby="campus-heading">
   <a href="{{ url_for('operations.operations_page') }}" data-testid="campus-back">Operations</a>
   <h1 class="h3 mt-3" id="campus-heading">Campus fabric address preview</h1>
-  <p>This preview uses only the addresses you supply. It does not read the lab inventory, reserve addresses, or change Mist.</p>
+  <p>This preview uses only the addresses you supply. It does not read device settings, reserve addresses, or change Mist.</p>
   {% if message %}<p class="alert alert-warning" role="alert" data-testid="campus-notice">{{ message }}</p>{% endif %}
   {% if status == 401 %}
   <a class="btn btn-primary" href="{{ url_for('licensing_comparison.operator_sign_in') }}" target="_blank" rel="noopener" data-testid="campus-sign-in">Open MSP sign-in in a new tab</a>
@@ -15,10 +15,45 @@
   </p>
   <noscript>Enable JavaScript to check the MSP session before you use this form.</noscript>
   <div id="campus-private" data-session-url="{{ url_for('.session') }}" hidden>
-  <p>Use one address family per preview. Separate entries with commas. Include management and transit routes in the protected list.</p>
+  <p>Optional: Select site labels from the MSP directory for this login. The labels do not verify lab connectivity.</p>
+  {% if not directory or preview %}
+  <form method="post" autocomplete="off" action="{{ url_for('.preview') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="campus_binding" value="{{ binding }}">
+    <button class="btn btn-outline-primary mb-3" type="submit" name="scope" value="organizations"
+            data-testid="campus-select-sites">Select organizations and sites</button>
+  </form>
+  {% endif %}
   <form method="post" autocomplete="off" action="{{ url_for('.preview') }}" data-testid="campus-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="campus_binding" value="{{ binding }}">
+    {% if directory and not preview %}
+    {% set kind = 'site' if directory.sites else 'org' %}
+    {% for side in ['source', 'destination'] %}
+    {% set org = directory.organizations[loop.index0] %}
+    {% if directory.sites %}
+    <input type="hidden" name="{{ side }}_org" value="{{ org.scope_id }}">
+    {% endif %}
+    <label class="form-label" for="campus-{{ side }}-{{ kind }}">
+      {{ side|capitalize }} {{ 'site in ' ~ org.name ~ ' (' ~ org.scope_id ~ ')' if directory.sites else 'organization' }}
+    </label>
+    <select class="form-select mb-3" required id="campus-{{ side }}-{{ kind }}" name="{{ side }}_{{ kind }}"
+            data-testid="campus-{{ side }}-{{ kind }}">
+      <option value="">Select one</option>
+      {% for item in (directory.sites[loop.index0] if directory.sites else directory.organizations) %}
+      <option value="{{ item.scope_id }}">{{ item.name }} ({{ item.scope_id }})</option>
+      {% endfor %}
+    </select>
+    {% endfor %}
+    <a class="btn btn-link" data-testid="campus-reset-sites" href="{{ url_for('.preview') }}">Cancel site selection</a>
+    {% if not directory.sites %}
+    <button class="btn btn-primary" type="submit" name="scope" value="sites" data-testid="campus-list-sites">Read sites</button>
+    {% else %}
+    <input type="hidden" name="scope" value="preview">
+    {% endif %}
+    {% endif %}
+    {% if not directory or directory.sites %}
+    <p>Use one address family per preview. Separate entries with commas. Include management and transit routes in the protected list.</p>
     {% for key, label, example in [
         ('sources', 'Source prefixes (up to 32)', '10.10.0.0/24, 10.20.0.0/24'),
         ('pool', 'Lab pool', '192.0.0.0/16'),
@@ -62,10 +97,14 @@
 }}</pre>
     </details>
     <button type="submit" class="btn btn-primary" data-testid="campus-preview">Calculate address pairs</button>
+    {% endif %}
   </form>
   {% if preview %}
   <div class="table-responsive mt-4" role="status" data-testid="campus-result">
     <h2 class="h5">Proposed translations</h2>
+    {% if directory %}
+    {% for label in directory.labels %}<p>{{ label }}</p>{% endfor %}
+    {% endif %}
     <table class="table">
       <thead><tr><th>Type</th><th>Source</th><th>Proposed lab address</th></tr></thead>
       <tbody>

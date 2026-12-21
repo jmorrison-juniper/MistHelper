@@ -49,6 +49,13 @@ It checks the original MSP session when you return and every 15 seconds while th
 If the session changes, expires, or fails verification, the portal removes the form and results.
 Open a new preview from Operations.
 
+To label the preview, select **Select organizations and sites** before you enter addresses.
+Select different source and destination organizations. Select **Read sites**.
+Select one site from each list. To return to the manual form, select **Cancel site selection**.
+The directory combines MSP grants. It accepts up to 200 organizations and one complete page of up to 100 sites per organization.
+The portal checks the selections again before it shows their names and identifiers with the result.
+This does not verify a common MSP, read site settings, or authorize a change.
+
 Enter source prefixes, one lab pool, and the protected lab prefixes.
 Include management and transit routes. Separate entries with commas.
 If you want to translate router addresses, enter them in the host field.
