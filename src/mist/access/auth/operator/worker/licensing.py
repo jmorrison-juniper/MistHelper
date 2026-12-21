@@ -40,6 +40,7 @@ LICENSING_COMMAND_DEADLINES: dict[str, float] = {  # Seconds allowed for each co
     "comparison": 120.0,  # Comparison of the selected organizations and manual rows
     "history_export": 900.0,  # Complete history export of the selected organizations
 }
+COMMAND_GRACE_SECONDS = 30.0  # Parent wait after a command deadline, so the worker reports its own timeout first
 MAX_INLINE_REPLY_BYTES = 65536  # Largest reply that goes on stdout, larger replies use a handoff file
 HANDOFF_MAX_BYTES = 16 * 1024 * 1024  # Largest handoff file, a larger reply is refused and not written
 HANDOFF_REASON = "handoff"  # Reason of a stdout reply that names a handoff file

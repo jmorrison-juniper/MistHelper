@@ -3,6 +3,7 @@
 import json
 from typing import Any
 
+import pytest
 from playwright.sync_api import expect
 
 from tests.e2e.web_portal.licensing_comparison.operator_journeys.conftest import (
@@ -19,6 +20,25 @@ DISCOVERY_BODY = {
     "errors": [],
 }  # One synthetic organization, used only when a signed-in page loads.
 SIGNED_IN_DISCOVERY = DISCOVERY_BODY  # The signed-in page loads discovery, so a 401 here would end the session.
+
+
+@pytest.mark.parametrize("path", ["/operator/sign-in", "/license-history", "/license-comparison"])
+@pytest.mark.parametrize("width", [390, 1440])
+def test_cloud_selector_aligns_with_sign_in_fields(
+    page: Any, operator_portal: OperatorPortal, path: str, width: int
+) -> None:
+    """Keep the cloud selector aligned with the other fields on every sign-in view."""
+    operator_portal.use(signed_out_account())
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto(operator_portal.url + path)
+    expect(page.get_by_test_id("operator-two-factor")).to_be_hidden()
+    email = page.get_by_test_id("operator-email").bounding_box()
+    cloud = page.get_by_test_id("operator-cloud").bounding_box()
+    label = page.locator('label[for="operator-cloud"]').bounding_box()
+    assert email is not None and cloud is not None and label is not None
+    assert abs(email["x"] - cloud["x"]) <= 1
+    assert abs(email["width"] - cloud["width"]) <= 1
+    assert label["y"] + label["height"] <= cloud["y"]
 
 
 def test_signed_out_page_shows_form_and_makes_no_discovery_call(page: Any, operator_portal: OperatorPortal) -> None:
@@ -38,12 +58,12 @@ def test_signed_out_page_shows_form_and_makes_no_discovery_call(page: Any, opera
 
 
 def test_mfa_round_clears_password_and_code_after_each_reply(page: Any, operator_portal: OperatorPortal) -> None:
-    """The second-factor round asks for both secrets again, and neither stays in the DOM."""
+    """The code appears only after a challenge and the password is not sent again."""
     operator_portal.use(signed_out_account())  # Start from a signed-out page.
     login_bodies: list[str] = []  # Form bodies that the page posted.
     replies = [
         {"ok": False, "reason": "mfa_required"},  # First reply asks for the second factor.
-        {"ok": False, "reason": "mfa_rejected"},  # Second reply rejects the code.
+        {"ok": False, "reason": "code_not_confirmed"},  # Second reply leaves the code unconfirmed.
     ]
 
     def answer_login(route: Any) -> None:
@@ -53,20 +73,25 @@ def test_mfa_round_clears_password_and_code_after_each_reply(page: Any, operator
 
     page.route("**/operator/login", answer_login)  # Replace the real sign-in with the script.
     page.goto(operator_portal.url + "/operator/sign-in")  # Open the sign-in page.
+    expect(page.get_by_test_id("operator-two-factor")).to_be_hidden()
+    page.get_by_test_id("operator-two-factor").evaluate("(element, value) => element.value = value", CODE)
     page.get_by_test_id("operator-email").fill(TEST_EMAIL)  # Fill the email.
     page.get_by_test_id("operator-password").fill(PASSWORD)  # Fill the password.
     page.get_by_test_id("operator-sign-in-submit").click()  # First attempt, no code.
     expect(page.get_by_test_id("operator-sentence")).to_contain_text("second-factor code")  # Sentence S2.
     expect(page.get_by_test_id("operator-password")).to_have_value("")  # Password cleared after the reply.
+    expect(page.get_by_test_id("operator-password")).to_be_hidden()
+    expect(page.get_by_test_id("operator-two-factor")).to_be_visible()
     expect(page.get_by_test_id("operator-two-factor")).to_have_value("")  # Code also clear.
-    page.get_by_test_id("operator-password").fill(PASSWORD)  # The operator types the password again.
-    page.get_by_test_id("operator-two-factor").fill(CODE)  # And the current code.
+    page.get_by_test_id("operator-password").evaluate("(element, value) => element.value = value", PASSWORD)
+    page.get_by_test_id("operator-two-factor").fill(CODE)  # The operator enters the current code.
     page.get_by_test_id("operator-sign-in-submit").click()  # Second attempt with the code.
-    expect(page.get_by_test_id("operator-sentence")).to_contain_text("second-factor code is wrong")  # Sentence S3.
+    expect(page.get_by_test_id("operator-sentence")).to_contain_text("could not be confirmed")
     expect(page.get_by_test_id("operator-password")).to_have_value("")  # Cleared again.
     expect(page.get_by_test_id("operator-two-factor")).to_have_value("")  # The code is cleared as well.
     assert "two_factor" not in login_bodies[0]  # The first attempt carried no code.
     assert f"two_factor={CODE}" in login_bodies[1]  # The second attempt carried the typed code in the body.
+    assert PASSWORD not in login_bodies[1]  # The challenge never sends the password again.
     assert PASSWORD not in page.url  # No secret reaches the address bar.
     assert PASSWORD not in page.content()  # No secret stays in the page after the replies.
     assert CODE not in page.content()  # The code does not stay in the page either.
@@ -90,6 +115,53 @@ def test_failed_login_shows_fixed_sentence_and_no_server_text(page: Any, operato
     expect(page.get_by_test_id("operator-sentence")).to_contain_text("could not be completed")  # Generic sentence.
     assert page.locator("#operator-sentence img").count() == 0  # The markup never becomes an element.
     expect(page.get_by_test_id("operator-password")).to_have_value("")  # The password is cleared.
+
+
+def test_mfa_service_failure_does_not_claim_a_wrong_code(page: Any, operator_portal: OperatorPortal) -> None:
+    """A service failure gives no unsupported diagnosis of the submitted code."""
+    operator_portal.use(signed_out_account())
+    replies = iter([(401, "mfa_required"), (503, "worker_unavailable")])
+
+    def answer_login(route: Any) -> None:
+        """Return the next synthetic sign-in outcome."""
+        status, reason = next(replies)
+        route.fulfill(status=status, json={"ok": False, "reason": reason})
+
+    page.route("**/operator/login", answer_login)
+    page.goto(operator_portal.url + "/operator/sign-in")
+    page.get_by_test_id("operator-email").fill(TEST_EMAIL)
+    page.get_by_test_id("operator-password").fill(PASSWORD)
+    page.get_by_test_id("operator-sign-in-submit").click()
+    page.get_by_test_id("operator-two-factor").fill(CODE)
+    page.get_by_test_id("operator-sign-in-submit").click()
+    expect(page.get_by_test_id("operator-sentence")).to_contain_text("Sign-in is not available")
+    expect(page.get_by_test_id("operator-sentence")).not_to_contain_text("wrong")
+    expect(page.get_by_test_id("operator-two-factor")).to_be_hidden()
+    expect(page.get_by_test_id("operator-password")).to_be_visible()
+    assert page.get_by_test_id("operator-two-factor").input_value() == ""
+
+
+def test_busy_code_attempt_keeps_the_challenge(page: Any, operator_portal: OperatorPortal) -> None:
+    """A concurrent attempt does not discard the original challenge."""
+    operator_portal.use(signed_out_account())
+    replies = iter([(401, "mfa_required"), (409, "busy")])
+
+    def answer_login(route: Any) -> None:
+        """Return the next synthetic sign-in outcome."""
+        status, reason = next(replies)
+        route.fulfill(status=status, json={"ok": False, "reason": reason})
+
+    page.route("**/operator/login", answer_login)
+    page.goto(operator_portal.url + "/operator/sign-in")
+    page.get_by_test_id("operator-email").fill(TEST_EMAIL)
+    page.get_by_test_id("operator-password").fill(PASSWORD)
+    page.get_by_test_id("operator-sign-in-submit").click()
+    page.get_by_test_id("operator-two-factor").fill(CODE)
+    page.get_by_test_id("operator-sign-in-submit").click()
+    expect(page.get_by_test_id("operator-sentence")).to_contain_text("Sign-in is not available")
+    expect(page.get_by_test_id("operator-two-factor")).to_be_visible()
+    expect(page.get_by_test_id("operator-password")).to_be_hidden()
+    assert page.get_by_test_id("operator-account-panel").get_attribute("data-state") == "mfa_pending"
 
 
 def test_sign_in_worker_limit_shows_its_fixed_sentence(page: Any, operator_portal: OperatorPortal) -> None:

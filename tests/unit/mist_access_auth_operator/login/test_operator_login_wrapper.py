@@ -21,11 +21,13 @@ from mistapi import __api_session as sdk_session_module
 
 from src.mist.access.auth.operator.login.sdk_login import (
     REASON_AUTHENTICATED,
+    REASON_CODE_ACCEPTED,
+    REASON_CODE_NOT_CONFIRMED,
     REASON_CREDENTIALS_MISSING,
-    REASON_LOGIN_REJECTED,
-    REASON_MFA_REJECTED,
     REASON_MFA_REQUIRED,
     REASON_NOT_VERIFIED,
+    REASON_WORKER_UNAVAILABLE,
+    complete_second_factor,
     login_operator_session,
 )
 from tests.unit.mist_access_auth_operator.worker.fake_mist_http import FakeHttpResponse, FakeHttpSession, block_network
@@ -76,10 +78,10 @@ def test_password_login_is_authenticated(monkeypatch: pytest.MonkeyPatch) -> Non
     assert outcome.authenticated is True and outcome.reason == REASON_AUTHENTICATED  # Login accepted
 
 
-def test_wrong_password_returns_fixed_reason_without_mist_detail(
+def test_unconfirmed_password_refusal_returns_fixed_reason_without_mist_detail(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A rejected password gives login_rejected, and the Mist detail is dropped."""
+    """The SDK discards the status, so the wrapper does not claim that the password is wrong."""
     _refuse_prompts(monkeypatch)  # No prompt is allowed
     caplog.set_level(logging.INFO, logger="src.mist.access.auth.operator.login.sdk_login")
     session, fake = _make_session(
@@ -87,12 +89,29 @@ def test_wrong_password_returns_fixed_reason_without_mist_detail(
         {"/api/v1/login": FakeHttpResponse(401, {"detail": RAW_MARKER})},  # Mist echoes detail text
     )
     outcome = login_operator_session(session, SYNTHETIC_EMAIL, "wrong-synthetic")  # Bad password
-    assert outcome.authenticated is False and outcome.reason == REASON_LOGIN_REJECTED  # Fixed reason
+    assert outcome.authenticated is False and outcome.reason == REASON_WORKER_UNAVAILABLE  # Unconfirmed refusal
     assert RAW_MARKER not in repr(outcome)  # Raw detail never leaves the wrapper
     assert fake.calls == [("POST", "/api/v1/login")]  # No self request after a rejected password
     records = [record for record in caplog.records if record.name.endswith(".sdk_login")]
-    assert (records[-1].msg, records[-1].args) == ("Operator login did not authenticate", ())
+    assert (records[-1].msg, records[-1].args) == (
+        "Operator login did not authenticate with reason %s",
+        (REASON_WORKER_UNAVAILABLE,),
+    )
     assert all(RAW_MARKER not in record.getMessage() for record in records)
+
+
+@pytest.mark.parametrize("status", [429, 500, 503])
+def test_password_service_failures_are_not_reported_as_wrong_password(
+    monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    """The SDK discards the status, so service failures must not blame the password."""
+    _refuse_prompts(monkeypatch)  # A web login must not wait on a terminal
+    session, fake = _make_session(
+        monkeypatch, {"/api/v1/login": FakeHttpResponse(status, {"detail": RAW_MARKER})}
+    )  # Use a synthetic response with no network
+    outcome = login_operator_session(session, SYNTHETIC_EMAIL, SYNTHETIC_PASSWORD)  # Exercise the SDK path
+    assert outcome.reason == REASON_WORKER_UNAVAILABLE and outcome.authenticated is False  # Do not blame credentials
+    assert RAW_MARKER not in repr(outcome) and len(fake.calls) == 1  # Do not expose the upstream body
 
 
 def test_mfa_account_without_code_returns_mfa_required(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -111,34 +130,45 @@ def test_mfa_account_without_code_returns_mfa_required(monkeypatch: pytest.Monke
     assert RAW_MARKER not in repr(outcome)  # The self body never leaves the wrapper
 
 
-def test_wrong_mfa_code_returns_mfa_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A rejected code gives mfa_rejected and stops before the self request."""
+def test_an_unverified_code_answer_returns_code_not_confirmed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A 401 from the code step is unconfirmed, so it is never reported as a rejected or wrong code."""
     _refuse_prompts(monkeypatch)  # No prompt is allowed
     session, fake = _make_session(
         monkeypatch,
         {
             "/api/v1/login": FakeHttpResponse(200, {}),  # Password accepted
-            "/api/v1/login/two_factor": FakeHttpResponse(401, {"detail": RAW_MARKER}),  # Code rejected
+            "/api/v1/self": FakeHttpResponse(
+                200, {"id": "u1", "two_factor_required": True, "two_factor_passed": False}
+            ),
+            "/api/v1/login/two_factor": FakeHttpResponse(401, {"detail": RAW_MARKER}),  # Status not yet verified
         },
     )
-    outcome = login_operator_session(session, SYNTHETIC_EMAIL, SYNTHETIC_PASSWORD, two_factor="000000")  # Wrong code
-    assert outcome.reason == REASON_MFA_REJECTED and outcome.authenticated is False  # Fixed reason
-    assert ("GET", "/api/v1/self") not in fake.calls  # No self request after a rejected code
+    assert login_operator_session(session, SYNTHETIC_EMAIL, SYNTHETIC_PASSWORD).reason == REASON_MFA_REQUIRED
+    reason = complete_second_factor(session, "000000")  # The code step on the open challenge
+    assert reason == REASON_CODE_NOT_CONFIRMED  # Unconfirmed 401, so the code is not blamed and the challenge stays
+    assert RAW_MARKER not in reason  # The detail never leaves the wrapper
+    assert fake.calls[-1] == (
+        "POST",
+        "/api/v1/login/two_factor",
+    )  # The code answer was the last request, no identity read
 
 
-def test_correct_mfa_code_authenticates(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A correct code closes the challenge, so the login is authenticated."""
+def test_correct_mfa_code_answer_is_code_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A 200 from the code step is accepted for the identity check, and no password is posted again."""
     _refuse_prompts(monkeypatch)  # No prompt is allowed
-    session, _ = _make_session(
+    session, fake = _make_session(
         monkeypatch,
         {
             "/api/v1/login": FakeHttpResponse(200, {}),  # Password accepted
+            "/api/v1/self": FakeHttpResponse(
+                200, {"id": "u1", "two_factor_required": True, "two_factor_passed": False}
+            ),
             "/api/v1/login/two_factor": FakeHttpResponse(200, {}),  # Code accepted
-            "/api/v1/self": FakeHttpResponse(200, {"id": "u1", "two_factor_required": False}),  # Challenge closed
         },
     )
-    outcome = login_operator_session(session, SYNTHETIC_EMAIL, SYNTHETIC_PASSWORD, two_factor="123456")  # Right code
-    assert outcome.authenticated is True and outcome.reason == REASON_AUTHENTICATED  # Login accepted
+    assert login_operator_session(session, SYNTHETIC_EMAIL, SYNTHETIC_PASSWORD).reason == REASON_MFA_REQUIRED
+    assert complete_second_factor(session, "123456") == REASON_CODE_ACCEPTED  # Identity check still follows
+    assert fake.calls.count(("POST", "/api/v1/login")) == 1  # The password was never sent again
 
 
 @pytest.mark.parametrize(
@@ -217,7 +247,7 @@ routes = {path: FakeHttpResponse(status, body) for path, (status, body) in paylo
 fake = FakeHttpSession(routes)
 session = APISession(host="api.mist.com", show_cli_notif=False)
 session._new_session = lambda: fake
-outcome = login_operator_session(session, payload["email"], payload["password"], payload.get("two_factor"))
+outcome = login_operator_session(session, payload["email"], payload["password"])
 print("RESULT " + json.dumps({"authenticated": outcome.authenticated, "reason": outcome.reason}), flush=True)
 # The script ends here. The interpreter exits, and the in-memory HTTP session ends with it.
 """
@@ -275,6 +305,6 @@ def test_child_exits_after_returning_the_result() -> None:
     ]  # Only the result line
     assert len(result_lines) == 1, completed.stdout + completed.stderr  # Exactly one result
     result = json.loads(result_lines[0][len("RESULT ") :])  # Parse the fixed fields
-    assert result == {"authenticated": False, "reason": REASON_LOGIN_REJECTED}  # Fixed reason only
+    assert result == {"authenticated": False, "reason": REASON_WORKER_UNAVAILABLE}  # Fixed reason only
     assert RAW_MARKER not in result_lines[0]  # The parent-visible result holds no Mist text
     assert RAW_MARKER in completed.stdout + completed.stderr  # Evidence: the SDK console still prints the detail

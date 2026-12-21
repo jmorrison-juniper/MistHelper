@@ -8,7 +8,7 @@ The licensing pages use your browser's Mist account by default. They do not use 
 2. Select the regional cloud that holds your Mist account.
 3. Enter your work email and password in the browser form.
 4. Select **Sign in**.
-5. If Mist requires a second-factor code, enter your password and the current code again.
+5. If Mist requires a second-factor code, enter the current code in the next step.
 
 The form clears the password and code after submission. Do not send credentials through chat, an issue, or a support log.
 
@@ -140,8 +140,8 @@ The portal shows a plain-language message for each reason. Use this table to ide
 | Reason | Cause and action |
 |---|---|
 | `login_rejected` | Mist refused the credentials. Check the email and password before another attempt. |
-| `mfa_required` | Mist requires a second-factor code. Enter your password and current code again. |
-| `mfa_rejected` | Mist refused the code. Enter your password and current code again. |
+| `mfa_required` | Mist requires a second-factor code. Enter the current code. |
+| `mfa_rejected` | Mist refused the code. Enter the current code. |
 | `second_factor_limited` | Repeated codes failed. Wait for the displayed limit before another attempt. |
 | `rate_limited` | Repeated sign-in attempts failed. Wait before another attempt. |
 | `already_signed_in` | This browser already has a live account session. Select **Sign out** before you change accounts. |

@@ -126,6 +126,7 @@ def operator_portal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator
             "theme": "magenta",
             "accent_color": "#E20074",
             "logo_url": "/static/img/logo-default.svg",
+            "web_port": 8055,  # Trusted port, as the portal loader provides it
         },
         LICENSING_COMPARISON_NAV_ENABLED=True,
     )  # Keep every route inside a temporary directory.

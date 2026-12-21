@@ -212,7 +212,7 @@ def test_failed_login_closes_the_worker(monkeypatch: pytest.MonkeyPatch) -> None
     routes = {"/api/v1/login": [401, {"detail": RAW_MARKER}]}  # Password rejected
     worker, fake = _in_process_worker(monkeypatch, routes)
     reply = _login(worker)  # Wrong password path
-    assert reply == {"ok": False, "reason": "login_rejected"}  # Fixed reason only
+    assert reply == {"ok": False, "reason": "worker_unavailable"}  # The SDK discards the status
     assert RAW_MARKER not in json.dumps(reply)  # The Mist detail is dropped
     assert worker.is_closed is True  # The worker is closed by the failure
     later = worker.handle({"op": "read", "name": "self"})  # A command after the failure
@@ -555,7 +555,7 @@ def test_silenced_child_leaks_no_secret_to_any_output(tmp_path: Path, caplog: py
     child = ChildWorker(tmp_path, "silent", {"/api/v1/login": [401, {"detail": RAW_MARKER}]})  # Password rejected
     try:  # Always clean up the child
         reply = _login_with_secret(child)  # Failing login with the synthetic secret
-        assert reply == {"ok": False, "reason": "login_rejected"}  # Fixed reason only
+        assert reply == {"ok": False, "reason": "worker_unavailable"}  # The SDK discards the status
         child.process.wait(timeout=30)  # The closed worker ends the loop and the child exits
         remaining_stdout = child.process.stdout.read()  # Everything left on stdout after the reply
     finally:  # Stop the child before the checks
