@@ -783,6 +783,9 @@ flowchart LR
 - Title: Preview campus fabric lab addresses with a private MSP login
 - Handler: `lambda: _preview_campus_addresses()`
 - Shared helpers: [`InputUtils`](README.md#inpututils)
-- Endpoints: 0
+- Endpoints: 2
 
-The map finds no Mist API request for this menu option.
+| Method | Path | SDK function | Called from | Found by |
+| - | - | - | - | - |
+| Unknown | `/api/v1/orgs/{org_id}/sites` | None (raw request) | [`READ_OPERATIONS`](../../src/mist/access/auth/operator/worker/worker.py) | Path |
+| Unknown | `/api/v1/self` | None (raw request) | [`READ_OPERATIONS`](../../src/mist/access/auth/operator/worker/worker.py) | Path |
