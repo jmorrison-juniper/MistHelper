@@ -3,8 +3,12 @@
 {% block content %}
 <section class="portal-card mx-auto col-xl-9" aria-labelledby="campus-heading">
   <a href="{{ url_for('operations.operations_page') }}" data-testid="campus-back">Operations</a>
+  {% if switch %}
+  <h1 class="h3 mt-3" id="campus-heading">Unattached lab switch template</h1>
+  {% else %}
   <h1 class="h3 mt-3" id="campus-heading">Campus fabric address preview</h1>
   <p>This preview uses only the addresses you supply. It does not read device settings, reserve addresses, or change Mist.</p>
+  {% endif %}
   {% if message %}<p class="alert alert-warning" role="alert" data-testid="campus-notice">{{ message }}</p>{% endif %}
   {% if status == 401 %}
   <a class="btn btn-primary" href="{{ url_for('licensing_comparison.operator_sign_in') }}" target="_blank" rel="noopener" data-testid="campus-sign-in">Open MSP sign-in in a new tab</a>
@@ -15,6 +19,17 @@
   </p>
   <noscript>Enable JavaScript to check the MSP session before you use this form.</noscript>
   <div id="campus-private" data-session-url="{{ url_for('.session') }}" hidden>
+  {% if switch %}
+  {% include "campus_switch.html" %}
+  {% else %}
+  {% if can_review %}
+  <form method="post" autocomplete="off" action="{{ url_for('.preview') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="campus_binding" value="{{ binding }}">
+    <button class="btn btn-outline-primary mb-3" type="submit" name="switch" value="msps"
+            data-testid="campus-switch-start">Review a lab switch template or check a result</button>
+  </form>
+  {% endif %}
   <p>Optional: Select site labels from the MSP directory for this login. The labels do not verify lab connectivity.</p>
   {% if not directory or preview %}
   <form method="post" autocomplete="off" action="{{ url_for('.preview') }}">
@@ -126,6 +141,7 @@
     {% endif %}
     <p>Check each proposal against the current destination routes. This preview cannot authorize a clone.</p>
   </div>
+  {% endif %}
   {% endif %}
   </div>
   {% endif %}

@@ -129,6 +129,11 @@ class SwitchDisplay:
         for line in self.lines():
             print(line.encode("ascii", "backslashreplace").decode("ascii"))
         answer = InputUtils.safe_input("Type CONFIRM to create the template: ", context="campus", exact_terminal=True)
+        return self.decision(self.reference, answer)
+
+    @staticmethod
+    def decision(reference: str, answer: str) -> dict[str, object]:
+        """Both interfaces cancel on any answer other than the exact confirmation word."""
         if answer != "CONFIRM":
-            return {"op": "campus_switch", "name": "cancel", "args": {"reference": self.reference}}
-        return {"op": "campus_switch", "name": "apply", "args": {"reference": self.reference, "answer": answer}}
+            return {"op": "campus_switch", "name": "cancel", "args": {"reference": reference}}
+        return {"op": "campus_switch", "name": "apply", "args": {"reference": reference, "answer": answer}}

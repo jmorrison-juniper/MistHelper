@@ -47,6 +47,7 @@ It rejects unknown fields and does not establish a safe destination or authorize
 4. Test invalid confirmation, stale evidence, a conflicting resource, an unknown response, and an exhausted pool.
 5. Confirm that each affected write is blocked and that independent safe work is reported.
 6. Confirm that the source receives no writes in every test.
+7. For a live change, verify the specific lab target and require exact `CONFIRM` after review.
 
 ### Check recovery after an interrupted switch request
 
@@ -56,4 +57,10 @@ Check actual Windows access separately with the repair in #5274. Without verifie
 Confirm that only one worker reserves the same name. Restart the worker after an interrupted POST.
 Check that the original operator sees `unknown` and that a second operator cannot read that result.
 Check that a different template name remains available. Do not remove an unresolved record to permit another attempt.
-7. For a live change, verify the specific lab target and require exact `CONFIRM` after review.
+
+### Check a private portal review
+
+Run `python -m pytest tests/e2e/web_portal/test_campus_clone.py`.
+Use the simulated SDK transport. Verify the scope, settings, exclusions, and warning in Chromium.
+Cancel the first review with `CONFIRM` in the input. Confirm a second review and verify one destination request.
+Check that a new login, a different reference, a duplicate field, and a second submission cannot create another template.

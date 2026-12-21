@@ -1,4 +1,4 @@
-"""Serve manual address previews only for the browser's verified MSP operator."""
+"""Serve private campus previews and switch reviews for the verified MSP operator."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from src.interfaces.portals.licensing_comparison.export.operator_access.operator
     OperatorPortalRuntime,
     OperatorPortalSetup,
 )
+from web_portal.routes.campus_clone.switch import SwitchForm, SwitchPage
 
 LOGGER = logging.getLogger(__name__)
 campus_clone_bp = Blueprint(
@@ -88,11 +89,38 @@ class CampusPreview:
         form = request.form
         if not CampusSession.matches(form.getlist("campus_binding")):
             return cls._render(403, "The MSP session changed. Open a new preview from Operations.")
+        if "switch" in form:
+            return cls._switch()
         try:
             selection = cls._selection()
         except ValueError:
             return cls._render(400, "Submit one value per field. Reload the form and try again.")
         return cls._submit(selection)
+
+    @classmethod
+    def _switch(cls) -> Response:
+        """Recheck the original login before releasing any private result."""
+        flow = SwitchForm.current()
+        if flow is None:
+            return cls._render(503, "The operator service does not support private switch reviews.")
+        try:
+            step = SwitchForm.step()
+        except ValueError:
+            return cls._render(400, "Submit one value per field. Open a new review.")
+        LOGGER.info("Processing the private switch form: %s.", step)
+        try:
+            page = SwitchForm.submit(flow, step)
+        except PermissionError:
+            return cls._render(403, "The switch review does not match this login.")
+        except PreviewError as error:
+            LOGGER.error("The private switch operation did not complete.")
+            return cls._render(*(cls.refusal() or (422, str(error))))
+        except (TypeError, ValueError, RecursionError):
+            LOGGER.error("The switch selection or worker reply failed validation.")
+            return cls._render(*(cls.refusal() or (422, "Check the MSP, sites, lab name, and address inputs.")))
+        refusal = cls.refusal()
+        LOGGER.debug("Processed the private switch form: %s.", step)
+        return cls._render(*refusal) if refusal else cls._render(200, switch=page)
 
     @staticmethod
     def _selection() -> tuple[str, ...] | None:
@@ -142,12 +170,26 @@ class CampusPreview:
 
     @staticmethod
     def _render(
-        status: int, message: str = "", preview: LabPreview | None = None, directory: DirectoryPage | None = None
+        status: int,
+        message: str = "",
+        preview: LabPreview | None = None,
+        directory: DirectoryPage | None = None,
+        switch: SwitchPage | None = None,
     ) -> Response:
         """Keep all results out of browser and proxy caches."""
         binding = CampusSession.binding() if status in (200, 400, 422) else None
+        flow = SwitchForm.current() if binding else None
+        proof = SwitchForm.proof(flow, switch.review.reference) if flow and switch and switch.review else None
         page = render_template(
-            "campus_clone.html", status=status, message=message, preview=preview, binding=binding, directory=directory
+            "campus_clone.html",
+            status=status,
+            message=message,
+            preview=preview,
+            binding=binding,
+            directory=directory,
+            can_review=flow is not None,
+            switch=switch,
+            proof=proof,
         )
         response = make_response(page, status)
         response.cache_control.no_store = True

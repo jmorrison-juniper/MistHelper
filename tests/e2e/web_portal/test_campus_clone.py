@@ -1,7 +1,9 @@
 """Exercise the campus preview through the real portal registration and CSRF checks."""
 
+import json
 import re
 from collections.abc import Iterator
+from pathlib import Path
 from threading import Thread
 from unittest.mock import Mock
 from uuid import UUID
@@ -14,9 +16,218 @@ from werkzeug.serving import make_server
 
 from src.interfaces.portals.licensing_comparison.export.operator_access.operator_routes import RUNTIME_KEY
 from src.mist.access.auth.operator.sessions.session_store import SESSION_COOKIE_NAME
+from src.mist.access.auth.operator.worker.campus.composition import CampusReads
+from src.mist.access.auth.operator.worker.campus.staging.commands import SwitchCommands
+from tests.integration.campus_clone.resources import test_switch_staging as staging
 from tests.integration.web_portal.licensing_comparison.access.test_operator_routes import SyntheticLicensingWorker
 
 PAGE = "/operations/campus-clone"
+
+
+@pytest.fixture
+def private_storage(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Supply only the Windows ACL evidence. Keep the real owner and mode checks."""
+    owner = "S-1-5-21-1"
+    rules = [{"sid": owner, "allowed": True, "rights": 1}]
+    document = {"current": owner, "owner": owner, "null_dacl": False, "rules": rules}
+    monkeypatch.setattr(staging.BackupAccess, "windows_document", Mock(return_value=document))
+
+
+@pytest.fixture
+def switch_cloud(
+    flask_app: Flask, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, private_storage: None
+) -> staging.Cloud:
+    """Run the actual selection and review contracts over serialized synthetic SDK replies."""
+    cloud = staging.Cloud(tmp_path)
+    reads = CampusReads(cloud.session, cloud.identity)
+    switches = SwitchCommands(cloud.staging)
+    service = flask_app.extensions[RUNTIME_KEY].bridge.service
+
+    def dispatch(token: str, message: dict[str, object]) -> dict[str, object]:
+        """Check the original operator before using the fixture's single command processor."""
+        assert service.status(token)["signed_in"] is True
+        commands = reads if message["op"] == "campus" else switches
+        return json.loads(json.dumps(commands.run(message)))
+
+    monkeypatch.setattr(service, "run_campus", dispatch, raising=False)
+    return cloud
+
+
+def switch_fields() -> dict[str, str]:
+    """Use the same lab scope and allocation as the SDK contract."""
+    return {
+        "switch": "review",
+        "msp": staging.MSP,
+        "source_org": staging.PROD,
+        "source_site": staging.WEST,
+        "destination_org": staging.LAB,
+        "destination_site": staging.EAST,
+        "name": staging.REQUEST.name,
+        "sources": staging.POOL.sources,
+        "pool": staging.POOL.pool,
+        "protected": staging.POOL.protected,
+    }
+
+
+def decision_fields(client: FlaskClient) -> dict[str, str]:
+    """Only a rendered review can supply the two hidden decision fields."""
+    proofs = form_proofs(client.get(PAGE).data)
+    review = client.post(PAGE, data={**switch_fields(), **proofs})
+    assert review.status_code == 200 and review.cache_control.no_store is True
+    assert b"Production" in review.data and b"172.20.1.0/24" in review.data
+    fields = {
+        key: re.findall(rf'name="{key}" value="([^"]+)"'.encode(), review.data)[0].decode()
+        for key in ("reference", "review_proof")
+    }
+    return {**proofs, **fields, "switch": "apply", "answer": "CONFIRM"}
+
+
+def test_switch_requires_authenticated_dispatch(operator_client: tuple[FlaskClient, Mock]) -> None:
+    """The manual directory cannot authorize the separate switch workflow."""
+    client, _ = operator_client
+    page = client.get(PAGE)
+    assert b"campus-switch-start" not in page.data
+    refused = client.post(PAGE, data={**form_proofs(page.data), **switch_fields()})
+    assert refused.status_code == 503 and b"campus-switch-apply" not in refused.data
+
+
+@pytest.mark.parametrize("answer", ["", " CONFIRM", "CONFIRM ", "Confirm", "CONFIRM\n", "CONFIRM\u00a0"])
+def test_switch_wrong_answer_consumes_review(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, answer: str
+) -> None:
+    """Every wrong answer discards the proposal, even if the operator resubmits the original page."""
+    client, _ = operator_client
+    fields = decision_fields(client)
+    canceled = client.post(PAGE, data={**fields, "answer": answer})
+    assert canceled.status_code == 200 and b"Canceled" in canceled.data
+    assert client.post(PAGE, data=fields).status_code == 422
+    switch_cloud.session.mist_post.assert_not_called()
+
+
+def test_switch_decision_rejects_other_logins_and_fields(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud
+) -> None:
+    """Reject duplicate answers, other references, missing CSRF, and replacement bodies before dispatch."""
+    client, _ = operator_client
+    fields = decision_fields(client)
+    for change in ({"answer": ["CONFIRM", "CONFIRM"]}, {"body": "private"}, {"csrf_token": ""}):
+        assert client.post(PAGE, data={**fields, **change}).status_code == 400
+    assert client.post(PAGE, data={**fields, "reference": "a" * 64}).status_code == 403
+    client.set_cookie(SESSION_COOKIE_NAME, "other-login")
+    fresh = form_proofs(client.get(PAGE).data)
+    assert client.post(PAGE, data={**fields, **fresh}).status_code == 403
+    switch_cloud.session.mist_post.assert_not_called()
+
+
+def test_switch_result_and_replay(operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud) -> None:
+    """The same scope can read a result, but no duplicate decision can submit again."""
+    client, _ = operator_client
+    fields = decision_fields(client)
+    created = client.post(PAGE, data=fields)
+    assert created.status_code == 200 and b"Created" in created.data
+    assert fields["reference"].encode() not in created.data
+    assert client.post(PAGE, data=fields).status_code == 422
+    scope = {key: value for key, value in switch_fields().items() if key not in ("sources", "protected", "pool")}
+    result = client.post(PAGE, data={**scope, **form_proofs(created.data), "switch": "result"})
+    assert result.status_code == 200 and b"Created" in result.data and b"172.20.1.0" not in result.data
+    switch_cloud.session.mist_post.assert_called_once_with(uri=staging.DESTINATION, body=staging.TRANSLATED)
+    reserved = client.post(PAGE, data={**switch_fields(), **form_proofs(created.data)})
+    assert reserved.status_code == 422 and b"previous submission" in reserved.data
+
+
+def test_switch_expiry_hides_review(operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud) -> None:
+    """Do not release an approval proof or translated settings after a login ends."""
+    client, status = operator_client
+    fields = {**switch_fields(), **form_proofs(client.get(PAGE).data)}
+    status.side_effect = [status.return_value] * 3 + [{"signed_in": False}] * 2
+    expired = client.post(PAGE, data=fields)
+    assert expired.status_code == 401 and expired.cache_control.no_store is True
+    assert b"review_proof" not in expired.data and b"172.20.1." not in expired.data
+    switch_cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", [TimeoutError("private"), {"ok": 1, "status": "created"}, {"ok": True}])
+def test_switch_uncertain_reply(
+    operator_client: tuple[FlaskClient, Mock],
+    switch_cloud: staging.Cloud,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: object,
+) -> None:
+    """Never infer success from an incomplete response or resubmit after a lost reply."""
+    client, _ = operator_client
+    fields = decision_fields(client)
+    command = Mock(side_effect=failure) if isinstance(failure, Exception) else Mock(return_value=failure)
+    service = client.application.extensions[RUNTIME_KEY].bridge.service
+    monkeypatch.setattr(service, "run_campus", command)
+    response = client.post(PAGE, data=fields)
+    assert b"Do not submit again" in response.data and b"Created and verified" not in response.data
+    assert b"review_proof" not in response.data
+    command.assert_called_once_with(
+        "synthetic-session",
+        {"op": "campus_switch", "name": "apply", "args": {"reference": fields["reference"], "answer": "CONFIRM"}},
+    )
+    switch_cloud.session.mist_post.assert_not_called()
+
+
+def test_switch_scope_and_empty_result(operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud) -> None:
+    """Reject a foreign organization and show an empty result without requiring an allocation."""
+    client, _ = operator_client
+    proofs = form_proofs(client.get(PAGE).data)
+    sites = {"switch": "sites", "msp": staging.MSP, "source_org": staging.PROD, "destination_org": staging.OTHER}
+    assert client.post(PAGE, data={**proofs, **sites}).status_code == 422
+    fields = {**switch_fields(), **proofs, "switch": "result", "pool": "", "sources": "", "protected": ""}
+    result = client.post(PAGE, data=fields)
+    assert result.status_code == 200 and b"No result exists" in result.data
+    assert client.post(PAGE, data={**fields, "pool": "172.20.0.0/22"}).status_code == 400
+    switch_cloud.session.mist_post.assert_not_called()
+
+
+def test_switch_browser_review(
+    page: Page, campus_server: str, flask_app: Flask, monkeypatch: pytest.MonkeyPatch, switch_cloud: staging.Cloud
+) -> None:
+    """Select a single MSP and verify a real browser cancellation discards the proposal."""
+    service = flask_app.extensions[RUNTIME_KEY].bridge.service
+    monkeypatch.setattr(service, "_worker_factory", SyntheticLicensingWorker)
+    opened = service.open("operator@example.invalid", "synthetic-password")
+    assert opened.ok is True
+    try:
+        page.context.add_cookies([{"name": SESSION_COOKIE_NAME, "value": opened.token, "url": campus_server}])
+        page.goto(campus_server + PAGE)
+        page.get_by_test_id("campus-switch-start").click()
+        expect(page.get_by_test_id("campus-switch-msp")).to_contain_text(f"Name unavailable ({staging.MSP})")
+        select_switch_scope(page)
+        review = page.get_by_test_id("campus-switch-review")
+        for text in ("Production", "West", "Test", "East", "172.20.1.0/24", "Another client", "lab-floor"):
+            expect(review).to_contain_text(text)
+        page.get_by_test_id("campus-switch-answer").fill("CONFIRM")
+        page.get_by_test_id("campus-switch-cancel").click()
+        expect(page.get_by_test_id("campus-switch-status")).to_contain_text("Canceled")
+        expect(review).to_have_count(0)
+        assert page.url == campus_server + PAGE
+        switch_cloud.session.mist_post.assert_not_called()
+        page.get_by_test_id("campus-switch-back").click()
+        page.get_by_test_id("campus-switch-start").click()
+        select_switch_scope(page)
+        page.get_by_test_id("campus-switch-answer").fill("CONFIRM")
+        page.get_by_test_id("campus-switch-apply").click()
+        expect(page.get_by_test_id("campus-switch-status")).to_contain_text("Created and verified")
+        switch_cloud.session.mist_post.assert_called_once_with(uri=staging.DESTINATION, body=staging.TRANSLATED)
+    finally:
+        service.close(opened.token)
+
+
+def select_switch_scope(page: Page) -> None:
+    """Exercise only named choices and never submit a write body."""
+    fields = switch_fields()
+    for step, keys in (("organizations", ["msp"]), ("sites", ["source_org", "destination_org"])):
+        for key in keys:
+            page.get_by_test_id("campus-switch-" + key).select_option(fields[key])
+        page.get_by_test_id("campus-switch-" + step).click()
+    for key in ("source_site", "destination_site"):
+        page.get_by_test_id("campus-switch-" + key).select_option(fields[key])
+    for key in ("name", "sources", "pool", "protected"):
+        page.get_by_test_id("campus-switch-" + key).fill(fields[key])
+    page.get_by_test_id("campus-switch-prepare").click()
 
 
 def form_proofs(html: bytes) -> dict[str, str]:

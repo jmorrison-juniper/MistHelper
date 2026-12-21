@@ -106,6 +106,18 @@ Do not print the private reference. Send only the reference and the exact decisi
 Use a terminal for CLI confirmation. Reject browser answers, redirected streams, incomplete lines, and padded text.
 End the review on cancellation. Never substitute a default answer.
 
+### Portal switch review
+
+Offer the separate switch form only when the operator service implements `run_campus(token, message)`.
+The generic menu executor and the shared Mist account cannot run this operation.
+Use the original login and the selected MSP for each list. Require two different organizations and sites.
+Show a missing MSP name as unavailable next to its verified ID. Never invent a name.
+Use POST with CSRF protection and the login proof for each step. Reject duplicate and unexpected fields.
+Bind the decision to the reference from a validated review with a separate server proof.
+Never accept a body or a destination on a decision. An incorrect answer cancels the review.
+Withhold late results after logout. Treat an unverified submission result as unknown, not as permission to retry.
+Use the same login scope and template name to check the latest result without a new submission.
+
 ## Execution
 
 The source adapter exposes read operations only. The destination adapter exposes only verified create operations. A destination operation cannot run when object isolation, conflict detection, permission, or address safety is unknown.

@@ -56,6 +56,27 @@ The directory combines MSP grants. It accepts up to 200 organizations and one co
 The portal checks the selections again before it shows their names and identifiers with the result.
 This does not verify a common MSP, read site settings, or authorize a change.
 
+### Review one unattached switch template
+
+The separate switch form requires a private operator service with campus commands.
+If the service lacks these commands, the portal offers only the address preview.
+
+1. Select **Review a lab switch template or check a result**.
+2. Select the MSP that manages both organizations. Use its identifier if the name is unavailable.
+3. Select different source and lab organizations. Select one site in each organization.
+4. Enter a new name that starts with `lab-`. Enter the source prefixes, lab pool, and protected prefixes.
+5. Include all management and transit routes. Select **Check the lab and review settings**.
+6. Check both site identifiers, the source template, the exclusions, each translation, and the exact settings.
+7. To stop, select **Cancel review**. To create the template, type `CONFIRM` and select **Create one unattached template**.
+
+Warning: Another client can create a conflict after the last check. The template does not configure a site or verify connectivity.
+The worker checks organization networks and supported switch template networks. It cannot detect every management or transit route.
+If the result is unknown, do not repeat the submission.
+Use the same account, MSP, organizations, sites, and name. Leave the three address fields empty.
+Select **Check saved result**. Check the lab inventory before any further action.
+
+### Preview supplied addresses
+
 Enter source prefixes, one lab pool, and the protected lab prefixes.
 Include management and transit routes. Separate entries with commas.
 If you want to translate router addresses, enter them in the host field.
