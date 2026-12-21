@@ -118,6 +118,11 @@
     <p>The preview checks only your input. It does not verify hardware compatibility, template inheritance, lab inventory, or connectivity.</p>
     <p>Warning: Another client can use a proposed name after the check. The preview reserves nothing.</p>
     <pre data-testid="campus-routing-result">{{ preview.routing }}</pre>
+    <aside aria-labelledby="campus-design-title" data-testid="campus-design">
+      <h3 class="h5" id="campus-design-title">Reference design comparison</h3>
+      <p>The proposal stays unchanged.</p>
+      <ul>{% for note in preview.advisories %}<li>{{ note }}</li>{% endfor %}</ul>
+    </aside>
     {% endif %}
     <p>Check each proposal against the current destination routes. This preview cannot authorize a clone.</p>
   </div>

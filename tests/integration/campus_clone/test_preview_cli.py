@@ -209,6 +209,7 @@ def test_gateway_review_in_menu(operator: Mock, capsys: pytest.CaptureFixture[st
     terminal = capsys.readouterr().out
     assert terminal.count('"192.0.3.1"') == 2
     assert terminal.count('"192.0.3.2"') == 2
+    assert "Layer 3 eBGP comparison unavailable" in terminal
     assert "not verified" in terminal
     operator.close_all.assert_called_once_with()
 

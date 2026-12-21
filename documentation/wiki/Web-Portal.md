@@ -80,6 +80,9 @@ Select **Calculate address pairs**.
 The preview keeps the prefix sizes and the host offsets.
 It uses one allocation for EVPN subnets, network gateways, BGP neighbors, template router IDs, custom service subnets, and supported policy prefixes.
 It retains explicit BFD settings and the order of the policy terms.
+For two external IPv4 LAN gateway groups, **Reference design comparison** shows differences from the Juniper Layer 3 eBGP MX example.
+The comparison checks the local AS, group hold time, and BFD multiplier.
+It identifies unavailable values separately and never changes the proposal.
 If a network reference does not match a supplied record, the preview shows no partial result.
 It does not verify the lab inventory, inherited settings, or peer reachability.
 It uses only your entries. It does not verify the destination inventory or change Mist.

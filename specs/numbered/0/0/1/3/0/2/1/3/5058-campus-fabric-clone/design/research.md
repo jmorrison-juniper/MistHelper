@@ -184,6 +184,13 @@ An existing destination site or device may need a write to attach a fabric. Such
 
 ## Reference designs
 
+The comparison uses the Layer 3 eBGP exit in Juniper's *Campus Fabric WAN Router Integration* JVDE (2026-05-22).
+The MX example uses private WAN AS numbers below 65000, a 90-second group hold time, and a BFD multiplier of 3.
+Compare the two supplied IPv4 external gateway groups with this example only. Do not infer the device model or its role.
+An omitted or null value gives no evidence. A group timer does not establish a negotiated peer timer.
+Report differences separately after translation. Never insert a missing value or change an AS number to match the example.
+No configuration preview proves an established BGP session or an active route.
+
 Use the local campus fabric and WAN integration skills only to report evidence-backed deviations. Do not transform the source topology to match a reference design. If a design cannot be assessed, report that limitation.
 
 ## VMM prior art
