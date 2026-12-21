@@ -25,7 +25,6 @@ from src.mist.access.auth.operator.identity.errors import OperatorAccessDenied, 
 from src.mist.access.auth.operator.identity.identity import OperatorIdentity
 from src.mist.access.auth.operator.identity.verifier import OperatorVerifier, build_self_fetcher
 from src.mist.access.auth.operator.login.sdk_login import REASON_AUTHENTICATED, login_operator_session
-from src.mist.access.auth.operator.worker.campus import CampusChannel
 from src.mist.access.auth.operator.worker.licensing import (
     LICENSING_COMMAND_DEADLINES,
     MAX_INLINE_REPLY_BYTES,
@@ -152,6 +151,8 @@ class OperatorWorker:
         export_directory: Path | None = None,
     ) -> None:
         """Bind the worker to one SDK client. The client is never shared."""
+        from src.mist.access.auth.operator.worker.campus import CampusChannel
+
         self._api = api_session  # Authenticated client owned by this worker alone
         self._identity: OperatorIdentity | None = None  # Set only after a verified login
         self._closed = False  # True after a failed login, a shutdown, or a timeout
