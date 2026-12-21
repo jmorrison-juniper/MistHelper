@@ -4,13 +4,17 @@ import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from ipaddress import ip_network
 
 from mistapi import APISession
+from mistapi.api.v1.orgs.networks import listOrgNetworks
 from mistapi.api.v1.orgs.networktemplates import getOrgNetworkTemplate, listOrgNetworkTemplates
 from mistapi.api.v1.sites.networktemplates import listSiteNetworkTemplatesDerived
 from mistapi.api.v1.sites.sites import getSiteInfo
 
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.network import NetworkInventory
 from src.interfaces.campus_clone.discovery.site.derived_templates import DerivedTemplateDiscovery, DerivedTemplatePage
+from src.interfaces.campus_clone.discovery.site.site_list.rules.paging.headers import HeaderRules
 from src.interfaces.campus_clone.discovery.site.template_references import (
     SiteTemplateReference,
     SiteTemplateReferenceProjector,
@@ -18,11 +22,13 @@ from src.interfaces.campus_clone.discovery.site.template_references import (
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import LabPreview
 from src.interfaces.campus_clone.planning.composition.names import TemplateNames
+from src.interfaces.campus_clone.planning.routing.network import NetworkFields
+from src.interfaces.campus_clone.planning.routing.network_source import NetworkSourceProjector
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
 from src.mist.access.auth.operator.worker.campus.composition import ScopeReads
 from src.mist.access.auth.operator.worker.campus.grants import OperatorGrants
 from src.mist.access.auth.operator.worker.campus.schema import AccessDenied, CampusRequest
-from src.mist.access.auth.operator.worker.campus.staging.schema import Snapshot, SwitchRequest, SwitchReview
+from src.mist.access.auth.operator.worker.campus.staging.schema import Allocation, Snapshot, SwitchRequest, SwitchReview
 
 LOGGER = logging.getLogger(__name__)
 
@@ -63,6 +69,53 @@ class Record:
         body = json.dumps(result, sort_keys=True, allow_nan=False)
         LOGGER.debug("Translated one switch template.")
         return body
+
+
+@dataclass(frozen=True, repr=False)
+class LabNetworks:
+    """Bind the supported organization settings to the review without exporting the inventory."""
+
+    evidence: tuple[tuple[str, str], ...]
+    exclusions: tuple[str, ...]
+
+    @classmethod
+    def read(cls, session: APISession, grants: OperatorGrants, request: SwitchRequest) -> LabNetworks:
+        """Authorize each page independently and never follow a supplied continuation URL."""
+        scope = request.destination
+
+        def page(org: str, size: int, number: int) -> object:
+            """Require the original MSP administrator grant and membership on every page."""
+            grants.current(admin_msp=request.msp)
+            if org != scope.org_id or org not in dict(ScopeReads(session, grants).organizations(request.msp).entries):
+                raise AccessDenied
+            response = listOrgNetworks(session, org, limit=size, page=number)
+            if getattr(response, "proxy_error", None) is not False:
+                raise ValueError("Cannot verify the destination network response.")
+            return response
+
+        projector = NetworkSourceProjector(NetworkFields.validate)
+        reader = NetworkInventory(page, projector.project, HeaderRules.read_metadata)
+        result = reader.discover(scope.org_id, page_size=1000, max_pages=2, max_networks=2000)
+        if result.blocked_network_ids:
+            raise ValueError("The lab has unsupported network settings.")
+        records = {item.resource_id: item.configuration() for item in result.networks}
+        evidence = tuple(sorted((key, json.dumps(value, sort_keys=True)) for key, value in records.items()))
+        return cls(evidence, cls._overlaps(request.allocation, records))
+
+    @staticmethod
+    def _overlaps(allocation: Allocation, records: dict[str, dict[str, object]]) -> tuple[str, ...]:
+        """Exclude only canonical subnets that can intersect this allocation."""
+        pool = ip_network(allocation.pool.strip())
+        field = "subnet" if pool.version == 4 else "subnet6"
+        protected = {item.strip() for item in allocation.protected.split(",")}
+        subnets = {NetworkFields.network(record[field], pool.version) for record in records.values() if field in record}
+        return tuple(sorted(str(net) for net in subnets if net.overlaps(pool) and str(net) not in protected))
+
+    @staticmethod
+    def preview(allocation: Allocation, exclusions: tuple[str, ...] = ()) -> LabPreview:
+        """Keep the operator exclusions and refuse a combined list above the planner bound."""
+        protected = ",".join((allocation.protected, *exclusions))
+        return LabPreview.build(allocation.sources, allocation.pool, protected, "")
 
 
 @dataclass(frozen=True, repr=False)
@@ -109,22 +162,26 @@ class Inventory:
 
     def collect(self, request: SwitchRequest, require_free: Callable[[SwitchRequest], None]) -> Snapshot:
         """Repeat the same reads for operator review and for the final preflight."""
-        allocation = request.allocation
-        preview = LabPreview.build(allocation.sources, allocation.pool, allocation.protected, "")
+        preview = LabNetworks.preview(request.allocation)
         source, reference = self.site(request.msp, request.source)
         identifier = reference.template_id
         if identifier is None:
             raise ValueError("Select a site with a directly assigned switch template.")
         original = self._source(request, identifier)
-        body = Record.translate(original, request.name, preview)
         destination, assignment = self.site(request.msp, request.destination)
         self.grants.current(admin_msp=request.msp)
         require_free(request)  # An ambiguous inventory must not hide an unresolved submission.
+        networks = LabNetworks.read(self.session, self.grants, request)
+        if networks.exclusions:
+            preview = LabNetworks.preview(request.allocation, networks.exclusions)
+        body = Record.translate(original, request.name, preview)
         inventory = self.targets(request)
         TemplateNames.require_free("switch", (request.name,), [name for _, name in inventory])
         template = (identifier, Record.name(original.get("name")))
-        review = SwitchReview(request, source, destination, template, preview.prefixes, body)
-        return Snapshot(review, json.dumps(original, sort_keys=True, allow_nan=False), inventory, assignment)
+        review = SwitchReview(request, source, destination, template, preview.prefixes, body, networks.exclusions)
+        return Snapshot(
+            review, json.dumps(original, sort_keys=True, allow_nan=False), inventory, assignment, networks.evidence
+        )
 
     def _source(self, request: SwitchRequest, identifier: str) -> dict[str, object]:
         """Do not flatten unresolved inheritance or trust a stale assignment."""

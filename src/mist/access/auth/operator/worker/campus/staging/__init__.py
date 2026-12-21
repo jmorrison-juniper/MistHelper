@@ -16,8 +16,13 @@ from src.mist.access.auth.operator.identity.identity import OperatorIdentity
 from src.mist.access.auth.operator.worker.campus.grants import OperatorGrants
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest
 from src.mist.access.auth.operator.worker.campus.staging.history import ReservedTemplate, SwitchHistory
-from src.mist.access.auth.operator.worker.campus.staging.inventory import Inventory, Record
-from src.mist.access.auth.operator.worker.campus.staging.schema import Snapshot, SwitchRequest, SwitchReview
+from src.mist.access.auth.operator.worker.campus.staging.inventory import Inventory, LabNetworks, Record
+from src.mist.access.auth.operator.worker.campus.staging.schema import (
+    Snapshot,
+    SwitchRequest,
+    SwitchReview,
+    SwitchScope,
+)
 from src.operations.execution.firmware.org_upgrade_service import OrgUpgradeService
 from src.operations.execution.firmware_policy.sdk import PolicyError, SettingsRequestGuard
 
@@ -37,7 +42,12 @@ class SwitchStaging:
         self._deadline = 0.0
         self._history = SwitchHistory(data, operator.mist_user_id)
 
-    def result(self, request: SwitchRequest) -> str | None:
+    def discard(self) -> None:
+        """Release private source evidence when the operator cancels or the login ends."""
+        with self._lock:
+            self._pending = None
+
+    def result(self, request: SwitchScope) -> str | None:
         """Recheck both scopes and the administrator grant before reporting a previous result."""
         with self._lock, SettingsRequestGuard(self._inventory.session):
             self._inventory.site(request.msp, request.source)
@@ -149,6 +159,9 @@ class SwitchStaging:
         LOGGER.info("Verifying the new template and the destination inventory.")
         if self._inventory.site(request.msp, target) != (review.destination, pending.assignment):
             raise ValueError("The destination changed.")
+        networks = LabNetworks.read(self._inventory.session, self._inventory.grants, request)
+        if networks.evidence != pending.networks:
+            raise ValueError("The destination networks changed.")
         expected = tuple(sorted((*pending.inventory, (identifier, request.name))))
         if self._inventory.targets(request) != expected:
             raise ValueError("The destination inventory changed.")

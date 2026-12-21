@@ -186,7 +186,12 @@ The review does not verify a live session or permit a Mist write.
 `SwitchRequest` binds one MSP, two different organizations and sites, a new `lab-` name, and the operator's address inputs.
 The worker reads the assigned source template. It rejects unresolved inheritance and empty settings.
 `SwitchReview` contains the request, organization and site names, source template identity, prefix pairs, and exact translated settings.
+Its `exclusions` list names the additional destination subnets that overlap the operator pool.
+The private command returns one random reference. A decision contains only the reference and the exact operator answer.
+The worker consumes the reference once. Cancellation or sign-out removes the pending review.
 `Snapshot` also retains the original settings, destination template names and IDs, and the destination switch assignment.
+It retains the destination network IDs and their supported settings for comparison, not for the operator report.
+The worker checks up to two pages of 1,000 networks each. The combined exclusion list cannot exceed 128 prefixes.
 The assignment distinguishes a missing field from an explicit null and an assigned ID.
 The worker compares the full snapshot before submission. Only the same worker can consume the original review within 300 seconds.
 The pending review does not survive a restart. The review never authorizes a site or device assignment.

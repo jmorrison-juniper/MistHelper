@@ -5,7 +5,7 @@ import logging
 import sqlite3
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from threading import Barrier
 from types import SimpleNamespace
@@ -20,6 +20,7 @@ from mistapi.__api_request import APIRequest
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.mist.access.auth.operator.identity.identity import OperatorIdentity
 from src.mist.access.auth.operator.worker.campus.staging import SwitchStaging
+from src.mist.access.auth.operator.worker.campus.staging.commands import SwitchCommands
 from src.mist.access.auth.operator.worker.campus.staging.history import SwitchHistory
 from src.mist.access.auth.operator.worker.campus.staging.schema import Allocation, SwitchRequest
 from src.operations.execution.firmware_policy.recovery.backup import BackupAccess
@@ -30,6 +31,7 @@ TARGET = SiteScope(LAB, EAST)
 POOL = Allocation("10.0.0.0/24", "172.20.0.0/22", "172.20.0.0/24")
 REQUEST = SwitchRequest(MSP, SOURCE, TARGET, "lab-floor", POOL)
 DESTINATION = f"/api/v1/orgs/{LAB}/networktemplates"
+LAB_NETWORKS = f"/api/v1/orgs/{LAB}/networks"
 TRANSLATED = {"name": "lab-floor", "networks": {"users": {"vlan_id": 40, "subnet": "172.20.1.0/24"}}}
 
 
@@ -58,6 +60,7 @@ class Cloud:
         self.detail = {"id": FLOOR, "org_id": PROD, "name": "floor"}
         self.detail["networks"] = {"users": {"vlan_id": 40, "subnet": "10.0.0.0/24"}}
         self.target: list[dict[str, object]] = []
+        self.networks: list[dict[str, object]] = []
         self.lab_site = {"id": EAST, "org_id": LAB}
         self.derived = [{"id": FLOOR, "org_id": PROD}]
         self.paths: list[str] = []
@@ -80,6 +83,7 @@ class Cloud:
             f"/api/v1/sites/{WEST}/networktemplates/derived": self.derived,
             f"/api/v1/orgs/{PROD}/networktemplates/{FLOOR}": self.detail,
             DESTINATION: self.target,
+            LAB_NETWORKS: self.networks,
             f"{DESTINATION}/{NEW}": self.target[0] if self.target else None,
         }
         data = rows[uri]
@@ -450,4 +454,241 @@ def test_expiry_during_reservation_prevents_submission(tmp_path: Path, monkeypat
     cloud = Cloud(tmp_path)
     assert cloud.staging.apply(cloud.staging.prepare(REQUEST), "CONFIRM") == "blocked"
     assert cloud.staging.result(REQUEST) == "blocked"
+    cloud.session.mist_post.assert_not_called()
+
+
+def exchange(commands: SwitchCommands, operation: str, **args: object) -> dict:
+    """Exercise the same JSON value boundary in both directions as the process pipe."""
+    message = {"op": "campus_switch", "name": operation, "args": args}
+    return json.loads(json.dumps(commands.run(json.loads(json.dumps(message)))))
+
+
+def test_worker_review_and_recovery(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Only the worker keeps the original template and its neighboring inventory."""
+    caplog.set_level(logging.DEBUG)
+    cloud = Cloud(tmp_path)
+    commands = SwitchCommands(cloud.staging)
+    args = asdict(REQUEST)
+    reply = exchange(commands, "review", **args)
+    assert set(reply) == {"ok", "reference", "review", "warning"} and reply["ok"] is True
+    review = reply["review"]
+    assert set(review) == {"request", "source", "destination", "source_template", "prefixes", "body", "exclusions"}
+    assert review["request"] == args and review["source_template"] == [FLOOR, "floor"]
+    assert review["source"] == ["Production", "West"] and review["destination"] == ["Test", "East"]
+    assert json.loads(review["body"]) == TRANSLATED and "unattached" in reply["warning"]
+    cloud.session.mist_post.assert_not_called()
+    approval = {"reference": reply["reference"], "answer": "CONFIRM"}
+    assert exchange(commands, "apply", **approval) == {"ok": True, "status": "created"}
+    assert exchange(commands, "apply", **approval) == {"ok": False, "reason": "invalid_switch_review"}
+    cloud.session.mist_post.assert_called_once_with(uri=DESTINATION, body=TRANSLATED)
+    del args["allocation"]
+    restarted = SwitchCommands(Cloud(tmp_path).staging)
+    assert exchange(restarted, "result", **args) == {"ok": True, "status": "created"}
+    assert reply["reference"] not in caplog.text
+
+
+@pytest.mark.parametrize("change", ["replace", "cancel", "foreign", "extra", "spaces", "lower", "revoked"])
+def test_single_use_worker_reference(change: str, tmp_path: Path) -> None:
+    """A copied, canceled, replaced, or altered approval cannot submit the original review."""
+    cloud = Cloud(tmp_path)
+    commands = SwitchCommands(cloud.staging)
+    reference = exchange(commands, "review", **asdict(REQUEST))["reference"]
+    approval = {"reference": reference, "answer": "CONFIRM"}
+    if change == "replace":
+        assert exchange(commands, "review", **asdict(REQUEST))["reference"] != reference
+    elif change == "cancel":
+        assert exchange(commands, "cancel", reference=reference) == {"ok": True, "status": "canceled"}
+    elif change == "foreign":
+        commands = SwitchCommands(cloud.staging)
+    elif change == "extra":
+        assert exchange(commands, "apply", **approval, body=TRANSLATED)["ok"] is False
+    elif change == "revoked":
+        cloud.grant["role"] = "read"
+        assert exchange(commands, "apply", **approval) == {"ok": True, "status": "blocked"}
+    else:
+        answer = " CONFIRM" if change == "spaces" else "confirm"
+        assert exchange(commands, "apply", reference=reference, answer=answer) == {"ok": True, "status": "blocked"}
+    assert exchange(commands, "apply", **approval) == {"ok": False, "reason": "invalid_switch_review"}
+    cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("change", ["path", "identity", "site", "body", "pool", "operation", "empty", "none"])
+def test_invalid_wire_scope_precedes_discovery(change: str, tmp_path: Path) -> None:
+    """Do not forward caller-controlled paths, owners, settings, or malformed scopes."""
+    cloud = Cloud(tmp_path)
+    args = asdict(REQUEST)
+    message = {"op": "campus_switch", "name": "review", "args": args}
+    if change == "operation":
+        message["op"] = "read"
+    elif change == "site":
+        args["source"]["id"] = FLOOR
+    elif change == "pool":
+        args["allocation"]["unexpected"] = True
+    elif change in ("empty", "none"):
+        args["allocation"] = {} if change == "empty" else None
+    else:
+        args[change] = "private"
+    assert SwitchCommands(cloud.staging).run(message) == {"ok": False, "reason": "invalid_switch_request"}
+    assert cloud.paths == []
+    cloud.session.mist_post.assert_not_called()
+
+
+def test_closed_review_rejects_all_commands(tmp_path: Path) -> None:
+    """An ended login must not retain a usable reference or allow new discovery."""
+    cloud = Cloud(tmp_path)
+    commands = SwitchCommands(cloud.staging)
+    reference = exchange(commands, "review", **asdict(REQUEST))["reference"]
+    commands.close()
+    cloud.paths.clear()
+    closed = {"ok": False, "reason": "worker_closed"}
+    assert exchange(commands, "apply", reference=reference, answer="CONFIRM") == closed
+    assert exchange(commands, "review", **asdict(REQUEST)) == closed
+    assert cloud.paths == []
+    cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("answer", [None, False, {}, "X" * 129])
+def test_malformed_answer_consumes_reference(tmp_path: Path, answer: object) -> None:
+    """A malformed answer is not an implicit cancellation or permission to try again."""
+    cloud = Cloud(tmp_path)
+    commands = SwitchCommands(cloud.staging)
+    reference = exchange(commands, "review", **asdict(REQUEST))["reference"]
+    refusal = exchange(commands, "apply", reference=reference, answer=answer)
+    assert refusal == {"ok": False, "reason": "invalid_switch_request"}
+    assert exchange(commands, "apply", reference=reference, answer="CONFIRM")["reason"] == "invalid_switch_review"
+    cloud.session.mist_post.assert_not_called()
+
+
+def test_uncertain_result_and_revoked_access(tmp_path: Path) -> None:
+    """Keep the result private when the operator loses the MSP grant after an ambiguous POST."""
+    cloud = Cloud(tmp_path)
+    commands = SwitchCommands(cloud.staging)
+    scope = asdict(REQUEST)
+    del scope["allocation"]
+    assert exchange(commands, "result", **scope) == {"ok": True, "status": None}
+    reference = exchange(commands, "review", **asdict(REQUEST))["reference"]
+    cloud.session.mist_post.side_effect = requests.Timeout("private")
+    assert exchange(commands, "apply", reference=reference, answer="CONFIRM") == {"ok": True, "status": "unknown"}
+    assert exchange(commands, "review", **asdict(REQUEST)) == {"ok": False, "reason": "switch_reserved"}
+    assert exchange(commands, "result", **scope) == {"ok": True, "status": "unknown"}
+    cloud.grant["role"] = "read"
+    assert exchange(commands, "result", **scope) == {"ok": False, "reason": "switch_unavailable"}
+    cloud.session.mist_post.assert_called_once_with(uri=DESTINATION, body=TRANSLATED)
+
+
+def test_destination_subnets_extend_the_operator_exclusions(tmp_path: Path) -> None:
+    """Exclude overlaps without exposing unrelated network settings in the review."""
+    cloud = Cloud(tmp_path)
+    cloud.networks = [
+        {"org_id": LAB, "id": OTHER, "name": "private", "subnet": "172.20.1.128/25", "subnet6": "2001:db8::/64"},
+        {"org_id": LAB, "id": NEW, "name": "other", "subnet": "192.0.2.0/24"},
+    ]
+    reply = exchange(SwitchCommands(cloud.staging), "review", **asdict(REQUEST))
+    review = reply["review"]
+    assert review["exclusions"] == ["172.20.1.128/25"]
+    assert review["prefixes"] == [["10.0.0.0/24", "172.20.2.0/24"]]
+    assert json.loads(review["body"])["networks"]["users"]["subnet"] == "172.20.2.0/24"
+    assert all(value not in json.dumps(reply) for value in ("private", "192.0.2.", "2001:db8", OTHER))
+    assert cloud.paths.count(LAB_NETWORKS) == 1
+    cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("change", ["foreign", "exhausted", "unsupported", "proxy", "page", "revoked"])
+def test_network_evidence_failure_stops_the_review(change: str, tmp_path: Path) -> None:
+    """Refuse incomplete, unsafe, or unverifiable destination address inputs."""
+    cloud = Cloud(tmp_path)
+    network = {"org_id": LAB, "id": OTHER, "name": "private", "subnet": "172.20.1.0/24"}
+    if change == "foreign":
+        network["org_id"] = PROD
+    elif change == "exhausted":
+        network["subnet"] = POOL.pool
+    elif change == "unsupported":
+        network["hosts"] = "private"
+    cloud.networks.append(network)
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Distinguish an empty lab from unavailable inventory."""
+        reply = cloud.read(uri, query)
+        if uri == LAB_NETWORKS:
+            reply.proxy_error = change == "proxy"
+            if change == "page":
+                reply.headers = {}
+            if change == "revoked":
+                cloud.grant["role"] = "read"
+        return reply
+
+    cloud.session.mist_get.side_effect = read
+    reply = exchange(SwitchCommands(cloud.staging), "review", **asdict(REQUEST))
+    assert reply == {"ok": False, "reason": "switch_unavailable"}
+    cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("after", [False, True])
+def test_network_change_invalidates_review_or_verification(after: bool, tmp_path: Path) -> None:
+    """Even a change outside the proposed pool invalidates a prior inventory snapshot."""
+    cloud = Cloud(tmp_path)
+    network = {"org_id": LAB, "id": OTHER, "name": "private", "subnet": "192.0.2.0/24"}
+    review = cloud.staging.prepare(REQUEST)
+
+    def create(uri: str, body: dict[str, object]) -> SimpleNamespace:
+        """Introduce a race between submission and the independent read."""
+        cloud.networks.append(network)
+        return cloud.create(uri, body)
+
+    if after:
+        cloud.session.mist_post.side_effect = create
+    else:
+        cloud.networks.append(network)
+    assert cloud.staging.apply(review, "CONFIRM") == ("unknown" if after else "blocked")
+    assert cloud.session.mist_post.call_count == int(after)
+    assert cloud.paths.count(LAB_NETWORKS) == (3 if after else 2)
+
+
+def test_ipv6_exclusion_reaches_the_only_post(tmp_path: Path) -> None:
+    """Move the subnet and gateway together past two occupied IPv6 blocks."""
+    cloud = Cloud(tmp_path)
+    pool = Allocation("2001:db8:1::/64", "2001:db8:2::/62", "2001:db8:2::/64")
+    original = {"vlan_id": 40, "subnet6": pool.sources, "gateway6": "2001:db8:1::1"}
+    cloud.detail["networks"] = {"users": original}
+    cloud.networks = [{"id": OTHER, "org_id": LAB, "name": "lab", "subnet6": "2001:db8:2:1::/64"}]
+    mapped = {"vlan_id": 40, "subnet6": "2001:db8:2:2::/64", "gateway6": "2001:db8:2:2::1"}
+    expected = {"name": REQUEST.name, "networks": {"users": mapped}}
+
+    def create(uri: str, body: dict[str, object]) -> SimpleNamespace:
+        """Make the new template available for its independent verification."""
+        assert uri == DESTINATION and body == expected
+        cloud.target.append({"id": NEW, "org_id": LAB, **body})
+        return SimpleNamespace(status_code=200, proxy_error=False, data=cloud.target[0], next=None)
+
+    cloud.session.mist_post.side_effect = create
+    review = cloud.staging.prepare(replace(REQUEST, allocation=pool))
+    assert review.exclusions == ("2001:db8:2:1::/64",)
+    assert cloud.staging.apply(review, "CONFIRM") == "created"
+    cloud.session.mist_post.assert_called_once_with(uri=DESTINATION, body=expected)
+    assert cloud.paths.count(LAB_NETWORKS) == 3
+
+
+def test_second_network_page_requires_current_membership(tmp_path: Path) -> None:
+    """Do not follow a supplied continuation when the MSP loses the lab after page one."""
+    cloud = Cloud(tmp_path)
+    cloud.networks = [
+        {"id": str(UUID(int=number)), "org_id": LAB, "name": f"lab-{number}"} for number in range(1, 1001)
+    ]
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Remove the organization from the MSP before the next network page."""
+        reply = cloud.read(uri, query)
+        if uri == LAB_NETWORKS:
+            assert query == {"limit": "1000", "page": "1"}
+            reply.headers["X-Page-Total"] = "1001"
+            reply.next = "untrusted"
+        if uri == f"/api/v1/msps/{MSP}/orgs" and LAB_NETWORKS in cloud.paths:
+            reply.data = reply.data[:1]
+            reply.headers["X-Page-Total"] = "1"
+        return reply
+
+    cloud.session.mist_get.side_effect = read
+    with pytest.raises(ValueError):
+        cloud.staging.prepare(REQUEST)
+    assert cloud.paths[-1] == f"/api/v1/msps/{MSP}/orgs" and cloud.paths.count(LAB_NETWORKS) == 1
     cloud.session.mist_post.assert_not_called()
