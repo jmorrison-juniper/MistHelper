@@ -91,9 +91,13 @@
             elements.refreshPhase.textContent = result.current_phase || "Idle"; // Show the current bulk read.
             elements.refreshPages.textContent = pageSummary || "None"; // Show only validated page counts.
             elements.refreshTime.textContent = displayTimestamp(result.last_complete_at); // Show the latest full snapshot.
+            const disabledNotice = status === "disabled" // A missing snapshot alone does not prove the collector is disabled.
+                ? "The WAN collector is disabled. A browser reload does not collect data from Mist. " +
+                  "The dashboard requires a complete cached snapshot."
+                : "";
             elements.refreshError.textContent = result.safe_error
                 ? `Refresh failed (${result.safe_error}). The last complete snapshot remains stale.`
-                : result.notice || ""; // Keep errors bounded to the worker status contract.
+                : result.notice || disabledNotice; // Preserve specific worker notices.
         } catch {
             elements.refreshState.textContent = "Unavailable"; // Do not imply a status read succeeded.
             elements.refreshPhase.textContent = "Unavailable"; // Do not infer an active phase.

@@ -284,6 +284,33 @@ def test_offline_example_stays_labeled_when_live_overview_is_unavailable(
     ]  # The example adds no live detail or refresh request.
 
 
+def test_disabled_collector_explains_reload_without_a_snapshot(
+    page: Any, dashboard_url: str, flask_app: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify that a browser reload repeats the cache read without starting collection."""
+    from src.interfaces.portals.wan_dashboard.services import WanDashboardService  # Use the real cache read path.
+
+    cache = SimpleNamespace(get=MagicMock(return_value=None))  # Model an empty cache without Redis.
+    service = WanDashboardService(None, "org-local", cache=cache)  # Keep Mist credentials out of the test.
+    collector = MagicMock(side_effect=AssertionError("A reload must not collect Mist data."))  # Reject bulk reads.
+    monkeypatch.setattr(service, "_read_all", collector)  # Guard both page loads against collection.
+    monkeypatch.setitem(flask_app.config, "WAN_DASHBOARD_SERVICE", service)  # Use the real overview route.
+    monkeypatch.delitem(flask_app.extensions, "wan_dashboard_worker", raising=False)  # Use the disabled status.
+
+    page.goto(f"{dashboard_url}/wan-dashboard", wait_until="networkidle", timeout=15000)  # Read the empty cache.
+    expect(page.get_by_test_id("wan-refresh")).to_be_disabled()  # Keep the queue control unavailable.
+    expect(page.get_by_test_id("wan-status")).to_have_text("No complete cached snapshot is available.")
+    page.reload(wait_until="networkidle", timeout=15000)  # Repeat the operator action.
+    notice = page.get_by_test_id("wan-refresh-error")  # Check the visible explanation, not a button tooltip.
+    expect(notice).to_be_visible()  # A disabled button cannot receive keyboard focus.
+    expect(notice).to_have_text(
+        "The WAN collector is disabled. A browser reload does not collect data from Mist. "
+        "The dashboard requires a complete cached snapshot."
+    )
+    assert cache.get.call_count == 2  # Each page load reads the cache once.
+    collector.assert_not_called()  # Neither page load may start a collection.
+
+
 def test_unavailable_overview_keeps_table_state_after_filter_change(
     page: Any, dashboard_url: str, flask_app: Any
 ) -> None:
