@@ -139,6 +139,21 @@ def test_template_review_in_menu(operator: Mock, capsys: pytest.CaptureFixture[s
     operator.close_all.assert_called_once_with()
 
 
+def test_menu_refuses_existing_template(operator: Mock, capsys: pytest.CaptureFixture[str]) -> None:
+    """Do not print a partial translation when the operator reports a destination conflict."""
+    text = (
+        '{"templates":{"network_templates":[{"name":"floor","networks":{"users":{"vlan_id":40}}}],'
+        '"destination_names":{"switch":["FLOOR"]}}}'
+    )
+    answers = ["1", "operator@example.com", "10.0.0.0/24", "192.0.2.0/23", "192.0.2.0/24", "templates", text]
+    with patch("builtins.input", side_effect=answers):
+        assert main() == 1
+    terminal = capsys.readouterr().out
+    assert "The destination already has a switch template name in this plan." in terminal
+    assert "Prefix:" not in terminal and "FLOOR" not in terminal
+    operator.close_all.assert_called_once_with()
+
+
 def test_login_refusal(operator: Mock, capsys: pytest.CaptureFixture[str]) -> None:
     """Do not echo a worker failure or start a preview on a refused login."""
     operator.open.return_value = OpenedSession(False, "private-failure")

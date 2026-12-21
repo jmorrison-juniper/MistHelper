@@ -136,6 +136,13 @@ Each template can contain named `bgp_config` sessions and `routing_policies`.
 Include each referenced network and routing policy in the same template.
 The preview does not combine templates or assign one to a device.
 
+To check names, add `"destination_names":{"switch":["existing-switch"],"gateway":[]}` inside `templates` in the example.
+Supply one list for each template type in your proposal. Use `[]` for a type with no existing names.
+The preview compares names without regard to case. If you supply `FLOOR` in the switch list, the preview rejects `floor`.
+The result excludes the supplied lab lists. If you omit `destination_names`, the preview does not check existing names.
+
+Warning: Another client can use a proposed name after the check. The preview does not reserve names or write to Mist.
+
 For gateway application policies, supply `services` with `custom` subnets, `apps`, or `app_categories`.
 Each rule needs a unique name, an `allow` or `deny` action, service names, and network names in `tenants`.
 The preview preserves rule order. It does not resolve service groups, user tenants, path preferences, or variables.

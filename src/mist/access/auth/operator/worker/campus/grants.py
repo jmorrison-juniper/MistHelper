@@ -22,7 +22,7 @@ class OperatorGrants:
         self._session = session
         self._operator = operator
 
-    def current(self) -> CampusRows:
+    def current(self, *, admin_msp: str | None = None) -> CampusRows:
         """Require a successful profile read with a verified operator and current MSP privileges."""
         if self._operator.msp_operator is not True:
             raise AccessDenied
@@ -33,6 +33,10 @@ class OperatorGrants:
         self._verify(response.data)
         grants = PrivilegeRules(IdentifierRules()).grants(response.data["privileges"])
         names = MspGrant.names(grants)
+        if admin_msp is not None:
+            roles = {grant.role for grant in grants if grant.msp_id.lower() == admin_msp}
+            if roles != {"admin"}:  # An unrelated grant cannot authorize this destination.
+                raise AccessDenied
         LOGGER.debug("Verified %d distinct campus MSP grants.", len(names))
         return CampusRows(tuple(names.items()))
 

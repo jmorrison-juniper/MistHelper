@@ -98,7 +98,7 @@ An operator follows detailed progress in the CLI or web portal and receives a re
 - **FR-012**: The system MUST restrict writes to the selected destination organization and permitted destination objects.
 - **FR-013**: The system MUST NOT overwrite, delete, reassign, or modify existing destination resources, including shared resources and management connectivity.
 - **FR-014**: The system MUST detect destination conflicts before confirmation and recheck relevant destination state immediately before each write.
-- **FR-015**: The system MUST prevent concurrent operations from silently creating conflicting resources. It MUST stop where atomic conflict prevention cannot be demonstrated.
+- **FR-015**: The system MUST disclose the risk of another write between the last check and creation. The owner accepts this risk. The system MUST refuse known conflicts, submit once, and verify the result. An ambiguous result MUST stop dependent work.
 - **FR-016**: The system MUST display the source, destination, selected scope, proposed changes, conflicts, and risks before accepting exact typed `CONFIRM`.
 - **FR-017**: The system MUST bind confirmation to the reviewed plan, operator, destination, and current evidence. A changed plan requires a new review and confirmation.
 - **FR-018**: The system MUST reject absent, malformed, incomplete, stale, or unauthorized evidence before any affected write.
@@ -142,4 +142,4 @@ The implementation plan MUST enumerate each verified `mistapi` method and the su
 - The first release is limited to resources with verified SDK contracts and complete dependency and translation coverage.
 - Existing destination resources are never reused in a way that changes them. A clone may be incomplete when safe creation is impossible.
 - Reference-design analysis is advisory and may be unavailable when its evidence is insufficient.
-- The user authorizes live Mist GET requests for testing. Do not send live Mist write requests.
+- The owner authorizes live work. Each live change still requires a specific lab target, a current review, and exact `CONFIRM`.

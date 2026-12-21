@@ -14,7 +14,7 @@ Build a shared, schema-driven clone workflow for the CLI and web portal. Separat
 
 **Storage**: Use only an established protected operational store if durable jobs require it. Define retention, recovery, ownership, and verified persistence before use.
 
-**Testing**: Use simulated Mist responses for unit, integration, contract, and browser tests. The user authorizes live Mist GET requests. Do not send live Mist write requests.
+**Testing**: Use simulated Mist responses for unit, integration, contract, and browser tests. For a live change, use the reviewed lab target and exact `CONFIRM`.
 
 **Target Platform**: Windows, macOS, Linux, and the existing Podman deployment.
 
@@ -37,7 +37,7 @@ Build a shared, schema-driven clone workflow for the CLI and web portal. Separat
 - No source write or unverified destination write is permitted. Preserve the existing destructive-operation registry and portal gate.
 - Place product output under `data/` and test evidence under `test-artifacts/`.
 - Use a Conventional Commit subject. The remote CI check is part of the requested delivery.
-- **Gate not yet passed**: The candidate create operations lack verified atomic conflict semantics. Do not enable a write for an affected resource until the contract is proven.
+- Disclose the accepted concurrent write risk. Recheck each target immediately before creation. Verify the result without a second submission.
 - **Gate not yet passed**: Attaching a fabric to an existing site or device may modify an existing resource. This conflicts with the no-overwrite requirement unless a safe, create-only path is demonstrated.
 - **Gate not yet passed**: Open pull request #4208 changes `web_portal/app.py` and `src/foundation/support/refactors/initialize_mist_session.py`. Do not edit those files without a handover.
 
@@ -52,7 +52,7 @@ The `domain.plan` package keeps the existing draft in `__init__.py`.
 The move from `domain/plan.py` preserves the logger name and the `__module__` values.
 The package holds the action, review, and approval schemas and a simulator for tests.
 Only the simulator can consume a rehearsal approval. It has no SDK, network client, or write callback.
-This work exercises the decision rules while issue #5065 blocks live creation.
+This work exercises the decision rules separately from the SDK. Issue #5065 tracks destination controls and attachment limits.
 
 The feature record contains `spec.md`, `plan.md`, `tasks.md`, and supporting artifacts under `design/`.
 
@@ -153,7 +153,7 @@ worker. Its result remains incomplete and does not authorize writes.
 3. Implement source-only discovery and destination inventory with bounded reads. Record the provenance and freshness of each observation.
 4. Implement deterministic address mapping and dependency analysis. Reject unknown address-bearing fields and unverified external routes.
 5. Implement a read-only plan and both review interfaces. Do not expose an apply control until the write gates pass.
-6. Implement create-only destination adapters for resources whose SDK contracts prove isolation and collision safety. Recheck evidence before each write.
+6. Start with a new, unattached switch template. Recheck ownership, source settings, and destination inventory before one submission. Verify the new identifier, name, and settings.
 7. Bind exact confirmation to the operator, destination, selected scope, plan fingerprint, and evidence. Serialize conflicting jobs.
 8. Implement durable per-action outcomes and stop dependent work after a failure or unknown response.
 9. Add integration, negative, concurrency, browser, and secret-redaction tests. Verify both interfaces.

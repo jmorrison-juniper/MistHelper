@@ -26,7 +26,7 @@ each scoped read. A validated list does not prove that the server returned an at
 
 Timeouts, cancellation, and worker termination must prevent a late reply from becoming selection
 evidence. The interfaces must show the failure and must not accept a partial selection as a plan.
-The worker must expose no write command. Selection and projected reads cannot authorize a write.
+The selection commands must expose no write operation. Selection and projected reads cannot authorize a write.
 
 The operator process disables SDK output before login and again before each GET request.
 Menu 310 and the Operations portal use a private operator session for manual address, EVPN, network, and gateway previews.
@@ -43,6 +43,8 @@ Preserve the pair order. Do not interpret a match as a device assignment.
 Each service policy must name supplied services and local network tenants. Preserve the policy order.
 These records do not establish the inheritance order, device compatibility, or destination ownership.
 Each network reference must match one supplied network. This check does not prove live inventory completeness.
+Optional `templates.destination_names` lists existing names by `switch` or `gateway`. Require exactly the proposed families.
+Compare normalized names without regard to case. Do not include these lists in the translated settings.
 The current SDK-backed selector is not available to operators.
 The `worker.campus` reader accepts `op=campus`, one `name`, and one `args` object.
 The operator worker does not yet dispatch these commands. They are available only in synthetic tests.
@@ -76,7 +78,18 @@ The CLI and portal show the full review before accepting exact `CONFIRM`. Approv
 
 ## Execution
 
-The source adapter exposes read operations only. The destination adapter exposes only verified create operations. A destination operation cannot run when object isolation, conflict detection, atomicity, permission, or address safety is unknown. A fresh read does not substitute for an atomic server guarantee.
+The source adapter exposes read operations only. The destination adapter exposes only verified create operations. A destination operation cannot run when object isolation, conflict detection, permission, or address safety is unknown.
+
+Warning: Another client can create a conflicting resource after the final check. Mist does not guarantee an atomic check and create.
+The owner accepts this risk. Show the warning before confirmation. Compare the current inventory with the reviewed inventory immediately before each submission.
+Disable automatic retries and redirects. Verify a new identifier and an unambiguous name in the destination list.
+Read the new resource and compare its supported settings with the reviewed settings. Never delete or repair a conflicting resource automatically.
+
+The first operation copies one directly assigned switch template with matching derived evidence.
+Require separate source and destination organizations and sites under one selected MSP.
+Use a new `lab-` name. Translate only supported fields through the same address planner as the preview.
+Do not attach the template or modify any existing site, device, or shared template.
+The operator must verify connectivity and address use separately before any later attachment.
 
 An operation failure blocks its dependents. An uncertain result blocks retries and dependents until reconciliation establishes the destination state. Independent actions continue only when their evidence remains valid.
 
