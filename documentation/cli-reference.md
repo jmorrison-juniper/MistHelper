@@ -94,6 +94,14 @@ The preview uses one map for EVPN, reachable networks, and the selected template
 The preview translates supported template routing policies and LAN BGP peers. It preserves BFD settings.
 It does not read device overrides. Without a pool, the comparison shows template IDs only.
 
+For gateway application policies, select `1,4,5,7` and supply the pool and protected prefixes.
+The preview includes services that the assigned gateway template references, even if you omit component `7`.
+It preserves rule order, explicit allow and deny actions, application names, and application categories.
+It translates each custom service subnet inside the address map. An unmapped subnet stops the preview.
+The worker requires one complete source service list of up to 1000 entries and at most 256 referenced services.
+The preview does not include unrelated organization policies or services.
+If a template depends on these services, the CLI shows the preview without a creation prompt.
+
 To finish after the preview, enter `-` at the name prompt.
 For a separate review, enter a new name that starts with `lab-`.
 The CLI repeats the comparison and checks the proposed templates against the address map.

@@ -40,6 +40,7 @@
         "api.v1.sites.evpn_topologies.listSiteEvpnTopologies",
         "api.v1.sites.evpn_topologies.getSiteEvpnTopology",
         "api.v1.orgs.networks.listOrgNetworks",
+        "api.v1.orgs.services.listOrgServices",
         "api.v1.sites.gatewaytemplates.listSiteGatewayTemplatesDerived",
         "api.v1.sites.networktemplates.listSiteNetworkTemplatesDerived",
         "api.v1.sites.sitetemplates.listSiteSiteTemplatesDerived",

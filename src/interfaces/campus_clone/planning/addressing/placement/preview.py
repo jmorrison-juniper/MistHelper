@@ -178,7 +178,7 @@ class FabricPool:
         blocked = self._exclusions(lab_ranges)
         document: dict[str, object] = {"fabric": {"options": options, "networks": records}}
         if templates:
-            document["templates"] = {item.collection: [item.record()] for item in templates}
+            document["templates"] = AssignedTemplate.document(templates)
         preview = LabPreview.build(",".join(prefixes), self.pool, blocked, "")
         return preview.with_routing(json.dumps(document, allow_nan=False))
 

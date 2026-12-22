@@ -109,12 +109,13 @@ class TemplateReport:
         identifier = CampusRequest.identifier(reply["id"])
         if reply["collection"] != collection or assignment.direct != identifier or assignment.derived != (identifier,):
             raise ValueError("The source template assignment changed.")
-        return AssignedTemplate.checked(identifier, collection, CampusRows.bounded(reply)["settings"])
+        settings = CampusRows.bounded(reply)["settings"]
+        return AssignedTemplate.checked(identifier, collection, settings, reply["services"])
 
     @staticmethod
     def _require_site(reply: object, site: SiteScope) -> None:
         """Refuse another site's settings or a claim of complete configuration."""
-        fields = {"ok", "complete", "org_id", "site_id", "id", "collection", "settings"}
+        fields = {"ok", "complete", "org_id", "site_id", "id", "collection", "settings", "services"}
         if (
             not isinstance(reply, dict)
             or set(reply) != fields

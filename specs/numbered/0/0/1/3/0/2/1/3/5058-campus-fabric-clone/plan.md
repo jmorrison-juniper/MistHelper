@@ -212,6 +212,11 @@ For T068, read all device types at the selected lab site with the existing bound
 Protect explicit AP and switch management ranges and switch and gateway out-of-band ranges, including the second gateway node.
 Use the same projection for the fabric preview, review, final check, and independent verification.
 Never treat a configured address as proof of the current management route. Require operator exclusions for unreported routes.
+
+For T069, use the organization service list only when a selected gateway template names service policies.
+Require a complete page and current assignment before and after the GET.
+Keep only referenced services. Use existing policy, tenant, and address rules in both interfaces.
+Do not infer a new source network from a service match. Do not offer creation without verified lab services.
 Refuse missing or unsupported options. Treat changes after submission as an unknown outcome.
 
 1. Verify SDK signatures, authentication, resource schemas, dependency closure, destination mutation semantics, and available atomic create protection.

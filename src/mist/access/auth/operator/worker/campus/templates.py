@@ -13,6 +13,7 @@ from mistapi.api.v1.sites.networktemplates import listSiteNetworkTemplatesDerive
 from mistapi.api.v1.sites.sites import getSiteInfo
 from mistapi.api.v1.sites.sitetemplates import listSiteSiteTemplatesDerived
 
+from src.interfaces.campus_clone.discovery.inventory_pages.composition import NetworkInventoryComposition
 from src.interfaces.campus_clone.discovery.site.derived_templates import (
     DerivedTemplateDiscovery,
     DerivedTemplateInventory,
@@ -24,6 +25,7 @@ from src.interfaces.campus_clone.discovery.site.template_references import (
 )
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.composition import AssignedTemplate
+from src.interfaces.campus_clone.planning.composition.services import ServiceDependencies
 from src.interfaces.campus_clone.planning.composition.templates import TemplateFields
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
@@ -212,23 +214,50 @@ class TemplateReads:
 
     def _assigned(self, request: CampusRequest) -> dict[str, object]:
         """Reject inherited ambiguity and changed assignments before returning a fixed projection."""
+        initial = self._references(*request.scope)
+        identifier, settings, projection = self._settings(request, initial)
+        services = self._services(request, initial, settings)
+        if services and self._settings(request, initial)[2] != projection:
+            raise AccessDenied
+        collection = "network_templates" if request.name == "switch_plan" else "gateway_templates"
+        plan = AssignedTemplate.checked(identifier, collection, settings, services)
+        if self._references(*request.scope) != initial:
+            raise AccessDenied
+        return request.site_report(
+            {"id": identifier, "collection": plan.collection, "settings": plan.record(), "services": services}
+        )
+
+    def _settings(self, request: CampusRequest, initial: SiteTemplateReferences) -> tuple[str, dict[str, object], str]:
+        """Check both template records against the original assignment on each side of the service read."""
         msp, organization, site = request.scope
         scope = SiteScope(organization, site)
         switch = request.name == "switch_plan"
         field = "networktemplate_id" if switch else "gatewaytemplate_id"
-        initial = self._references(msp, organization, site)
         assignment = next(item for item in initial.references if item.field_name == field)
         identifier = CampusRequest.identifier(assignment.template_id)
         rows = LabTemplates.records(self.session, scope, assignment)
         if len(rows) != 1 or rows[0][0] != identifier or self._references(msp, organization, site) != initial:
             raise AccessDenied
         settings = Record.settings(Record.template(self.session, scope, identifier, switch=switch))
-        Record.check_derived(rows[0][1], settings)
-        collection = "network_templates" if switch else "gateway_templates"
-        plan = AssignedTemplate.checked(identifier, collection, settings)
+        derived = Record.check_derived(rows[0][1], settings)
+        projection = json.dumps((identifier, settings, derived), sort_keys=True, allow_nan=False)
+        return identifier, settings, projection
+
+    def _services(
+        self, request: CampusRequest, initial: SiteTemplateReferences, settings: dict[str, object]
+    ) -> list[dict[str, object]]:
+        """Avoid an organization lookup until the assigned gateway requires a dependency."""
+        names = ServiceDependencies.references(settings)
+        if not names:
+            return []
+        msp, organization, site = request.scope
+        if request.name != "gateway_plan" or self._references(msp, organization, site) != initial:
+            raise AccessDenied
+        inventory = NetworkInventoryComposition(self.session)
+        records = inventory.services(SiteScope(organization, site), names)
         if self._references(msp, organization, site) != initial:
             raise AccessDenied
-        return request.site_report({"id": identifier, "collection": collection, "settings": plan.record()})
+        return [Record.settings(row) for row in records]
 
     def template_prefixes(self, request: CampusRequest) -> dict[str, object]:
         """Release only the validated lab prefixes under the selected MSP grant."""
