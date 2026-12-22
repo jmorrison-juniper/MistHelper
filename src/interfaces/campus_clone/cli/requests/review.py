@@ -2,7 +2,7 @@
 
 import json
 import logging
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
 from ipaddress import ip_network
 
 from src.foundation.support.utils.input_utils import InputUtils
@@ -13,7 +13,7 @@ from src.interfaces.campus_clone.planning.routing.network import NetworkFields
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows
 from src.mist.access.auth.operator.worker.campus.staging.commands import Decision, SwitchCommand
-from src.mist.access.auth.operator.worker.campus.staging.schema import SwitchRequest, SwitchReview
+from src.mist.access.auth.operator.worker.campus.staging.schema import PairedReview, SwitchRequest, SwitchReview
 
 LOGGER = logging.getLogger(__name__)
 
@@ -84,31 +84,39 @@ class SwitchDisplay:
 
     reference: str
     review: SwitchReview
+    gateway: SwitchReview | None = None
 
     @classmethod
-    def parse(cls, request: SwitchRequest, reply: object) -> SwitchDisplay:
+    def parse(cls, request: SwitchRequest, reply: object, *, paired: bool = False) -> SwitchDisplay:
         """Accept a complete, bounded reply for this exact request or return no private detail."""
         LOGGER.info("Checking the private %s review.", request.family)
         try:
-            envelope = SwitchCommand.fields(reply, {"ok", "reference", "review", "warning"})
+            keys = {"ok", "reference", "review", "warning"}
+            envelope = SwitchCommand.fields(reply, keys | {"gateway"} if paired else keys)
             CampusRows.bounded(envelope)
-            if envelope["ok"] is not True or envelope["warning"] != SwitchReview.warning:
+            warning = PairedReview.warning if paired else SwitchReview.warning
+            if envelope["ok"] is not True or envelope["warning"] != warning:
                 raise ValueError("The template review is incomplete.")
             reference = Decision.parse("cancel", {"reference": envelope["reference"]}).reference
-            data = SwitchCommand.fields(envelope["review"], {field.name for field in fields(SwitchReview)})
-            if data["request"] != asdict(request):
-                raise ValueError("The template scope changed.")
-            review = cls._verified(request, data)
+            if reference.startswith("pair-") != paired:
+                raise ValueError("The review size changed.")
+            review = cls._verified(request, envelope["review"])
+            gateway = cls._verified(replace(request, family="gateway"), envelope["gateway"]) if paired else None
+            if gateway is not None:
+                PairedReview(review, gateway)
         except (ValueError, TypeError, RecursionError):
             LOGGER.error("Rejected an inconsistent %s review.", request.family)
         else:
             LOGGER.debug("Checked %d prefix pairs for the template review.", len(review.prefixes))
-            return cls(reference, review)
+            return cls(reference, review, gateway)
         raise PreviewError(f"Cannot verify the {request.family} review. Start a new review.")
 
     @staticmethod
-    def _verified(request: SwitchRequest, data: dict[str, object]) -> SwitchReview:
+    def _verified(request: SwitchRequest, raw: object) -> SwitchReview:
         """Do not trust supplied address pairs, source identifiers, or translated addresses."""
+        data = SwitchCommand.fields(raw, {field.name for field in fields(SwitchReview)})
+        if data["request"] != asdict(request):
+            raise ValueError("The template scope changed.")
         template = ReviewFields.pair(data["source_template"])
         CampusRequest.identifier(template[0])
         exclusions = data["exclusions"]
@@ -126,12 +134,12 @@ class SwitchDisplay:
         )
 
     def lines(self) -> tuple[str, ...]:
-        """Show both owners, all proposed changes, and the limits of this one submission."""
+        """Show both owners and each proposed body before the single decision."""
         review = self.review
         request = review.request
         source, target = request.source, request.destination
         origin = f"assigned {request.family} template" if request.allocation.sources == "auto" else "manual"
-        return (
+        lines = (
             f"MSP: {request.msp}",
             f"Source: {review.source[0]} ({source.org_id}) / {review.source[1]} ({source.site_id})",
             f"Destination: {review.destination[0]} ({target.org_id}) / {review.destination[1]} ({target.site_id})",
@@ -147,7 +155,18 @@ class SwitchDisplay:
             *(f"Prefix: {original} -> {lab}" for original, lab in review.prefixes),
             "Exact settings:",
             review.body,
-            review.warning,
+        )
+        if self.gateway is None:
+            return (*lines, review.warning)
+        identifier, name = self.gateway.source_template
+        return (
+            *lines,
+            f"Source gateway template: {name} ({identifier})",
+            f"Create one unattached gateway template: {request.name}",
+            "Use the same prefix map. Check the switch first. Skip the gateway after a failed check or unknown result.",
+            "Exact gateway settings:",
+            self.gateway.body,
+            PairedReview.warning,
         )
 
     def terminal(self, *, dry_run: bool = False) -> dict[str, object]:
@@ -157,7 +176,8 @@ class SwitchDisplay:
         if dry_run:
             print("Dry run. The worker will discard this review without a submission.")
             return self.decision(self.reference, "")
-        answer = InputUtils.safe_input("Type CONFIRM to create the template: ", context="campus", exact_terminal=True)
+        target = "both templates" if self.gateway else "the template"
+        answer = InputUtils.safe_input(f"Type CONFIRM to create {target}: ", context="campus", exact_terminal=True)
         return self.decision(self.reference, answer)
 
     @staticmethod

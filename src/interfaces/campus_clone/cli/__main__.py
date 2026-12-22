@@ -12,7 +12,7 @@ from src.foundation.support.utils.input_utils import InputUtils
 from src.interfaces.campus_clone.cli.requests.component_selection import ComponentSelectionCli
 from src.interfaces.campus_clone.cli.requests.device_selection import DeviceSelectionCli
 from src.interfaces.campus_clone.cli.requests.directory import Choices, PreviewDirectory
-from src.interfaces.campus_clone.cli.requests.switch import SwitchFlow, SwitchOutcome
+from src.interfaces.campus_clone.cli.requests.switch import SwitchFlow
 from src.interfaces.campus_clone.cli.validation import ChoiceValidator, SelectionValidationError
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import CampusScope
 from src.interfaces.campus_clone.domain.device_selection import DeviceRequest, DeviceSelector
@@ -107,10 +107,11 @@ class CampusConsole:
         directory.require_access()
         print("MSP access verified. Use one IP family. Separate entries with commas. An empty answer cancels.")
         print("Enter sites for preview labels. Enter switch or gateway to review one unattached lab template.")
+        print("Enter pair to review both unattached templates with the same name and address map.")
         print("Enter result for a switch result or gateway-result for a gateway result.")
         print("Enter devices to compare source and lab device counts by type and model without changes.")
-        sources = cls.ask("Source prefixes (1 to 32), sites, devices, switch, gateway, result, or gateway-result: ")
-        if sources in ("devices", "switch", "gateway", "result", "gateway-result"):
+        sources = cls.ask("Source prefixes (1-32), sites, devices, switch, gateway, pair, result, or gateway-result: ")
+        if sources in ("devices", "switch", "gateway", "pair", "result", "gateway-result"):
             SwitchConsole.run(directory, sources, dry_run=dry_run)
             return
         selection = cls.select(directory) if sources == "sites" else ()
@@ -194,7 +195,7 @@ class InventoryConsole:
         if "networks" in components.components:
             print("Reading both organization network lists. Checking routing references and conflicts.")
         if pool:
-            print("Checking the lab site EVPN pools and direct and inherited switch networks before allocation.")
+            print("Checking lab EVPN pools, switch and gateway subnets, and router IDs before allocation.")
         if {"switch_templates", "gateway_templates"}.intersection(components.components):
             print("Reading direct and derived template IDs at both sites.")
         for line in flow.compare(survey, request, components.components, pool):
@@ -229,27 +230,28 @@ class SwitchConsole:
             InventoryConsole().compare(flow, sites)
             return
         family = "gateway" if operation in ("gateway", "gateway-result") else "switch"
-        name = CampusConsole.ask(f"Lab {family} template name (starts with lab-): ")
+        label = "switch and gateway" if operation == "pair" else family
+        name = CampusConsole.ask(f"Lab {label} template name (starts with lab-): ")
         scope = SwitchScope(sites.msp, sites.source, sites.destination, name, family=family)
-        if operation in ("switch", "gateway"):
+        if operation in ("switch", "gateway", "pair"):
             allocation = Allocation(
                 CampusConsole.ask("Source prefixes (1 to 32) or auto for explicit template subnets: "),
                 CampusConsole.ask("Lab pool (one prefix): "),
                 CampusConsole.ask("Protected prefixes, including all lab management and transit routes: "),
             )
             scope = SwitchRequest(scope.msp, scope.source, scope.destination, scope.name, allocation, family=family)
-            print(f"Reading the source {family} template. Checking the lab networks, assignments, and template names.")
-        result = flow.inspect(scope)
+            print(f"Reading the source {label} settings. Checking lab networks, assignments, and template names.")
+        result = flow.inspect(scope, paired=operation == "pair")
         if isinstance(result, str):
             print(result)
             return
         decision = result.terminal(dry_run=dry_run)
         if decision["name"] == "apply":
-            print("Checking the lab again before one submission. If interrupted, check the saved result.")
+            print("Checking the lab before each submission. If interrupted, check the saved results.")
         outcome = flow.submit(decision)
-        if outcome not in (SwitchOutcome.MESSAGES["created"], SwitchOutcome.MESSAGES["canceled"]):
-            raise PreviewError(outcome)
-        print(outcome)
+        if not outcome.successful:
+            raise PreviewError(outcome.text)
+        print(outcome.text)
 
 
 def main(*, dry_run: bool = False) -> int:

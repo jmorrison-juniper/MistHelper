@@ -13,6 +13,7 @@ from src.mist.access.auth.operator.worker.campus.staging import READ_ERRORS, STO
 from src.mist.access.auth.operator.worker.campus.staging.history import ReservedTemplate
 from src.mist.access.auth.operator.worker.campus.staging.schema import (
     Allocation,
+    PairedReview,
     SwitchRequest,
     SwitchReview,
     SwitchScope,
@@ -33,7 +34,9 @@ class Decision:
         """Keep the exact answer, including spaces, for the final confirmation check."""
         fields = {"reference", "answer"} if name == "apply" else {"reference"}
         reference = args.get("reference")
-        if set(args) != fields or not isinstance(reference, str) or not re.fullmatch("[0-9a-f]{64}", reference):
+        if set(args) != fields or not isinstance(reference, str):
+            raise ValueError("Invalid decision fields.")
+        if not re.fullmatch("(?:pair-)?[0-9a-f]{64}", reference):
             raise ValueError("Invalid switch review reference.")
         if name == "cancel":
             return cls(reference, None)
@@ -47,6 +50,18 @@ class Decision:
         return secrets.compare_digest(self.reference, reference)
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class PairRequest:
+    """Use one set of address inputs and never accept a second target from a client."""
+
+    switch: SwitchRequest
+
+    def __post_init__(self) -> None:
+        """Reject an ambiguous first action before a worker reads either organization."""
+        if self.switch.family != "switch":
+            raise ValueError("Start a paired review with the switch request.")
+
+
 class SwitchCommand:
     """Use the same strict request parser at both ends of the private pipe."""
 
@@ -58,24 +73,25 @@ class SwitchCommand:
         return value
 
     @classmethod
-    def parse(cls, message: object) -> SwitchScope | Decision:
-        """Permit only the four private switch operations."""
+    def parse(cls, message: object) -> SwitchScope | Decision | PairRequest:
+        """Permit only the named template operations."""
         command = cls.fields(message, {"op", "name", "args"})
         name, args = command["name"], command["args"]
         if command["op"] != "campus_switch" or not isinstance(args, dict):
             raise ValueError("Invalid switch command.")
         if name in ("apply", "cancel"):
             return Decision.parse(name, args)
-        if name not in ("review", "result"):
+        if name not in ("review", "pair_review", "result"):
             raise ValueError("Unknown switch command.")
         fields = {"msp", "source", "destination", "name", "family"}
-        cls.fields(args, fields | {"allocation"} if name == "review" else fields)
+        cls.fields(args, fields if name == "result" else fields | {"allocation"})
         source = SiteScope(**cls.fields(args["source"], {"org_id", "site_id"}))
         target = SiteScope(**cls.fields(args["destination"], {"org_id", "site_id"}))
         if name == "result":
             return SwitchScope(args["msp"], source, target, args["name"], family=args["family"])
         allocation = Allocation(**cls.fields(args["allocation"], {"sources", "pool", "protected"}))
-        return SwitchRequest(args["msp"], source, target, args["name"], allocation, family=args["family"])
+        request = SwitchRequest(args["msp"], source, target, args["name"], allocation, family=args["family"])
+        return PairRequest(request) if name == "pair_review" else request
 
 
 class SwitchCommands:
@@ -84,7 +100,7 @@ class SwitchCommands:
     def __init__(self, staging: SwitchStaging) -> None:
         """Bind the reference and the pending review to the same login lifetime."""
         self._staging = staging
-        self._pending: tuple[str, SwitchReview] | None = None
+        self._pending: tuple[str, SwitchReview | PairedReview] | None = None
         self._lock = Lock()
         self._closed = False
 
@@ -110,7 +126,7 @@ class SwitchCommands:
             try:
                 if isinstance(command, Decision):
                     reply = self._decide(command)
-                elif isinstance(command, SwitchRequest):
+                elif isinstance(command, (SwitchRequest, PairRequest)):
                     reply = self._prepare(command)
                 else:
                     reply = {"ok": True, "status": self._staging.result(command)}
@@ -124,14 +140,19 @@ class SwitchCommands:
                 LOGGER.error("The template command failed with %s.", type(error).__name__)
                 return {"ok": False, "reason": "switch_unavailable"}
 
-    def _prepare(self, command: SwitchRequest) -> dict[str, object]:
+    def _prepare(self, command: SwitchRequest | PairRequest) -> dict[str, object]:
         """Publish a reference only when the entire translated review fits in one reply."""
         self._pending = None
-        review = self._staging.prepare(command)
+        review: SwitchReview | PairedReview
         reference = secrets.token_hex(32)
-        reply = CampusRows.bounded(
-            {"ok": True, "reference": reference, "warning": review.warning, "review": asdict(review)}
-        )
+        if isinstance(command, PairRequest):
+            review = self._staging.prepare_pair(command.switch)
+            reference = "pair-" + reference
+            fields = {"review": asdict(review.switch), "gateway": asdict(review.gateway)}
+        else:
+            review = self._staging.prepare(command)
+            fields = {"review": asdict(review)}
+        reply = CampusRows.bounded({"ok": True, "reference": reference, "warning": review.warning, **fields})
         self._pending = reference, review
         return reply
 
@@ -144,6 +165,8 @@ class SwitchCommands:
             return {"ok": False, "reason": "invalid_switch_review"}
         if command.answer is None:
             self._staging.discard()
-            LOGGER.info("Canceled the pending %s review.", pending[1].request.family)
+            LOGGER.info("Canceled the pending template review.")
             return {"ok": True, "status": "canceled"}
+        if isinstance(pending[1], PairedReview):
+            return {"ok": True, **self._staging.apply_pair(pending[1], command.answer)}
         return {"ok": True, "status": self._staging.apply(pending[1], command.answer)}

@@ -180,6 +180,12 @@ Require one direct assignment and matching derived settings. Use the existing ga
 Read both lab template families before each submission. Reject any unsupported destination settings rather than omit a possible management subnet.
 Keep switch reservation keys unchanged. Separate gateway reservations and results from switch records.
 
+For a paired review, use one name in two independent collections. Use one deadline and the same prefix map.
+Require both assignments and both name checks before approval. Repeat both checks before the first submission.
+After a verified switch creation or a definite rejection, recheck the independent gateway before its submission.
+If the first result is uncertain or a check fails, skip the gateway. Never remove a successful template.
+Keep single-template results available through the original private history commands.
+
 Use the read-only `model` from `listSiteDevices` for the device comparison.
 The `device_ap`, `device_gateway`, and `device_switch` schemas define this field in the Mist OpenAPI document.
 Compare counts by type and exact model without extra SDK requests. Do not use the counts to assign devices.

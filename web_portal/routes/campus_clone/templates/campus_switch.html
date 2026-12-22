@@ -22,11 +22,11 @@
   </section>
   <input type="hidden" name="reference" value="{{ switch.review.reference }}">
   <input type="hidden" name="review_proof" value="{{ proof }}">
-  <label class="form-label" for="campus-switch-answer">Type CONFIRM to create this template. Any other answer cancels the review.</label>
+  <label class="form-label" for="campus-switch-answer">Type CONFIRM to create {{ "both templates" if switch.review.gateway else "this template" }}. Any other answer cancels the review.</label>
   <input class="form-control mb-3" id="campus-switch-answer" data-testid="campus-switch-answer"
          name="answer" maxlength="128" spellcheck="false" autocapitalize="off">
   <button class="btn btn-secondary" type="submit" name="switch" value="cancel" data-testid="campus-switch-cancel">Cancel review</button>
-  <button class="btn btn-danger" type="submit" name="switch" value="apply" data-testid="campus-switch-apply">Create one unattached template</button>
+  <button class="btn btn-danger" type="submit" name="switch" value="apply" data-testid="campus-switch-apply">{{ "Create two unattached templates" if switch.review.gateway else "Create one unattached template" }}</button>
   {% elif not switch.msp %}
   {{ select_choice("msp", "MSP that manages both organizations", switch.choices) }}
   <button class="btn btn-primary" type="submit" name="switch" value="organizations" data-testid="campus-switch-organizations">Read organizations</button>
@@ -47,7 +47,7 @@
   <p>This read-only report needs only the two sites. Leave the template and address fields empty.</p>
   <button class="btn btn-outline-primary mb-3" type="submit" name="switch" value="devices"
           formnovalidate data-testid="campus-devices">Read both device lists</button>
-  <h2 class="h5">Review an unattached switch or standalone gateway template</h2>
+  <h2 class="h5">Review a switch template, a standalone gateway template, or both</h2>
   <label class="form-label" for="campus-switch-name">New template name (lab- followed by a letter or number, then letters, numbers, hyphens, or underscores)</label>
   <input class="form-control mb-3" id="campus-switch-name" data-testid="campus-switch-name" name="name" required maxlength="63">
   <p>For a saved result, leave the address fields empty. Use the same account, sites, and template name.</p>
@@ -62,6 +62,8 @@
   <button class="btn btn-outline-primary" type="submit" name="switch" value="result" data-testid="campus-switch-result">Check switch result</button>
   <button class="btn btn-primary" type="submit" name="switch" value="gateway_review" data-testid="campus-gateway-prepare">Review gateway template</button>
   <button class="btn btn-outline-primary" type="submit" name="switch" value="gateway_result" data-testid="campus-gateway-result">Check gateway result</button>
+  <p class="mt-3">For both templates, use the same new name and address map. If the subnet lists differ, enter the combined source list instead of <code>auto</code>.</p>
+  <button class="btn btn-primary" type="submit" name="switch" value="pair_review" data-testid="campus-pair-prepare">Review both templates</button>
   {% endif %}
   {% endif %}
   {% if not switch.review %}<a class="btn btn-link" href="{{ url_for('.preview') }}" data-testid="campus-switch-back">Return to the address preview</a>{% endif %}

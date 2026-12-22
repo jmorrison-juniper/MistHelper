@@ -208,6 +208,11 @@ The assignment distinguishes a missing field from an explicit null and an assign
 The worker compares the full snapshot before submission. Only the same worker can consume the original review within 300 seconds.
 The pending review does not survive a restart. The review never authorizes a site or device assignment.
 
+`PairedReview` binds two `SwitchReview` records with identical scopes, labels, lab names, exclusions, and prefix pairs.
+The second request changes only the family. The worker requires equal lab evidence and assignment states across the two snapshots.
+One reference consumes both snapshots. The pair has one deadline and separate durable results for each submission.
+An unattempted action has no new submission record. A skipped gateway does not replace a previous result.
+
 ## Discovered network and address evidence
 
 `NetworkObservation` holds an ID, name, optional VLAN, explicit prefixes, and immutable settings for a comparison.

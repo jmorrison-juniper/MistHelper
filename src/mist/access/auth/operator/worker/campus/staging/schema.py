@@ -1,7 +1,7 @@
 """Keep the reviewed template family and its two site scopes immutable inside one worker."""
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import ClassVar
 
 from src.interfaces.campus_clone.discovery.evpn.schemas.records.topology import EvpnTopologyDetail
@@ -73,6 +73,29 @@ class SwitchReview:
         "Warning: Another client can create a conflicting template after the final check. "
         "This operation creates one unattached template. It does not verify lab connectivity."
     )
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class PairedReview:
+    """Require the same address map and scope at both ends of the private pipe."""
+
+    switch: SwitchReview
+    gateway: SwitchReview
+    warning: ClassVar[str] = (
+        "Warning: Another client can create a conflict after each check. "
+        "The two creations are independent. One can succeed without the other. "
+        "Neither template changes a site assignment or verifies lab connectivity."
+    )
+
+    def __post_init__(self) -> None:
+        """Only the template family and its own source and destination settings can differ."""
+        first, second = self.switch, self.gateway
+        if first.request.family != "switch" or second.request != replace(first.request, family="gateway"):
+            raise ValueError("The two template requests do not match.")
+        if (first.source, first.destination) != (second.source, second.destination):
+            raise ValueError("The organization or site labels changed.")
+        if first.prefixes != second.prefixes or first.exclusions != second.exclusions:
+            raise ValueError("The two address plans do not match.")
 
 
 @dataclass(frozen=True, slots=True, repr=False)

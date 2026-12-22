@@ -95,19 +95,27 @@ It lists direct and derived IDs separately for gateway, switch, router, and site
 The report identifies direct IDs absent from a derived list. The list does not show inheritance order.
 If either site read fails, check your MSP access before you repeat the comparison.
 
-### Copy one switch or standalone gateway template
+### Copy switch and standalone gateway templates
 
 For a review without creation, run `python MistHelper.py --menu 310 --dry-run`.
 The standalone module also accepts `--dry-run`. A dry run discards the review without a confirmation prompt.
 
 1. Sign in as an administrator of the MSP that manages both organizations.
-2. At the first prefix prompt, enter `switch` or `gateway`.
+2. At the first prefix prompt, enter `switch`, `gateway`, or `pair` for both.
 3. Select the MSP, source organization, and lab organization. Check each identifier.
 4. Select a source site and a different lab site.
 5. Enter a new template name that starts with `lab-`.
 6. Enter `auto` or the source prefixes. Enter the lab pool and protected prefixes. Include all management and transit routes.
-7. Check the source template, destination, excluded subnets, prefix translations, and proposed settings.
-8. To create one unattached template, type `CONFIRM` at the terminal. Any other answer cancels the review.
+7. Check each source template, destination, excluded subnet, prefix translation, and proposed setting.
+8. To create the reviewed templates without assignments, type `CONFIRM` at the terminal. Any other answer cancels the review.
+
+For `pair`, the two templates use the same new name in separate lists. They share one address map.
+If the templates have different subnets, enter their combined source list instead of `auto`. Enter each subnet once.
+For example, enter `10.0.0.0/24,10.1.0.0/24` if only the switch uses the second subnet.
+The worker checks both templates before the first submission. It checks the gateway again before the second submission.
+If Mist rejects the switch request, the independent gateway request can still proceed.
+If a switch check fails or the result is unknown, the worker skips the gateway.
+The worker reports each result separately. It never removes a successful template if the other creation fails.
 
 The source site must have one direct template of the selected type that agrees with its derived template.
 For a gateway, Mist must report `standalone`. A router template does not qualify.

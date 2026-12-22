@@ -12,7 +12,7 @@ For local tests, use the synthetic operator in `tests/e2e/web_portal/test_campus
 The read-only selection components verify both
 site organizations and allow a device or device-type selection. They also collect requested
 component categories. A request does not establish support or identify dependencies.
-These components are not connected to a menu.
+Use `devices` in menu 310 or select the device comparison in Operations.
 After selection, the CLI shows the source, destination, devices, and requested components together.
 This summary is not a clone plan and does not authorize writes.
 Neither preview sends changes to Mist. Test the separate destination operation with synthetic HTTP responses.
@@ -64,3 +64,12 @@ Run `python -m pytest tests/e2e/web_portal/test_campus_clone.py`.
 Use the simulated SDK transport. Verify the scope, settings, exclusions, and warning in Chromium.
 Cancel the first review with `CONFIRM` in the input. Confirm a second review and verify one destination request.
 Check that a new login, a different reference, a duplicate field, and a second submission cannot create another template.
+
+### Check a paired review
+
+Use `pair` in menu 310 or select **Review both templates** in Operations.
+In the simulated organization, use `lab-floor`, `auto`, pool `172.20.0.0/22`, and protection `172.20.0.0/24`.
+Verify that both templates use `172.20.1.0/24` and that the router ID is `172.20.1.2`.
+Cancel once. Start a new review and type `CONFIRM` only in the simulated environment.
+Check both results with `result` and `gateway-result`. Repeat the checks after a new login.
+Simulate a lost switch response. Verify that no gateway request follows and that the switch reservation remains.
