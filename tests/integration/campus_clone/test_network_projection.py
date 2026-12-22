@@ -137,6 +137,15 @@ def test_validator_cannot_change_routing_references_in_place() -> None:
     assert record["routed_for_networks"] == ["campus"]
 
 
+def test_unknown_access_field_never_reaches_validator() -> None:
+    """An injected validator must not extend the access schema."""
+    validate = Mock(side_effect=lambda value: value)
+    record = {"id": NETWORK, "org_id": ORG, "name": "users", "internal_access": {"restricted": True}}
+    with pytest.raises(NetworkSourceError, match="access settings"):
+        NetworkSourceProjector(validate).project(record, ORG)
+    validate.assert_not_called()
+
+
 def test_validator_cannot_change_access_settings_in_place() -> None:
     """Reject changes to nested flags without changing the source record."""
     record = {"id": NETWORK, "org_id": ORG, "name": "users", "internal_access": {"enabled": True}}

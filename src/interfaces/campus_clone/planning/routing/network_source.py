@@ -10,7 +10,7 @@ from typing import Literal
 from uuid import UUID
 
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields, StaticRoutes
-from src.interfaces.campus_clone.planning.routing.schema import RouteTables
+from src.interfaces.campus_clone.planning.routing.schema import NetworkAccessFields, RouteTables
 
 LOGGER = logging.getLogger(__name__)
 
@@ -90,12 +90,11 @@ class NetworkSource:
         return _copy_fields(self.fields)
 
 
+@dataclass(frozen=True, slots=True, repr=False)
 class NetworkSourceProjector:
     """Validate metadata and retain every supported network configuration field."""
 
-    def __init__(self, validate: Callable[[object], dict[str, object]]) -> None:
-        """Store the injected network field validator."""
-        self._validate = validate
+    validate: Callable[[object], dict[str, object]]
 
     def project(self, record: object, expected_org: str) -> NetworkSource:
         """Return preview fields when the record and organization are valid."""
@@ -132,7 +131,7 @@ class NetworkSourceProjector:
         provided = _copy_fields(expected)
         validated = None
         try:
-            validated = self._validate(provided)
+            validated = self.validate(provided)
         except ValueError:
             validated = None
         if not isinstance(validated, dict) or validated.keys() != config.keys():
@@ -153,8 +152,10 @@ class NetworkSourceProjector:
                 if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
                     raise NetworkSourceError("The network routing references are invalid")
                 frozen.append((key, tuple(value)))
-            elif key in ("internal_access", "internet_access"):
-                frozen.append((key, NetworkSourceProjector._freeze_access(value)))
+            elif key in NetworkAccessFields.ALLOWED:
+                if not NetworkAccessFields.settings(value, key):
+                    raise NetworkSourceError("The network access settings are invalid")
+                frozen.append((key, tuple(sorted(value.items()))))
             elif type(value) in (str, int, bool):
                 frozen.append((key, value))
             else:
@@ -162,27 +163,17 @@ class NetworkSourceProjector:
         return tuple(sorted(frozen))
 
     @staticmethod
-    def _freeze_access(value: object) -> tuple[tuple[str, bool], ...]:
-        """Freeze only explicitly typed access settings."""
-        if not isinstance(value, dict) or any(
-            not isinstance(name, str) or not isinstance(setting, bool) for name, setting in value.items()
-        ):
-            raise NetworkSourceError("The network access settings are invalid")
-        return tuple(sorted(value.items()))
-
-    @staticmethod
     def _uuid(value: object) -> str:
         """Require a canonical UUID for the source organization or resource."""
-        if not isinstance(value, str):
-            raise NetworkSourceError("The network identifier must be a canonical UUID")
-        parsed = None
-        try:
-            parsed = UUID(value)
-        except ValueError:
-            parsed = None
-        if parsed is None or str(parsed) != value.lower():
-            raise NetworkSourceError("The network identifier must be a canonical UUID")
-        return str(parsed)
+        if isinstance(value, str) and len(value) == 36:
+            try:
+                canonical = str(UUID(value))
+            except ValueError:
+                LOGGER.error("The network identifier failed validation.")
+            else:
+                if canonical == value.lower():
+                    return canonical
+        raise NetworkSourceError("The network identifier must be a canonical UUID")
 
     @staticmethod
     def _timestamp(value: object) -> None:

@@ -104,6 +104,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T088 [US3] Protect explicit lab site and device DNS and NTP hosts. Verify the owner and the host set before each creation. (#5541)
 - [X] T089 [US1] Check direct template use across source sites. Show counts in both reviews and reject assignment changes before each creation. (#5542)
 - [X] T090 [US2] Check direct switch and gateway assignments across lab sites before and after each creation. Preserve uncertain results. (#5544)
+- [X] T091 [US1] Use typed device page callbacks and shared network checks. Preserve all device types and network dependency order. (#5500)
 - [X] T029 [US3] Report supported reference-design deviations without changing the source design in `src/interfaces/campus_clone/planning/`. Compare the explicit local AS, group hold time, and BFD multiplier for two IPv4 eBGP groups. Report absent evidence separately.
 
 ## Phase 6: User Story 4 - Inspect progress and results

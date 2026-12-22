@@ -5,7 +5,7 @@ import logging
 from collections import deque
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
-from typing import Literal, NoReturn
+from typing import Literal, NoReturn, TypeGuard
 
 LOGGER = logging.getLogger(__name__)
 
@@ -84,22 +84,22 @@ class NetworkReferenceNames:
 class NetworkAccessFields:
     """Validate only address-free access settings for incomplete previews."""
 
-    @staticmethod
-    def valid(source: dict[str, object]) -> bool:
-        """Reject unknown fields and implicit conversions in access objects."""
-        allowed = {
-            "internal_access": {"enabled"},
-            "internet_access": {"enabled", "restricted", "create_simple_service_policy"},
-        }
-        for key, fields in allowed.items():
-            if key not in source:
-                continue
-            value = source[key]
-            if not isinstance(value, dict) or set(value) - fields:
-                return False
-            if any(not isinstance(setting, bool) for setting in value.values()):
-                return False
-        return True
+    ALLOWED = {
+        "internal_access": {"enabled"},
+        "internet_access": {"enabled", "restricted", "create_simple_service_policy"},
+    }
+
+    @classmethod
+    def settings(cls, value: object, key: str) -> TypeGuard[dict[str, bool]]:
+        """Check each access object before a snapshot or a preview can copy it."""
+        if key not in cls.ALLOWED or not isinstance(value, dict):
+            return False
+        return all(name in cls.ALLOWED[key] and isinstance(flag, bool) for name, flag in value.items())
+
+    @classmethod
+    def valid(cls, source: dict[str, object]) -> bool:
+        """Check supplied access objects without adding omitted settings."""
+        return all(cls.settings(source[key], key) for key in cls.ALLOWED if key in source)
 
 
 @dataclass(frozen=True)
@@ -153,6 +153,14 @@ class NetworkDependencyResolver:
                 cls._reject()
             result[name] = links
         return result
+
+    @classmethod
+    def resolve_all(cls, records: object) -> NetworkDependencyPreview:
+        """Start at every validated network so reports include disconnected components."""
+        LOGGER.info("Checking all reported network dependencies.")
+        entries = cls._records(records)
+        LOGGER.debug("Checked %d network records.", len(entries))
+        return cls._walk(tuple(entries), entries)
 
     @classmethod
     def resolve(cls, roots: object, records: object) -> NetworkDependencyPreview:
