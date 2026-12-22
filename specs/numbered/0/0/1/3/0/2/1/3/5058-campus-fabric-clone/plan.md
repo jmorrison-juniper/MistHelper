@@ -165,6 +165,8 @@ When the operator supplies a pool and protections for both Fabric topology and N
 Use one topology for the selected switches and resolve its virtual switch references against the organization network records.
 Pass only the reachable networks and explicit EVPN options to the existing allocation and translation code.
 Require complete page evidence, exclude lab network and site EVPN ranges, and never create an approval from this preview.
+Share the lab switch template reader with staging. Inject the current site and grant checks for each operation.
+Keep the settings in the worker. Send only the verified lab scope and distinct subnet prefixes to the preview.
 
 Use the read-only `model` from `listSiteDevices` for the device comparison.
 The `device_ap`, `device_gateway`, and `device_switch` schemas define this field in the Mist OpenAPI document.

@@ -291,6 +291,39 @@ def test_lab_fabric_failure_hides_both_reports(
     switch_cloud.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize("case", ["inherited", "direct", "missing", "exhausted", "comparison"])
+def test_preview_protects_lab_switch_networks(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str
+) -> None:
+    """An unselected template can still contain the lab management network."""
+    client, _ = operator_client
+    fields = {key: value for key, value in switch_fields().items() if key.endswith(("_org", "_site")) or key == "msp"}
+    fields.update(form_proofs(client.get(PAGE).data))
+    page = client.post(PAGE, data={**fields, "switch": "devices"})
+    proof = re.findall(rb'name="inventory_proof" value="([^"]+)"', page.data)[0].decode()
+    fields.update(inventory_proof=proof, switch="compare", device=staging.FLOOR)
+    fields["component"] = ["fabric_topology", "networks"]
+    if case != "comparison":
+        fields.update(fabric_pool="172.20.0.0/22", fabric_protected="172.20.0.0/24")
+    if case in {"direct", "missing", "comparison"}:
+        switch_cloud.lab_site["networktemplate_id"] = staging.OTHER
+    if case not in {"missing", "comparison"}:
+        switch_cloud.lab_derived.append({"id": staging.OTHER, "org_id": staging.LAB})
+    prefix = "172.20.0.0/22" if case == "exhausted" else "172.20.1.128/25"
+    networks = {"management": {"vlan_id": 20, "subnet": prefix}}
+    switch_cloud.target.append({"id": staging.OTHER, "org_id": staging.LAB, "name": "hidden-lab", "networks": networks})
+    response = client.post(PAGE, data=fields)
+    if case == "comparison":
+        assert response.status_code == 200 and b"campus-device-report" in response.data
+        assert staging.LAB_DERIVED not in switch_cloud.paths
+    elif case in {"missing", "exhausted"}:
+        assert response.status_code == 422 and b"campus-device-report" not in response.data
+    else:
+        assert response.status_code == 200 and b"172.20.2.9" in response.data and b"172.20.3.0/24" in response.data
+    assert b"hidden-lab" not in response.data and b"172.20.1.9" not in response.data
+    switch_cloud.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize(
     ("case", "message"),
     [
@@ -361,6 +394,7 @@ def test_device_browser_selection(
         expect(report).to_contain_text("Lab gateway template: direct missing. Derived: none.")
         expect(report).to_contain_text("Source routing reference: voice -> users")
         expect(report).to_contain_text("10.1.0.0/24 -> 172.20.2.0/24")
+        expect(report).to_contain_text("Lab switch template subnets checked: 0.")
         expect(report).to_contain_text('"gateway": "172.20.1.9"')
         expect(report).to_contain_text("Source unresolved network: transit")
         expect(report).to_contain_text("Lab organization networks: 0 supported, 0 blocked.")

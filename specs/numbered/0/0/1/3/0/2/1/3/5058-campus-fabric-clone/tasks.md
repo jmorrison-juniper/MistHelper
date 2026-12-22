@@ -70,6 +70,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T026 [US3] Define address mappings in `src/interfaces/campus_clone/domain/addressing/mapping.py`, following [data-model.md](design/data-model.md) for `AddressMapping.source`, `AddressMapping.destination`, `AddressMapping.collision_domain`, and `AddressMapping.provenance`.
 - [X] T027 [US3] Implement address planning and conflict checks in `src/interfaces/campus_clone/planning/addressing/`.
 - [X] T055 [US3] Preview one selected site topology with its referenced organization networks. Reuse the address planner and exclude observed lab prefixes. Exercise both clients without a write.
+- [X] T056 [US3] Exclude direct and inherited lab switch subnets from the discovered preview. Test access changes, contradictory records, both address families, and pool exhaustion.
 - [ ] T028 [US3] Implement verified fabric, template, network, routing, and policy transformations in `src/interfaces/campus_clone/planning/`.
 - [X] T029 [US3] Report supported reference-design deviations without changing the source design in `src/interfaces/campus_clone/planning/`. Compare the explicit local AS, group hold time, and BFD multiplier for two IPv4 eBGP groups. Report absent evidence separately.
 

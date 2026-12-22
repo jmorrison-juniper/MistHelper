@@ -16,13 +16,14 @@ from src.mist.access.auth.operator.identity.identity import OperatorIdentity
 from src.mist.access.auth.operator.worker.campus.grants import OperatorGrants
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest
 from src.mist.access.auth.operator.worker.campus.staging.history import ReservedTemplate, SwitchHistory
-from src.mist.access.auth.operator.worker.campus.staging.inventory import Inventory, Record
+from src.mist.access.auth.operator.worker.campus.staging.inventory import Inventory
 from src.mist.access.auth.operator.worker.campus.staging.schema import (
     Snapshot,
     SwitchRequest,
     SwitchReview,
     SwitchScope,
 )
+from src.mist.access.auth.operator.worker.campus.templates import Record
 from src.operations.execution.firmware.org_upgrade_service import OrgUpgradeService
 from src.operations.execution.firmware_policy.sdk import PolicyError, SettingsRequestGuard
 
@@ -164,7 +165,7 @@ class SwitchStaging:
         expected = tuple(sorted((*pending.inventory, (identifier, request.name))))
         if self._inventory.targets(request) != expected:
             raise ValueError("The destination inventory changed.")
-        detail = self._inventory.template(target, identifier)
+        detail = Record.template(self._inventory.session, target, identifier)
         if json.dumps(Record.settings(detail), sort_keys=True, allow_nan=False) != review.body:
             raise ValueError("The new template settings do not match the review.")
         LOGGER.debug("Verified one new switch template.")

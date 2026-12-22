@@ -31,6 +31,18 @@ def evidence() -> dict[str, object]:
     }
 
 
+def test_inherited_ipv6_intersection_excludes_the_whole_allocation() -> None:
+    """A smaller existing switch prefix makes the enclosing lab block unavailable."""
+    reply = dict(evidence(), options={FABRIC: {"auto_loopback_subnet6": "2001:db8:1::/64"}})
+    source = FabricReport.parse(reply, SITE, DEVICES, planning=True)
+    lab = replace(source, options=())
+    pair = FabricSettings(source, lab, frozenset({"fd00:0:0:1::/80", "172.20.0.0/16"}))
+    empty = NetworkReport((), ())
+    lines = pair.preview(DEVICES[:1], (empty, empty), FabricPool("fd00::/62", "fd00::/64"))
+    assert "Prefix: 2001:db8:1::/64 -> fd00:0:0:2::/64" in lines
+    assert "Lab switch template subnets checked: 2." in lines
+
+
 def test_role_counts_ignore_unknown_and_none() -> None:
     """Exclude unselected source IDs and do not count a missing role as a match."""
     source = FabricReport.parse(evidence(), SITE, DEVICES)
@@ -89,7 +101,7 @@ def test_unverified_selection_has_no_address_plan(selected: tuple[Device, ...]) 
     reply = dict(evidence(), options={FABRIC: {}})
     source = FabricReport.parse(reply, SITE, DEVICES, planning=True)
     with pytest.raises(PreviewError, match="verified site EVPN roles"):
-        FabricSettings(source, source).selected_topology(selected)
+        FabricSettings(source, source, frozenset()).selected_topology(selected)
 
 
 def test_two_assigned_fabrics_cannot_share_a_pool() -> None:
@@ -99,7 +111,7 @@ def test_two_assigned_fabrics_cannot_share_a_pool() -> None:
     assert isinstance(rows, list)
     rows[1].update(topology_id=SECOND, role="border")
     source = FabricReport.parse(reply, SITE, DEVICES, planning=True)
-    settings = FabricSettings(source, source)
+    settings = FabricSettings(source, source, frozenset())
     assert settings.selected_topology(DEVICES[1:2]) == SECOND
     with pytest.raises(PreviewError, match="one source site topology"):
         settings.selected_topology(DEVICES[:2])
@@ -112,7 +124,8 @@ def test_empty_body_and_malformed_json_stop_topology_preview(body: bytes, side: 
     reply = dict(evidence(), options={FABRIC: {"auto_loopback_subnet": "10.0.0.0/24"}})
     valid = FabricReport.parse(reply, SITE, DEVICES, planning=True)
     damaged = replace(valid, options=((FABRIC, body),))
-    pair = FabricSettings(damaged, valid) if side == "source" else FabricSettings(valid, damaged)
+    sides = (damaged, valid) if side == "source" else (valid, damaged)
+    pair = FabricSettings(*sides, frozenset())
     empty = NetworkReport((), ())
     with pytest.raises(PreviewError, match="EVPN settings") as failure:
         pair.preview(DEVICES[:1], (empty, empty), FabricPool("172.20.0.0/22", "172.20.0.0/24"))

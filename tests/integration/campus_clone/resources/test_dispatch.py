@@ -220,6 +220,7 @@ def test_cli_device_request(tmp_path: Path, capsys: pytest.CaptureFixture[str], 
         assert f"Source switch {staging.FLOOR}: role border, topology {staging.OTHER}." in output
         assert "Source site topologies: 1. Unmatched members: 1." in output
         assert "Source organization networks: 2 supported, 0 blocked." in output
+        assert "Lab switch template subnets checked: 0." in output
         assert "Source routing reference: voice -> users" in output
         assert "Source unresolved network: transit" in output
         assert "10.0.0.0/24 -> 172.20.1.0/24" in output and "10.1.0.0/24 -> 172.20.2.0/24" in output

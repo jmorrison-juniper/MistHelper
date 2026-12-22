@@ -80,16 +80,7 @@ class ScopeReads:
         result = reader.discover(organization, page_size=100, max_pages=2, max_networks=200)
         authorize(organization)
         rows = [NetworkObservation.project(item.resource_id, item.configuration()) for item in result.networks]
-        return CampusRows.bounded(
-            {
-                "ok": True,
-                "complete": False,
-                "org_id": organization,
-                "site_id": site,
-                "rows": rows,
-                "blocked": list(result.blocked_network_ids),
-            }
-        )
+        return request.site_report({"rows": rows, "blocked": list(result.blocked_network_ids)})
 
     def devices(self, request: CampusRequest) -> dict[str, object]:
         """Check the site list and detail before each all-device GET."""
@@ -163,8 +154,9 @@ class CampusReads:
             return scope.organizations(request.scope[0]).reply()
         if request.name == "sites":
             return scope.sites(request.scope[0], request.scope[1]).reply()
-        if request.name == "templates":
-            return TemplateReads(self._session, scope.sites).read(request).reply()
+        if request.name in {"templates", "switch_prefixes"}:
+            reader = TemplateReads(self._session, scope.sites)
+            return reader.read(request).reply() if request.name == "templates" else reader.switch_prefixes(request)
         if request.name == "networks":
             return scope.networks(request)
         if request.name in {"devices", "fabric", "fabric_plan"}:

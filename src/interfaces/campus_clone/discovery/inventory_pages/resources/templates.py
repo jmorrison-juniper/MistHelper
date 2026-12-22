@@ -6,9 +6,42 @@ import logging
 from dataclasses import dataclass
 
 from src.interfaces.campus_clone.discovery.site.template_references import SiteTemplateReferenceProjector
+from src.interfaces.campus_clone.domain.selection import SiteScope
+from src.interfaces.campus_clone.planning.routing.network import NetworkFields
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows
 
 LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class SwitchPrefixes:
+    """Accept only a successful report for the requested lab, never a partial template inventory."""
+
+    prefixes: frozenset[str]
+
+    @classmethod
+    def parse(cls, reply: object, site: SiteScope) -> SwitchPrefixes:
+        """Reject a scope mismatch, unsupported fields, and noncanonical or repeated subnets."""
+        if not isinstance(reply, dict) or set(reply) != {"ok", "complete", "org_id", "site_id", "prefixes"}:
+            raise ValueError("Invalid switch subnet fields.")
+        if reply["ok"] is not True or reply["complete"] is not False:
+            raise ValueError("Invalid switch subnet status.")
+        if reply["org_id"] != site.org_id or reply["site_id"] != site.site_id:
+            raise ValueError("Unexpected switch subnet owner.")
+        return cls(cls._validated(CampusRows.bounded(reply)["prefixes"]))
+
+    @staticmethod
+    def _validated(rows: object) -> frozenset[str]:
+        """Keep one canonical representation for each IPv4 or IPv6 subnet."""
+        if not isinstance(rows, list):
+            raise ValueError("Invalid switch subnet list.")
+        prefixes: set[str] = set()
+        for prefix in rows:
+            if not isinstance(prefix, str) or prefix in prefixes:
+                raise ValueError("Invalid or repeated switch subnet.")
+            NetworkFields.network(prefix, 6 if ":" in prefix else 4)
+            prefixes.add(prefix)
+        return frozenset(prefixes)
 
 
 @dataclass(frozen=True, slots=True, repr=False)

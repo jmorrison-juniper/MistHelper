@@ -6,16 +6,39 @@ from typing import cast
 
 import pytest
 
-from src.interfaces.campus_clone.discovery.inventory_pages.resources.templates import TemplateReport
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.templates import SwitchPrefixes, TemplateReport
 from src.interfaces.campus_clone.discovery.site.template_references import (
     SiteTemplateReferenceError,
     SiteTemplateReferenceProjector,
 )
+from src.interfaces.campus_clone.domain.selection import SiteScope
 
 SITE = "11111111-2222-4333-8444-555555555555"
 ORG = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 GATEWAY = "11111111-2222-4333-8444-666666666666"
 ROUTER = "11111111-2222-4333-8444-777777777777"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"ok": 1},
+        {"complete": True},
+        {"org_id": SITE},
+        {"site_id": ORG},
+        {"settings": {}},
+        {"prefixes": None},
+        {"prefixes": [0]},
+        {"prefixes": ["fd00::/64", "fd00::/64"]},
+        {"prefixes": ["fd00::1/64"]},
+        {"prefixes": ["172.20.1.0/25", "172.20.1.1/25"]},
+    ],
+)
+def test_lab_prefixes_reject_inconsistent_evidence(change: dict[str, object]) -> None:
+    """A forged reply cannot remove a lab exclusion or add fields to the report."""
+    reply = {"ok": True, "complete": False, "org_id": ORG, "site_id": SITE, "prefixes": ["fd00::/64"]}
+    with pytest.raises(ValueError):
+        SwitchPrefixes.parse({**reply, **change}, SiteScope(ORG, SITE))
 
 
 @pytest.fixture
