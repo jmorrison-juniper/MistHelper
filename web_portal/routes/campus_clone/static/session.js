@@ -4,8 +4,42 @@
   const panel = document.getElementById("campus-private");
   const notice = document.querySelector('[data-testid="campus-expired"]');
   const binding = panel.querySelector('[name="campus_binding"]').value;
+  const progress = panel.querySelector('[data-testid="campus-progress"]');
   let pending;
   let timer;
+
+  function describe(form, button) {
+    if (button?.value === "apply" && form.elements.namedItem("answer")?.value !== "CONFIRM") {
+      return form.querySelector('[value="cancel"]').dataset.progress;
+    }
+    if (button?.dataset.progress) return button.dataset.progress;
+    switch (button?.value) {
+      case "msps": return "Checking MSP access for this login.";
+      case "organizations": return "Reading the available organizations.";
+      case "sites": return "Checking both organizations and reading their sites.";
+      case "devices": return "Reading both device inventories.";
+      case "compare": return "Checking both inventories and comparing the selected components.";
+      case "selected_review": return "Repeating the comparison before the administrator review.";
+      case "review":
+      case "gateway_review":
+      case "pair_review": return "Checking source templates, lab addresses, and name conflicts. No creation request yet.";
+      case "result":
+      case "gateway_result": return "Reading the saved result. An unknown result can require a lab comparison.";
+      default: return "Checking the supplied address map and settings.";
+    }
+  }
+
+  panel.addEventListener("submit", event => {
+    if (event.defaultPrevented) return;
+    if (!progress.hidden) {
+      event.preventDefault();
+      return;
+    }
+    progress.textContent = describe(event.target, event.submitter);
+    progress.hidden = false;
+    // Disabled submit buttons lose their name and value in the browser request.
+    for (const form of panel.querySelectorAll("form")) form.inert = true;
+  });
 
   function suspend() {
     panel.hidden = true;
@@ -47,7 +81,15 @@
   }
 
   window.addEventListener("pagehide", suspend);
-  window.addEventListener("pageshow", verify);
+  window.addEventListener("pageshow", event => {
+    if (event.persisted && !progress.hidden) {
+      if (panel.querySelector('[name="reference"]')) return expire();
+      progress.hidden = true;
+      progress.textContent = "";
+      for (const form of panel.querySelectorAll("form")) form.inert = false;
+    }
+    verify();
+  });
   window.addEventListener("focus", verify);
   document.addEventListener("visibilitychange", () => document.hidden ? suspend() : verify());
   document.addEventListener("misthelper:operator-session-ended", expire);

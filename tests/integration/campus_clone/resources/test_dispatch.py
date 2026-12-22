@@ -373,6 +373,17 @@ def test_cli_switch(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: 
             assert f"Source prefixes: assigned {origin}." in output
             assert "Prefix: 10.0.0.0/24 -> 172.20.1.0/24" in output
         assert ("Created and verified" if answer == "CONFIRM" else "Canceled") in output
+        if answer == "CONFIRM":
+            assert output.index("Checking the source and lab before each submission.") < output.index(
+                "Created and verified"
+            )
+            assert ("The switch runs first." in output) == (family == "pair")
+        else:
+            assert "Canceling the review without a creation request." in output
+            assert "Checking the source and lab before each submission." not in output
         assert main() == 0
-        assert ("Created and verified" if answer == "CONFIRM" else "No result exists") in capsys.readouterr().out
+        saved = capsys.readouterr().out
+        kind = "gateway" if lookup == "gateway-result" else "switch"
+        assert f"Reading the saved {kind} template result." in saved
+        assert ("Created and verified" if answer == "CONFIRM" else "No result exists") in saved
         assert terminal.call_count == (0 if answer == "dry-run" else 1)

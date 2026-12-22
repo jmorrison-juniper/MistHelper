@@ -259,6 +259,20 @@ class SwitchDisplay:
             PairedReview.warning,
         )
 
+    def progress(self, operation: str) -> str:
+        """Describe the pending decision without claiming that Mist accepted a request."""
+        if operation == "cancel":
+            return "Canceling the review without a creation request."
+        if operation != "apply":
+            raise ValueError("Expected a template decision.")
+        action = f"Waiting for the {self.review.request.family} template result."
+        if self.gateway is not None:
+            action = "The switch runs first. A failed check or unknown switch result stops the gateway."
+        return (
+            f"Checking the source and lab before each submission. {action} "
+            "If interrupted, check the saved results. Do not submit again."
+        )
+
     def terminal(self, *, dry_run: bool = False) -> dict[str, object]:
         """Send a cancellation instead of forwarding an incorrect or interrupted answer."""
         for line in self.lines():

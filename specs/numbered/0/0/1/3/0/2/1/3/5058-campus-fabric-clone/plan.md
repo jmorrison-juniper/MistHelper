@@ -236,6 +236,11 @@ For T073, use one static route schema for device projections and template transl
 Translate each explicit destination prefix and next hop with the reviewed map. Preserve a default destination as a route selector.
 Never infer address pools from routes. Protect configured lab route destinations and next hops without reserving all addresses for a default route.
 Use the existing template actions and verification. Do not attach a template or modify a device.
+
+For T074, report only the pending request until the worker returns a verified outcome.
+Use the same decision description in the CLI and portal. Keep the pending state inside the private panel.
+Prevent repeated submission without disabling the named button before the browser serializes it.
+Do not add worker retries, infer success from time, or present planned steps as completed actions.
 An exact match does not resolve group or user ambiguity. Keep service-dependent templates read-only.
 Refuse missing or unsupported options. Treat changes after submission as an unknown outcome.
 

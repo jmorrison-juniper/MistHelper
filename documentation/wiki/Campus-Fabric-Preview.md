@@ -120,6 +120,8 @@ Warning: Another client can create a conflict after the last check. The review d
 Only `CONFIRM` permits creation of the displayed templates. No site or device assignment changes.
 The worker checks both requests before the first creation. It checks the gateway again before the second creation.
 If Mist rejects the switch, the independent gateway can still succeed.
+The portal names the pending request and prevents a second submission while it waits.
+The message describes the request, not a verified result. Do not refresh the page to repeat the request.
 If the switch result is unknown or a check fails, the worker skips the gateway.
 Check each result separately. The worker never removes a successful template.
 If the result is unknown, do not submit again.

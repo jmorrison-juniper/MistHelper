@@ -258,6 +258,8 @@ class SwitchConsole:
             )
             scope = SwitchRequest(scope.msp, scope.source, scope.destination, scope.name, allocation, family=family)
             print(f"Reading the source {label} settings. Checking lab networks, assignments, and template names.")
+        else:
+            print(f"Reading the saved {family} template result. An unknown result can require a lab comparison.")
         return flow.inspect(scope, paired=operation == "pair")
 
     @staticmethod
@@ -276,8 +278,7 @@ class SwitchConsole:
             print(result)
             return
         decision = result.terminal(dry_run=dry_run)
-        if decision["name"] == "apply":
-            print("Checking the lab before each submission. If interrupted, check the saved results.")
+        print(result.progress(str(decision["name"])), flush=True)
         outcome = flow.submit(decision)
         if not outcome.successful:
             raise PreviewError(outcome.text)

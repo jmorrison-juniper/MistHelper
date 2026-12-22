@@ -19,6 +19,7 @@
   </p>
   <noscript>Enable JavaScript to check the MSP session before you use this form.</noscript>
   <div id="campus-private" data-session-url="{{ url_for('.session') }}" hidden>
+  <p role="status" aria-live="polite" class="alert alert-info sticky-top" data-testid="campus-progress" hidden></p>
   {% if switch %}
   {% include "campus_switch.html" %}
   {% else %}
