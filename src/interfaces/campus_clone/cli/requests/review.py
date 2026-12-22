@@ -8,6 +8,7 @@ from ipaddress import ip_network
 from src.foundation.support.utils.input_utils import InputUtils
 from src.interfaces.campus_clone.planning.addressing.placement.preview import LabPreview, PreviewError
 from src.interfaces.campus_clone.planning.composition import GatewayPairComposition
+from src.interfaces.campus_clone.planning.composition.templates import TemplateFields
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows
@@ -28,7 +29,14 @@ class ReviewFields:
         return value[0], value[1]
 
     @staticmethod
-    def allocation(request: SwitchRequest, value: object) -> LabPreview:
+    def automatic_sources(pairs: object) -> str:
+        """Use only source ranges for the independent allocation, never the proposed destinations."""
+        if not isinstance(pairs, list) or not 1 <= len(pairs) <= 32:
+            raise ValueError("Missing automatic source prefixes.")
+        return ",".join(ReviewFields.pair(pair)[0] for pair in pairs)
+
+    @staticmethod
+    def allocation(request: SwitchRequest, value: object, pairs: object) -> LabPreview:
         """Repeat the allocation with the lab exclusions in addition to the original protections."""
         if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
             raise ValueError("Invalid lab exclusions.")
@@ -38,21 +46,26 @@ class ReviewFields:
             not NetworkFields.network(item, pool.version).overlaps(pool) for item in value
         ):
             raise ValueError("Inconsistent lab exclusions.")
-        return LabPreview.build(inputs.sources, inputs.pool, ",".join((inputs.protected, *value)), "")
+        sources = ReviewFields.automatic_sources(pairs) if inputs.sources == "auto" else inputs.sources
+        return LabPreview.build(sources, inputs.pool, ",".join((inputs.protected, *value)), "")
 
     @staticmethod
-    def body(name: str, preview: LabPreview, text: object) -> str:
+    def body(request: SwitchRequest, preview: LabPreview, text: object) -> str:
         """Require each translated address to map back to a reviewed source block."""
         if not isinstance(text, str):
             raise ValueError("Missing template settings.")
         record = json.loads(text)
-        if not isinstance(record, dict) or record.get("name") != name:
+        if not isinstance(record, dict) or record.get("name") != request.name:
             raise ValueError("Unexpected destination template.")
         if json.dumps(record, sort_keys=True, allow_nan=False) != text:
             raise ValueError("The switch body is not canonical.")
         document = json.dumps({"templates": {"network_templates": [record]}}, allow_nan=False)
         reverse = GatewayPairComposition(tuple((lab, source) for source, lab in preview.prefixes))
-        reverse.preview(document)  # The planner requires disjoint source and lab ranges in either direction.
+        original = reverse.preview(document)
+        if request.allocation.sources == "auto":
+            template = json.loads(original)["templates"]["network_templates"][0]
+            if TemplateFields.switch_prefixes(template) != tuple(source for source, _ in preview.prefixes):
+                raise ValueError("The automatic source list differs from the template.")
         return text
 
 
@@ -90,7 +103,7 @@ class SwitchDisplay:
         template = ReviewFields.pair(data["source_template"])
         CampusRequest.identifier(template[0])
         exclusions = data["exclusions"]
-        preview = ReviewFields.allocation(request, exclusions)
+        preview = ReviewFields.allocation(request, exclusions, data["prefixes"])
         if not isinstance(exclusions, list) or data["prefixes"] != [list(pair) for pair in preview.prefixes]:
             raise ValueError("The lab allocation changed.")
         return SwitchReview(
@@ -99,7 +112,7 @@ class SwitchDisplay:
             ReviewFields.pair(data["destination"]),
             template,
             preview.prefixes,
-            ReviewFields.body(request.name, preview, data["body"]),
+            ReviewFields.body(request, preview, data["body"]),
             tuple(exclusions),
         )
 
@@ -108,6 +121,7 @@ class SwitchDisplay:
         review = self.review
         request = review.request
         source, target = request.source, request.destination
+        origin = "assigned switch template" if request.allocation.sources == "auto" else "manual"
         return (
             f"MSP: {request.msp}",
             f"Source: {review.source[0]} ({source.org_id}) / {review.source[1]} ({source.site_id})",
@@ -115,6 +129,7 @@ class SwitchDisplay:
             f"Source switch template: {review.source_template[1]} ({review.source_template[0]})",
             f"Create one unattached switch template: {request.name}",
             "The source is read-only. No existing site, device, or template will change.",
+            f"Source prefixes: {origin}.",
             f"Lab pool: {request.allocation.pool}",
             f"Operator protections: {request.allocation.protected}",
             "The lab check covers organization networks, inherited switch networks, and site EVPN pools.",

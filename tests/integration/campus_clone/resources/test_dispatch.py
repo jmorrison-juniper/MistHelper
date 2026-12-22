@@ -237,7 +237,8 @@ def test_cli_switch(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: 
     """Only the final exact terminal prompt can submit. A new login reads the saved status."""
     service = OperatorSessionService(OperatorSessionStore(), private_client, tmp_path)
     location = ["1", "1", "2", "1", "1", "lab-floor"]
-    inputs = [*location, staging.POOL.sources, staging.POOL.pool, staging.POOL.protected]
+    sources = "auto" if answer == "dry-run" else staging.POOL.sources
+    inputs = [*location, sources, staging.POOL.pool, staging.POOL.protected]
     clouds = [entry["host"] for entry in OperatorCloudCatalog.choices()]
     login = [str(clouds.index(workers.PINNED_CLOUD_HOST) + 1), "operator@example.invalid"]
     prompts = [*login, "switch", *inputs, *login, "result", *location]
@@ -250,6 +251,9 @@ def test_cli_switch(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: 
         assert main(dry_run=answer == "dry-run") == 0
         output = capsys.readouterr().out
         assert "172.20.1.0/24" in output and "Production" in output and "Another client" in output
+        if answer == "dry-run":
+            assert "Source prefixes: assigned switch template." in output
+            assert "Prefix: 10.0.0.0/24 -> 172.20.1.0/24" in output
         assert ("Created and verified" if answer == "CONFIRM" else "Canceled") in output
         assert main() == 0
         assert ("Created and verified" if answer == "CONFIRM" else "No result exists") in capsys.readouterr().out

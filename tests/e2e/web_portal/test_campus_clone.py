@@ -442,7 +442,10 @@ def confirm_and_check_result(page: Page) -> None:
     """A fresh review can submit once after cancellation. The saved result needs no address inputs."""
     page.get_by_test_id("campus-switch-back").click()
     page.get_by_test_id("campus-switch-start").click()
-    select_switch_scope(page)
+    select_switch_scope(page, automatic=True)
+    review = page.get_by_test_id("campus-switch-review")
+    expect(review).to_contain_text("Source prefixes: assigned switch template.")
+    expect(review).to_contain_text("Prefix: 10.0.0.0/24 -> 172.20.1.0/24")
     page.get_by_test_id("campus-switch-answer").fill("CONFIRM")
     page.get_by_test_id("campus-switch-apply").click()
     expect(page.get_by_test_id("campus-switch-status")).to_contain_text("Created and verified")
@@ -463,7 +466,7 @@ def select_sites(page: Page) -> None:
         page.get_by_test_id("campus-switch-" + key).select_option(fields[key])
 
 
-def select_switch_scope(page: Page, *, lookup: bool = False) -> None:
+def select_switch_scope(page: Page, *, lookup: bool = False, automatic: bool = False) -> None:
     """Exercise only named choices and never submit a write body."""
     select_sites(page)
     fields = switch_fields()
@@ -471,6 +474,8 @@ def select_switch_scope(page: Page, *, lookup: bool = False) -> None:
     if lookup:
         page.get_by_test_id("campus-switch-result").click()
         return
+    if automatic:
+        fields["sources"] = "auto"
     for key in ("sources", "pool", "protected"):
         page.get_by_test_id("campus-switch-" + key).fill(fields[key])
     page.get_by_test_id("campus-switch-prepare").click()

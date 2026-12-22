@@ -50,3 +50,12 @@ If a reachable reference is missing, check the exact network name and routing re
 If a record is unsupported, compare the inventories without a pool to identify the record.
 If a switch has no verified role, check its membership. Do not infer a role from the model.
 If the pool has no space, select a larger pool. Keep all protected routes.
+
+## Review a separate switch template
+
+The topology preview cannot create a template. Start a separate switch review with the selected source and lab sites.
+In **Source prefixes**, enter `auto` to read the assigned switch template subnets.
+Supply the lab pool and protected routes. Check the new mappings before confirmation.
+The switch review uses its own allocation. Do not assume that its addresses match the topology preview.
+If a peer needs another subnet, enter the complete source list instead.
+Only `CONFIRM` creates one new, unattached switch template. No site or device assignment changes.

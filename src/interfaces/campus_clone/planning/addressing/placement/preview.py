@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from ipaddress import ip_network
 
 from src.interfaces.campus_clone.planning.addressing.placement.advisory import WanComparison
-from src.interfaces.campus_clone.planning.addressing.rules import AddressPoolExhaustedError
+from src.interfaces.campus_clone.planning.addressing.rules import AddressPoolExhaustedError, SchemaRules
 from src.interfaces.campus_clone.planning.addressing.schemas import LabAddressRequest, ProtectedPrefix
 from src.interfaces.campus_clone.planning.composition import (
     AddressPlanningComposition,
@@ -87,13 +87,19 @@ class LabPreview:
         return entries
 
     @classmethod
-    def _requests(cls, sources: str, pool: str, protected: str) -> tuple[LabAddressRequest, ...]:
-        """Use one family so that the allocator never ignores an entered exclusion."""
+    def pool_inputs(cls, pool: str, protected: str) -> tuple[str, tuple[ProtectedPrefix, ...]]:
+        """Check the lab inputs before an automatic review reads the source template."""
         pool = cls._items(pool, 1)[0]
         exclusions = tuple(ProtectedPrefix(item, "lab") for item in cls._items(protected, 128))
-        family = ip_network(pool).version
+        family = SchemaRules.parse_canonical_cidr(pool, "Pool prefix").version
         if any(ip_network(item.cidr).version != family for item in exclusions):
             raise PreviewError("Use the same address family for the lab pool and all protected routes.")
+        return pool, exclusions
+
+    @classmethod
+    def _requests(cls, sources: str, pool: str, protected: str) -> tuple[LabAddressRequest, ...]:
+        """Use one family so that the allocator never ignores an entered exclusion."""
+        pool, exclusions = cls.pool_inputs(pool, protected)
         return tuple(LabAddressRequest(item, pool, "lab", exclusions) for item in cls._items(sources, 32))
 
     @classmethod

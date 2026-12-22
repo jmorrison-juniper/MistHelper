@@ -168,6 +168,11 @@ Require complete page evidence, exclude lab network and site EVPN ranges, and ne
 Share the lab switch template reader with staging. Inject the current site and grant checks for each operation.
 Keep the settings in the worker. Send only the verified lab scope and distinct subnet prefixes to the preview.
 
+For a separate switch review, accept `auto` instead of a manual source list.
+Derive the full source list from the assigned template on review and again before submission.
+Keep manual lists in operator order. Allocate automatic lists by decreasing block size, then by numeric address.
+Check the reversed template against the displayed automatic list. Do not infer prefixes for unmapped routing addresses.
+
 Use the read-only `model` from `listSiteDevices` for the device comparison.
 The `device_ap`, `device_gateway`, and `device_switch` schemas define this field in the Mist OpenAPI document.
 Compare counts by type and exact model without extra SDK requests. Do not use the counts to assign devices.

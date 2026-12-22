@@ -3,6 +3,7 @@
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from ipaddress import IPv4Network, IPv6Network, ip_network
 
 from src.interfaces.campus_clone.planning.composition.devices import DevicePairs
 from src.interfaces.campus_clone.planning.composition.names import TemplateNames
@@ -10,7 +11,7 @@ from src.interfaces.campus_clone.planning.composition.services import Applicatio
 from src.interfaces.campus_clone.planning.routing.gateway.planner import GatewayBgpPlanner
 from src.interfaces.campus_clone.planning.routing.gateway.policy import GatewayPolicyPlanner
 from src.interfaces.campus_clone.planning.routing.gateway.schema import FabricDocument, GatewayDocument
-from src.interfaces.campus_clone.planning.routing.network import NetworkPreviewPlanner
+from src.interfaces.campus_clone.planning.routing.network import NetworkFields, NetworkPreviewPlanner
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
 from src.interfaces.campus_clone.planning.routing.switch_bgp import SwitchBgpPlanner
 
@@ -53,6 +54,18 @@ class TemplateFields:
                 raise ValueError("Invalid switch network fields.")
             rows.append({"name": name, **fields})
         return tuple(rows)
+
+    @classmethod
+    def switch_prefixes(cls, record: Settings) -> tuple[str, ...]:
+        """Keep duplicate claims for validation. Allocate larger blocks before smaller ones."""
+        LOGGER.info("Checking explicit switch template subnets.")
+        prefixes: list[IPv4Network | IPv6Network] = []
+        for item in cls.networks(record, switch=True):
+            network = NetworkFields.validate(item)
+            prefixes.extend(ip_network(str(network[key])) for key in ("subnet", "subnet6") if key in network)
+        prefixes.sort(key=lambda block: (block.prefixlen, int(block.network_address)))
+        LOGGER.debug("Checked %d explicit switch template subnets.", len(prefixes))
+        return tuple(map(str, prefixes))
 
     @staticmethod
     def switch_terms(policy: Settings) -> None:

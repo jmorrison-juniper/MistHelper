@@ -105,11 +105,15 @@ The standalone module also accepts `--dry-run`. A dry run discards the review wi
 3. Select the MSP, source organization, and lab organization. Check each identifier.
 4. Select a source site and a different lab site.
 5. Enter a new template name that starts with `lab-`.
-6. Enter the source prefixes, lab pool, and protected prefixes. Include all management and transit routes.
+6. Enter `auto` or the source prefixes. Enter the lab pool and protected prefixes. Include all management and transit routes.
 7. Check the source template, destination, excluded subnets, prefix translations, and proposed settings.
 8. To create one unattached template, type `CONFIRM` at the terminal. Any other answer cancels the review.
 
 The source site must have one direct switch template that agrees with its derived template.
+Use `auto` only for a switch review. It reads up to 32 explicit source subnets from the assigned switch template.
+The worker allocates larger blocks first. It does not infer a subnet from a gateway, peer, or policy.
+If routing needs a range outside the template subnets, supply the full source list manually.
+Both modes require one address family. Review every source and lab pair before confirmation.
 The worker compares each supplied derived setting with the source organization template before review and before creation.
 If the settings disagree or the source evidence changes, the worker stops without a submission.
 The worker checks destination organization networks and supported switch templates at the lab site.
