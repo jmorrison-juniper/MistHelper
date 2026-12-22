@@ -1,0 +1,123 @@
+"""Verify the limited cached gateway Details view in a real browser (issue #5318)."""
+
+from __future__ import annotations
+
+import logging  # Record the local test server lifecycle.
+import socket  # Select an unused local port.
+import threading  # Serve Flask while Playwright loads the page.
+from collections.abc import Iterator  # Type the server fixture lifetime.
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any  # Type the shared Flask and browser fixtures.
+from unittest.mock import MagicMock
+from urllib.parse import urlsplit  # Compare route paths without host details.
+
+import pytest  # Provide fixtures and the optional browser dependency.
+
+pytest.importorskip("playwright", reason="playwright is absent, so no browser test can run")  # Require browser support.
+from playwright.sync_api import expect  # Wait for browser-rendered state.
+
+logger = logging.getLogger(__name__)  # Keep browser evidence under this test module.
+GATEWAY_MAC = "020000000001"  # Use a locally administered fictional gateway MAC.
+PORT_MAC = "020000000101"  # Use a different fictional interface MAC.
+
+
+@pytest.fixture(scope="module")
+def dashboard_url(flask_app: Any) -> Iterator[str]:
+    """Serve the existing portal for one browser test module."""
+    from werkzeug.serving import make_server  # Reuse the Flask test app without a new service.
+
+    with socket.socket() as probe:  # Ask the operating system for an unused port.
+        probe.bind(("127.0.0.1", 0))  # Keep the test server on the local host.
+        port = int(probe.getsockname()[1])  # Read the assigned port before closing the probe.
+    server = make_server("127.0.0.1", port, flask_app, threaded=True)  # Serve only this test's portal.
+    thread = threading.Thread(target=server.serve_forever, daemon=True)  # Keep browser requests responsive.
+    logger.info("WAN gateway detail browser server starting on port %d", port)  # Record the local server action.
+    thread.start()  # Start the portal before the browser navigates.
+    logger.debug("WAN gateway detail browser server started on port %d", port)  # Record the ready state.
+    try:
+        yield f"http://127.0.0.1:{port}"  # Give the browser the local portal address.
+    finally:
+        logger.info("WAN gateway detail browser server stopping on port %d", port)  # Record the shutdown action.
+        server.shutdown()  # Stop the local server after the browser test.
+        thread.join(timeout=10)  # Wait for the serving thread to exit.
+        logger.debug("WAN gateway detail browser server stopped on port %d", port)  # Record the shutdown result.
+
+
+def cached_snapshot() -> dict[str, Any]:
+    """Return one fictional live worker snapshot with one raw bulk WAN port row."""
+    return {
+        "schema_version": 1,
+        "org_id": "org-local",
+        "data_source": "live",
+        "collected_at": datetime.now(UTC).replace(microsecond=0).isoformat(),
+        "data": [
+            {
+                "device_id": "gw-a",
+                "site_id": "site-a",
+                "site_name": "Test Site",
+                "name": "Gateway A",
+                "model": "Synthetic Model",
+                "status": "connected",
+                "mac": GATEWAY_MAC,
+                "wan_port_count": 1,
+                "ports": [
+                    {
+                        "port_id": "ge-0/0/0",
+                        "port_mac": PORT_MAC,
+                        "mac": GATEWAY_MAC,
+                        "port_usage": "wan",
+                        "up": True,
+                        "speed": 1000,
+                        "rx_bytes": 2048,
+                        "tx_bytes": 4096,
+                    }
+                ],
+            }
+        ],
+    }  # Include raw counters so the page must not show them.
+
+
+def test_details_show_limited_snapshot_ports(
+    page: Any, dashboard_url: str, flask_app: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Details shows cached port state and labels configuration, counters, and peers as unavailable."""
+    from src.interfaces.portals.wan_dashboard.services import WanDashboardService
+
+    snapshot = cached_snapshot()  # Hold the one cached value that every read returns.
+    service = WanDashboardService(None, "org-local", cache=SimpleNamespace(get=lambda _key: snapshot))
+    collector = MagicMock(side_effect=AssertionError("A browser request must not collect Mist data."))
+    monkeypatch.setattr(service, "_read_all", collector)  # Block paginated organization reads.
+    monkeypatch.setattr(service, "_read_one", collector)  # Block per-device reads.
+    monkeypatch.setitem(flask_app.config, "WAN_DASHBOARD_SERVICE", service)  # Use the real cache reader.
+    monkeypatch.delitem(flask_app.extensions, "wan_dashboard_worker", raising=False)  # Keep the worker disabled.
+    observed: list[tuple[str, str]] = []  # Keep each dashboard API method and path.
+    page.on(
+        "request",
+        lambda browser_request: (
+            observed.append((browser_request.method, urlsplit(browser_request.url).path))
+            if "/wan-dashboard/api/" in browser_request.url
+            else None
+        ),
+    )  # Observe each request made by the shipped dashboard script.
+
+    page.goto(f"{dashboard_url}/wan-dashboard", wait_until="networkidle", timeout=15000)  # Load the portal page.
+    page.get_by_role("button", name="Show details for Gateway A").click()  # Open the cached gateway detail.
+    details = page.get_by_test_id("wan-port-details-row")  # Read the expanded detail row.
+    cells = details.locator("tbody tr").first.locator("td")  # Read the one rendered port row.
+
+    expect(page.get_by_test_id("wan-port-details-notice")).to_contain_text(
+        "Port configuration, traffic counters, VPN peer paths, and WAN Insights are unavailable."
+    )  # State the limited scope beside the table.
+    expect(page.get_by_test_id("wan-port-details-collected")).to_contain_text("Snapshot collected")  # Show age.
+    expect(cells.nth(0)).to_have_text("ge-0/0/0")  # Show the cached port identity.
+    expect(cells.nth(3)).to_have_text("Unavailable")  # Do not derive Enabled from link status.
+    expect(cells.nth(4)).to_have_text("Up")  # Show the cached link status.
+    expect(cells.nth(11)).to_have_text(PORT_MAC)  # Show the interface MAC, not the gateway MAC.
+    expect(cells.nth(12)).to_have_text("1000")  # Show the cached link speed.
+    expect(cells.nth(13)).to_have_text("Unavailable")  # Do not show the raw receive counter.
+    expect(cells.nth(14)).to_have_text("Unavailable")  # Do not show the raw transmit counter.
+    expect(page.get_by_role("button", name="Peer paths unavailable")).to_be_disabled()  # Do not show zero paths.
+    assert collector.call_count == 0  # Prove that no Mist read ran.
+    assert ("GET", "/wan-dashboard/api/gateways/gw-a/ports") in observed  # Read the cache-only detail route.
+    assert [method for method, _path in observed if method != "GET"] == []  # Send no refresh or write request.

@@ -41,7 +41,7 @@ Issue #4936 remains open for broader operations-portal integration.
 - **Data Browser**: Browse, preview, search, and download the CSV and SQLite output files.
 - **Operations**: Run the operations whose registry category is `safe` or `interactive_safe`.
 - **Map Viewer**: View a floor plan in an interactive Plotly.js viewer with device markers.
-- **WAN Dashboard**: Review authorized gateway health, inspect WAN ports and VPN peer paths, view traffic and WAN Insights, and export CSV data.
+- **WAN Dashboard**: Review authorized gateway health, inspect the cached WAN port status, view traffic and WAN Insights, and export CSV data.
 - **WebSockets**: Open a live Mist API stream, run a device utility, or use a terminal session. See [WebSockets Tab](#websockets-tab).
 - **Themes**: Brand Magenta, Dark, Light, and High Contrast themes with instant switching (persisted in localStorage). Brand Magenta is the default and matches the upgrade capture portal.
 - **Branding**: Customize the title, the logo, and the accent color with environment variables.
@@ -78,9 +78,15 @@ the existing organization. It runs inside the current web portal and uses the
 shared Redis cache. It adds no database, Redis service, web server, or port.
 
 Use the site filter or search field to narrow the gateway table. Select
-**Details** to view WAN port settings, live counters, and VPN peer paths. Select
-a traffic range to view a port chart. Select a WAN Insights range to view
-bandwidth, link health, and Application Health values.
+**Details** to view the WAN ports of a gateway from the cached snapshot. The
+view shows the port name, the link status, the link speed, and the interface MAC
+address. It also shows the time that the worker collected the snapshot.
+
+The snapshot does not hold port configuration, traffic counters, VPN peer paths,
+or WAN Insights. The view shows each of these values as unavailable, not as 0.
+A browser request does not collect data from Mist. Select a traffic range to
+view a port chart. Select a WAN Insights range to view bandwidth, link health,
+and Application Health values.
 
 Use **Export gateways** to download the filtered table. Use **Export hourly port
 metrics** to download the selected port metrics. The exports neutralize
@@ -297,7 +303,7 @@ sessions. This repairs two defects in the Mist software kit path.
 | `/maps` | GET | Map viewer page |
 | `/wan-dashboard` | GET | WAN Dashboard page |
 | `/wan-dashboard/api/overview` | GET | Read the authorized, filterable gateway overview |
-| `/wan-dashboard/api/gateways/<gateway_id>/ports` | GET | Read one authorized gateway's WAN port details and peer paths |
+| `/wan-dashboard/api/gateways/<gateway_id>/ports` | GET | Read the cached WAN port status of one authorized gateway. Configuration, counters, and peer paths are unavailable. |
 | `/wan-dashboard/api/gateways/<gateway_id>/ports/<port_id>/traffic` | GET | Read traffic samples for a supported range |
 | `/wan-dashboard/api/gateways/<gateway_id>/ports/<port_id>/insights` | GET | Read WAN Insights for a supported range |
 | `/wan-dashboard/api/gateways/export` | GET | Download the selected gateway rows as CSV |
