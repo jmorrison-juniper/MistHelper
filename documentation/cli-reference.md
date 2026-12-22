@@ -161,6 +161,13 @@ The two template types have separate results, even for the same lab name.
 Select the same MSP, organizations, and sites. Enter the original lab template name.
 Check the saved result and the lab inventory. A missing result does not prove that no creation occurred.
 
+After confirmation, the worker records both actions before the first check. A blocked action did not pass a check.
+A skipped gateway did not start. Check the switch result first.
+For an unknown result, the worker compares the approved settings with the current lab template.
+It reports a match, different settings, no matching name, or an unavailable comparison.
+Earlier records can lack the settings fingerprint. A match does not prove who created the template.
+An absent name does not prove that the request failed. The worker keeps the reservation and never repeats the request.
+
 ### Preview supplied settings
 
 1. Select the Mist cloud.

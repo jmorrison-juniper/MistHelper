@@ -88,8 +88,10 @@ description: "Tasks for the campus fabric clone"
 
 **Independent test**: Interrupt a simulated job and verify that both interfaces show completed and unknown actions.
 
-- [ ] T030 [P] [US4] Test partial results, interruption, authorization, and secret redaction in `tests/integration/campus_clone/test_results.py`.
-- [ ] T031 [US4] Implement protected result persistence and recovery in `src/interfaces/campus_clone/execution/`.
+- [X] T030 [P] [US4] Test partial results, interruption, authorization, and secret redaction in `tests/integration/campus_clone/resources/test_switch_staging.py` and `test_dispatch.py`.
+- [X] T066 [US4] Record both confirmed actions before the first preflight. Recover blocked and skipped actions after a restart without hiding a reservation.
+- [X] T067 [US4] Compare an uncertain submission with current destination settings by fingerprint. Report the observation separately without a retry or reservation release.
+- [X] T031 [US4] Implement protected result persistence and recovery in `src/mist/access/auth/operator/worker/campus/staging/`.
 - [X] T040 [US4] Persist the switch submission decision in the private worker under `src/mist/access/auth/operator/worker/campus/staging/`. Test interruption, restart, ownership, and independent names.
 - [ ] T032 [US4] Display action progress and final results in `src/interfaces/campus_clone/` and `web_portal/`.
 

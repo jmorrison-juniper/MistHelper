@@ -94,3 +94,7 @@ Check each result separately. The worker never removes a successful template.
 If the result is unknown, do not submit again.
 Use the same login, MSP, sites, and template name. Leave all three address fields empty.
 Select **Check switch result** or **Check gateway result**. Check the lab inventory before further action.
+The saved results distinguish a blocked check from a skipped gateway, even after a worker restart.
+For an unknown result, the portal compares the current lab settings with the approved settings when possible.
+Neither a match nor an absent name resolves the uncertainty. The name stays reserved.
+If the comparison is unavailable, check your access and inspect the lab inventory.

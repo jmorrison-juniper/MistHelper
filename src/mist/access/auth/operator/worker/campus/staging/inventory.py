@@ -1,5 +1,6 @@
 """Collect the evidence needed to copy a single unattached template."""
 
+import hashlib
 import json
 import logging
 from collections.abc import Callable
@@ -35,6 +36,7 @@ from src.mist.access.auth.operator.worker.campus.staging.schema import (
     Snapshot,
     SwitchRequest,
     SwitchReview,
+    SwitchScope,
 )
 from src.mist.access.auth.operator.worker.campus.templates import LabTemplates, Record
 
@@ -152,7 +154,7 @@ class Inventory:
         LOGGER.debug("Translated one %s template.", request.family)
         return body
 
-    def targets(self, request: SwitchRequest) -> tuple[tuple[str, str], ...]:
+    def targets(self, request: SwitchScope) -> tuple[tuple[str, str], ...]:
         """Refuse partial pages instead of assuming a name on another page is free."""
         scope = request.destination
         self.grants.current(admin_msp=request.msp)
@@ -169,6 +171,22 @@ class Inventory:
         rows = tuple(sorted(zip(identifiers, names, strict=True)))
         LOGGER.debug("Checked %d destination templates.", len(rows))
         return rows
+
+    def observe(self, request: SwitchScope, fingerprint: str) -> str:
+        """Compare a unique destination record without treating a match as proof of creation."""
+        key = TemplateNames.key(request.name)
+        matches = [(identifier, name) for identifier, name in self.targets(request) if TemplateNames.key(name) == key]
+        if not matches:
+            return "absent"
+        if len(matches) != 1:
+            return "unavailable"
+        identifier, name = matches[0]
+        self.grants.current(admin_msp=request.msp)
+        detail = Record.template(self.session, request.destination, identifier, switch=request.family == "switch")
+        if detail.get("name") != name:
+            return "unavailable"
+        settings = json.dumps(Record.settings(detail), sort_keys=True, allow_nan=False)
+        return "matching" if hashlib.sha256(settings.encode()).hexdigest() == fingerprint else "different"
 
     def lab_evidence(self, request: SwitchRequest, assignment: SiteTemplateReferences) -> LabEvidence:
         """Require administrator access before each site topology request and after the final response."""

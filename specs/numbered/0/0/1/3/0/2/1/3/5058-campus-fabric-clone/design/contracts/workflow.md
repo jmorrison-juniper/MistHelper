@@ -83,10 +83,10 @@ The parent supplies no path, operator identity, template ID, or write body.
 
 | Name | Exact argument fields | Result |
 | - | - | - |
-| `review` | `msp`, `source`, `destination`, `name`, `allocation` | One random reference, the warning, and the complete operator review |
-| `apply` | `reference`, `answer` | One submission status |
+| `review` or `pair_review` | `msp`, `source`, `destination`, `name`, `family`, `allocation` | One random reference, the warning, and the complete operator review |
+| `apply` | `reference`, `answer` | One status for each approved action |
 | `cancel` | `reference` | Confirmation that the worker discarded the review |
-| `result` | `msp`, `source`, `destination`, `name` | The original operator's latest status or null |
+| `result` | `msp`, `source`, `destination`, `name`, `family` | The original operator's status or null. Only `unknown` includes `observation`. |
 
 Each site uses `org_id` and `site_id`. The allocation uses `sources`, `pool`, and `protected`.
 The review includes the translated settings, not the raw source or the destination inventory.
@@ -127,7 +127,8 @@ Allow 120 seconds for a directory request and 240 seconds for a switch request.
 Give the parent 30 more seconds to receive the result. Refuse approval if the login can expire during this interval.
 Discard the pending review on shutdown. If the worker fails during submission, check the saved result after a new login.
 Use only the application export directory to locate private storage. Reject a missing or redirected directory.
-Menu 310 is destructive. Only `switch` requests a review. The `result` command reads a saved status without a review.
+Menu 310 is destructive. Use `switch`, `gateway`, `pair`, or a verified device comparison for a review.
+Use `result` or `gateway-result` for a saved status without a review.
 
 ## Execution
 
@@ -279,6 +280,15 @@ The worker returns both checked bodies with one `pair-` reference. Both clients 
 `auto` combines explicit subnets from both templates. It shares exact matches across templates only.
 Reject duplicate claims within a template and partial overlaps. Verify the combined list from both reversed bodies.
 An unknown switch result stops the pair. A definite rejection permits the independently verified gateway.
+
+### Recovery after confirmation
+
+Record nothing for a cancellation, an incorrect answer, or a stale reference.
+Record both actions before any submission. A storage failure must stop submission.
+Allow `skipped` only for a saved gateway result or the second action in a stopped pair.
+For an uncertain action, the result lookup can report a matching template, a different template, or no matching name.
+Require fresh administrator access and complete destination evidence. An unavailable observation leaves the result unknown.
+Do not store raw settings. Do not retry, release the reservation, or claim a successful creation from a name or settings match.
 
 ### Selected template preview
 

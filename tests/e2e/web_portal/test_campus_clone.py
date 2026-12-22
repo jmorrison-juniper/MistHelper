@@ -108,6 +108,15 @@ def test_pair_decision(
     assert response.data.count(b"Created and verified") == (2 if case == "success" else 0)
     assert (b"Do not submit again" in response.data) == (case in ("unknown", "incomplete"))
     assert (b"Gateway: Skipped" in response.data) == (case in ("unknown", "drift"))
+    if case in ("unknown", "drift"):
+        scope = {**switch_fields(), **form_proofs(response.data), "switch": "gateway_result"}
+        saved = client.post(PAGE, data={**scope, "sources": "", "pool": "", "protected": ""})
+        assert saved.status_code == 200 and b"Skipped. Check the switch result first." in saved.data
+        if case == "unknown":
+            lookup = {**scope, "switch": "result", "sources": "", "pool": "", "protected": ""}
+            result = client.post(PAGE, data=lookup)
+            assert b"No matching name" in result.data and b"Do not submit again" in result.data
+        assert switch_cloud.session.mist_post.call_count == int(case == "unknown")
     if case != "incomplete":
         assert client.post(PAGE, data=fields).status_code == 422
 

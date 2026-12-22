@@ -2,7 +2,8 @@
 
 import logging
 import sqlite3
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from src.mist.access.auth.operator.sessions.session_store import EXPORT_DIRECTORY_NAME
@@ -46,14 +47,27 @@ class ResultStorage:
             "CREATE UNIQUE INDEX IF NOT EXISTS reserved_template ON attempts(resource) "
             "WHERE status IN ('unknown','created')"
         )
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS review_evidence ("
+            "attempt TEXT PRIMARY KEY NOT NULL REFERENCES attempts(attempt), "
+            "fingerprint TEXT NOT NULL, deferred INTEGER NOT NULL CHECK(deferred IN (0,1)))"
+        )
 
-    def execute(self, statement: str, values: tuple[str, ...]) -> str | None:
-        """Use a fresh private connection for each commit and independent read."""
+    @contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        """Commit a complete approval or neither action if a local write fails."""
         LOGGER.info("Checking the private campus result store.")
         self.verify()
         with closing(sqlite3.connect(self._path.as_uri() + "?mode=rw", uri=True, timeout=2)) as database:
+            database.execute("PRAGMA foreign_keys = ON")
             self._initialize(database)
             with database:
-                row = database.execute(statement, values).fetchone()
+                yield database
+        LOGGER.debug("Completed the private campus result transaction.")
+
+    def execute(self, statement: str, values: tuple[str, ...]) -> str | None:
+        """Use a fresh private connection for each commit and independent read."""
+        with self.transaction() as database:
+            row = database.execute(statement, values).fetchone()
         LOGGER.debug("Completed the campus result operation. Record present: %s.", row is not None)
         return None if row is None else str(row[0])

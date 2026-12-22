@@ -193,6 +193,10 @@ Require both assignments and both name checks before approval. Repeat both check
 After a verified switch creation or a definite rejection, recheck the independent gateway before its submission.
 If the first result is uncertain or a check fails, skip the gateway. Never remove a successful template.
 Keep single-template results available through the original private history commands.
+For T066, commit all approved actions together before the first preflight in private staging storage.
+Use the existing reservation index for each transition to `unknown`. Do not hold a transaction during a Mist request.
+For T067, compare an unknown action with the current destination through the verified template list and detail readers.
+Never treat a matching body as proof of who created a resource.
 
 Use the read-only `model` from `listSiteDevices` for the device comparison.
 The `device_ap`, `device_gateway`, and `device_switch` schemas define this field in the Mist OpenAPI document.

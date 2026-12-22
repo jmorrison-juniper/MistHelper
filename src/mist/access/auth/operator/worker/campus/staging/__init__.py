@@ -56,10 +56,31 @@ class SwitchStaging:
     def result(self, request: SwitchScope) -> str | None:
         """Recheck both scopes and the administrator grant before reporting a previous result."""
         with self._lock, SettingsRequestGuard(self._inventory.session):
-            self._inventory.site(request.msp, request.source)
-            self._inventory.site(request.msp, request.destination)
-            self._inventory.grants.current(admin_msp=request.msp)
+            self._authorize_result(request)
             return self._history.result(request)
+
+    def _authorize_result(self, request: SwitchScope) -> None:
+        """Require the original site pair and an active administrator grant."""
+        self._inventory.site(request.msp, request.source)
+        self._inventory.site(request.msp, request.destination)
+        self._inventory.grants.current(admin_msp=request.msp)
+
+    def observe(self, request: SwitchScope) -> str:
+        """Separate the saved uncertainty from an authorized, read-only destination observation."""
+        with self._lock, SettingsRequestGuard(self._inventory.session):
+            self._authorize_result(request)
+            fingerprint = self._history.fingerprint(request)
+            if not fingerprint:
+                return "unavailable"
+            LOGGER.info("Checking the current lab template for an uncertain submission.")
+            try:
+                observation = self._inventory.observe(request, fingerprint)
+            except READ_ERRORS as error:
+                LOGGER.error("Cannot compare the lab template: %s.", type(error).__name__)
+                observation = "unavailable"
+            self._authorize_result(request)
+            LOGGER.debug("Completed the lab template comparison: %s.", observation)
+            return observation
 
     def prepare(self, request: SwitchRequest) -> SwitchReview:
         """Invalidate the previous review even when the replacement request fails."""
@@ -117,7 +138,12 @@ class SwitchStaging:
             if pending is None or pending.review is not review or not self._confirmed(answer):
                 LOGGER.error("The template review or confirmation did not match.")
                 return "blocked"
-            return self._execute(pending)
+            try:
+                (attempt,) = self._history.begin(review)
+            except STORE_ERRORS + (ValueError,) as error:
+                LOGGER.error("Cannot record the confirmed template action: %s.", type(error).__name__)
+                return "blocked"
+            return self._execute(pending, attempt)
 
     def apply_pair(self, pair: PairedReview, answer: object) -> dict[str, str]:
         """Consume both objects together. Do not continue after uncertainty or a failed preflight."""
@@ -130,8 +156,13 @@ class SwitchStaging:
             if first.review is not pair.switch or second.review is not pair.gateway:
                 LOGGER.error("The paired template evidence changed.")
                 return {"switch": "blocked", "gateway": "skipped"}
-            switch = self._execute(first, second)
-            gateway = self._execute(second) if switch in ("created", "failed") else "skipped"
+            try:
+                attempts = self._history.begin(pair.switch, pair.gateway)
+            except STORE_ERRORS + (ValueError,) as error:
+                LOGGER.error("Cannot record both confirmed template actions: %s.", type(error).__name__)
+                return {"switch": "blocked", "gateway": "skipped"}
+            switch = self._execute(first, attempts[0], second)
+            gateway = self._gateway_result(second, attempts[1]) if switch in ("created", "failed") else "skipped"
             LOGGER.debug("Completed the template pair. Switch: %s. Gateway: %s.", switch, gateway)
             return {"switch": switch, "gateway": gateway}
 
@@ -140,7 +171,16 @@ class SwitchStaging:
         """Use the same exact terminal or portal answer for either review size."""
         return isinstance(answer, str) and answer == "CONFIRM"
 
-    def _execute(self, pending: Snapshot, companion: Snapshot | None = None) -> str:
+    def _gateway_result(self, pending: Snapshot, attempt: str) -> str:
+        """Keep the first action's outcome if private storage fails between actions."""
+        try:
+            self._history.activate(attempt)
+        except STORE_ERRORS + (ValueError,) as error:
+            LOGGER.error("Cannot start the deferred gateway action: %s.", type(error).__name__)
+            return "blocked"
+        return self._execute(pending, attempt)
+
+    def _execute(self, pending: Snapshot, attempt: str, companion: Snapshot | None = None) -> str:
         """Check the companion first so the final GET always checks the name about to be created."""
         request = pending.review.request
         LOGGER.info("Checking the current %s template and destination before creation.", request.family)
@@ -150,7 +190,7 @@ class SwitchStaging:
                 if companion is not None:
                     self._recheck(companion)
                 self._recheck(pending)
-                attempt = self._history.reserve(request)
+                self._history.reserve(pending.review, attempt)
                 if monotonic() >= self._deadline:
                     self._history.finish(attempt, "blocked")
                     return "blocked"

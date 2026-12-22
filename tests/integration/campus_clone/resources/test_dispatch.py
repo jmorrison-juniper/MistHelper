@@ -37,6 +37,8 @@ from src.operations.execution.firmware_policy.recovery.backup import BackupAcces
 from src.mist.access.auth.operator.worker import worker
 folder = Path(sys.argv[1])
 cloud = CampusTransport()
+if sys.argv[2:] == ["lost-switch"]:
+    cloud.session.mist_post.side_effect = TimeoutError("private")
 cloud.session.get_cloud.return_value = "api.mist.com"
 worker.login_operator_session = Mock(return_value=SimpleNamespace(reason=worker.REASON_AUTHENTICATED))
 owner = "S-1-5-21-1"
@@ -54,6 +56,36 @@ sys.exit(worker.run_stdio_worker(cloud.session, sys.stdin, send, export_director
 def private_client(identifier: str, _email: str, directory: Path) -> WorkerClient:
     """Keep the parent transport and replace only the child login and Mist responses."""
     return WorkerClient(identifier, command=[sys.executable, "-c", CHILD, str(directory)], export_directory=directory)
+
+
+def test_cli_interrupted_pair(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Use two new logins to recover a switch interruption and a gateway that never started."""
+
+    def interrupted(identifier: str, _email: str, directory: Path) -> WorkerClient:
+        """Keep the synthetic ACL and timeout inside each isolated child."""
+        command = [sys.executable, "-c", CHILD, str(directory), "lost-switch"]
+        return WorkerClient(identifier, command=command, export_directory=directory)
+
+    service = OperatorSessionService(OperatorSessionStore(), interrupted, tmp_path)
+    clouds = [entry["host"] for entry in OperatorCloudCatalog.choices()]
+    login = [str(clouds.index(workers.PINNED_CLOUD_HOST) + 1), "operator@example.invalid"]
+    location = ["1", "1", "2", "1", "1", "lab-floor"]
+    review = [*login, "pair", *location, "auto", staging.POOL.pool, staging.POOL.protected]
+    prompts = [*review, *login, "result", *location, *login, "gateway-result", *location]
+    with (
+        patch.object(CampusConsole, "service", return_value=service),
+        patch("getpass.getpass", side_effect=[workers.GOOD_PASSWORD, ""] * 3),
+        patch("builtins.input", side_effect=prompts),
+        patch.object(InputUtils, "_terminal_line", return_value="CONFIRM") as terminal,
+    ):
+        assert main() == 1
+        assert "Gateway: Skipped" in capsys.readouterr().out
+        assert main() == 0
+        result = capsys.readouterr().out
+        assert "Do not submit again" in result and "No matching name" in result
+        assert main() == 0
+        assert "Skipped. Check the switch result first." in capsys.readouterr().out
+        terminal.assert_called_once()
 
 
 def test_generic_worker_defers_optional_work_until_requested() -> None:
