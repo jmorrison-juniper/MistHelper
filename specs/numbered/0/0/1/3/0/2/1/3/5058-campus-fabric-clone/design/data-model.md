@@ -127,6 +127,8 @@ The service list contains no server IDs or timestamps. The preview does not auth
 The worker removes only server IDs and timestamps from lab definitions. Other fields affect the comparison.
 
 `RouterPair` contains two validated device projections in selection order.
+`RouterInterfaces` limits network evidence to the name and subnet for each explicit static interface.
+The worker sorts these network records by name. An omitted interface map differs from an empty map.
 `StaticRoutes` holds immutable pairs of canonical destinations and next hops for each present address family.
 An absent map differs from an empty map. The review checks both versions without retaining raw device settings in history.
 `DeviceRouting` verifies both models, both device IDs, and the site and organization before translation.
@@ -239,6 +241,8 @@ Only a `fabric_plan` request adds validated options for each listed topology to 
 `SitePrefixes` binds each template or management prefix report to the verified lab organization and site.
 `ManagementIndex` collects distinct subnets from validated device pages. It retains no host settings.
 `NamedInterfaces` checks secondary IPv4 prefixes and explicit switch and gateway network interfaces.
+`GatewayInterface` binds a template network name to its prefix, static host, mask, and optional ordered secondary hosts.
+An absent list differs from an empty list. Only the matching translated network can supply the new prefix.
 `InterfaceRanges` validates static addresses and masks for the supported address families.
 `LabEvidence.infrastructure` holds topology details and the full device prefix set, including ranges outside the pool.
 The prefix set includes management interfaces, named interfaces, specific static route destinations, and static next hops.

@@ -177,6 +177,36 @@ def test_gateway_pair_scope(inherited_lab: cloud.CampusTransport, case: str, cap
     lab.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize("case", ["valid", "missing", "extra", "empty"])
+def test_gateway_interface_projection(inherited_lab: cloud.CampusTransport, case: str) -> None:
+    """Do not send arbitrary device networks or private details to the client."""
+    lab = inherited_lab
+    lab.dual_routers()
+    device = lab.devices[cloud.WEST][1]
+    settings = {"ip": "10.0.0.61", "netmask": "/24", "type": "static"}
+    device["ip_configs"] = {} if case == "empty" else {"users": settings}
+    if case != "missing":
+        device["networks"] = [{"name": "users", "subnet": "10.0.0.0/24", "notes": "PRIVATE"}, {"name": "PRIVATE"}]
+    if case == "extra":
+        settings["notes"] = "PRIVATE"
+    args = {
+        "msp_id": cloud.MSP,
+        "org_id": cloud.PROD,
+        "site_id": cloud.WEST,
+        "first": cloud.OTHER,
+        "second": cloud.USER,
+    }
+    result = CampusReads(lab.session, lab.identity).run({"op": "campus", "name": "router_plan", "args": args})
+    assert "PRIVATE" not in str(result)
+    if case in ("valid", "empty"):
+        first, second = result["routers"]
+        assert first["ip_configs"] == device["ip_configs"] and "ip_configs" not in second
+        assert first["networks"] == ([] if case == "empty" else [{"name": "users", "subnet": "10.0.0.0/24"}])
+    else:
+        assert result["ok"] is False and "routers" not in result
+    lab.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("case", ["complete", "revoked", "total", "continuation", "site"])
 def test_management_pages(inherited_lab: cloud.CampusTransport, case: str) -> None:
     """Withhold earlier ranges if access, ownership, or the final device count changes."""

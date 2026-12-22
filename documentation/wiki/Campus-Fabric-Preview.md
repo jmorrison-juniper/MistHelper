@@ -34,6 +34,8 @@ An overlap with an EVPN infrastructure range stops the preview.
 To see device routing, select exactly two gateways in addition to switches on the selected topology.
 Select **Routing, BGP, and BFD** and **Routing policies** with **Fabric topology**, **Networks**, and the lab pool.
 The report shows explicit LAN sessions and local policies separately for each gateway.
+It also translates static device interfaces when the device and the reachable fabric specify the same network name and subnet.
+The report does not apply these addresses to lab devices.
 The report also shows explicit static routes. A change to either gateway route map stops a selected template creation after review.
 See the [static route rules](../cli-reference.md#campus-static-routes) for the supported fields and lab exclusions.
 It uses the same map for router IDs, peers, and policy prefixes. It does not merge device settings with template defaults.
@@ -116,6 +118,9 @@ The worker excludes known lab switch and gateway subnets, gateway router IDs, or
 Include all other management and transit routes in the protected prefixes.
 If a peer needs another subnet, enter the complete source list instead.
 For a gateway, check the router ID, network gateways, LAN BGP peers, BFD settings, and routing policies.
+Check the translated `ip_configs` addresses against each named gateway network.
+Each static address keeps its offset and mask. Secondary IPv4 addresses must use the same subnet as the primary address.
+An unknown network, a different mask, or a dynamic template interface stops the review.
 The worker rejects unsupported settings. It does not copy a router template or create application services.
 
 Warning: Another client can create a conflict after the last check. The review does not verify connectivity.

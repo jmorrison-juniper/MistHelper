@@ -65,6 +65,9 @@ It rejects unknown fields and does not establish a safe destination or authorize
 4. Verify both actions, translated peers, policy prefixes, and original BFD multipliers.
 5. Add `extra_routes` with `10.0.0.64/26` through `10.0.0.17` to the second simulated gateway.
 6. Compare both gateways again. For a mapping to `172.20.1.0/24`, verify `172.20.1.64/26` through `172.20.1.17`.
+7. Give each gateway the `users` network with subnet `10.0.0.0/24` and a different static interface address.
+8. Verify that the two interfaces keep different host offsets. Change one device subnet to `10.0.0.0/25`.
+9. Verify that the comparison stops before review.
 5. Remove one policy definition. Verify that the preview stops instead of using the other definition.
 
 ### Check application services
@@ -77,6 +80,15 @@ It rejects unknown fields and does not establish a safe destination or authorize
 6. Add the translated `tools` service to the simulated lab. Verify `Lab service tools: matching.`
 7. Add another lab service named `TOOLS`. Verify `Lab service tools: ambiguous.`
 8. Remove `tools` from the simulated source organization. Verify that neither interface shows a partial plan.
+
+### Check static gateway interfaces
+
+1. Use a synthetic standalone gateway template with network `users` and subnet `10.0.0.0/24`.
+2. Set `ip_configs.users` to `{"type":"static","ip":"10.0.0.7","netmask":"/24","secondary_ips":["10.0.0.8/24"]}`.
+3. Map the network to `172.20.1.0/24`. Verify `172.20.1.7` and `172.20.1.8/24` in the review.
+4. Change the source host after review. Verify that the worker sends no POST.
+5. In a new simulated run, change the host in the destination response after submission.
+6. Verify that the saved result remains unknown after a restart.
 
 ### Check lab management exclusions
 

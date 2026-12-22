@@ -11,6 +11,7 @@ from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, PreviewError
 from src.interfaces.campus_clone.planning.composition import NetworkDependencyComposition
 from src.interfaces.campus_clone.planning.composition.networks import NetworkReport
+from src.interfaces.campus_clone.planning.composition.templates import GatewayInterface
 from src.interfaces.campus_clone.planning.routing.network import (
     NetworkPreviewError,
     NetworkPreviewPlanner,
@@ -18,6 +19,60 @@ from src.interfaces.campus_clone.planning.routing.network import (
 )
 from src.interfaces.campus_clone.planning.routing.schema import NetworkDependencyResolver
 from tests.support.campus import cloud
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        None,
+        {},
+        {"type": "dhcp", "ip": "192.0.2.5", "netmask": "/24"},
+        {"type": "static", "ip": "192.0.2.5", "netmask": "/25"},
+        {"type": "static", "ip": "198.51.100.5", "netmask": "/24"},
+        {"type": "static", "ip": "192.0.2.5", "netmask": "/24", "notes": "private"},
+        {"type": "static", "ip": "192.0.2.5", "netmask": "/24", "ip6": "fd00::5"},
+    ],
+)
+def test_gateway_interface_requires_local_static_network(settings: object) -> None:
+    """An address in another mapped network is not valid for the requested interface."""
+    networks = [{"name": "lan", "subnet": "192.0.2.0/24"}, {"name": "wan", "subnet": "198.51.100.0/24"}]
+    with pytest.raises(ValueError):
+        GatewayInterface.read({"networks": networks, "ip_configs": {"lan": settings}})
+
+
+@pytest.mark.parametrize(
+    "secondary", [None, [1], ["192.0.2.5/24"], ["192.0.2.6/25"], ["192.0.2.7/24"] * 2, ["198.51.100.7/24"]]
+)
+def test_gateway_interface_rejects_invalid_secondary(secondary: object) -> None:
+    """Secondary addresses must belong to the same prefix and differ from every other interface address."""
+    settings = {"type": "static", "ip": "192.0.2.5", "netmask": "/24", "secondary_ips": secondary}
+    with pytest.raises(ValueError):
+        GatewayInterface.read(
+            {"networks": [{"name": "lan", "subnet": "192.0.2.0/24"}], "ip_configs": {"lan": settings}}
+        )
+
+
+@pytest.mark.parametrize("names", [[], ["LAN"], ["lan", "LAN"]])
+def test_gateway_interface_requires_unambiguous_name(names: list[str]) -> None:
+    """Do not infer the local assignment from the only available prefix."""
+    networks = [{"name": name, "subnet": "192.0.2.0/24"} for name in names]
+    settings = {"type": "static", "ip": "192.0.2.5", "netmask": "24"}
+    with pytest.raises(ValueError):
+        GatewayInterface.read({"networks": networks, "ip_configs": {"lan": settings}})
+
+
+def test_gateway_interface_translation_preserves_order() -> None:
+    """The translated secondary list must not sort by address or change the source."""
+    settings = {"type": "static", "ip": "192.0.2.5", "netmask": "24", "secondary_ips": ["192.0.2.9/24", "192.0.2.6/24"]}
+    network = {"name": "lan", "subnet": "192.0.2.0/24"}
+    (interface,) = GatewayInterface.read({"networks": [network], "ip_configs": {"lan": settings}})
+    result = interface.translate({"name": "lan", "subnet": "198.51.100.0/24"})
+    assert result == {**settings, "ip": "198.51.100.5", "secondary_ips": ["198.51.100.9/24", "198.51.100.6/24"]}
+    assert settings["secondary_ips"] == ["192.0.2.9/24", "192.0.2.6/24"]
+    with pytest.raises(ValueError):
+        interface.translate(network)
+    with pytest.raises(ValueError):
+        interface.translate({"name": "wan", "subnet": "198.51.100.0/24"})
 
 
 @pytest.mark.parametrize(

@@ -269,7 +269,10 @@ Read access suffices for a preview. Staging still requires the selected MSP admi
 
 `router_plan` accepts `msp_id`, `org_id`, `site_id`, `first`, and `second`. The last two fields must identify different gateways.
 Validate every device page and repeat the site access check before the reply.
-Return only the two selected IDs, models, and explicit `router_id`, `bgp_config`, and `routing_policies` settings.
+Return the two selected IDs, models, and explicit `router_id`, `bgp_config`, and `routing_policies` settings.
+Keep supported static route tables. If `ip_configs` exists, include its checked settings and only the referenced device network names and subnets.
+Require an exact match with the translated fabric subnet for each name. Reject a different mask even within a larger mapped subnet.
+Include this projection in the source fingerprint. Never submit device settings with a template.
 Bind the response to the organization and site. Reject duplicate router IDs, changed models, and unsupported nested fields.
 Check each policy reference on the same router. Check network references against the reachable fabric networks.
 Translate each router and peer address and each policy prefix with the fabric map. Keep the result separate from template creation.
@@ -306,6 +309,10 @@ The private review and result commands require `family` equal to `switch` or `ga
 The decision still takes only a reference and an answer. Only the original worker can choose the submission endpoint.
 For `gateway`, require one direct `gatewaytemplate_id` and one matching derived record. Do not use `routertemplate_id`.
 Require explicit `standalone` type. Reject external service references, missing network or policy definitions, unresolved addresses, and unsupported settings.
+Allow `ip_configs` only for explicit local template networks. Require one static address family per interface.
+Reject ambiguous network names, different masks, missing subnets, duplicate addresses, and unsupported settings.
+Keep up to 256 distinct `secondary_ips` entries in their source order within the same IPv4 subnet.
+Verify the same named subnet during reverse translation. The submitted body must match the independent detail response.
 Read the destination gateway and switch assignments and their derived addresses. Protect explicit gateway router IDs as individual hosts.
 The last GET lists the target family. Require a complete page, a free name, and unchanged evidence.
 After `CONFIRM`, submit once. Check the new ID, owner, inventory, site assignments, and exact settings.

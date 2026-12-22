@@ -20,7 +20,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T007 Define evidence schemas in `src/interfaces/campus_clone/domain/evidence.py`, following [data-model.md](design/data-model.md) for `Evidence.scope`, `Evidence.observed_at`, `Evidence.complete`, and `Evidence.fingerprint`.
 - [X] T008 Define immutable plan and approval schemas in `src/interfaces/campus_clone/domain/plan/`, following [data-model.md](design/data-model.md) for `Plan.selection`, `Plan.evidence`, `Plan.mappings`, `Plan.actions`, `Plan.fingerprint`, `Approval.operator`, `Approval.destination`, `Approval.plan_fingerprint`, and `Approval.confirmation`. Only a simulation can consume this approval.
 - [X] T009 Define action and result schemas in `src/interfaces/campus_clone/domain/plan/action.py`, following [data-model.md](design/data-model.md) for `Action.scope`, `Action.dependencies`, `Action.kind`, and `Result.status`.
-- [ ] T010 Implement source read-only and destination inventory interfaces in `src/interfaces/campus_clone/adapters/` using only verified SDK methods.
+- [X] T010 Implement source reads and destination inventory through the private `src/mist/access/auth/operator/worker/campus/` SDK boundary. Verify the allowed methods and scoped reads.
 
 ## Phase 3: User Story 1 - Review a clone plan
 
@@ -40,7 +40,7 @@ description: "Tasks for the campus fabric clone"
 - [ ] T015 [US1] Implement read-only plan construction in `src/interfaces/campus_clone/planning/`.
 - [X] T043 [US1] Select two organizations and their sites for the manual preview in `src/interfaces/campus_clone/cli/requests/directory.py` and `web_portal/routes/campus_clone/`. Test fresh membership, expiry, cancellation, and both displays.
 - [X] T016 [US1] Integrate the destructive menu entry in `MistHelper.py` and `src/foundation/support/utils/operation_registry.py`. Preserve `--dry-run` for a review without submission.
-- [ ] T017 [US1] Implement a protected portal review flow in `web_portal/routes/` and `web_portal/templates/` without weakening the existing destructive gate.
+- [X] T017 [US1] Implement protected portal review in `web_portal/routes/campus_clone/` and its private templates. Preserve the destructive gate.
 
 ## Phase 4: User Story 2 - Apply safe destination changes
 
@@ -48,8 +48,8 @@ description: "Tasks for the campus fabric clone"
 
 - [X] T018 [P] [US2] Test exact confirmation, plan binding, identity, replay, and stale evidence in `tests/contract/campus_clone/test_approval.py`.
 - [X] T019 [P] [US2] Test conflicts, concurrent actors, unknown outcomes, and dependency failures in `tests/integration/campus_clone/test_execution.py`.
-- [ ] T020 [US2] Implement single-use plan approval in `src/interfaces/campus_clone/execution/approval.py`.
-- [ ] T021 [US2] Implement scoped execution and per-action evidence in `src/interfaces/campus_clone/execution/`.
+- [X] T020 [US2] Implement single-use approval in `src/mist/access/auth/operator/worker/campus/staging/commands.py`. Reject replay, expiry, and changed evidence.
+- [X] T021 [US2] Implement scoped execution and per-action evidence in `src/mist/access/auth/operator/worker/campus/staging/`. Preserve uncertain reservations after restart.
 - [ ] T022 [US2] Implement destination operations in the private worker. Refuse known conflicts, disclose the concurrent write risk, submit once, and verify each result.
 - [X] T038 [US2] Test and implement one unattached switch template under `src/mist/access/auth/operator/worker/campus/staging/`. Bind the translated settings to both sites and fresh inventory.
 - [X] T057 [US2] Derive source prefixes from the verified switch template on explicit request. Test review, dry run, confirmation, source changes, and malformed mappings.
@@ -90,6 +90,8 @@ description: "Tasks for the campus fabric clone"
 - [X] T071 [US3] Read the two selected gateways from the source site. Translate their explicit router IDs, LAN sessions, BFD settings, and local routing policies with the fabric map. Verify ownership, privacy, and both interfaces.
 - [X] T073 [US3] Translate explicit IPv4 and IPv6 static routes on switch and gateway templates and two selected gateways. Verify both interfaces, creation, exclusions, and changes after review.
 - [X] T075 [US3] Exclude configured lab switch and gateway network interfaces and secondary gateway addresses. Reject incomplete evidence before creation.
+- [X] T076 [US3] Translate explicit static gateway template interfaces with their named networks. Check secondary addresses, reverse verification, source changes, and independent destination read-back.
+- [X] T077 [US3] Translate explicit static interfaces on two selected gateways. Require matching device and fabric networks. Include the interface evidence in the final source check.
 - [X] T029 [US3] Report supported reference-design deviations without changing the source design in `src/interfaces/campus_clone/planning/`. Compare the explicit local AS, group hold time, and BFD multiplier for two IPv4 eBGP groups. Report absent evidence separately.
 
 ## Phase 6: User Story 4 - Inspect progress and results
@@ -101,7 +103,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T067 [US4] Compare an uncertain submission with current destination settings by fingerprint. Report the observation separately without a retry or reservation release.
 - [X] T031 [US4] Implement protected result persistence and recovery in `src/mist/access/auth/operator/worker/campus/staging/`.
 - [X] T040 [US4] Persist the switch submission decision in the private worker under `src/mist/access/auth/operator/worker/campus/staging/`. Test interruption, restart, ownership, and independent names.
-- [ ] T032 [US4] Display action progress and final results in `src/interfaces/campus_clone/` and `web_portal/`.
+- [X] T032 [US4] Display pending actions and separate results in `src/interfaces/campus_clone/` and `web_portal/`. Distinguish an interrupted request from a verified creation.
 - [X] T074 [US4] Display pending reads, review, confirmation, cancellation, and recovery in both interfaces. Prevent duplicate form submissions without changing the submitted decision.
 
 ## Phase 7: Documentation and validation

@@ -193,6 +193,14 @@ not prove how the server handles concurrent requests.
 
 An existing destination site or device may need a write to attach a fabric. Such a write conflicts with the requested prohibition on modifying existing resources. A safe create-only attachment must be proven before that path is enabled.
 
+## Gateway interface evidence
+
+The local Mist OpenAPI schemas `gateway_template` and `device_gateway` both reference `gateway_ip_configs`.
+Each key names a network. `gateway_ip_config_property` defines the assignment mode, address, mask, and optional IPv4 `secondary_ips`.
+The API examples permit secondary addresses in other subnets. This release accepts only addresses in the verified primary subnet.
+An interface does not establish a new allocation. A device interface also requires an exact match in the reachable fabric.
+The worker does not infer effective device settings from an assigned template.
+
 ## Reference designs
 
 The comparison uses the Layer 3 eBGP exit in Juniper's *Campus Fabric WAN Router Integration* JVDE (2026-05-22).

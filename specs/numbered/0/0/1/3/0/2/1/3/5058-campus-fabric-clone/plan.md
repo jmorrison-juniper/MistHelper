@@ -246,6 +246,17 @@ For T075, check `device_switch.other_ip_configs` and `device_gateway.ip_configs`
 Use explicit IPv4 and IPv6 masks and the gateway `secondary_ips` IPv4 prefixes. Reject unresolved static masks.
 Keep network names and interface settings private. Protect reported network definitions separately because a switch can inherit its subnet.
 Keep the existing destination checks before and after each creation. Do not change the source or permit new write methods.
+
+For T076, use `gateway_template.ip_configs` only for a static interface on an exact local template network.
+Require an explicit source subnet, address, and matching mask. Preserve the mask notation and host offset.
+Accept secondary IPv4 addresses only in that same subnet. Keep their order and prefix lengths.
+Validate each source projection before release and each translated body before review. Reject unverified fields and ambiguous names.
+Only the existing standalone gateway template action can submit the result. Never assign a device or a site.
+
+For T077, read each selected gateway's explicit `ip_configs` separately from its gateway template.
+Keep only the referenced device network names and subnets in the routing evidence.
+Require the exact translated network name and subnet in the reachable fabric. Do not infer an inherited interface.
+Reject an invalid pair before the report. Repeat both projections before each selected template submission.
 An exact match does not resolve group or user ambiguity. Keep service-dependent templates read-only.
 Refuse missing or unsupported options. Treat changes after submission as an unknown outcome.
 

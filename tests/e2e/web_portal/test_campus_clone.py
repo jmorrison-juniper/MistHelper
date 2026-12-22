@@ -407,7 +407,7 @@ def test_selected_gateway_services(
     switch_cloud.session.mist_post.assert_not_called()
 
 
-@pytest.mark.parametrize("case", ["valid", "unmapped", "duplicate", "missing", "private", "network"])
+@pytest.mark.parametrize("case", ["valid", "unmapped", "duplicate", "missing", "private", "network", "wrong-subnet"])
 def test_discovered_gateway_pair(
     operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str
 ) -> None:
@@ -419,6 +419,9 @@ def test_discovered_gateway_pair(
     fields["component"] = ["fabric_topology", "networks", "routing", "routing_policies"]
     second = switch_cloud.devices[staging.WEST][2]
     second["extra_routes"] = {"10.0.0.64/26": {"via": "10.0.0.17"}}
+    prefix = "25" if case == "wrong-subnet" else "24"
+    second["networks"] = [{"name": "users", "subnet": f"10.0.0.0/{prefix}"}]
+    second["ip_configs"] = {"users": {"ip": "10.0.0.61", "type": "static", "netmask": prefix}}
     if case in ("unmapped", "duplicate"):
         second["router_id"] = "10.0.0.2" if case == "duplicate" else "192.0.2.3"
     if case == "missing":
@@ -431,6 +434,7 @@ def test_discovered_gateway_pair(
     if case == "valid":
         assert response.status_code == 200 and b"Device routing" in response.data
         assert b"172.20.2.64/26" in response.data and b"172.20.2.17" in response.data
+        assert b"172.20.2.61" in response.data and b"10.0.0.61" not in response.data
         for expected in (b"172.20.2.2", b"172.20.2.3", b"172.20.2.12", b"172.20.2.13", b"172.20.2.128/25"):
             assert expected in response.data
     else:
@@ -510,12 +514,17 @@ def test_comparison_without_review(
     switch_cloud.session.mist_post.assert_not_called()
 
 
-@pytest.mark.parametrize("case", ["pair", "choices", "devices", "pool", "settings", "proof", "mixed", "drift"])
+@pytest.mark.parametrize(
+    "case", ["pair", "choices", "devices", "pool", "settings", "proof", "mixed", "drift", "interface"]
+)
 def test_review_selected_templates(
     operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str
 ) -> None:
     """Bind the report to the exact choice and reject drift even during the new worker review."""
     client, _ = operator_client
+    interface = {"type": "static", "ip": "10.0.0.7", "netmask": "/24"}
+    if case in ("pair", "interface"):
+        switch_cloud.gateway["ip_configs"] = {"users": interface}
     fields = selected_fields(client)
     page = client.post(PAGE, data=fields)
     assert page.status_code == 200 and b"campus-selected-review" in page.data
@@ -529,6 +538,8 @@ def test_review_selected_templates(
         fields["fabric_pool"] = "172.20.0.0/21"
     if case == "settings":
         switch_cloud.gateway["router_id"] = "10.0.0.4"
+    if case == "interface":
+        interface["ip"] = "10.0.0.8"
     if case == "proof":
         fields["selection_proof"] = fields["inventory_proof"]
     if case == "mixed":
@@ -539,6 +550,7 @@ def test_review_selected_templates(
     if case == "pair":
         assert response.status_code == 200 and b"Create two unattached templates" in response.data
         assert b"Prefix: 10.1.0.0/24 -&gt; 172.20.2.0/24" in response.data
+        assert b"172.20.1.7" in response.data and b"10.0.0.7" not in response.data
     else:
         assert response.status_code == (400 if case == "mixed" else 422)
         assert b"campus-switch-apply" not in response.data
@@ -563,6 +575,7 @@ def test_review_selected_templates(
         "router-owner",
         "router-bfd",
         "router-route",
+        "router-interface",
         "removed",
         "revoked",
         "expired",
@@ -641,6 +654,9 @@ def change_devices(cloud: staging.Cloud, case: str) -> None:
         devices[1]["bgp_config"]["inside"]["bfd_multiplier"] = 5
     elif case == "router-route":
         devices[2]["extra_routes"] = {"0.0.0.0/0": {"via": "10.0.0.17"}}
+    elif case == "router-interface":
+        devices[2]["networks"] = [{"name": "users", "subnet": "10.0.0.0/24"}]
+        devices[2]["ip_configs"] = {"users": {"ip": "10.0.0.61", "type": "static", "netmask": "24"}}
     elif case == "removed":
         devices.pop()
     elif case == "revoked":
