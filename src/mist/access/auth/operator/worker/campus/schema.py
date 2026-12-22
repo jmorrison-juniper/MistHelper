@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import ClassVar
 
 from src.interfaces.campus_clone.discovery.identity.rules.identifiers import IdentifierRules
+from src.interfaces.campus_clone.domain.plan.source import SwitchIds
 from src.interfaces.campus_clone.planning.composition.services import ServiceMatches
 
 
@@ -65,6 +66,7 @@ class CampusRequest:
     name: str
     scope: tuple[str, ...]
     matches: ServiceMatches | None = None
+    switches: tuple[str, ...] = ()
     FIELDS: ClassVar[dict[str, tuple[str, ...]]] = {
         "msps": (),
         "organizations": ("msp_id",),
@@ -72,6 +74,7 @@ class CampusRequest:
         "devices": ("msp_id", "org_id", "site_id"),
         "fabric": ("msp_id", "org_id", "site_id"),
         "fabric_plan": ("msp_id", "org_id", "site_id"),
+        "fabric_interfaces": ("msp_id", "org_id", "site_id", "switches"),
         "networks": ("msp_id", "org_id", "site_id"),
         "template_prefixes": ("msp_id", "org_id", "site_id"),
         "management_prefixes": ("msp_id", "org_id", "site_id"),
@@ -93,10 +96,18 @@ class CampusRequest:
         fields = cls.FIELDS[name]
         if not isinstance(args, dict) or set(args) != set(fields):
             raise ValueError("Invalid campus scope.")
+        return cls._selection(name, args, fields)
+
+    @classmethod
+    def _selection(cls, name: str, args: dict[str, object], fields: tuple[str, ...]) -> CampusRequest:
+        """Keep non-identifier fields out of the authenticated site path."""
+        if name == "fabric_interfaces":
+            switches = SwitchIds.required(args["switches"])
+            return cls(name, tuple(cls.identifier(args[key]) for key in fields[:-1]), switches=switches)
         matches = None
         if name == "service_check":
             matches = ServiceMatches.parse(args["matches"])
-            CampusRows.bounded(message)
+            CampusRows.bounded({"op": "campus", "name": name, "args": args})
             fields = fields[:-1]
         return cls(name, tuple(cls.identifier(args[key]) for key in fields), matches)
 
@@ -104,6 +115,8 @@ class CampusRequest:
         """Keep both device IDs distinct after UUID normalization."""
         if self.name == "router_plan" and self.scope[3] == self.scope[4]:
             raise ValueError("Select two distinct gateways.")
+        if (self.name == "fabric_interfaces") != bool(self.switches):
+            raise ValueError("Select switches only for an interface report.")
 
     @staticmethod
     def identifier(value: object) -> str:

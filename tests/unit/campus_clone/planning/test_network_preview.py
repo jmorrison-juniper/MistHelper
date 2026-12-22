@@ -6,6 +6,7 @@ from dataclasses import replace
 
 import pytest
 
+from src.interfaces.campus_clone.discovery.site.devices.behavior.switch_interfaces import SwitchInterfaces
 from src.interfaces.campus_clone.domain.addressing.address_translation import AddressTranslation
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, PreviewError
@@ -19,6 +20,68 @@ from src.interfaces.campus_clone.planning.routing.network import (
 )
 from src.interfaces.campus_clone.planning.routing.schema import NetworkDependencyResolver
 from tests.support.campus import cloud
+
+
+@pytest.mark.parametrize("mask", [None, "/64"])
+@pytest.mark.parametrize("anycast", [None, False, True])
+def test_switch_interface_translation(mask: str | None, anycast: bool | None) -> None:
+    """Preserve explicit flags, mask presence, and the IPv6 offset without retaining a source host."""
+    settings: dict[str, object] = {"type6": "static", "ip6": "fd00::17"}
+    if mask is not None:
+        settings["netmask6"] = mask
+    if anycast is not None:
+        settings["evpn_anycast"] = anycast
+    row = {"name": "users", "vlan_id": 40, "subnet": "fd00::/64", "settings": settings}
+    interfaces = SwitchInterfaces.parse({cloud.FLOOR: [row]}, (cloud.FLOOR,))
+    settings["ip6"] = "fd00::20"
+    target = {"name": "users", "vlan_id": 40, "subnet6": "fd10::/64"}
+    result = interfaces.translate([target], {"fd00::/64": "fd10::/64"})
+    assert result == {cloud.FLOOR: {"users": {**settings, "ip6": "fd10::17"}}}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"netmask": "/25"},
+        {"netmask": []},
+        {"netmask": None},
+        {"type": "dhcp"},
+        {"ip": "10.1.0.17"},
+        {"ip6": "fd00::1"},
+        {"evpn_anycast": 1},
+        {"evpn_anycast": None},
+        {"secondary_ips": []},
+        {"unexpected": "private-marker"},
+    ],
+)
+def test_invalid_switch_interface(change: dict[str, object]) -> None:
+    """An incomplete or unsupported interface must not enter the reviewed plan."""
+    settings = {"type": "static", "ip": "10.0.0.17", **change}
+    row = {"name": "users", "vlan_id": 40, "subnet": "10.0.0.0/24", "settings": settings}
+    with pytest.raises(ValueError) as failure:
+        SwitchInterfaces.parse({cloud.FLOOR: [row]}, (cloud.FLOOR,))
+    assert "private-marker" not in str(failure.value)
+
+
+@pytest.mark.parametrize("case", ["duplicate", "unknown", "ambiguous", "count", "fields", "not-list"])
+def test_switch_interface_boundaries(case: str) -> None:
+    """Do not collapse duplicate VLANs, ambiguous networks, or an unverified device into the report."""
+    settings = {"type": "static", "ip": "10.0.0.17"}
+    row = {"name": "users", "vlan_id": 40, "subnet": "10.0.0.0/24", "settings": settings}
+    rows = {
+        "duplicate": [row, {**row, "name": "other"}],
+        "count": [row] * 257,
+        "fields": [{**row, "secret": "private-marker"}],
+        "not-list": {},
+    }
+    targets = [{"name": "users", "vlan_id": 40, "subnet": "172.20.1.0/24"}]
+    if case == "ambiguous":
+        targets.append({**targets[0], "name": "USERS"})
+    identifier = cloud.OTHER if case == "unknown" else cloud.FLOOR
+    with pytest.raises(ValueError) as failure:
+        interfaces = SwitchInterfaces.parse({identifier: rows.get(case, [row])}, (cloud.FLOOR,))
+        interfaces.translate(targets, {"10.0.0.0/24": "172.20.1.0/24"})
+    assert "private-marker" not in str(failure.value)
 
 
 @pytest.mark.parametrize(

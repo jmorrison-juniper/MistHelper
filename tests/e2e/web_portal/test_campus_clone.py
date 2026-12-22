@@ -554,6 +554,50 @@ def test_comparison_without_review(
     switch_cloud.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize("case", ["changed", "vlan", "subnet", "absent", "empty"])
+def test_switch_interface_comparison(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str
+) -> None:
+    """Compare only explicit addresses on the same network and check drift at confirmation."""
+    client, _ = operator_client
+    switch = switch_cloud.devices[staging.WEST][0]
+    network = {"vlan_id": 50 if case == "vlan" else 40, "subnet": "10.0.0.0/25" if case == "subnet" else "10.0.0.0/24"}
+    switch.update(org_id=staging.PROD, networks={"users": network})
+    interface = {"type": "static", "ip": "10.0.0.17", "evpn_anycast": False}
+    if case != "absent":
+        switch["other_ip_configs"] = {} if case == "empty" else {"users": interface}
+    fields = selected_fields(client)
+    fields["component"] = ["fabric_topology", "device_configuration", "networks", "switch_templates"]
+    page = client.post(PAGE, data=fields)
+    if case in ("vlan", "subnet"):
+        assert page.status_code == 422 and b"campus-selected-review" not in page.data
+    elif case in ("absent", "empty"):
+        expected = b"no interface map" if case == "absent" else b"empty interface map"
+        assert page.status_code == 200 and expected in page.data
+    else:
+        assert page.status_code == 200 and b"172.20.1.17" in page.data and b"10.0.0.17" not in page.data
+        assert b"evpn_anycast" in page.data and b"false" in page.data
+        confirm_interface_change(client, fields, page.data, interface)
+    switch_cloud.session.mist_post.assert_not_called()
+
+
+def confirm_interface_change(
+    client: FlaskClient, fields: dict[str, object], comparison: bytes, interface: dict[str, object]
+) -> None:
+    """Change only the source anycast flag after review and require a blocked action."""
+    proof = re.findall(rb'name="selection_proof" value="([^"]+)"', comparison)[0].decode()
+    fields.update(switch="selected_review", name="lab-floor", selection_proof=proof)
+    review = client.post(PAGE, data=fields)
+    assert review.status_code == 200 and b"172.20.1.17" not in review.data
+    decision = form_proofs(client.get(PAGE).data)
+    for key in ("reference", "review_proof"):
+        decision[key] = re.findall(rf'name="{key}" value="([^"]+)"'.encode(), review.data)[0].decode()
+    interface["evpn_anycast"] = True
+    response = client.post(PAGE, data={**decision, "switch": "apply", "answer": "CONFIRM"})
+    assert response.status_code == 200 and b"The review expired or a check failed." in response.data
+    assert b"Created and verified" not in response.data
+
+
 @pytest.mark.parametrize("case", ["unsupported", "foreign", "contradiction"])
 def test_selected_template_refusal(
     operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str
@@ -640,6 +684,7 @@ def test_review_selected_templates(
         "router-bfd",
         "router-route",
         "router-interface",
+        "switch-between",
         "link",
         "pod",
         "removed",
@@ -655,6 +700,9 @@ def test_source_after_review(
     switch_cloud.dual_routers()
     fields = selected_fields(client)
     fields["component"].append("routing")
+    if case == "switch-between":
+        fields["component"].append("device_configuration")
+        switch_cloud.devices[staging.WEST][0].update(org_id=staging.PROD, other_ip_configs={})
     page = client.post(PAGE, data=fields)
     proof = re.findall(rb'name="selection_proof" value="([^"]+)"', page.data)[0].decode()
     fields.update(switch="selected_review", name="lab-floor", selection_proof=proof)
@@ -668,7 +716,7 @@ def test_source_after_review(
     if case == "expired":
         expire_during_source_read(switch_cloud, monkeypatch)
     response = client.post(PAGE, data={**decision, "switch": "apply", "answer": "CONFIRM"})
-    expected = {"unchanged": 2, "between": 1}.get(case, 0)
+    expected = {"unchanged": 2, "between": 1, "switch-between": 1}.get(case, 0)
     assert response.status_code == 200 and switch_cloud.session.mist_post.call_count == expected
     assert response.data.count(b"Created and verified") == expected
     assert (b"Gateway: Skipped" in response.data) == (expected == 0)
@@ -746,12 +794,15 @@ def change_source(cloud: staging.Cloud, case: str) -> None:
         cloud.options["underlay"]["as_base"] = 64514
     if case == "policy":
         cloud.devices[staging.WEST][2]["routing_policies"]["edge"]["terms"][0]["actions"]["accept"] = True
-    if case == "between":
+    if case in ("between", "switch-between"):
 
         def create(uri: str, body: dict[str, object]) -> object:
             """Keep the first successful submission but change source evidence before the second."""
             result = cloud.create(uri, body)
-            cloud.members[0]["role"] = "access"
+            if case == "switch-between":
+                cloud.devices[staging.WEST][0].pop("other_ip_configs")
+            else:
+                cloud.members[0]["role"] = "access"
             return result
 
         cloud.session.mist_post.side_effect = create

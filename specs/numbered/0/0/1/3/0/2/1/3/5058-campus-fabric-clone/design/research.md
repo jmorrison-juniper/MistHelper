@@ -56,6 +56,12 @@ The GET paths, operation names, summaries, and descriptions mention service grou
 They do not establish a separate lookup for service groups, path preferences, or router templates.
 Keep these dependencies unresolved. Do not substitute a gateway template or a single service.
 
+The local OpenAPI defines `device_switch.other_ip_configs` as a map from network names to `junos_other_ip_config`.
+The switch `networks` map uses the same keys. The network definition supplies the subnet when Mist omits the interface mask.
+`evpn_anycast` is optional. Do not infer an explicit value from the default.
+The planner requires one explicit static family, a matching local network, and a numeric VLAN.
+These device fields do not authorize a template assignment or a device change.
+
 The local OpenAPI `network_template.port_usages` references `switch_port_usages`, a map of `switch_port_usage` records.
 `port_network` names the native network. `networks` lists trunk members. `voip_network` requires a native network.
 `system_defined_port_usages` lists `ap`, `iot`, and `uplink`. The planner excludes these names and the dynamic and default profiles.

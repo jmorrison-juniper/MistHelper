@@ -265,13 +265,14 @@ class Inventory:
         scope = (request.msp, request.source.org_id, request.source.site_id)
         reads = ScopeReads(self.session, self.grants)
         LOGGER.info("Checking source devices, networks, EVPN, and selected routing before template creation.")
+        fabric = "fabric_interfaces" if evidence.switches else "fabric_plan"
         checks = (
-            ("devices", evidence.devices, reads.devices),
-            ("networks", evidence.networks, reads.networks),
-            ("fabric_plan", evidence.fabric_plan, reads.devices),
+            (CampusRequest("devices", scope), evidence.devices, reads.devices),
+            (CampusRequest("networks", scope), evidence.networks, reads.networks),
+            (CampusRequest(fabric, scope, switches=evidence.switches), evidence.fabric_plan, reads.devices),
         )
-        for name, expected, read in checks:
-            if SourceEvidence.fingerprint(read(CampusRequest(name, scope))) != expected:
+        for command, expected, read in checks:
+            if SourceEvidence.fingerprint(read(command)) != expected:
                 raise ValueError("The source comparison changed.")
         pair = evidence.router_plan
         if pair is not None:

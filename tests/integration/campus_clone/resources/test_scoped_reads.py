@@ -554,6 +554,43 @@ def test_incomplete_or_revoked_fabric_read(stage: str, damage: str) -> None:
     assert source.paths[-1] == ("/api/v1/self" if damage == "revoked" else target)
 
 
+@pytest.mark.parametrize(
+    "case", ["valid", "foreign", "duplicate", "gateway", "unknown", "secret", "missing", "unmatched", "empty", "null"]
+)
+def test_private_switch_interfaces(case: str, caplog: pytest.LogCaptureFixture) -> None:
+    """Release only selected addresses and their verified network fields."""
+    source = cloud.CampusTransport()
+    config = {"type": "static", "ip": "10.0.0.17", "netmask": "255.255.255.0", "evpn_anycast": False}
+    if case == "secret":
+        config["private-marker"] = "hidden"
+    network = {"vlan_id": 40, "subnet": "10.0.0.0/24", "notes": "private-marker"}
+    switch = source.devices[cloud.WEST][0]
+    switch.update(networks={"users": network}, other_ip_configs={"users": config})
+    if case == "unmatched":
+        switch.pop("mac")
+    if case == "null":
+        switch["other_ip_configs"] = None
+    if case != "missing":
+        switch["org_id"] = cloud.LAB if case == "foreign" else cloud.PROD
+    choices = {"duplicate": [cloud.FLOOR] * 2, "unknown": [cloud.NEW], "gateway": [cloud.OTHER], "empty": []}
+    scope = {
+        "msp_id": cloud.MSP,
+        "org_id": cloud.PROD,
+        "site_id": cloud.WEST,
+        "switches": choices.get(case, [cloud.FLOOR]),
+    }
+    reply = CampusReads(source.session, source.identity).run(
+        {"op": "campus", "name": "fabric_interfaces", "args": scope}
+    )
+    if case == "valid":
+        row = {"name": "users", "vlan_id": 40, "subnet": "10.0.0.0/24", "settings": config}
+        assert reply["interfaces"] == {cloud.FLOOR: [row]}
+    else:
+        assert reply["ok"] is False and "interfaces" not in reply
+    assert "private-marker" not in str(reply) + caplog.text and "10.0.0.17" not in caplog.text
+    source.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("duplicate", [False, True])
 def test_private_fabric_links(caplog: pytest.LogCaptureFixture, duplicate: bool) -> None:
     """Accept only reported local peers and never release raw or suggested addresses."""

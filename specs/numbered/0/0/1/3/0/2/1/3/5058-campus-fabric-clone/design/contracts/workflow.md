@@ -308,6 +308,16 @@ Reject empty, duplicate, overlapping, mixed-family, or excessive lists. Retain t
 The client repeats the allocation and reverses the proposed body. Require the resulting source blocks to match the displayed list.
 Repeat source discovery before the single submission. A changed mapping or template invalidates the approval.
 
+### Selected switch interfaces
+
+`fabric_interfaces` requires the three site scope fields and `switches`, an array of 1 to 200 distinct canonical switch IDs.
+Use the same site device pages and EVPN checks as `fabric_plan`. Add `interfaces` only to this response.
+Require an entry for every requested switch and no other device. A null entry means that Mist omitted the map.
+An empty list means that Mist reported an empty map. Each list item contains `name`, `vlan_id`, `subnet`, and `settings`.
+Check the local network and require one explicit static family. Preserve mask presence and optional Boolean `evpn_anycast`.
+Do not return other network fields or credentials. A rejected projection cannot yield a partial comparison.
+Only the source comparison requests these fields. Repeat the same selection before each template creation.
+
 ### Template refusal
 
 The worker can return `{"ok":false,"reason":"source_switch_profiles"}` instead of a review or a selected source template.

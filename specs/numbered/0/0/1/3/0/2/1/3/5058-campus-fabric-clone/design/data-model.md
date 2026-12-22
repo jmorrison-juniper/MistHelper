@@ -282,6 +282,11 @@ Only a transition from `blocked` to `unknown` can reserve a name. A lookup never
 
 ## Selected template review
 
+`SourceEvidence.switches` contains the ordered switch IDs for the interface comparison or an empty tuple.
+The fabric fingerprint includes the interface projection when this tuple is not empty.
+The projection preserves the difference between missing, empty, and configured interface maps.
+The translated report never adds a device interface to a template.
+
 `DeviceChoices` holds the original device request, component keys, and optional pool.
 `AssignedTemplate` keeps the source ID, collection, validated settings, and explicit ranges.
 `SwitchProfiles` checks profile names and local VLAN references before serialization.

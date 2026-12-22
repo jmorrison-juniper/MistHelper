@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from src.interfaces.campus_clone.discovery.evpn.schemas.checks.switch import SwitchFieldRules
 from src.interfaces.campus_clone.discovery.evpn.schemas.foundation.limits import MAX_SWITCHES
 from src.interfaces.campus_clone.discovery.evpn.schemas.records.dependencies import FabricDependencies
+from src.interfaces.campus_clone.discovery.site.devices.behavior.switch_interfaces import SwitchInterfaces
 from src.interfaces.campus_clone.discovery.site.devices.schema.routers import RouterPair
 from src.interfaces.campus_clone.domain.device_selection import Device
 from src.interfaces.campus_clone.domain.plan.source import SourceEvidence
@@ -115,11 +116,13 @@ class FabricEvidence:
         return FabricDependencies.parse(reply["dependencies"], ids, roles, unmatched)
 
     @staticmethod
-    def scope(reply: dict[str, object], site: str, planning: bool) -> None:
+    def scope(reply: dict[str, object], site: str, planning: bool, interfaces: bool = False) -> None:
         """Only an explicit planning request can receive site settings."""
         fields = {"ok", "complete", "site_id", "topologies", "unmatched", "rows"}
         if planning:
             fields.update(("options", "dependencies"))
+            if interfaces:
+                fields.add("interfaces")
         if set(reply) != fields or reply["ok"] is not True or reply["complete"] is not False:
             raise ValueError("Invalid fabric evidence.")
         if reply["site_id"] != site:
@@ -165,13 +168,19 @@ class FabricReport:
     options: tuple[tuple[str, bytes], ...]
     fingerprint: str
     dependencies: FabricDependencies
+    interfaces: SwitchInterfaces = SwitchInterfaces(())
 
     @classmethod
     def parse(
-        cls, reply: dict[str, object], site: str, devices: tuple[Device, ...], planning: bool = False
+        cls,
+        reply: dict[str, object],
+        site: str,
+        devices: tuple[Device, ...],
+        planning: bool = False,
+        selected: tuple[str, ...] = (),
     ) -> FabricReport:
         """Verify all switch IDs and models, including switches outside the selection."""
-        FabricEvidence.scope(reply, site, planning)
+        FabricEvidence.scope(reply, site, planning, bool(selected))
         rows = CampusRows.bounded(reply)["rows"]
         expected = tuple(device for device in devices if device.device_type == "switch")
         if not isinstance(rows, list) or len(rows) != len(expected):
@@ -187,7 +196,27 @@ class FabricReport:
             options,
             SourceEvidence.fingerprint(reply),
             FabricEvidence.dependencies(reply, ids, switches, unmatched),
+            SwitchInterfaces.parse(reply.get("interfaces", {}), selected),
         )
+
+    def interface_lines(self, result: LabPreview) -> tuple[str, ...]:
+        """Keep the proposed switch settings separate from the template bodies."""
+        if not self.interfaces.devices:
+            return ()
+        try:
+            fabric = FabricDocument.parse(json.loads(result.routing)["fabric"])
+            targets = self.interfaces.translate(list(fabric.networks), dict(result.prefixes))
+        except ValueError:
+            LOGGER.error("The selected switch interfaces do not match the translated fabric.")
+            raise PreviewError("Check selected switch network names, VLANs, and subnets against the fabric.") from None
+        lines = ["Device configuration: additional static switch interfaces only. No device will change."]
+        for identifier, settings in targets.items():
+            if settings:
+                detail = json.dumps(settings, ensure_ascii=True, sort_keys=True)
+            else:
+                detail = "no interface map" if settings is None else "empty interface map"
+            lines.append(f"Source switch {identifier}: {detail}")
+        return tuple(lines)
 
     def lines(self, side: str, selected: set[str] | None = None) -> tuple[str, ...]:
         """Show site totals separately from the selected switch roles."""
@@ -265,7 +294,8 @@ class FabricSettings:
             raise
         except ValueError:
             raise PreviewError("Check the lab pool, source address ranges, and network dependencies.") from None
-        return result, self._lines(topology, {item.identifier for item in selected}, pool, result)
+        lines = self._lines(topology, {item.identifier for item in selected}, pool, result)
+        return result, (*lines, *self.source.interface_lines(result))
 
     def _lines(self, topology: str, selected: set[str], pool: FabricPool, result: LabPreview) -> tuple[str, ...]:
         """Report the proposed map and its scope without granting permission to write."""
