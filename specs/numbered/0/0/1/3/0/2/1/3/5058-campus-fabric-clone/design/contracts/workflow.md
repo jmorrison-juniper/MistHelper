@@ -308,6 +308,14 @@ Reject empty, duplicate, overlapping, mixed-family, or excessive lists. Retain t
 The client repeats the allocation and reverses the proposed body. Require the resulting source blocks to match the displayed list.
 Repeat source discovery before the single submission. A changed mapping or template invalidates the approval.
 
+### DNS and NTP in templates
+
+Accept up to 256 strings in each of `dns_servers`, `ntp_servers`, and `dns_suffix`.
+Require canonical unscoped server addresses and a unique mapping for each address. Do not infer a source subnet.
+Preserve ordered ASCII search domains, empty lists, and omitted fields.
+Only gateway templates can contain `dnsOverride` and `ntpOverride`. Require Booleans.
+Include each inherited lab server as a host exclusion and compare the entire template before and after creation.
+
 ### Switch VRF loopback ranges
 
 Require a specific canonical range of the documented family. Preserve its prefix length and instance.

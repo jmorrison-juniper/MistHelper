@@ -108,6 +108,24 @@ def test_refused_template_review(
     switch_cloud.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize("server", ["10.0.0.123", "10.1.0.123", "private-marker.invalid"])
+def test_gateway_time_server_review(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, server: str
+) -> None:
+    """Show only a verified translation and never send a time server name to a resolver."""
+    client, _ = operator_client
+    switch_cloud.gateway.update(ntp_servers=[server], ntpOverride=True)
+    fields = {**switch_fields(), **form_proofs(client.get(PAGE).data), "switch": "gateway_review", "sources": "auto"}
+    reply = client.post(PAGE, data=fields)
+    assert server.encode() not in reply.data
+    if server == "10.0.0.123":
+        assert reply.status_code == 200 and b"172.20.1.123" in reply.data
+        assert b"ntpOverride" in reply.data and b"campus-switch-apply" in reply.data
+    else:
+        assert reply.status_code == 422 and b"campus-switch-apply" not in reply.data
+    switch_cloud.session.mist_post.assert_not_called()
+
+
 def test_aggregate_route_review(operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud) -> None:
     """Use the device exclusion for both the network and the dependent switch aggregate."""
     client, _ = operator_client

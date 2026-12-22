@@ -255,6 +255,70 @@ def test_private_loopback_refusal(tmp_path: Path, pool: str) -> None:
     cloud.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize("drift", [False, True])
+def test_pair_server_translation(tmp_path: Path, drift: bool) -> None:
+    """Use one address map and preserve search order and explicit gateway flags through submission."""
+    cloud = Cloud(tmp_path)
+    domains = ["Lab.invalid", "voice.lab.invalid"]
+    cloud.detail.update(dns_servers=["10.0.0.54", "10.0.0.53"], dns_suffix=domains, ntp_servers=[])
+    cloud.gateway.update(ntp_servers=["10.0.0.123"], dnsOverride=False, ntpOverride=True)
+    cloud.expected_switch = {
+        **TRANSLATED,
+        "dns_servers": ["172.20.1.54", "172.20.1.53"],
+        "dns_suffix": domains.copy(),
+        "ntp_servers": [],
+    }
+    request = replace(REQUEST, allocation=replace(POOL, sources="auto"))
+    commands = SwitchCommands(cloud.staging)
+    display = SwitchDisplay.parse(request, exchange(commands, "pair_review", **asdict(request)), paired=True)
+    assert display.gateway is not None and json.loads(display.review.body) == cloud.expected_switch
+    gateway = json.loads(display.gateway.body)
+    assert gateway["ntp_servers"] == ["172.20.1.123"] and "dns_servers" not in gateway
+    assert gateway["dnsOverride"] is False and gateway["ntpOverride"] is True
+    if drift:
+        domains.reverse()
+    result = exchange(commands, "apply", reference=display.reference, answer="CONFIRM")
+    assert result["switch"] == ("blocked" if drift else "created")
+    assert cloud.session.mist_post.call_count == (0 if drift else 2)
+
+
+@pytest.mark.parametrize("change", [False, True])
+def test_ipv6_template_servers(tmp_path: Path, change: bool) -> None:
+    """Verify the submitted IPv6 host offset through an independent destination read."""
+    cloud = Cloud(tmp_path)
+    cloud.detail["networks"] = {"users": {"vlan_id": 40, "subnet6": "2001:db8:1::/64"}}
+    cloud.detail["dns_servers"] = ["2001:db8:1::53"]
+    cloud.expected_switch = {
+        "name": "lab-floor",
+        "networks": {"users": {"vlan_id": 40, "subnet6": "fd00:0:0:1::/64"}},
+        "dns_servers": ["fd00:0:0:1::53"],
+    }
+    request = replace(REQUEST, allocation=Allocation("auto", "fd00::/62", "fd00::/64"))
+    review = cloud.staging.prepare(request)
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Simulate an altered server list only in the independent read."""
+        reply = cloud.read(uri, query)
+        if change and uri == f"{DESTINATION}/{NEW}":
+            reply.data = {**reply.data, "dns_servers": []}
+        return reply
+
+    cloud.session.mist_get.side_effect = read
+    assert cloud.staging.apply(review, "CONFIRM") == ("unknown" if change else "created")
+    cloud.session.mist_post.assert_called_once_with(uri=DESTINATION, body=cloud.expected_switch)
+
+
+def test_inherited_template_servers(inherited: Cloud) -> None:
+    """An inherited host outside any named network must protect the candidate range."""
+    inherited.target[0].update(dns_servers=["172.20.2.53"], ntp_servers=["172.20.2.123"])
+    review = inherited.staging.prepare(REQUEST)
+    assert review.prefixes == ((POOL.sources, "172.20.3.0/24"),)
+    assert set(review.exclusions) == {"172.20.1.0/24", "172.20.2.53/32", "172.20.2.123/32"}
+    inherited.target[0]["ntp_servers"] = ["172.20.2.124"]
+    assert inherited.staging.apply(review, "CONFIRM") == "blocked"
+    inherited.session.mist_post.assert_not_called()
+
+
 def test_inherited_loopback_exclusion(inherited: Cloud) -> None:
     """An inherited loopback pool protects the lab even when it covers only part of a candidate."""
     instance = {"networks": ["transit"], "evpn_auto_loopback_subnet": "172.20.2.0/26"}

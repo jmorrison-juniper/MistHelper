@@ -57,6 +57,8 @@ if sys.argv[2:] == ["profiles"]:
     }
     cloud.detail["vrf_instances"]["users"]["evpn_auto_loopback_subnet"] = "10.2.0.0/26"
     cloud.expected_switch["vrf_instances"]["users"]["evpn_auto_loopback_subnet"] = "172.20.4.0/26"
+    cloud.detail["dns_servers"] = ["10.0.0.53"]
+    cloud.expected_switch["dns_servers"] = ["172.20.1.53"]
     cloud.gateway["vrf_instances"] = {"lab-routing": {"networks": ["users"]}}
 if sys.argv[2:] == ["lost-switch"]:
     cloud.session.mist_post.side_effect = TimeoutError("private")
@@ -401,6 +403,7 @@ def test_cli_selected_review(
     assert output.count("Prefix: 10.1.0.0/24 -> 172.20.3.0/24") == 2
     assert output.count("Prefix: 10.2.0.0/26 -> 172.20.4.0/26") == 2
     assert '"evpn_auto_loopback_subnet": "172.20.4.0/26"' in output
+    assert "172.20.1.53" in output and "10.0.0.53" not in output
     assert "private-lab-core" not in output and "Lab organization EVPN prefixes checked:" in output
     assert "Before each creation, the worker checks source devices, networks, and EVPN again." in output
     assert "Source prefixes: selected fabric comparison." in output

@@ -175,6 +175,11 @@ The worker reserves inherited lab pools and does not assign a loopback address t
 For example, a default route keeps `0.0.0.0/0`. Its next hop changes from `10.0.0.9` to `172.20.1.9` in the address example.
 See the [routing instance limits](../cli-reference.md#campus-routing-instances).
 
+Check the translated DNS and NTP server addresses and the order of the DNS search suffixes.
+For a gateway, also check `dnsOverride` and `ntpOverride`. The worker does not add default values.
+The server lists require IP addresses within the source ranges. A server name or an unmapped address prevents approval.
+The worker protects inherited lab server addresses. It does not check whether the servers respond.
+
 For a gateway, check the router ID, network gateways, LAN BGP peers, BFD settings, and routing policies.
 Check the translated `ip_configs` addresses against each named gateway network.
 Each static address keeps its offset and mask. Secondary IPv4 addresses can use separate subnets.

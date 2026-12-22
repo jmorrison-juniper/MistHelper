@@ -16,6 +16,7 @@ from src.interfaces.campus_clone.planning.composition import (
     NetworkDependencyComposition,
 )
 from src.interfaces.campus_clone.planning.composition.networks import NetworkReport
+from src.interfaces.campus_clone.planning.composition.services import TemplateServers
 from src.interfaces.campus_clone.planning.composition.templates import GatewayInterface, TemplatePlanner
 from src.interfaces.campus_clone.planning.routing.network import (
     NetworkPreviewError,
@@ -196,6 +197,60 @@ def test_overlapping_vrf_loopbacks(other: str) -> None:
     planner = GatewayPairComposition((("10.2.0.0/23", "172.20.2.0/23"),))
     with pytest.raises(ValueError, match="overlaps"):
         planner.preview(json.dumps({"templates": {"network_templates": [record]}}))
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"dns_servers": None},
+        {"dns_servers": "10.0.0.53"},
+        {"ntp_servers": ["time.example.invalid"]},
+        {"ntp_servers": ["{{time}}"]},
+        {"dns_servers": ["fe80::1%en0"]},
+        {"dns_servers": ["010.0.0.53"]},
+        {"dns_servers": [True]},
+        {"dns_servers": ["10.0.0.53"] * 257},
+        {"dns_suffix": ["domain..invalid"]},
+        {"dns_suffix": ["bad-." + "a" * 64]},
+        {"dns_suffix": ["{{domain}}"]},
+        {"dns_suffix": ["10.0.0.1"]},
+        {"dns_suffix": ["lab.invalid\n"]},
+        {"dnsOverride": False},
+        {"ntpOverride": True},
+    ],
+)
+def test_invalid_switch_servers(fields: dict[str, object]) -> None:
+    """Refuse unresolved, misplaced, and malformed settings before the source projection."""
+    with pytest.raises(ValueError):
+        AssignedTemplate.checked(cloud.FLOOR, "network_templates", {**cloud.TRANSLATED, **fields}, [])
+
+
+@pytest.mark.parametrize("key", ["ntpOverride", "dnsOverride"])
+@pytest.mark.parametrize("value", [None, 0, 1, "false"])
+def test_invalid_gateway_server_flag(key: str, value: object) -> None:
+    """Never promote an integer or string to a gateway override."""
+    template = {"name": "edge", "type": "standalone", "ntp_servers": [], key: value}
+    with pytest.raises(ValueError):
+        AssignedTemplate.checked(cloud.FLOOR, "gateway_templates", template, [])
+
+
+@pytest.mark.parametrize("bad", ["10.0.0.53", "2001:db8::53", "time.invalid"])
+def test_server_mapping_requires_new_host_in_same_family(bad: str) -> None:
+    """Do not accept an unchanged server, a different address family, or a resolver dependency."""
+    servers = TemplateServers.read({"dns_servers": ["10.0.0.53"]})
+    with pytest.raises(ValueError):
+        servers.translate(lambda _: bad)
+
+
+def test_template_server_snapshot() -> None:
+    """Keep IPv6 exclusions and an explicit empty suffix list independent of both mutable documents."""
+    values = ["2001:db8:1::53"]
+    servers = TemplateServers.read({"dns_servers": values, "dns_suffix": []})
+    values.clear()
+    route = AddressTranslation("2001:db8:1::/64", "fd00:1::/64")
+    result = servers.translate(route.translate_address)
+    assert result == {"dns_servers": ["fd00:1::53"], "dns_suffix": []}
+    assert servers.exclusions() == {"2001:db8:1::53/128"}
 
 
 def test_manual_loopback_fabric_overlap() -> None:

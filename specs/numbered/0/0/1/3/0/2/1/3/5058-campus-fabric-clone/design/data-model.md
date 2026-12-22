@@ -280,6 +280,12 @@ The worker creates the evidence and blocked attempt rows together. A deferred ga
 An active reservation takes precedence over a later blocked attempt. Existing records without evidence retain their original status.
 Only a transition from `blocked` to `unknown` can reserve a name. A lookup never releases a reservation.
 
+## Template servers
+
+`TemplateServers` stores immutable ordered values for each supplied list and each gateway override.
+Server addresses retain their family and offset. Search suffixes retain their spelling.
+The lab uses `/32` or `/128` host exclusions. A server reference does not establish the size of a source network.
+
 ## Switch VRF loopback ranges
 
 Each instance retains immutable pairs of field names and canonical address ranges.

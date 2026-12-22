@@ -204,6 +204,14 @@ not prove how the server handles concurrent requests.
 
 An existing destination site or device may need a write to attach a fabric. Such a write conflicts with the requested prohibition on modifying existing resources. A safe create-only attachment must be proven before that path is enabled.
 
+## DNS and NTP inheritance
+
+The Mist `network_template` and `gateway_template` schemas reference `dns_servers`, `dns_suffix`, and `ntp_servers` string arrays.
+Only the gateway template documents `dnsOverride` and `ntpOverride`. Both have Boolean defaults of false.
+The DNS schema gives precedence to interface settings. The NTP schema refers to site defaults.
+Preserve explicit values only. A template does not establish the effective settings of a device.
+The lab must not resolve a production server name to guess a mapping. Require a literal server address.
+
 ## Switch VRF loopback pools
 
 Mist defines `evpn_auto_loopback_subnet` and `evpn_auto_loopback_subnet6` in `switch_vrf_instance`.

@@ -81,6 +81,13 @@ It rejects unknown fields and does not establish a safe destination or authorize
 7. Add another lab service named `TOOLS`. Verify `Lab service tools: ambiguous.`
 8. Remove `tools` from the simulated source organization. Verify that neither interface shows a partial plan.
 
+### Check DNS and NTP translation
+
+Use the synthetic users network and set `dns_servers` to `["10.0.0.53"]`.
+Verify that the review shows `172.20.1.53` when the users network maps to `172.20.1.0/24`.
+Check the order of the DNS suffixes and each explicit gateway override.
+Replace the NTP address with an unresolved name. Verify that the worker refuses approval.
+
 ### Check a switch loopback pool
 
 Set `evpn_auto_loopback_subnet` to `10.2.0.0/26` in the synthetic users instance.

@@ -229,6 +229,18 @@ If a static interface lacks a mask, the check stops. It does not guess a mask fr
 IPv4 accepts a dotted netmask or a prefix length such as `24` or `/24`. AP IPv6 accepts a length such as `/64`.
 An incomplete static address, a conflicting mode, or an unresolved static management network stops allocation.
 
+#### Campus DNS and time servers
+
+Check `dns_servers`, `ntp_servers`, and `dns_suffix` in each switch or gateway template.
+The worker preserves the order, spelling of search domains, and explicit empty lists.
+Gateway templates also retain the Boolean `dnsOverride` and `ntpOverride` settings. The worker does not add omitted settings.
+
+Use literal IPv4 or IPv6 server addresses. Each server needs a source range in the address map.
+For example, `10.0.0.53` becomes `172.20.1.53` when `10.0.0.0/24` maps to `172.20.1.0/24`.
+With `auto`, a server outside the selected ranges prevents review. The worker does not guess a network from one host.
+Each list accepts up to 256 entries. Unresolved variables, server names, and invalid search domains prevent review.
+The worker protects each inherited lab server address. The review does not verify service availability or effective device settings.
+
 #### Campus routing instances
 
 Check each virtual routing and forwarding (VRF) instance under `vrf_instances` before confirmation.
