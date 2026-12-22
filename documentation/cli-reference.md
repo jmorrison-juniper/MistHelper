@@ -170,8 +170,11 @@ It preserves AS numbers, BFD settings, and policy order.
 The worker translates static gateway `ip_configs` only when each name matches one network in that template.
 Supply `type`, `ip`, and `netmask` for IPv4 or `type6`, `ip6`, and `netmask6` for IPv6.
 The type must be `static`. The address must belong to that network, and the mask must match its prefix length.
-Each optional `secondary_ips` entry must use the same IPv4 subnet and prefix length. The worker keeps the list order.
+Give each `secondary_ips` entry an IPv4 address and a prefix length. The worker keeps the order and each host offset.
+The `auto` option includes each distinct secondary subnet once. For a manual list, include each complete subnet.
+The worker rejects repeated hosts, partial overlaps, and subnets that belong to another interface on the same gateway.
 For example, `10.0.0.7` and `10.0.0.8/24` become `172.20.1.7` and `172.20.1.8/24` when the map assigns `172.20.1.0/24`.
+If the map also assigns `10.2.0.0/26` to `172.20.2.0/26`, `10.2.0.17/26` becomes `172.20.2.17/26`.
 The worker rejects dynamic template interfaces, external service references, management settings, tunnels, and extra commands.
 For a manual comparison without device discovery, use the supplied preview for a gateway pair or application policies.
 

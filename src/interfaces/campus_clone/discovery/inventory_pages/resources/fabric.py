@@ -47,11 +47,16 @@ class DeviceRouting:
                 raise ValueError("The source gateway model changed.")
         return pair
 
-    def lines(self, reply: object, preview: LabPreview) -> tuple[str, ...]:
+    @staticmethod
+    def lines(pair: RouterPair, preview: LabPreview) -> tuple[str, ...]:
         """Use only the networks in this fabric and keep all device settings read-only."""
-        pair = self.parse(reply)
-        fabric = FabricDocument.parse(json.loads(preview.routing)["fabric"])
-        routing = GatewayPairComposition(preview.prefixes).device_routes(pair.rows(), fabric)
+        try:
+            fabric = FabricDocument.parse(json.loads(preview.routing)["fabric"])
+            routing = GatewayPairComposition(preview.prefixes).device_routes(pair.rows(), fabric)
+        except (ValueError, TypeError, RecursionError):
+            LOGGER.error("Cannot translate both selected gateway configurations.")
+            message = "Check both gateway router IDs, LAN peers, static routes, policies, and address ranges."
+            raise PreviewError(message) from None
         return (
             "Device routing: two source gateways. The report shows explicit LAN BGP, BFD, policies, and static routes.",
             "Static interfaces require matching device and fabric subnets. The report omits inherited addresses.",
@@ -242,7 +247,11 @@ class FabricSettings:
         return topology
 
     def preview(
-        self, selected: tuple[Device, ...], networks: tuple[NetworkReport, NetworkReport], pool: FabricPool
+        self,
+        selected: tuple[Device, ...],
+        networks: tuple[NetworkReport, NetworkReport],
+        pool: FabricPool,
+        secondary: tuple[str, ...] = (),
     ) -> tuple[LabPreview, tuple[str, ...]]:
         """Keep the address map separate from the display text for a later comparison."""
         topology = self.selected_topology(selected)
@@ -251,7 +260,7 @@ class FabricSettings:
         for _, settings in self.lab.options:
             excluded.update(EvpnOptionsSchema.protected_prefixes(FabricEvidence.decode(settings)))
         try:
-            result = pool.translate(options, networks, excluded, self.templates)
+            result = pool.translate(options, networks, excluded, self.templates, secondary)
         except PreviewError:
             raise
         except ValueError:

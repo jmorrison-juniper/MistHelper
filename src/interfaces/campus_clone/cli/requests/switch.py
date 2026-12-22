@@ -28,10 +28,11 @@ from src.interfaces.campus_clone.discovery.inventory_pages.resources.templates i
     TemplateReport,
 )
 from src.interfaces.campus_clone.discovery.site.devices.rules.field_rules import FieldRules
+from src.interfaces.campus_clone.discovery.site.devices.schema.routers import RouterPair
 from src.interfaces.campus_clone.domain.device_selection import Device
 from src.interfaces.campus_clone.domain.plan.source import RouterEvidence, SourceEvidence
 from src.interfaces.campus_clone.domain.selection import SiteScope
-from src.interfaces.campus_clone.planning.addressing.placement.preview import LabPreview, PreviewError
+from src.interfaces.campus_clone.planning.addressing.placement.preview import PreviewError
 from src.interfaces.campus_clone.planning.composition import AssignedTemplate
 from src.interfaces.campus_clone.planning.composition.networks import NetworkReport
 from src.interfaces.campus_clone.planning.composition.services import ServiceMatches
@@ -288,9 +289,11 @@ class SwitchFlow:
         pool = selection.choices.pool
         if pool is None:
             raise PreviewError("Supply a lab pool for the fabric map.")
-        preview, lines = settings.preview(selection.selected, networks, pool)
-        routing, pair = self._router_lines(survey.scope, selection, preview)
-        lines = (*lines, *routing)
+        routers, pair = self._router_plan(survey.scope, selection)
+        secondary = routers.secondary_prefixes() if routers else ()
+        preview, lines = settings.preview(selection.selected, networks, pool, secondary)
+        if routers:
+            lines = (*lines, *DeviceRouting.lines(routers, preview))
         if not settings.templates:
             return lines, None
         if any(item.services for item in settings.templates):
@@ -304,12 +307,12 @@ class SwitchFlow:
             return (*lines, reason), None
         return lines, plan
 
-    def _router_lines(
-        self, scope: CampusScope, selection: SelectedDevices, preview: LabPreview
-    ) -> tuple[tuple[str, ...], RouterEvidence | None]:
+    def _router_plan(
+        self, scope: CampusScope, selection: SelectedDevices
+    ) -> tuple[RouterPair | None, RouterEvidence | None]:
         """Do not request settings for other gateways or display either half of an invalid pair."""
         if not selection.device_routing:
-            return (), None
+            return None, None
         routers = selection.gateways
         site = scope.source
         args = {"msp_id": scope.msp, "org_id": site.org_id, "site_id": site.site_id}
@@ -318,8 +321,8 @@ class SwitchFlow:
         try:
             CampusRequest.parse(message)
             reply = self._send(message)
-            lines = DeviceRouting(site, routers).lines(reply, preview)
-            return lines, RouterEvidence(args["first"], args["second"], SourceEvidence.fingerprint(reply))
+            pair = DeviceRouting(site, routers).parse(reply)
+            return pair, RouterEvidence(args["first"], args["second"], SourceEvidence.fingerprint(reply))
         except PreviewError:
             raise
         except (ValueError, TypeError, RecursionError):

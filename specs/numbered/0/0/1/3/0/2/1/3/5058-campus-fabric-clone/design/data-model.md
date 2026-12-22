@@ -245,7 +245,8 @@ Only a `fabric_plan` request adds validated options for each listed topology to 
 `ManagementIndex` collects distinct subnets from validated device pages. It retains no host settings.
 `NamedInterfaces` checks secondary IPv4 prefixes and explicit switch and gateway network interfaces.
 `GatewayInterface` binds a template network name to its prefix, static host, mask, and optional ordered secondary hosts.
-An absent list differs from an empty list. Only the matching translated network can supply the new prefix.
+An absent list differs from an empty list. The primary address uses the matching translated network.
+`SecondaryAddresses` retains each IPv4 host and its own prefix. The allocation uses each distinct subnet once.
 `InterfaceRanges` validates static addresses and masks for the supported address families.
 `LabEvidence.infrastructure` holds topology details and the full device prefix set, including ranges outside the pool.
 The prefix set includes management interfaces, named interfaces, specific static route destinations, and static next hops.

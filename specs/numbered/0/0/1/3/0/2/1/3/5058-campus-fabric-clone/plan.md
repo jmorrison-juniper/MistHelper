@@ -253,7 +253,10 @@ Keep the existing destination checks before and after each creation. Do not chan
 
 For T076, use `gateway_template.ip_configs` only for a static interface on an exact local template network.
 Require an explicit source subnet, address, and matching mask. Preserve the mask notation and host offset.
-Accept secondary IPv4 addresses only in that same subnet. Keep their order and prefix lengths.
+For T079, use each explicit secondary IPv4 prefix as a source range. Keep the host order, offsets, and prefix lengths.
+Read the two selected routers before allocation. Share one mapping for distinct hosts on the same subnet.
+Reject partial overlaps and duplicate addresses. Keep the primary subnet check against the named fabric network.
+Protect inherited lab ranges. Verify each complete secondary subnet in manual maps and during reverse translation.
 Validate each source projection before release and each translated body before review. Reject unverified fields and ambiguous names.
 Only the existing standalone gateway template action can submit the result. Never assign a device or a site.
 

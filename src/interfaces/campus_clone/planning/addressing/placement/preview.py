@@ -152,13 +152,16 @@ class FabricPool:
 
     @staticmethod
     def _sources(
-        options: dict[str, object], records: tuple[dict[str, object], ...], templates: tuple[AssignedTemplate, ...]
+        options: dict[str, object],
+        records: tuple[dict[str, object], ...],
+        templates: tuple[AssignedTemplate, ...],
+        secondary: tuple[str, ...],
     ) -> tuple[str, ...]:
         """Share endpoint subnets, but never merge a fabric infrastructure pool with an endpoint."""
         infrastructure = tuple(EvpnOptionsSchema.explicit_prefixes(options))
         addresses = tuple(str(row[key]) for row in records for key in ("subnet", "subnet6") if key in row)
         try:
-            endpoints = TemplateSubnets.combine(addresses, *(template.prefixes for template in templates))
+            endpoints = TemplateSubnets.combine(addresses, secondary, *(template.prefixes for template in templates))
         except ValueError:
             raise PreviewError("Check the selected networks and templates for source overlaps.") from None
         return TemplateSubnets.ordered(map(ip_network, (*infrastructure, *endpoints)))
@@ -169,13 +172,14 @@ class FabricPool:
         networks: tuple[NetworkReport, NetworkReport],
         excluded: set[str],
         templates: tuple[AssignedTemplate, ...] = (),
+        secondary: tuple[str, ...] = (),
     ) -> LabPreview:
         """Do not infer implicit source pools or translate an unresolved dependency."""
         source, lab = networks
         if source.blocked or lab.blocked:
             raise PreviewError("Unsupported network records block the address preview. Check both organizations.")
         records = self._reachable(options, source)
-        prefixes = self._sources(options, records, templates)
+        prefixes = self._sources(options, records, templates, secondary)
         if not prefixes:
             raise PreviewError("The selected topology and its referenced networks report no explicit prefixes.")
         lab_ranges = excluded.union(str(prefix) for row in lab.rows for prefix in row.prefixes)

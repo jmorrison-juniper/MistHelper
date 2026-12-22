@@ -179,10 +179,7 @@ class GatewayPairComposition:
         translated = {}
         for interface in GatewayInterface.read(router):
             target = targets.get(interface.name, {})
-            field = "subnet" if interface.prefix.version == 4 else "subnet6"
-            if target.get(field) != self._subnet(str(interface.prefix)):
-                raise ValueError("The gateway interface does not match the selected fabric.")
-            translated[interface.name] = interface.translate(target)
+            translated[interface.name] = interface.translate(target, self._subnet)
         return {"ip_configs": translated}
 
     def _fabric(self, fabric: FabricDocument) -> dict[str, object]:

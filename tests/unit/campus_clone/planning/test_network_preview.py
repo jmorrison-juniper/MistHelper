@@ -41,15 +41,35 @@ def test_gateway_interface_requires_local_static_network(settings: object) -> No
 
 
 @pytest.mark.parametrize(
-    "secondary", [None, [1], ["192.0.2.5/24"], ["192.0.2.6/25"], ["192.0.2.7/24"] * 2, ["198.51.100.7/24"]]
+    "secondary",
+    [
+        None,
+        [1],
+        ["192.0.2.5/24"],
+        ["192.0.2.6/25"],
+        ["192.0.2.7/24"] * 2,
+        ["198.51.100.7"],
+        ["198.51.100.7/026"],
+        ["198.51.100.7/26", "198.51.100.9/25"],
+        ["198.51.100.7/26", "198.51.100.7/26"],
+        ["2001:db8::1/64"],
+    ],
 )
 def test_gateway_interface_rejects_invalid_secondary(secondary: object) -> None:
-    """Secondary addresses must belong to the same prefix and differ from every other interface address."""
+    """Reject duplicate hosts, ambiguous boundaries and noncanonical secondary addresses."""
     settings = {"type": "static", "ip": "192.0.2.5", "netmask": "/24", "secondary_ips": secondary}
     with pytest.raises(ValueError):
         GatewayInterface.read(
             {"networks": [{"name": "lan", "subnet": "192.0.2.0/24"}], "ip_configs": {"lan": settings}}
         )
+
+
+def test_gateway_secondary_rejects_other_network() -> None:
+    """A secondary subnet cannot take a different interface's named address range."""
+    networks = [{"name": "lan", "subnet": "192.0.2.0/24"}, {"name": "wan", "subnet": "198.51.100.0/24"}]
+    settings = {"type": "static", "ip": "192.0.2.5", "netmask": "24", "secondary_ips": ["198.51.100.9/24"]}
+    with pytest.raises(ValueError):
+        GatewayInterface.read({"networks": networks, "ip_configs": {"lan": settings}})
 
 
 @pytest.mark.parametrize("names", [[], ["LAN"], ["lan", "LAN"]])
@@ -66,13 +86,14 @@ def test_gateway_interface_translation_preserves_order() -> None:
     settings = {"type": "static", "ip": "192.0.2.5", "netmask": "24", "secondary_ips": ["192.0.2.9/24", "192.0.2.6/24"]}
     network = {"name": "lan", "subnet": "192.0.2.0/24"}
     (interface,) = GatewayInterface.read({"networks": [network], "ip_configs": {"lan": settings}})
-    result = interface.translate({"name": "lan", "subnet": "198.51.100.0/24"})
+    subnet = AddressTranslation("192.0.2.0/24", "198.51.100.0/24").translate_subnet
+    result = interface.translate({"name": "lan", "subnet": "198.51.100.0/24"}, subnet)
     assert result == {**settings, "ip": "198.51.100.5", "secondary_ips": ["198.51.100.9/24", "198.51.100.6/24"]}
     assert settings["secondary_ips"] == ["192.0.2.9/24", "192.0.2.6/24"]
     with pytest.raises(ValueError):
-        interface.translate(network)
+        interface.translate(network, subnet)
     with pytest.raises(ValueError):
-        interface.translate({"name": "wan", "subnet": "198.51.100.0/24"})
+        interface.translate({"name": "wan", "subnet": "198.51.100.0/24"}, subnet)
 
 
 @pytest.mark.parametrize(

@@ -251,6 +251,8 @@ class SwitchConsole:
         name = CampusConsole.ask(f"Lab {label} template name (starts with lab-): ")
         scope = SwitchScope(sites.msp, sites.source, sites.destination, name, family=family)
         if operation in ("switch", "gateway", "pair"):
+            if operation != "switch":
+                print("Include each secondary IPv4 subnet in the source list. The auto option includes these subnets.")
             allocation = Allocation(
                 CampusConsole.ask("Source prefixes (1 to 32) or auto for explicit template subnets: "),
                 CampusConsole.ask("Lab pool (one prefix): "),
