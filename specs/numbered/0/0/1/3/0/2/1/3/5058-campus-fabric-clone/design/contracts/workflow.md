@@ -350,3 +350,11 @@ Repeat the reads before review and before each submission. Reject changed or una
 Keep the last GET for the destination name check. Never include these fingerprints in operator output or saved results.
 Only the template bodies can enter the decision. Devices, organization networks, and the EVPN topology remain read-only.
 Never create a service, attach a device, or modify an existing template in this workflow.
+
+## Static routes in the selected settings
+
+`extra_routes` accepts IPv4 and `extra_routes6` accepts IPv6. Each field holds at most 256 explicit destination prefixes.
+Each value must contain only `via` with one canonical next hop of the same family.
+Keep a default destination unchanged. Map each other destination and each next hop through the existing allocation.
+Reject names, variables, unmapped addresses, collisions, and unsupported route options. Never remove an unsupported field to permit creation.
+The private worker checks both device route maps before release. A device route change invalidates the original selected review.

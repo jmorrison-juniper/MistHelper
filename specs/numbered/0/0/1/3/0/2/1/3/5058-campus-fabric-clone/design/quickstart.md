@@ -63,6 +63,8 @@ It rejects unknown fields and does not establish a safe destination or authorize
 2. Use `1,5,6,8` in the CLI. In the portal, select the corresponding topology, network, and routing components.
 3. Use the same policy name on each gateway. Set one to accept and the other to reject.
 4. Verify both actions, translated peers, policy prefixes, and original BFD multipliers.
+5. Add `extra_routes` with `10.0.0.64/26` through `10.0.0.17` to the second simulated gateway.
+6. Compare both gateways again. For a mapping to `172.20.1.0/24`, verify `172.20.1.64/26` through `172.20.1.17`.
 5. Remove one policy definition. Verify that the preview stops instead of using the other definition.
 
 ### Check application services

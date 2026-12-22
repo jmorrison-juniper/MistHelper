@@ -127,6 +127,8 @@ The service list contains no server IDs or timestamps. The preview does not auth
 The worker removes only server IDs and timestamps from lab definitions. Other fields affect the comparison.
 
 `RouterPair` contains two validated device projections in selection order.
+`StaticRoutes` holds immutable pairs of canonical destinations and next hops for each present address family.
+An absent map differs from an empty map. The review checks both versions without retaining raw device settings in history.
 `DeviceRouting` verifies both models, both device IDs, and the site and organization before translation.
 The translated rows retain separate session and policy names for each device. No device setting enters `SwitchRequest`.
 The preview rejects unsupported commands, unresolved variables, service groups, and source resource identifiers.

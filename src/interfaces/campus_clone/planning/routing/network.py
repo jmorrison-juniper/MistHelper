@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -126,6 +126,73 @@ class NetworkFields:
         return parsed
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class StaticRoutes:
+    """Retain only explicit destination prefixes and one next hop per route."""
+
+    FAMILIES = {"extra_routes": 4, "extra_routes6": 6}
+    tables: tuple[tuple[str, tuple[tuple[str, str], ...]], ...]
+
+    @classmethod
+    def read(cls, record: Mapping[str, object]) -> StaticRoutes:
+        """Preserve the difference between an absent route map and an explicit empty map."""
+        tables = []
+        for key, version in cls.FAMILIES.items():
+            if key not in record:
+                continue
+            routes = record[key]
+            if not isinstance(routes, dict) or len(routes) > 256:
+                raise ValueError("Check the static route map and its size.")
+            entries = []
+            for prefix, options in routes.items():
+                if not isinstance(options, dict) or set(options) != {"via"}:
+                    raise ValueError("Each static route requires only one explicit next hop.")
+                destination = NetworkFields.network(prefix, version)
+                via = NetworkFields.address(options["via"], version)
+                entries.append((str(destination), str(via)))
+            tables.append((key, tuple(entries)))
+        return cls(tuple(tables))
+
+    def exclusions(self) -> set[str]:
+        """Protect specific lab destinations and every next hop, including the default gateway."""
+        prefixes = set()
+        for key, routes in self.tables:
+            length = 32 if self.FAMILIES[key] == 4 else 128
+            for destination, via in routes:
+                if ipaddress.ip_network(destination).prefixlen:
+                    prefixes.add(destination)
+                prefixes.add(f"{via}/{length}")
+        return prefixes
+
+    def translate(self, subnet: Callable[[str], str], host: Callable[[str], str]) -> dict[str, object]:
+        """Keep a default selector but never copy its production next hop."""
+        LOGGER.info("Translating %d static route maps.", len(self.tables))
+        result: dict[str, object] = {}
+        for key, routes in self.tables:
+            translated: dict[str, dict[str, str]] = {}
+            for destination, via in routes:
+                target = self._destination(destination, subnet)
+                next_hop = NetworkPreviewPlanner.translate_value(host, via)
+                if target in translated or next_hop == via:
+                    raise ValueError("Check the static route destination and next hop mapping.")
+                translated[target] = {"via": str(NetworkFields.address(next_hop, self.FAMILIES[key]))}
+            result[key] = translated
+        LOGGER.debug("Translated %d static route maps.", len(result))
+        return result
+
+    @staticmethod
+    def _destination(prefix: str, subnet: Callable[[str], str]) -> str:
+        """A default route selects all destinations and does not claim the entire address family."""
+        source = ipaddress.ip_network(prefix)
+        if not source.prefixlen:
+            return prefix
+        value = NetworkPreviewPlanner.translate_value(subnet, prefix)
+        target = NetworkFields.network(value, source.version)
+        if target.prefixlen != source.prefixlen or source.overlaps(target):
+            raise ValueError("Check the static route destination mapping.")
+        return value
+
+
 class NetworkPreviewPlanner:
     """Translate the explicitly supported network and gateway fields."""
 
@@ -156,18 +223,18 @@ class NetworkPreviewPlanner:
         if subnet_key not in network:
             return
         source = NetworkFields.network(network[subnet_key], version)
-        destination = NetworkFields.network(cls._translate(translators[0], str(source)), version)
+        destination = NetworkFields.network(cls.translate_value(translators[0], str(source)), version)
         if source.prefixlen != destination.prefixlen or source.overlaps(destination):
             raise NetworkPreviewError("The network subnet translation is not disjoint or changes size")
         if gateway_key in network:
             original = NetworkFields.address(network[gateway_key], version)
-            translated = NetworkFields.address(cls._translate(translators[1], str(original)), version)
+            translated = NetworkFields.address(cls.translate_value(translators[1], str(original)), version)
             cls._gateway_relationship(source, destination, original, translated)
             network[gateway_key] = str(translated)
         network[subnet_key] = str(destination)
 
     @staticmethod
-    def _translate(translator: Callable[[str], str], value: str) -> str:
+    def translate_value(translator: Callable[[str], str], value: str) -> str:
         """Discard private translator error details before reporting a failure."""
         result = None
         try:

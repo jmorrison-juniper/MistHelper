@@ -32,6 +32,7 @@ class CampusTransport:
         self.detail = {"id": FLOOR, "org_id": PROD, "name": "floor"}
         self.detail["networks"] = {"users": {"vlan_id": 40, "subnet": "10.0.0.0/24"}}
         self.target: list[dict[str, object]] = []
+        self.expected_switch = TRANSLATED
         self.gateway = {
             "id": OTHER,
             "org_id": PROD,
@@ -182,6 +183,6 @@ class CampusTransport:
             assert body["type"] == "standalone" and body["name"].startswith("lab-")
             self.gateways.append(row)
         else:
-            assert body == TRANSLATED
+            assert body == self.expected_switch
             self.target.append(row)
         return SimpleNamespace(status_code=200, proxy_error=False, data=row, next=None)

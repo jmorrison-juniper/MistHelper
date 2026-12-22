@@ -11,7 +11,7 @@ from src.interfaces.campus_clone.planning.composition.services import Applicatio
 from src.interfaces.campus_clone.planning.routing.gateway.planner import GatewayBgpPlanner
 from src.interfaces.campus_clone.planning.routing.gateway.policy import GatewayPolicyPlanner
 from src.interfaces.campus_clone.planning.routing.gateway.schema import FabricDocument, GatewayDocument
-from src.interfaces.campus_clone.planning.routing.network import NetworkFields, NetworkPreviewPlanner
+from src.interfaces.campus_clone.planning.routing.network import NetworkFields, NetworkPreviewPlanner, StaticRoutes
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
 from src.interfaces.campus_clone.planning.routing.switch_bgp import SwitchBgpPlanner
 
@@ -50,7 +50,7 @@ class TemplateFields:
     @staticmethod
     def validate(record: Settings, switch: bool) -> None:
         """Reject source identifiers, implicit defaults, and unsupported commands."""
-        common = {"name", "bgp_config", "routing_policies", "networks"}
+        common = {"name", "bgp_config", "routing_policies", "networks", *StaticRoutes.FAMILIES}
         allowed = common if switch else common | {"type", "router_id", "service_policies"}
         if set(record) - allowed or not any(record.get(field) for field in allowed - {"name", "type"}):
             raise ValueError("Unsupported or missing template fields.")
@@ -144,7 +144,7 @@ class TemplatePlanner:
         rows = TemplateFields.networks(record, switch)
         sessions, policies = self.routing(record, switch)
         self.check_networks(FabricDocument({}, rows), sessions, policies)
-        result = dict(record)
+        result = {**record, **StaticRoutes.read(record).translate(self.subnet, self.host)}
         if "bgp_config" in record:
             result["bgp_config"] = sessions
         if "routing_policies" in record:

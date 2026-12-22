@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from src.interfaces.campus_clone.discovery.site.devices.rules.field_rules import FieldRules
 from src.interfaces.campus_clone.planning.routing.gateway.policy import GatewayPolicySchema
 from src.interfaces.campus_clone.planning.routing.gateway.schema import GatewayBgpSchema, GatewayDocument
-from src.interfaces.campus_clone.planning.routing.network import NetworkFields
+from src.interfaces.campus_clone.planning.routing.network import NetworkFields, StaticRoutes
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
 
 
@@ -33,8 +33,9 @@ class RouterPair:
     def _check(row: object, identifier: str) -> None:
         """Reject unsupported fields, including BGP secrets, before serialization."""
         fields = {"id", "model", "router_id", "bgp_config", "routing_policies"}
-        if not isinstance(row, dict) or set(row) != fields or row["id"] != identifier:
+        if not isinstance(row, dict) or set(row).difference(StaticRoutes.FAMILIES) != fields or row["id"] != identifier:
             raise ValueError("Unexpected gateway routing fields.")
+        StaticRoutes.read(row)
         FieldRules.optional_model(row["model"])
         NetworkFields.address(row["router_id"], 4)
         sessions, policies = row["bgp_config"], row["routing_policies"]
