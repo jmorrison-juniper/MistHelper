@@ -308,6 +308,15 @@ Reject empty, duplicate, overlapping, mixed-family, or excessive lists. Retain t
 The client repeats the allocation and reverses the proposed body. Require the resulting source blocks to match the displayed list.
 Repeat source discovery before the single submission. A changed mapping or template invalidates the approval.
 
+### Switch port profiles
+
+Only a switch template can contain `port_usages`. Preserve an empty map separately from an absent map.
+Accept up to 256 named profiles. Reject ambiguous names, duplicate VLAN IDs, system profiles, and external network references.
+Access mode requires `port_network` and permits an explicit `voip_network`. Trunk mode requires an ordered, nonempty `networks` list.
+Allow an explicit trunk native network. Reject implicit membership through `all_networks: true`.
+Preserve supported Boolean settings without adding defaults. Reject unknown fields, dynamic rules, authentication, and EVPN topology IDs.
+One invalid profile blocks the whole template. The worker creates no port assignments.
+
 ### Standalone gateway template review
 
 The private review and result commands require `family` equal to `switch` or `gateway`.

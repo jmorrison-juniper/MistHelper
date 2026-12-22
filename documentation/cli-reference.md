@@ -164,6 +164,16 @@ If a switch check fails or the result is unknown, the worker skips the gateway.
 The worker reports each result separately. It never removes a successful template if the other creation fails.
 
 The source site must have one direct template of the selected type that agrees with its derived template.
+For a switch, check `port_usages` in the exact settings. The worker copies up to 256 access and trunk profiles.
+Each access profile needs a native `port_network` and can specify a `voip_network`.
+Each trunk needs an explicit `networks` list. It can specify a native network and `all_networks: false`.
+Use exact network names from the same template. Each VLAN ID must be unique.
+With profiles, the template supports up to 256 networks. The worker preserves VLAN IDs and trunk order.
+Supported Boolean fields are `disabled`, `poe_disabled`, `stp_edge`, `stp_no_root_port`, `stp_p2p`, and `enable_qos`.
+Do not use `ap`, `iot`, `uplink`, `default`, or `dynamic` as profile names.
+One dynamic profile, authentication setting, topology ID, or unsupported field blocks the entire template.
+A changed source or inherited lab profile stops creation. The worker does not assign ports.
+
 For a gateway, Mist must report `standalone`. A router template does not qualify.
 The gateway review translates network lists, gateways, the router ID, LAN BGP peers, and supported routing policy prefixes.
 It preserves AS numbers, BFD settings, and policy order.

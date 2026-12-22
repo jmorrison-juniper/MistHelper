@@ -9,9 +9,9 @@ import pytest
 from src.interfaces.campus_clone.domain.addressing.address_translation import AddressTranslation
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, PreviewError
-from src.interfaces.campus_clone.planning.composition import NetworkDependencyComposition
+from src.interfaces.campus_clone.planning.composition import AssignedTemplate, NetworkDependencyComposition
 from src.interfaces.campus_clone.planning.composition.networks import NetworkReport
-from src.interfaces.campus_clone.planning.composition.templates import GatewayInterface
+from src.interfaces.campus_clone.planning.composition.templates import GatewayInterface, TemplatePlanner
 from src.interfaces.campus_clone.planning.routing.network import (
     NetworkPreviewError,
     NetworkPreviewPlanner,
@@ -19,6 +19,65 @@ from src.interfaces.campus_clone.planning.routing.network import (
 )
 from src.interfaces.campus_clone.planning.routing.schema import NetworkDependencyResolver
 from tests.support.campus import cloud
+
+
+@pytest.mark.parametrize(
+    "profile",
+    [
+        None,
+        {"mode": "access"},
+        {"mode": "access", "port_network": "Users"},
+        {"mode": "access", "port_network": "users", "voip_network": "missing"},
+        {"mode": "access", "port_network": "users", "networks": ["users"]},
+        {"mode": "access", "port_network": "users", "disabled": 1},
+        {"mode": "access", "port_network": "users", "port_auth": "dot1x"},
+        {"mode": "access", "port_network": "users", "ui_evpntopo_id": cloud.FLOOR},
+        {"mode": "dynamic", "rules": []},
+        {"mode": "trunk", "networks": []},
+        {"mode": "trunk", "networks": ["users", "users"]},
+        {"mode": "trunk", "networks": ["users", "missing"]},
+        {"mode": "trunk", "networks": ["users"], "all_networks": True},
+        {"mode": "trunk", "networks": ["users"], "all_networks": 0},
+        {"mode": "trunk", "networks": ["users"], "port_network": "missing"},
+    ],
+)
+def test_invalid_port_profile_blocks_whole_template(profile: object) -> None:
+    """Never return a partial profile map to the selected comparison."""
+    profiles = {"desk": {"mode": "access", "port_network": "users"}, "floor-link": profile}
+    with pytest.raises(ValueError):
+        AssignedTemplate.checked(cloud.FLOOR, "network_templates", {**cloud.TRANSLATED, "port_usages": profiles}, [])
+
+
+@pytest.mark.parametrize("case", ["system", "profile", "network", "vlan", "limit", "empty", "maximum"])
+def test_switch_profile_identity(case: str) -> None:
+    """Resolve local names exactly and preserve even an explicit empty map."""
+    template = deepcopy(cloud.TRANSLATED)
+    access = {"mode": "access", "port_network": "users"}
+    profiles = {f"desk-{index}": access for index in range(256 if case in ("limit", "maximum") else 1)}
+    if case in ("system", "profile", "limit"):
+        profiles[{"system": "UPLINK", "profile": "Desk-0", "limit": "extra"}[case]] = access
+    if case in ("network", "vlan"):
+        template["networks"]["USERS" if case == "network" else "voice"] = {"vlan_id": 41 if case == "network" else 40}
+    template["port_usages"] = {} if case == "empty" else profiles
+    if case in ("empty", "maximum"):
+        plan = AssignedTemplate.checked(cloud.FLOOR, "network_templates", template, [])
+        assert plan.record() == template
+    else:
+        with pytest.raises(ValueError):
+            AssignedTemplate.checked(cloud.FLOOR, "network_templates", template, [])
+
+
+def test_supplied_profile_snapshot() -> None:
+    """A later change to the supplied trunk must not change the translated proposal."""
+    trunk = {"mode": "trunk", "networks": ["users", "voice"]}
+    template = deepcopy(cloud.TRANSLATED)
+    template["networks"]["voice"] = {"vlan_id": 60}
+    template["port_usages"] = {"floor-link": trunk}
+    planner = TemplatePlanner(str, lambda _: "192.0.2.0/24", NetworkDependencyComposition.require_all)
+    result = planner.preview({"network_templates": [template]})["network_templates"][0]
+    trunk["networks"].reverse()
+    assert result["port_usages"]["floor-link"]["networks"] == ["users", "voice"]
+    assert result["networks"]["users"]["subnet"] == "192.0.2.0/24"
 
 
 @pytest.mark.parametrize(

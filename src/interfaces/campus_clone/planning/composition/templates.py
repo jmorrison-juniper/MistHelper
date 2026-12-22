@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import Callable, Iterable
+from copy import deepcopy
 from dataclasses import dataclass
 from ipaddress import IPv4Network, IPv6Network, ip_network
 from itertools import pairwise
@@ -134,6 +135,64 @@ class GatewayInterface:
         return result
 
 
+class SwitchProfiles:
+    """Verify reusable port profiles against only the VLANs in this switch template."""
+
+    RESERVED = frozenset({"ap", "iot", "uplink", "default", "dynamic"})
+    FLAGS = frozenset({"disabled", "poe_disabled", "stp_edge", "stp_no_root_port", "stp_p2p", "enable_qos"})
+
+    @classmethod
+    def validate(cls, profiles: Settings, rows: list[Settings]) -> None:
+        """Refuse ambiguous profile names before the worker releases the template."""
+        LOGGER.info("Checking switch port profiles and local VLAN references.")
+        names = {TemplateNames.key(name) for name in profiles}
+        if len(profiles) > 256 or len(names) != len(profiles) or names & cls.RESERVED:
+            raise ValueError("Check the number and names of the switch port profiles.")
+        if profiles:
+            networks = cls.local_networks(rows)
+            for profile in profiles.values():
+                cls._profile(profile, networks)
+        LOGGER.debug("Checked %d switch port profiles.", len(profiles))
+
+    @staticmethod
+    def local_networks(rows: list[Settings]) -> set[str]:
+        """Do not resolve two spellings or two names for the same VLAN."""
+        networks = NamedRecords.index([NetworkFields.validate(row) for row in rows])
+        names = {TemplateNames.key(name) for name in networks}
+        vlans = {network["vlan_id"] for network in networks.values()}
+        if len(names) != len(rows) or len(vlans) != len(rows):
+            raise ValueError("The switch port profile networks are ambiguous.")
+        return set(networks)
+
+    @classmethod
+    def _profile(cls, profile: object, networks: set[str]) -> None:
+        """Preserve explicit settings without inferring dynamic or inherited membership."""
+        if not isinstance(profile, dict) or profile.get("mode") not in ("access", "trunk"):
+            raise ValueError("Supply an explicit access or trunk profile.")
+        if any(not isinstance(profile[key], bool) for key in cls.FLAGS.intersection(profile)):
+            raise ValueError("The switch port profile flags must be Boolean.")
+        if profile["mode"] == "access" or "port_network" in profile:
+            native = NamedRecords.names([profile.get("port_network")])
+            if not networks.issuperset(native):
+                raise ValueError("The native switch network is missing.")
+        fields = cls._references(profile, networks)
+        if profile.keys() - cls.FLAGS - fields - {"mode", "port_network"}:
+            raise ValueError("The switch port profile contains unsupported settings.")
+
+    @staticmethod
+    def _references(profile: Settings, networks: set[str]) -> set[str]:
+        """Require exact voice and tagged network names in their original order."""
+        if profile["mode"] == "access":
+            if "voip_network" in profile and not networks.issuperset(NamedRecords.names([profile["voip_network"]])):
+                raise ValueError("The voice network is missing.")
+            return {"voip_network"}
+        if profile.get("all_networks", False) is not False:
+            raise ValueError("Supply explicit trunk networks.")
+        if not networks.issuperset(NamedRecords.names(profile.get("networks"))):
+            raise ValueError("A trunk network is missing.")
+        return {"networks", "all_networks"}
+
+
 class TemplateFields:
     """Limit each template to fields with a verified translation rule."""
 
@@ -141,7 +200,8 @@ class TemplateFields:
     def validate(record: Settings, switch: bool) -> tuple[GatewayInterface, ...]:
         """Reject source identifiers, implicit defaults, and unsupported commands."""
         common = {"name", "bgp_config", "routing_policies", "networks", *StaticRoutes.FAMILIES}
-        allowed = common if switch else common | {"type", "router_id", "service_policies", "ip_configs"}
+        specific = {"port_usages"} if switch else {"type", "router_id", "service_policies", "ip_configs"}
+        allowed = common | specific
         if set(record) - allowed or not any(record.get(field) for field in allowed - {"name", "type"}):
             raise ValueError("Unsupported or missing template fields.")
         if "type" in record and record["type"] not in ("spoke", "standalone"):
@@ -163,11 +223,13 @@ class TemplateFields:
         if not switch:
             return tuple(NamedRecords.index(record.get("networks", [])).values())
         allowed = {"vlan_id", "subnet", "gateway", "subnet6", "gateway6", "isolation"}
-        rows = []
+        rows: list[Settings] = []
         for name, fields in cls.named(record.get("networks", {})).items():
             if not isinstance(fields, dict) or "vlan_id" not in fields or set(fields) - allowed:
                 raise ValueError("Invalid switch network fields.")
             rows.append({"name": name, **fields})
+        if "port_usages" in record:
+            SwitchProfiles.validate(cls.named(record["port_usages"]), rows)
         return tuple(rows)
 
     @classmethod
@@ -239,6 +301,8 @@ class TemplatePlanner:
         sessions, policies = self.routing(record, switch)
         self.check_networks(FabricDocument({}, rows), sessions, policies)
         result = {**record, **StaticRoutes.read(record).translate(self.subnet, self.host)}
+        if "port_usages" in record:
+            result["port_usages"] = deepcopy(record["port_usages"])  # Isolate ordered trunk lists from source edits.
         if "bgp_config" in record:
             result["bgp_config"] = sessions
         if "routing_policies" in record:

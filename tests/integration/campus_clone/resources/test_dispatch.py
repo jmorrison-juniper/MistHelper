@@ -37,6 +37,10 @@ from src.operations.execution.firmware_policy.recovery.backup import BackupAcces
 from src.mist.access.auth.operator.worker import worker
 folder = Path(sys.argv[1])
 cloud = CampusTransport()
+if sys.argv[2:] == ["profiles"]:
+    profiles = {"floor-link": {"mode": "trunk", "networks": ["users"]}}
+    cloud.detail["port_usages"] = profiles
+    cloud.expected_switch = {**cloud.expected_switch, "port_usages": profiles}
 if sys.argv[2:] == ["lost-switch"]:
     cloud.session.mist_post.side_effect = TimeoutError("private")
 if sys.argv[2:] == ["applications"]:
@@ -61,7 +65,8 @@ BackupAccess.windows_document = Mock(return_value={
     "current": owner, "owner": owner, "null_dacl": False, "rules": [{"sid": owner, "allowed": True, "rights": 1}]
 })
 def send(line):
-    if len(sys.argv) == 3 and cloud.session.mist_post.called and json.loads(line).get("status") == "created":
+    corrupt = len(sys.argv) == 3 and sys.argv[2] != "profiles"
+    if corrupt and cloud.session.mist_post.called and json.loads(line).get("status") == "created":
         line = sys.argv[2]
     print(line, file=out, flush=True)
 sys.exit(worker.run_stdio_worker(cloud.session, sys.stdin, send, export_directory=folder))
@@ -326,20 +331,30 @@ def test_cli_device_request(tmp_path: Path, capsys: pytest.CaptureFixture[str], 
     assert not (tmp_path / "operator_exports" / ".campus").exists()
 
 
+def profile_client(identifier: str, _email: str, directory: Path) -> WorkerClient:
+    """Include a local trunk profile in the selected source template."""
+    command = [sys.executable, "-c", CHILD, str(directory), "profiles"]
+    return WorkerClient(identifier, command=command, export_directory=directory)
+
+
+def selected_prompts(components: str) -> list[str]:
+    """Select a fabric and a lab pool without supplying the final decision."""
+    clouds = [entry["host"] for entry in OperatorCloudCatalog.choices()]
+    login = [str(clouds.index(workers.PINNED_CLOUD_HOST) + 1), "operator@example.invalid"]
+    choices = ["devices", "1", "1", "2", "1", "1", "1,type:gateway", components]
+    return [*login, *choices, staging.POOL.pool, staging.POOL.protected, "lab-floor"]
+
+
 @pytest.mark.parametrize("components,dry_run", [("1,3,5", True), ("1,3,4,5", False)])
 def test_cli_selected_review(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], components: str, dry_run: bool
 ) -> None:
     """Keep the selected scope and fabric range through a fresh, separate template decision."""
-    service = OperatorSessionService(OperatorSessionStore(), private_client, tmp_path)
-    clouds = [entry["host"] for entry in OperatorCloudCatalog.choices()]
-    login = [str(clouds.index(workers.PINNED_CLOUD_HOST) + 1), "operator@example.invalid"]
-    choices = ["devices", "1", "1", "2", "1", "1", "1,type:gateway", components]
-    prompts = [*login, *choices, staging.POOL.pool, staging.POOL.protected, "lab-floor"]
+    service = OperatorSessionService(OperatorSessionStore(), profile_client, tmp_path)
     with (
         patch.object(CampusConsole, "service", return_value=service),
         patch("getpass.getpass", side_effect=[workers.GOOD_PASSWORD, ""]),
-        patch("builtins.input", side_effect=prompts),
+        patch("builtins.input", side_effect=selected_prompts(components)),
         patch.object(InputUtils, "_terminal_line", return_value="CONFIRM") as terminal,
     ):
         assert main(dry_run=dry_run) == 0
@@ -347,6 +362,7 @@ def test_cli_selected_review(
     assert output.count("Prefix: 10.1.0.0/24 -> 172.20.2.0/24") == 2
     assert "Before each creation, the worker checks source devices, networks, and EVPN again." in output
     assert "Source prefixes: selected fabric comparison." in output
+    assert '"floor-link"' in output and '"networks": ["users"]' in output
     assert "Member 1: selected" in output and "Member 2: unmatched" in output
     assert "0200000000cc" not in output and "0200000000ab" not in output
     assert "Create one unattached switch template: lab-floor" in output

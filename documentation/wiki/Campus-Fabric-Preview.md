@@ -122,6 +122,10 @@ Each review uses its own allocation. Do not assume that its addresses match the 
 The worker excludes known lab switch and gateway subnets, gateway router IDs, organization networks, and site EVPN pools.
 Include all other management and transit routes in the protected prefixes.
 If a peer needs another subnet, enter the complete source list instead.
+For a switch, check the native network, voice network, and ordered trunk list under `port_usages`.
+Each network must belong to that template. A missing network or unsupported profile stops the review.
+The worker copies the profiles into the new template. It does not assign physical ports.
+
 For a gateway, check the router ID, network gateways, LAN BGP peers, BFD settings, and routing policies.
 Check the translated `ip_configs` addresses against each named gateway network.
 Each static address keeps its offset and mask. Secondary IPv4 addresses can use separate subnets.
