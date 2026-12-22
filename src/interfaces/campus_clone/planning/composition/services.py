@@ -1,8 +1,13 @@
 """Resolve only explicit application services and network tenants in a template preview."""
 
+from __future__ import annotations
+
+import hashlib
 import json
 import logging
+import re
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from src.interfaces.campus_clone.planning.composition.names import TemplateNames
 from src.interfaces.campus_clone.planning.routing.gateway.policy import GatewayPolicyPlanner, GatewayPolicySchema
@@ -115,3 +120,53 @@ class ServiceDependencies:
         for record in index.values():
             ApplicationServices.validate(record)
         return tuple(json.dumps(record, sort_keys=True, allow_nan=False) for record in index.values())
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ServiceMatches:
+    """Bind a lab comparison to the translated proposal without exchanging lab settings."""
+
+    pairs: tuple[tuple[str, str], ...]
+
+    @staticmethod
+    def fingerprint(settings: dict[str, object]) -> str:
+        """Ignore object key order but preserve every match, option, and list position."""
+        canonical = json.dumps(settings, sort_keys=True, allow_nan=False)
+        return hashlib.sha256(canonical.encode("ascii")).hexdigest()
+
+    @classmethod
+    def parse(cls, rows: object) -> ServiceMatches:
+        """Reject empty, ambiguous, and malformed requests before the first SDK call."""
+        if not isinstance(rows, list) or not 1 <= len(rows) <= 256:
+            raise ValueError("Supply one to 256 application service comparisons.")
+        pairs = tuple(cls._pair(row) for row in rows)
+        names = NamedRecords.names([name for name, _ in pairs])
+        if len({TemplateNames.key(name) for name in names}) != len(names):
+            raise ValueError("The service comparison names are ambiguous.")
+        return cls(pairs)
+
+    @staticmethod
+    def _pair(row: object) -> tuple[str, str]:
+        """Accept only a name and one canonical SHA-256 fingerprint."""
+        if not isinstance(row, list) or len(row) != 2:
+            raise ValueError("Invalid service comparison fields.")
+        name, digest = row
+        if not isinstance(name, str) or not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ValueError("Invalid service comparison name or fingerprint.")
+        return name, digest
+
+    @classmethod
+    def proposed(cls, routing: str) -> list[list[str]]:
+        """Use the translated service subnets, not the source definitions."""
+        services = NamedRecords.index(json.loads(routing)["templates"]["services"])
+        return [[name, cls.fingerprint(record)] for name, record in services.items()]
+
+    @classmethod
+    def status(cls, pair: tuple[str, str], candidates: list[dict[str, object]]) -> str:
+        """Distinguish a spelling conflict from a different definition or a missing name."""
+        name, expected = pair
+        if not candidates:
+            return "missing"
+        if len(candidates) != 1 or candidates[0].get("name") != name:
+            return "ambiguous"
+        return "matching" if cls.fingerprint(candidates[0]) == expected else "different"

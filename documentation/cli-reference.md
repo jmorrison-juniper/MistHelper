@@ -100,7 +100,10 @@ It preserves rule order, explicit allow and deny actions, application names, and
 It translates each custom service subnet inside the address map. An unmapped subnet stops the preview.
 The worker requires one complete source service list of up to 1000 entries and at most 256 referenced services.
 The preview does not include unrelated organization policies or services.
+The comparison checks the translated settings against the lab service list. It does not display lab settings.
+For each name, the CLI reports `matching`, `missing`, `different`, or `ambiguous`.
 If a template depends on these services, the CLI shows the preview without a creation prompt.
+The service list cannot verify group names or user tenants. See [the service comparison](wiki/Campus-Fabric-Preview.md).
 
 To finish after the preview, enter `-` at the name prompt.
 For a separate review, enter a new name that starts with `lab-`.

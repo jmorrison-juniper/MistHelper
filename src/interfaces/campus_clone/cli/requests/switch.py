@@ -17,13 +17,18 @@ from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection i
     DeviceChoices,
     DeviceSurvey,
 )
-from src.interfaces.campus_clone.discovery.inventory_pages.resources.templates import SitePrefixes, TemplateReport
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.templates import (
+    LabServices,
+    SitePrefixes,
+    TemplateReport,
+)
 from src.interfaces.campus_clone.discovery.site.devices.rules.field_rules import FieldRules
 from src.interfaces.campus_clone.domain.device_selection import Device, DeviceSelector
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import PreviewError
 from src.interfaces.campus_clone.planning.composition import AssignedTemplate
 from src.interfaces.campus_clone.planning.composition.networks import NetworkReport
+from src.interfaces.campus_clone.planning.composition.services import ServiceMatches
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows
 from src.mist.access.auth.operator.worker.campus.staging.commands import Decision, SwitchCommand
 from src.mist.access.auth.operator.worker.campus.staging.schema import SwitchRequest, SwitchScope
@@ -266,12 +271,27 @@ class SwitchFlow:
         if not templates:
             return (*counts, *lines), None
         if any(item.services for item in templates):
-            return (*counts, *lines, "Preview only. Lab services are not verified."), None
+            return (*counts, *lines, *self._service_lines(survey.scope, preview.routing)), None
         plan = SelectedPlan(survey.scope, pool, preview, templates)
         if not plan.supported(selected):
             reason = "For review, select matching source device types and a standalone gateway if applicable."
             return (*counts, *lines, reason), None
         return (*counts, *lines), plan
+
+    def _service_lines(self, scope: CampusScope, routing: str) -> tuple[str, ...]:
+        """Compare only dependencies of the translated gateway, never the raw source subnet."""
+        site = scope.destination
+        matches = ServiceMatches.proposed(routing)
+        args = {"msp_id": scope.msp, "org_id": site.org_id, "site_id": site.site_id, "matches": matches}
+        message: dict[str, object] = {"op": "campus", "name": "service_check", "args": args}
+        try:
+            CampusRequest.parse(message)
+            return LabServices.parse(self._send(message), site, matches).lines()
+        except PreviewError:
+            raise
+        except (ValueError, TypeError, RecursionError):
+            LOGGER.error("Cannot verify the lab application service comparison.")
+        raise PreviewError("Check lab service access and the complete service list. Repeat the comparison.")
 
     def selected_review(self, plan: SelectedPlan, name: str) -> SwitchDisplay:
         """Cancel any worker reference that would change the displayed allocation or template."""

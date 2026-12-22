@@ -352,6 +352,30 @@ def test_lab_management_moves_fabric_map(
     switch_cloud.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize("case", ["matching", "different", "ambiguous", "missing"])
+def test_lab_service_comparison(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str
+) -> None:
+    """Check a shifted custom match and never expose the actual lab configuration."""
+    client, _ = operator_client
+    switch_cloud.application_policy()
+    switch_cloud.devices[staging.EAST][0]["ip_config"] = {"ip": "172.20.1.77", "netmask": "24"}
+    lab = {**switch_cloud.services[2], "org_id": staging.LAB, "addresses": ["172.20.2.64/26"], "modified_time": 12}
+    if case == "different":
+        lab["description"] = "PRIVATE-LAB-MARKER"
+    if case != "missing":
+        switch_cloud.lab_services.append(lab)
+    if case == "ambiguous":
+        switch_cloud.lab_services.append({**lab, "name": "TOOLS", "id": staging.FLOOR})
+    fields = selected_fields(client)
+    response = client.post(PAGE, data=fields)
+    assert response.status_code == 200 and b"172.20.2.64/26" in response.data
+    assert f"Lab service tools: {case}.".encode() in response.data
+    assert b"Lab service office: missing." in response.data and b"Lab service voice: missing." in response.data
+    assert b"PRIVATE-LAB-MARKER" not in response.data and b"campus-selected-review" not in response.data
+    switch_cloud.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("case", ["translated", "unmapped", "missing", "private", "tenant"])
 def test_selected_gateway_services(
     operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str

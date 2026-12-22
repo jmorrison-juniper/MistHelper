@@ -30,6 +30,67 @@ def inherited_lab() -> cloud.CampusTransport:
     return lab
 
 
+@pytest.mark.parametrize(
+    "matches",
+    [
+        [],
+        None,
+        [["a"]],
+        [["a", "0" * 63]],
+        [["a", "Z" * 64]],
+        [[None, "0" * 64]],
+        [["tools", "0" * 64], ["TOOLS", "1" * 64]],
+        [[str(index), "0" * 64] for index in range(257)],
+        [[f"service-{index}-" + "x" * 190, "0" * 64] for index in range(256)],
+    ],
+)
+def test_invalid_service_proposal_stops_before_get(inherited_lab: cloud.CampusTransport, matches: object) -> None:
+    """No malformed comparison may trigger even an identity lookup."""
+    worker = CampusReads(inherited_lab.session, inherited_lab.identity)
+    args = {"msp_id": cloud.MSP, "org_id": cloud.LAB, "site_id": cloud.EAST, "matches": matches}
+    reply = worker.run({"op": "campus", "name": "service_check", "args": args})
+    assert reply == {"ok": False, "reason": "invalid_campus_request"}
+    inherited_lab.session.mist_get.assert_not_called()
+    inherited_lab.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ["revoked", "assignment", "proxy", "foreign", "truncated", "403", "500", "spelling"])
+def test_lab_service_evidence(
+    inherited_lab: cloud.CampusTransport, case: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Never report a missing service on incomplete evidence or expose the lab definition."""
+    lab = inherited_lab
+    owner = cloud.PROD if case == "foreign" else cloud.LAB
+    lab.lab_services.append({"id": cloud.NEW, "org_id": owner, "name": "TOOLS", "description": "PRIVATE-LAB"})
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Simulate lost permissions and partial service pages after the initial authorization."""
+        reply = lab.read(uri, query)
+        if uri.endswith("/services"):
+            assert uri == f"/api/v1/orgs/{cloud.LAB}/services"
+            if case == "revoked":
+                lab.grant["msp_id"] = cloud.OTHER
+            if case == "assignment":
+                lab.lab_site["gatewaytemplate_id"] = cloud.OTHER
+            if case == "truncated":
+                reply.headers["X-Page-Total"] = "2"
+            reply.proxy_error = case == "proxy"
+            reply.status_code = int(case) if case.isdecimal() else 200
+        return reply
+
+    lab.session.mist_get.side_effect = read
+    pair = ["tools", "0" * 64]
+    args = {"msp_id": cloud.MSP, "org_id": cloud.LAB, "site_id": cloud.EAST, "matches": [pair]}
+    with caplog.at_level(logging.DEBUG):
+        result = CampusReads(lab.session, lab.identity).run({"op": "campus", "name": "service_check", "args": args})
+    if case == "spelling":
+        assert result["results"] == [[*pair, "ambiguous"]]
+    else:
+        assert result["ok"] is False and "results" not in result
+    assert "PRIVATE-LAB" not in str(result) and "PRIVATE-LAB" not in caplog.text
+    lab.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("case", ["valid", "foreign", "revoked", "proxy", "paging", "malformed"])
 def test_lab_management_projection(
     inherited_lab: cloud.CampusTransport, case: str, caplog: pytest.LogCaptureFixture

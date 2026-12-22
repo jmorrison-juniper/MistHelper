@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import ClassVar
 
 from src.interfaces.campus_clone.discovery.identity.rules.identifiers import IdentifierRules
+from src.interfaces.campus_clone.planning.composition.services import ServiceMatches
 
 
 class AccessDenied(ValueError):
@@ -19,6 +20,7 @@ class CampusRequest:
 
     name: str
     scope: tuple[str, ...]
+    matches: ServiceMatches | None = None
     FIELDS: ClassVar[dict[str, tuple[str, ...]]] = {
         "msps": (),
         "organizations": ("msp_id",),
@@ -31,6 +33,7 @@ class CampusRequest:
         "management_prefixes": ("msp_id", "org_id", "site_id"),
         "switch_plan": ("msp_id", "org_id", "site_id"),
         "gateway_plan": ("msp_id", "org_id", "site_id"),
+        "service_check": ("msp_id", "org_id", "site_id", "matches"),
         "templates": ("msp_id", "org_id", "site_id"),
     }
 
@@ -45,7 +48,12 @@ class CampusRequest:
         fields = cls.FIELDS[name]
         if not isinstance(args, dict) or set(args) != set(fields):
             raise ValueError("Invalid campus scope.")
-        return cls(name, tuple(cls.identifier(args[key]) for key in fields))
+        matches = None
+        if name == "service_check":
+            matches = ServiceMatches.parse(args["matches"])
+            CampusRows.bounded(message)
+            fields = fields[:-1]
+        return cls(name, tuple(cls.identifier(args[key]) for key in fields), matches)
 
     @staticmethod
     def identifier(value: object) -> str:

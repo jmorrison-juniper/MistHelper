@@ -29,33 +29,33 @@ class NetworkInventoryComposition:
         self._session = session
 
     def services(self, scope: SiteScope, names: tuple[str, ...]) -> list[dict[str, object]]:
+        """Require a single exact definition for each referenced source match."""
+        index = self.service_index(scope, names)
+        records: list[dict[str, object]] = []
+        for name in names:
+            matches = index[TemplateNames.key(name)]
+            if len(matches) != 1 or matches[0]["name"] != name:
+                raise ValueError("A gateway service is missing or ambiguous.")
+            records.append(matches[0])
+        return records
+
+    def service_index(self, scope: SiteScope, names: tuple[str, ...]) -> dict[str, list[dict[str, object]]]:
         """Refuse a partial list because another page could contain a conflicting name."""
-        LOGGER.info("Reading the source services for %d gateway references.", len(names))
+        LOGGER.info("Reading organization services for %d gateway references.", len(names))
         response = listOrgServices(self._session, scope.org_id, limit=1000, page=1)
         identifiers = DerivedTemplateDiscovery.validate_response(response, scope.site_id, scope.org_id)
         if not DerivedTemplatePage.has_metadata(response.headers) or len(identifiers) > 1000:
-            raise ValueError("The source service list lacks complete page evidence.")
-        records = self._select(response.data, names)
-        LOGGER.debug("Selected %d services from %d source records.", len(records), len(identifiers))
-        return records
-
-    @staticmethod
-    def _select(rows: list[dict[str, object]], names: tuple[str, ...]) -> list[dict[str, object]]:
-        """Require exact spelling and reject a second normalized match."""
-        required = {TemplateNames.key(name) for name in names}
-        selected: dict[str, dict[str, object]] = {}
-        for row in rows:
+            raise ValueError("The organization service list lacks complete page evidence.")
+        index: dict[str, list[dict[str, object]]] = {TemplateNames.key(name): [] for name in names}
+        for row in response.data:
             name = row.get("name")
             if not isinstance(name, str) or not NetworkReferenceNames.label(name):
-                raise ValueError("A source service has an invalid name.")
-            if TemplateNames.key(name) not in required:
-                continue
-            if name not in names or name in selected:
-                raise ValueError("A gateway service name is ambiguous.")
-            selected[name] = row
-        if len(selected) != len(names):
-            raise ValueError("A gateway service is missing.")
-        return [selected[name] for name in names]
+                raise ValueError("An organization service has an invalid name.")
+            key = TemplateNames.key(name)
+            if key in index:
+                index[key].append(row)
+        LOGGER.debug("Checked %d service names in %d records.", len(index), len(identifiers))
+        return index
 
     def discovery(self, authorize: Callable[[str], None] | None = None) -> NetworkInventory:
         """Connect the SDK GET, source projector, and paging validator."""

@@ -84,6 +84,7 @@ description: "Tasks for the campus fabric clone"
 - [ ] T028 [US3] Implement verified fabric, template, network, routing, and policy transformations in `src/interfaces/campus_clone/planning/`.
 - [X] T068 [US3] Exclude explicit lab device management subnets from the fabric preview and template reviews. Reject incomplete static settings and repeat the checks before and after creation.
 - [X] T069 [US3] Resolve the assigned gateway policies against source organization services. Translate supported custom ranges in the shared map. Test access loss, ambiguous names, failures, order, privacy, and both interfaces.
+- [X] T070 [US3] Compare translated service definitions with current lab services. Report each missing, different, ambiguous, or matching dependency. Reject partial or stale evidence. Never expose lab settings or authorize a write.
 - [X] T029 [US3] Report supported reference-design deviations without changing the source design in `src/interfaces/campus_clone/planning/`. Compare the explicit local AS, group hold time, and BFD multiplier for two IPv4 eBGP groups. Report absent evidence separately.
 
 ## Phase 6: User Story 4 - Inspect progress and results

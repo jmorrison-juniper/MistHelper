@@ -217,6 +217,11 @@ For T069, use the organization service list only when a selected gateway templat
 Require a complete page and current assignment before and after the GET.
 Keep only referenced services. Use existing policy, tenant, and address rules in both interfaces.
 Do not infer a new source network from a service match. Do not offer creation without verified lab services.
+
+For T070, pass only ordered service names and fingerprints of the translated definitions to a private read command.
+Check the lab grant, organization, site, and assignment before and after the complete service list.
+Report conflicts separately from missing names. Compare every setting except server identity and timestamps.
+An exact match does not resolve group or user ambiguity. Keep service-dependent templates read-only.
 Refuse missing or unsupported options. Treat changes after submission as an unknown outcome.
 
 1. Verify SDK signatures, authentication, resource schemas, dependency closure, destination mutation semantics, and available atomic create protection.

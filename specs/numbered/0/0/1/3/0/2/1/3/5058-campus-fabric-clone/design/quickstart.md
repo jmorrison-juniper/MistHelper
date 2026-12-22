@@ -56,7 +56,9 @@ It rejects unknown fields and does not establish a safe destination or authorize
 3. Use the pool `172.20.0.0/22` and protect `172.20.0.0/24`.
 4. Verify the `tools` match `172.20.1.64/26` and the deny rule before the allow rule.
 5. Check that the report omits unrelated services and offers no creation.
-6. Remove `tools` from the simulated source organization. Verify that neither interface shows a partial plan.
+6. Add the translated `tools` service to the simulated lab. Verify `Lab service tools: matching.`
+7. Add another lab service named `TOOLS`. Verify `Lab service tools: ambiguous.`
+8. Remove `tools` from the simulated source organization. Verify that neither interface shows a partial plan.
 
 ### Check lab management exclusions
 
