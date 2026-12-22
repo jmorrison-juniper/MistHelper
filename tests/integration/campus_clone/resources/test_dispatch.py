@@ -232,7 +232,7 @@ def test_cli_device_request(tmp_path: Path, capsys: pytest.CaptureFixture[str], 
     assert not (tmp_path / "operator_exports" / ".campus").exists()
 
 
-@pytest.mark.parametrize("family", ["switch", "gateway"])
+@pytest.mark.parametrize("family", ["switch", "gateway", "pair"])
 @pytest.mark.parametrize("answer", ["CONFIRM", " CONFIRM", "", "dry-run"])
 def test_cli_switch(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: str, family: str) -> None:
     """Only the final exact terminal prompt can submit. A new login reads the saved status."""
@@ -242,7 +242,7 @@ def test_cli_switch(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: 
     inputs = [*location, sources, staging.POOL.pool, staging.POOL.protected]
     clouds = [entry["host"] for entry in OperatorCloudCatalog.choices()]
     login = [str(clouds.index(workers.PINNED_CLOUD_HOST) + 1), "operator@example.invalid"]
-    lookup = "gateway-result" if family == "gateway" else "result"
+    lookup = "gateway-result" if family in ("gateway", "pair") else "result"
     prompts = [*login, family, *inputs, *login, lookup, *location]
     with (
         patch.object(CampusConsole, "service", return_value=service),
@@ -253,10 +253,15 @@ def test_cli_switch(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: 
         assert main(dry_run=answer == "dry-run") == 0
         output = capsys.readouterr().out
         assert "172.20.1.0/24" in output and "Production" in output and "Another client" in output
+        for kind in ("switch", "gateway") if family == "pair" else (family,):
+            assert f"Create one unattached {kind} template: lab-floor" in output
+        if family == "pair":
+            assert "172.20.1.2" in output and "One can succeed without the other" in output
+            if answer == "CONFIRM":
+                assert "Switch: Created and verified" in output and "Gateway: Created and verified" in output
         if answer == "dry-run":
-            assert f"Source prefixes: assigned {family} template." in output
+            assert f"Source prefixes: assigned {'switch' if family == 'pair' else family} template." in output
             assert "Prefix: 10.0.0.0/24 -> 172.20.1.0/24" in output
-        assert f"Create one unattached {family} template: lab-floor" in output
         assert ("Created and verified" if answer == "CONFIRM" else "Canceled") in output
         assert main() == 0
         assert ("Created and verified" if answer == "CONFIRM" else "No result exists") in capsys.readouterr().out

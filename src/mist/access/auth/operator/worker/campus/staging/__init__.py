@@ -1,8 +1,9 @@
-"""Stage one translated template without assigning it to any site or device."""
+"""Stage independent templates without assigning them to any site or device."""
 
 import json
 import logging
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 from threading import Lock
 from time import monotonic
@@ -19,6 +20,7 @@ from src.mist.access.auth.operator.worker.campus.schema import CampusRequest
 from src.mist.access.auth.operator.worker.campus.staging.history import ReservedTemplate, SwitchHistory
 from src.mist.access.auth.operator.worker.campus.staging.inventory import Inventory
 from src.mist.access.auth.operator.worker.campus.staging.schema import (
+    PairedReview,
     Snapshot,
     SwitchRequest,
     SwitchReview,
@@ -41,6 +43,7 @@ class SwitchStaging:
         self._inventory = Inventory(session, OperatorGrants(session, operator))
         self._lock = Lock()
         self._pending: Snapshot | None = None
+        self._gateway: Snapshot | None = None
         self._deadline = 0.0
         self._history = SwitchHistory(data, operator.mist_user_id)
 
@@ -48,6 +51,7 @@ class SwitchStaging:
         """Release private source evidence when the operator cancels or the login ends."""
         with self._lock:
             self._pending = None
+            self._gateway = None
 
     def result(self, request: SwitchScope) -> str | None:
         """Recheck both scopes and the administrator grant before reporting a previous result."""
@@ -60,47 +64,97 @@ class SwitchStaging:
     def prepare(self, request: SwitchRequest) -> SwitchReview:
         """Invalidate the previous review even when the replacement request fails."""
         with self._lock:
-            self._pending = None
-            if not isinstance(request, SwitchRequest):
-                raise ValueError("Supply a template request.")
-            self._deadline = monotonic() + 300  # Bound the age of the first observation, not the last.
-            LOGGER.info("Checking the source %s template and the lab inventory.", request.family)
-            try:
-                with SettingsRequestGuard(self._inventory.session):
-                    snapshot = self._inventory.collect(request, self._history.require_free)
-            except ReservedTemplate:
-                LOGGER.error("A previous template submission requires inspection.")
-                raise
-            except READ_ERRORS + STORE_ERRORS as error:
-                LOGGER.error("Template review failed with %s.", type(error).__name__)
-            else:
-                if monotonic() < self._deadline:
-                    self._pending = snapshot
-                    LOGGER.debug("Prepared one unattached %s template for review.", request.family)
-                    return snapshot.review
+            self._start(request)
+            self._pending = self._collect(request)
+            return self._pending.review
+
+    def prepare_pair(self, request: SwitchRequest) -> PairedReview:
+        """Publish neither review unless both observations support the same lab plan."""
+        with self._lock:
+            self._start(request)
+            if request.family != "switch":
+                raise ValueError("Start the pair with a switch template.")
+            first = self._collect(request)
+            second = self._collect(replace(request, family="gateway"))
+            if first.assignment != second.assignment or first.lab != second.lab:
+                raise ValueError("The lab changed during the review.")
+            pair = PairedReview(first.review, second.review)
+            self._pending, self._gateway = first, second
+            return pair
+
+    def _start(self, request: SwitchRequest) -> None:
+        """Keep the age of the first observation as the limit for both actions."""
+        self._pending = self._gateway = None
+        if not isinstance(request, SwitchRequest):
+            raise ValueError("Supply a template request.")
+        self._deadline = monotonic() + 300
+
+    def _collect(self, request: SwitchRequest) -> Snapshot:
+        """Do not retain a partial inventory after an expired or failed read."""
+        LOGGER.info("Checking the source %s template and the lab inventory.", request.family)
+        try:
+            with SettingsRequestGuard(self._inventory.session):
+                snapshot = self._inventory.collect(request, self._history.require_free)
+        except ReservedTemplate:
+            LOGGER.error("A previous template submission requires inspection.")
+            raise
+        except READ_ERRORS + STORE_ERRORS as error:
+            LOGGER.error("Template review failed with %s.", type(error).__name__)
+        else:
+            if monotonic() < self._deadline:
+                LOGGER.debug("Prepared one unattached %s template for review.", request.family)
+                return snapshot
         raise ValueError("Check the MSP grant, site assignments, template fields, address pool, and lab name.")
 
     def apply(self, review: SwitchReview, answer: object) -> str:
         """Consume the exact displayed review once, even if preflight or confirmation fails."""
         with self._lock:
-            pending, self._pending = self._pending, None
-            if pending is None or pending.review is not review or not isinstance(answer, str) or answer != "CONFIRM":
+            pending = self._pending if self._gateway is None else None
+            self._pending = self._gateway = None
+            if pending is None or pending.review is not review or not self._confirmed(answer):
                 LOGGER.error("The template review or confirmation did not match.")
                 return "blocked"
-            LOGGER.info("Checking the current %s template and destination before creation.", review.request.family)
-            session = self._inventory.session
-            try:
-                with SettingsRequestGuard(session, write=True):
-                    transport = self._transport()
-                    self._recheck(pending)
-                    attempt = self._history.reserve(review.request)
-                    if monotonic() >= self._deadline:
-                        self._history.finish(attempt, "blocked")
-                        return "blocked"
-                    return self._submit(pending, transport, attempt)
-            except READ_ERRORS + STORE_ERRORS as error:
-                LOGGER.error("Template operation stopped with %s.", type(error).__name__)
-                return "blocked"
+            return self._execute(pending)
+
+    def apply_pair(self, pair: PairedReview, answer: object) -> dict[str, str]:
+        """Consume both objects together. Do not continue after uncertainty or a failed preflight."""
+        with self._lock:
+            first, second = self._pending, self._gateway
+            self._pending = self._gateway = None
+            if first is None or second is None or not self._confirmed(answer):
+                LOGGER.error("The paired review or confirmation did not match.")
+                return {"switch": "blocked", "gateway": "skipped"}
+            if first.review is not pair.switch or second.review is not pair.gateway:
+                LOGGER.error("The paired template evidence changed.")
+                return {"switch": "blocked", "gateway": "skipped"}
+            switch = self._execute(first, second)
+            gateway = self._execute(second) if switch in ("created", "failed") else "skipped"
+            LOGGER.debug("Completed the template pair. Switch: %s. Gateway: %s.", switch, gateway)
+            return {"switch": switch, "gateway": gateway}
+
+    @staticmethod
+    def _confirmed(answer: object) -> bool:
+        """Use the same exact terminal or portal answer for either review size."""
+        return isinstance(answer, str) and answer == "CONFIRM"
+
+    def _execute(self, pending: Snapshot, companion: Snapshot | None = None) -> str:
+        """Check the companion first so the final GET always checks the name about to be created."""
+        request = pending.review.request
+        LOGGER.info("Checking the current %s template and destination before creation.", request.family)
+        try:
+            with SettingsRequestGuard(self._inventory.session, write=True):
+                transport = self._transport()
+                if companion is not None:
+                    self._recheck(companion)
+                self._recheck(pending)
+                attempt = self._history.reserve(request)
+                if monotonic() >= self._deadline:
+                    self._history.finish(attempt, "blocked")
+                    return "blocked"
+                return self._submit(pending, transport, attempt)
+        except READ_ERRORS + STORE_ERRORS as error:
+            LOGGER.error("Template operation stopped with %s.", type(error).__name__)
+            return "blocked"
 
     def _recheck(self, pending: Snapshot) -> None:
         """Check the original deadline on both sides of the final inventory refresh."""

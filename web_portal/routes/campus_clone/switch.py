@@ -72,6 +72,7 @@ class SwitchForm:
             "review": scope | address,
             "result": scope,
             "gateway_review": scope | address,
+            "pair_review": scope | address,
             "gateway_result": scope,
             "cancel": decision,
             "apply": decision,
@@ -104,10 +105,10 @@ class SwitchForm:
         lab = SiteScope(form["destination_org"], form["destination_site"])
         family = "gateway" if step in ("gateway_review", "gateway_result") else "switch"
         scope = SwitchScope(form["msp"], source, lab, form["name"], family=family)
-        if step in ("review", "gateway_review"):
+        if step in ("review", "gateway_review", "pair_review"):
             inputs = Allocation(form["sources"], form["pool"], form["protected"])
             scope = SwitchRequest(scope.msp, source, lab, scope.name, inputs, family=family)
-        result = flow.inspect(scope)
+        result = flow.inspect(scope, paired=step == "pair_review")
         return SwitchPage(result=result) if isinstance(result, str) else SwitchPage(review=result)
 
     @classmethod

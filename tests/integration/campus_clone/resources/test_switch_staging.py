@@ -4,6 +4,7 @@ import json
 import logging
 import sqlite3
 import sys
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -649,6 +650,118 @@ def exchange(commands: SwitchCommands, operation: str, **args: object) -> dict:
     """Exercise the same JSON value boundary in both directions as the process pipe."""
     message = {"op": "campus_switch", "name": operation, "args": args}
     return json.loads(json.dumps(commands.run(json.loads(json.dumps(message)))))
+
+
+@pytest.mark.parametrize(
+    "case,switch,gateway",
+    [
+        ("success", "created", "created"),
+        ("rejected", "failed", "created"),
+        ("uncertain", "unknown", "skipped"),
+        ("late", "created", "blocked"),
+        ("drift", "blocked", "skipped"),
+        ("wrong", "blocked", "skipped"),
+    ],
+)
+def test_pair_execution(tmp_path: Path, case: str, switch: str, gateway: str) -> None:
+    """Use one approval and two independent reservations. Refuse stale evidence before each POST."""
+    cloud = Cloud(tmp_path)
+    commands = SwitchCommands(cloud.staging)
+    reply = exchange(commands, "pair_review", **asdict(REQUEST))
+    assert reply["ok"] is True and reply["reference"].startswith("pair-")
+    assert json.loads(reply["review"]["body"]) == TRANSLATED
+    assert json.loads(reply["gateway"]["body"]) == EDGE_BODY
+    cloud.session.mist_post.assert_not_called()
+    if case == "drift":
+        cloud.gateway["router_id"] = "10.0.0.4"
+    cloud.session.mist_post.side_effect = pair_response(cloud, case)
+    args = {"reference": reply["reference"], "answer": "confirm" if case == "wrong" else "CONFIRM"}
+    assert exchange(commands, "apply", **args) == {"ok": True, "switch": switch, "gateway": gateway}
+    assert exchange(commands, "apply", **args)["reason"] == "invalid_switch_review"
+    submitted = [call.kwargs["uri"] for call in cloud.session.mist_post.call_args_list]
+    expected = [] if switch == "blocked" else [DESTINATION]
+    assert submitted == (expected + [GATEWAYS] if gateway == "created" else expected)
+    restarted = Cloud(tmp_path).staging
+    assert restarted.result(REQUEST) == (None if switch == "blocked" else switch)
+    assert restarted.result(replace(REQUEST, family="gateway")) == ("created" if gateway == "created" else None)
+
+
+def pair_response(cloud: Cloud, case: str) -> Callable[[str, dict[str, object]], SimpleNamespace]:
+    """Change the second action only after the switch submission."""
+
+    def respond(uri: str, body: dict[str, object]) -> SimpleNamespace:
+        """Simulate only the selected change at the transport boundary."""
+        if uri == DESTINATION and case in {"rejected", "uncertain"}:
+            return SimpleNamespace(status_code=400 if case == "rejected" else 500, proxy_error=False)
+        response = cloud.create(uri, body)
+        if uri == DESTINATION and case == "late":
+            cloud.gateway["router_id"] = "10.0.0.4"
+        return response
+
+    return respond
+
+
+def test_pair_requires_one_allocation(tmp_path: Path) -> None:
+    """Different automatic lists need a complete manual map, not two independent first-fit plans."""
+    cloud = Cloud(tmp_path)
+    cloud.detail["networks"]["voice"] = {"vlan_id": 50, "subnet": "10.1.0.0/24"}
+    commands = SwitchCommands(cloud.staging)
+    request = replace(REQUEST, allocation=replace(POOL, sources="auto"))
+    assert exchange(commands, "pair_review", **asdict(request)) == {"ok": False, "reason": "switch_unavailable"}
+    manual = replace(REQUEST, allocation=replace(POOL, sources="10.0.0.0/24,10.1.0.0/24"))
+    reply = exchange(commands, "pair_review", **asdict(manual))
+    assert (
+        reply["review"]["prefixes"]
+        == reply["gateway"]["prefixes"]
+        == [
+            ["10.0.0.0/24", "172.20.1.0/24"],
+            ["10.1.0.0/24", "172.20.2.0/24"],
+        ]
+    )
+    cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ["missing", "reference", "owner", "request", "body", "exclusions"])
+def test_pair_rejects_inconsistent_reply(tmp_path: Path, case: str) -> None:
+    """Never issue a decision for a partial reply, a changed map, or a different gateway."""
+    cloud = Cloud(tmp_path)
+    reply = exchange(SwitchCommands(cloud.staging), "pair_review", **asdict(REQUEST))
+    if case == "missing":
+        del reply["gateway"]
+    elif case == "reference":
+        reply["reference"] = reply["reference"].removeprefix("pair-")
+    elif case == "owner":
+        reply["gateway"]["destination"] = ["Other", "East"]
+    elif case == "request":
+        reply["gateway"]["request"]["name"] = "lab-replaced"
+    elif case == "body":
+        reply["gateway"]["body"] = reply["review"]["body"]
+    else:
+        reply["gateway"]["exclusions"] = ["172.20.3.0/24"]
+    with pytest.raises(ValueError, match="Cannot verify") as error:
+        SwitchDisplay.parse(REQUEST, reply, paired=True)
+    assert error.value.__context__ is None
+    cloud.session.mist_post.assert_not_called()
+
+
+def test_pair_cannot_split_or_extend_approval(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Do not let one family reuse an approval or start a new deadline for the second action."""
+    cloud = Cloud(tmp_path)
+    pair = cloud.staging.prepare_pair(REQUEST)
+    assert cloud.staging.apply(pair.switch, "CONFIRM") == "blocked"
+    assert cloud.staging.apply_pair(pair, "CONFIRM") == {"switch": "blocked", "gateway": "skipped"}
+    clock = Mock(return_value=1.0)
+    monkeypatch.setattr("src.mist.access.auth.operator.worker.campus.staging.monotonic", clock)
+    fresh = cloud.staging.prepare_pair(REQUEST)
+
+    def expire(uri: str, body: dict[str, object]) -> SimpleNamespace:
+        """Simulate a slow switch verification at the review deadline."""
+        clock.return_value = 301.0
+        return cloud.create(uri, body)
+
+    cloud.session.mist_post.side_effect = expire
+    assert cloud.staging.apply_pair(fresh, "CONFIRM") == {"switch": "created", "gateway": "blocked"}
+    cloud.session.mist_post.assert_called_once_with(uri=DESTINATION, body=TRANSLATED)
 
 
 @pytest.mark.parametrize("answer", ["CONFIRM", "confirm", " CONFIRM", "CONFIRM ", "", "CONFIRM\t"])

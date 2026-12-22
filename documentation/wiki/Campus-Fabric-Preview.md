@@ -52,13 +52,17 @@ If a record is unsupported, compare the inventories without a pool to identify t
 If a switch has no verified role, check its membership. Do not infer a role from the model.
 If the pool has no space, select a larger pool. Keep all protected routes.
 
-## Review one switch or standalone gateway template
+## Review switch and standalone gateway templates
 
 The topology preview cannot create a template. Select the source and lab sites for a separate review.
 Enter a new template name that starts with `lab-`.
 In **Source prefixes**, enter `auto` to read the assigned template subnets.
 Supply the lab pool and protected routes. Check the new mappings before confirmation.
 Select **Review switch template** or **Review gateway template**.
+To use one address map for both templates, select **Review both templates**.
+Both templates use the same new name in separate lists.
+If the subnet lists differ, enter all source prefixes once instead of `auto`.
+Check both source identifiers and both sets of exact settings before approval.
 Each review uses its own allocation. Do not assume that its addresses match the topology preview.
 The worker excludes known lab switch and gateway subnets, gateway router IDs, organization networks, and site EVPN pools.
 Include all other management and transit routes in the protected prefixes.
@@ -67,7 +71,11 @@ For a gateway, check the router ID, network gateways, LAN BGP peers, BFD setting
 The worker rejects unsupported settings. It does not copy a router template or create application services.
 
 Warning: Another client can create a conflict after the last check. The review does not verify connectivity.
-Only `CONFIRM` creates one new, unattached template. No site or device assignment changes.
+Only `CONFIRM` permits creation of the displayed templates. No site or device assignment changes.
+The worker checks both requests before the first creation. It checks the gateway again before the second creation.
+If Mist rejects the switch, the independent gateway can still succeed.
+If the switch result is unknown or a check fails, the worker skips the gateway.
+Check each result separately. The worker never removes a successful template.
 If the result is unknown, do not submit again.
 Use the same login, MSP, sites, and template name. Leave all three address fields empty.
 Select **Check switch result** or **Check gateway result**. Check the lab inventory before further action.

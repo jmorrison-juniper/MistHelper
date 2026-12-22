@@ -70,17 +70,46 @@ def switch_fields() -> dict[str, str]:
     }
 
 
-def decision_fields(client: FlaskClient) -> dict[str, str]:
+def decision_fields(client: FlaskClient, operation: str = "review") -> dict[str, str]:
     """Only a rendered review can supply the two hidden decision fields."""
     proofs = form_proofs(client.get(PAGE).data)
-    review = client.post(PAGE, data={**switch_fields(), **proofs})
+    review = client.post(PAGE, data={**switch_fields(), **proofs, "switch": operation})
     assert review.status_code == 200 and review.cache_control.no_store is True
     assert b"Production" in review.data and b"172.20.1.0/24" in review.data
+    if operation == "pair_review":
+        assert b"172.20.1.2" in review.data and b"Create two unattached templates" in review.data
+        assert b"One can succeed without the other" in review.data
     fields = {
         key: re.findall(rf'name="{key}" value="([^"]+)"'.encode(), review.data)[0].decode()
         for key in ("reference", "review_proof")
     }
     return {**proofs, **fields, "switch": "apply", "answer": "CONFIRM"}
+
+
+@pytest.mark.parametrize("case", ["success", "cancel", "drift", "unknown", "incomplete"])
+def test_pair_decision(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Never present a single result as evidence for both actions."""
+    client, _ = operator_client
+    fields = decision_fields(client, "pair_review")
+    if case == "cancel":
+        fields["answer"] = "CONFIRM "
+    if case == "drift":
+        switch_cloud.gateways.append({"name": "LAB-floor", "id": staging.OTHER, "org_id": staging.LAB})
+    if case == "unknown":
+        switch_cloud.session.mist_post.side_effect = TimeoutError("private")
+    if case == "incomplete":
+        service = client.application.extensions[RUNTIME_KEY].bridge.service
+        monkeypatch.setattr(service, "run_campus", Mock(return_value={"ok": True, "status": "created"}))
+    response = client.post(PAGE, data=fields)
+    assert response.status_code == 200
+    assert switch_cloud.session.mist_post.call_count == {"success": 2, "unknown": 1}.get(case, 0)
+    assert response.data.count(b"Created and verified") == (2 if case == "success" else 0)
+    assert (b"Do not submit again" in response.data) == (case in ("unknown", "incomplete"))
+    assert (b"Gateway: Skipped" in response.data) == (case in ("unknown", "drift"))
+    if case != "incomplete":
+        assert client.post(PAGE, data=fields).status_code == 422
 
 
 def test_switch_requires_authenticated_dispatch(
@@ -423,33 +452,38 @@ def test_device_browser_selection(
         service.close(opened.token)
 
 
-def test_switch_browser_review(
-    page: Page, campus_server: str, flask_app: Flask, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """Exercise the production portal and worker pipe with synthetic Mist responses in the child."""
+@pytest.fixture
+def review_login(flask_app: Flask, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[str]:
+    """Give each browser its own worker and result database, even for identical lab names."""
     service = flask_app.extensions[RUNTIME_KEY].bridge.service
     monkeypatch.setattr(service, "_worker_factory", private_client)
     monkeypatch.setattr(service, "_export_root", tmp_path / "operator_exports")
     opened = service.open("operator@example.invalid", "synthetic-password", cloud_host="api.mist.com")
     assert opened.ok is True
     try:
-        page.context.add_cookies([{"name": SESSION_COOKIE_NAME, "value": opened.token, "url": campus_server}])
-        page.goto(campus_server + PAGE)
-        page.get_by_test_id("campus-switch-start").click()
-        expect(page.get_by_test_id("campus-switch-msp")).to_contain_text(f"Name unavailable ({staging.MSP})")
-        select_switch_scope(page)
-        review = page.get_by_test_id("campus-switch-review")
-        for text in ("Production", "West", "Test", "East", "172.20.1.0/24", "Another client", "lab-floor"):
-            expect(review).to_contain_text(text)
-        page.get_by_test_id("campus-switch-answer").fill("CONFIRM")
-        page.get_by_test_id("campus-switch-cancel").click()
-        expect(page.get_by_test_id("campus-switch-status")).to_contain_text("Canceled")
-        expect(review).to_have_count(0)
-        assert page.url == campus_server + PAGE
-        confirm_and_check_result(page, "switch")
-        confirm_and_check_result(page, "gateway")
+        yield opened.token
     finally:
         service.close(opened.token)
+
+
+@pytest.mark.parametrize("paired", [False, True])
+def test_switch_browser_review(page: Page, campus_server: str, review_login: str, paired: bool) -> None:
+    """Exercise the production portal and worker pipe with synthetic Mist responses in the child."""
+    page.context.add_cookies([{"name": SESSION_COOKIE_NAME, "value": review_login, "url": campus_server}])
+    page.goto(campus_server + PAGE)
+    page.get_by_test_id("campus-switch-start").click()
+    expect(page.get_by_test_id("campus-switch-msp")).to_contain_text(f"Name unavailable ({staging.MSP})")
+    select_switch_scope(page, family="pair" if paired else "switch")
+    review = page.get_by_test_id("campus-switch-review")
+    for text in ("Production", "West", "Test", "East", "172.20.1.0/24", "Another client", "lab-floor"):
+        expect(review).to_contain_text(text)
+    page.get_by_test_id("campus-switch-answer").fill("CONFIRM")
+    page.get_by_test_id("campus-switch-cancel").click()
+    expect(page.get_by_test_id("campus-switch-status")).to_contain_text("Canceled")
+    expect(review).to_have_count(0)
+    assert page.url == campus_server + PAGE
+    for family in ("pair",) if paired else ("switch", "gateway"):
+        confirm_and_check_result(page, family)
 
 
 def confirm_and_check_result(page: Page, family: str) -> None:
@@ -458,17 +492,21 @@ def confirm_and_check_result(page: Page, family: str) -> None:
     page.get_by_test_id("campus-switch-start").click()
     select_switch_scope(page, automatic=True, family=family)
     review = page.get_by_test_id("campus-switch-review")
-    expect(review).to_contain_text(f"Source prefixes: assigned {family} template.")
-    expect(review).to_contain_text(f"Create one unattached {family} template: lab-floor")
+    families = ("switch", "gateway") if family == "pair" else (family,)
+    expect(review).to_contain_text(f"Source prefixes: assigned {families[0]} template.")
+    for kind in families:
+        expect(review).to_contain_text(f"Create one unattached {kind} template: lab-floor")
     expect(review).to_contain_text("Prefix: 10.0.0.0/24 -> 172.20.1.0/24")
     page.get_by_test_id("campus-switch-answer").fill("CONFIRM")
     page.get_by_test_id("campus-switch-apply").click()
     expect(page.get_by_test_id("campus-switch-status")).to_contain_text("Created and verified")
-    page.get_by_test_id("campus-switch-back").click()
-    page.get_by_test_id("campus-switch-start").click()
-    select_switch_scope(page, lookup=True, family=family)
-    expect(page.get_by_test_id("campus-switch-status")).to_contain_text(f"Saved {family} template result for lab-floor")
-    expect(page.get_by_test_id("campus-switch-status")).to_contain_text("Created and verified")
+    for kind in families:
+        page.get_by_test_id("campus-switch-back").click()
+        page.get_by_test_id("campus-switch-start").click()
+        select_switch_scope(page, lookup=True, family=kind)
+        status = page.get_by_test_id("campus-switch-status")
+        expect(status).to_contain_text(f"Saved {kind} template result for lab-floor")
+        expect(status).to_contain_text("Created and verified")
 
 
 def select_sites(page: Page) -> None:

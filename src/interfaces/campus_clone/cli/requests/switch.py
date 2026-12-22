@@ -20,7 +20,7 @@ from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, PreviewError
 from src.interfaces.campus_clone.planning.composition.networks import NetworkReport
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows
-from src.mist.access.auth.operator.worker.campus.staging.commands import SwitchCommand
+from src.mist.access.auth.operator.worker.campus.staging.commands import Decision, SwitchCommand
 from src.mist.access.auth.operator.worker.campus.staging.schema import SwitchRequest, SwitchScope
 
 LOGGER = logging.getLogger(__name__)
@@ -41,8 +41,12 @@ class CampusService(Protocol):
         raise NotImplementedError
 
 
+@dataclass(frozen=True, slots=True)
 class SwitchOutcome:
     """Never interpret a processed command as proof of a successful submission."""
+
+    text: str
+    successful: bool
 
     UNKNOWN = "Unknown result. Check the lab and the saved result. Do not submit again."
     MESSAGES = {
@@ -69,18 +73,36 @@ class SwitchOutcome:
         return status
 
     @classmethod
-    def describe(cls, operation: str, reply: object) -> str:
+    def describe(cls, operation: str, reply: object) -> SwitchOutcome:
         """A lost or inconsistent submission reply must not invite a second attempt."""
         try:
             status = cls.validate(operation, reply)
         except ValueError:
             LOGGER.error("The private template command has no verified result.")
             if operation == "apply" and reply != {"ok": False, "reason": "invalid_switch_review"}:
-                return cls.UNKNOWN
+                return cls(cls.UNKNOWN, False)
             raise PreviewError("Cannot verify the review or result. Check the lab before a new review.") from None
         if status is None:
-            return "No result exists for this operator, scope, and name. Check the lab before a new review."
-        return cls.MESSAGES[status]
+            return cls("No result exists for this operator, scope, and name. Check the lab before a new review.", False)
+        return cls(cls.MESSAGES[status], status in ("created", "canceled"))
+
+    @classmethod
+    def paired(cls, reply: object) -> SwitchOutcome:
+        """Require a result for each action and a possible sequence before reporting either success."""
+        if reply == {"ok": False, "reason": "invalid_switch_review"}:
+            raise PreviewError("The paired review expired or was already used. Check both results.")
+        try:
+            fields = SwitchCommand.fields(reply, {"ok", "switch", "gateway"})
+            first, second = fields["switch"], fields["gateway"]
+            allowed = ("created", "failed", "unknown", "blocked")
+            expected = ("skipped",) if first in ("blocked", "unknown") else allowed
+            if fields["ok"] is not True or first not in allowed or second not in expected:
+                raise ValueError("Invalid action sequence.")
+        except ValueError:
+            LOGGER.error("The template pair has no verified result.")
+            return cls(cls.UNKNOWN + " Check both saved template results.", False)
+        message = "Skipped. Check the switch result first." if second == "skipped" else cls.MESSAGES[second]
+        return cls(f"Switch: {cls.MESSAGES[first]} Gateway: {message}", first == second == "created")
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -277,29 +299,49 @@ class SwitchFlow:
         ChoiceValidator.require_distinct("organization", *selected)
         return DirectoryPage(selected, tuple(self.choices(msp_id=msp, org_id=item.scope_id) for item in selected))
 
-    def inspect(self, scope: SwitchScope) -> SwitchDisplay | str:
+    @staticmethod
+    def _operation(scope: SwitchScope, paired: bool) -> str:
+        """A paired request must supply a complete switch allocation, not a result scope."""
+        if paired:
+            if not isinstance(scope, SwitchRequest) or scope.family != "switch":
+                raise PreviewError("Use the switch request for a paired review.")
+            return "pair_review"
+        return "review" if isinstance(scope, SwitchRequest) else "result"
+
+    def inspect(self, scope: SwitchScope, *, paired: bool = False) -> SwitchDisplay | str:
         """Only a complete allocation can request a new review. A result never authorizes a submission."""
-        operation = "review" if isinstance(scope, SwitchRequest) else "result"
+        operation = self._operation(scope, paired)
         reply = self._send({"op": "campus_switch", "name": operation, "args": asdict(scope)})
         if not isinstance(scope, SwitchRequest):
-            return f"Saved {scope.family} template result for {scope.name}: {SwitchOutcome.describe(operation, reply)}"
+            status = SwitchOutcome.describe(operation, reply)
+            return f"Saved {scope.family} template result for {scope.name}: {status.text}"
         if reply == {"ok": False, "reason": "switch_reserved"}:
             raise PreviewError("A previous submission reserves this name. Check the saved result and the lab.")
+        if paired and reply == {"ok": False, "reason": "switch_unavailable"}:
+            raise PreviewError(
+                "Check both source assignments, the standalone gateway, and both lab names. "
+                "If the explicit subnets differ, enter the complete source list instead of auto."
+            )
         if reply == {"ok": False, "reason": "switch_unavailable"} and scope.family == "gateway":
             raise PreviewError(
                 "Cannot verify the gateway review. Check the MSP grant, direct standalone assignment, and lab name. "
                 "Check the pool, subnets, and routing references. External services are preview only."
             )
-        return SwitchDisplay.parse(scope, reply)
+        return SwitchDisplay.parse(scope, reply, paired=paired)
 
     def decide(self, reference: str, answer: str) -> str:
         """Only the worker can resolve the reference or use its original settings."""
         message = SwitchDisplay.decision(reference, answer)
-        return self.submit(message)
+        return self.submit(message).text
 
-    def submit(self, message: dict[str, object]) -> str:
+    def submit(self, message: dict[str, object]) -> SwitchOutcome:
         """Accept only terminal or browser decisions and interpret the private outcome."""
         if message.get("name") not in ("apply", "cancel"):
             raise PreviewError("Submit only a template decision.")
-        SwitchCommand.parse(message)
-        return SwitchOutcome.describe(str(message["name"]), self._send(message))
+        command = SwitchCommand.parse(message)
+        if not isinstance(command, Decision):
+            raise PreviewError("A template decision is required.")
+        reply = self._send(message)
+        if command.answer is not None and command.reference.startswith("pair-"):
+            return SwitchOutcome.paired(reply)
+        return SwitchOutcome.describe(str(message["name"]), reply)
