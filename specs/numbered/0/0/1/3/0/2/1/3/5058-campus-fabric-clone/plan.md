@@ -221,6 +221,11 @@ Do not infer a new source network from a service match. Do not offer creation wi
 For T070, pass only ordered service names and fingerprints of the translated definitions to a private read command.
 Check the lab grant, organization, site, and assignment before and after the complete service list.
 Report conflicts separately from missing names. Compare every setting except server identity and timestamps.
+
+For T071, read the two selected source gateways with `listSiteDevices` and the existing site authorization checks.
+Use the device fields separately from the assigned template. Do not infer inheritance or combine policies across routers.
+Require an explicit router ID and named LAN sessions on each device. Keep device settings out of creation commands.
+Use only verified network names and the existing address map. Do not derive address pools from peers.
 An exact match does not resolve group or user ambiguity. Keep service-dependent templates read-only.
 Refuse missing or unsupported options. Treat changes after submission as an unknown outcome.
 

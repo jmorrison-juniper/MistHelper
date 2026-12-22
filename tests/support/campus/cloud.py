@@ -75,6 +75,35 @@ class CampusTransport:
         self.lab_fabric: list[dict[str, object]] = []
         self.paths: list[str] = []
 
+    def dual_routers(self) -> None:
+        """Use identical names for different policies to detect cross-router substitution."""
+        routers = []
+        for offset, identifier in enumerate((OTHER, USER), start=2):
+            neighbor = {"neighbor_as": 64520 + offset, "import_policy": "edge"}
+            group = {
+                "via": "lan",
+                "type": "external",
+                "local_as": 64510 + offset,
+                "bfd_multiplier": offset + 1,
+                "networks": ["users"],
+                "neighbors": {f"10.0.0.{offset + 10}": neighbor},
+            }
+            term = {"matching": {"prefix": ["10.0.0.128/25"]}, "actions": {"accept": offset == 2}}
+            routers.append(
+                {
+                    "id": identifier,
+                    "org_id": PROD,
+                    "site_id": WEST,
+                    "type": "gateway",
+                    "model": "SSR120",
+                    "router_id": f"10.0.0.{offset}",
+                    "bgp_config": {"inside": group},
+                    "notes": "PRIVATE-DEVICE",
+                    "routing_policies": {"edge": {"terms": [term]}},
+                }
+            )
+        self.devices[WEST][1:] = routers
+
     def application_policy(self) -> None:
         """Use explicit service dependencies and one unrelated private record."""
         self.gateway["service_policies"] = [

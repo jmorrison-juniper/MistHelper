@@ -6,13 +6,56 @@ from uuid import UUID
 
 import pytest
 
-from src.interfaces.campus_clone.discovery.inventory_pages.resources.fabric import FabricReport, FabricSettings
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.fabric import (
+    DeviceRouting,
+    FabricReport,
+    FabricSettings,
+)
 from src.interfaces.campus_clone.domain.device_selection import Device
+from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, PreviewError
 from src.interfaces.campus_clone.planning.composition.networks import NetworkReport
 
 SITE, FABRIC, FIRST, SECOND, THIRD = (str(UUID(int=index)) for index in range(1, 6))
 DEVICES = (Device(FIRST, "switch", SITE, "EX4400"), Device(SECOND, "switch", SITE), Device(THIRD, "switch", SITE))
+
+
+@pytest.mark.parametrize("case", ["valid", "model", "owner", "order", "partial", "extra", "empty", "status"])
+def test_device_routing_reply(case: str) -> None:
+    """Only the complete, ordered source inventory may reach the routing planner."""
+    gateways = tuple(Device(key, "gateway", SITE, "SSR120") for key in (FIRST, SECOND))
+    session = {"type": "external", "via": "lan", "local_as": 64512, "neighbors": {"10.0.0.1": {"neighbor_as": 64513}}}
+    rows = [
+        {
+            "id": key,
+            "model": "SSR120",
+            "router_id": f"10.0.0.{index}",
+            "bgp_config": {"lan": session},
+            "routing_policies": {},
+        }
+        for index, key in enumerate((FIRST, SECOND), start=2)
+    ]
+    if case == "model":
+        rows[0]["model"] = "SSR130"
+    if case == "extra":
+        rows[0]["notes"] = "private"
+    if case == "empty":
+        rows[0]["bgp_config"] = {}
+    if case == "order":
+        rows.reverse()
+    reply = {
+        "org_id": THIRD if case == "owner" else FABRIC,
+        "site_id": SITE,
+        "ok": True,
+        "complete": case == "status",
+        "routers": rows[:1] if case == "partial" else rows,
+    }
+    report = DeviceRouting(SiteScope(FABRIC, SITE), gateways)
+    if case == "valid":
+        assert report.parse(reply).rows() == rows
+    else:
+        with pytest.raises(ValueError):
+            report.parse(reply)
 
 
 def evidence() -> dict[str, object]:

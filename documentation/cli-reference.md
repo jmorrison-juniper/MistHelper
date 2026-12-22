@@ -92,7 +92,15 @@ To include both assigned templates in the address preview, select source switche
 Component `3` selects switch templates. Component `4` selects gateway templates.
 The preview uses one map for EVPN, reachable networks, and the selected templates.
 The preview translates supported template routing policies and LAN BGP peers. It preserves BFD settings.
-It does not read device overrides. Without a pool, the comparison shows template IDs only.
+Without a pool, the template comparison shows template IDs only.
+
+To compare device routing, select one or more switches on one topology and exactly two gateways.
+Enter `1,5,6,8` and supply the lab pool and protected prefixes.
+The CLI checks explicit router IDs, named LAN sessions, BFD settings, and routing policies on both gateways.
+The same policy name can have different terms on the two gateways. Each router keeps its own terms.
+The preview uses the fabric map for peers and policy prefixes. It does not merge template and device settings.
+Missing local policies, unknown network references, and addresses outside the map stop the routing preview.
+The separate MX example comparison does not change settings. The worker never writes to either gateway.
 
 For gateway application policies, select `1,4,5,7` and supply the pool and protected prefixes.
 The preview includes services that the assigned gateway template references, even if you omit component `7`.
@@ -147,7 +155,7 @@ For a gateway, Mist must report `standalone`. A router template does not qualify
 The gateway review translates network lists, gateways, the router ID, LAN BGP peers, and supported routing policy prefixes.
 It preserves AS numbers, BFD settings, and policy order.
 The worker rejects external service references, interface settings, management settings, tunnels, and extra commands.
-Use the supplied preview for a gateway pair or application policies.
+For a manual comparison without device discovery, use the supplied preview for a gateway pair or application policies.
 
 Enter `auto` to read up to 32 explicit source subnets from the assigned template.
 The worker allocates larger blocks first. It does not infer a subnet from a gateway, peer, or policy.

@@ -62,6 +62,11 @@ For a preview, resolve exact service names against this list. Do not expand serv
 The schema also permits user tenants. Only explicit matches to local gateway networks enter the preview.
 The service and tenant names alone do not prove the absence of a group or user with the same name.
 
+The `device_gateway` schema defines `router_id`, named `bgp_config` entries, and `routing_policies`.
+Each BGP entry uses `bgp_config`. Each device has its own `gw_routing_policies` collection.
+The read uses `listSiteDevices` with `type="all"`. Missing router IDs do not establish an explicit device address.
+The projection does not establish effective template precedence, device port state, or live routing state.
+
 The SDK checks `next` in an object or computes a continuation from `X-Page-Total`, `X-Page-Limit`, and `X-Page-Page`.
 An absent continuation alone does not prove that the reader received all records.
 Check page counts, ownership, and duplicate identifiers. Separate GET requests do not form an atomic snapshot.

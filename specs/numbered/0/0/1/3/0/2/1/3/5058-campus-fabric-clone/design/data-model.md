@@ -125,6 +125,10 @@ The service list contains no server IDs or timestamps. The preview does not auth
 `ServiceMatches` binds each proposed service name to its translated settings fingerprint.
 `LabServices` checks every returned name, fingerprint, and status in order before either interface displays the results.
 The worker removes only server IDs and timestamps from lab definitions. Other fields affect the comparison.
+
+`RouterPair` contains two validated device projections in selection order.
+`DeviceRouting` verifies both models, both device IDs, and the site and organization before translation.
+The translated rows retain separate session and policy names for each device. No device setting enters `SwitchRequest`.
 The preview rejects unsupported commands, unresolved variables, service groups, and source resource identifiers.
 It cannot determine template inheritance, shared resource usage, or compatibility with a destination device.
 It rejects duplicate JSON keys, unsupported fields, and any address outside the supplied source prefixes.

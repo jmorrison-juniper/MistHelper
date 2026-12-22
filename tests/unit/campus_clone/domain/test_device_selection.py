@@ -4,7 +4,11 @@ from uuid import UUID
 
 import pytest
 
-from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import CampusScope, DeviceSurvey
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import (
+    CampusScope,
+    DeviceChoices,
+    DeviceSurvey,
+)
 from src.interfaces.campus_clone.domain.device_selection import (
     Device,
     DeviceRequest,
@@ -64,7 +68,8 @@ def test_empty_lab_counts_the_union_only_once() -> None:
     scope = CampusScope(msp, SiteScope(prod, west), SiteScope(lab, east))
     devices = (Device(first, "switch", west), Device(second, "switch", west))
     survey = DeviceSurvey(scope, devices, ())
-    lines = survey.report(DeviceRequest(west, (first,), ("switch",)), ("networks",), {"networks": "Networks"})
+    choices = DeviceChoices(DeviceRequest(west, (first,), ("switch",)), ("networks",), None)
+    lines = survey.report(choices.resolve(devices), {"networks": "Networks"})
     assert "switch: requested 2, lab 0, shortage 2" in lines
     assert lines.count(f"Selected: {first} (switch)") == 1
     assert f"Selected: {second} (switch)" in lines
@@ -91,7 +96,8 @@ def test_model_counts_do_not_substitute_a_different_type_or_an_unknown_model() -
         Device("eight", "switch", east, "ex4400"),
     )
     request = DeviceRequest(west, ("one",), ("switch",))
-    lines = DeviceSurvey(scope, source, targets).report(request, ("routing",), {"routing": "Routing"})
+    selection = DeviceChoices(request, ("routing",), None).resolve(source)
+    lines = DeviceSurvey(scope, source, targets).report(selection, {"routing": "Routing"})
     assert "switch model EX4400: requested 2, lab 1" in lines
     assert "switch model ex4400: requested 0, lab 1" in lines
     assert "switch model unavailable: requested 1, lab 1. No match inferred." in lines

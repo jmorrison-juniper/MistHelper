@@ -149,6 +149,25 @@ class GatewayPairComposition:
         LOGGER.debug("Translated %d LAN gateways and %d routing policies.", len(gateways), len(policies))
         return json.dumps(result, indent=2, ensure_ascii=True, allow_nan=False)
 
+    def device_routes(self, routers: list[dict[str, object]], fabric: FabricDocument) -> list[dict[str, object]]:
+        """Translate each device independently so identical policy names cannot cross routers."""
+        LOGGER.info("Translating the two selected gateway configurations.")
+        planner = TemplatePlanner(self.translate_host, self._subnet, NetworkDependencyComposition.require_all)
+        results: list[dict[str, object]] = []
+        for router in routers:
+            sessions, policies = planner.routing(router, switch=False)
+            NetworkDependencyComposition.require_all(fabric, sessions, policies)
+            results.append(
+                {
+                    "id": router["id"],
+                    "router_id": self.translate_host(str(router["router_id"])),
+                    "bgp_config": sessions,
+                    "routing_policies": policies,
+                }
+            )
+        LOGGER.debug("Translated %d gateway configurations.", len(results))
+        return results
+
     def _fabric(self, fabric: FabricDocument) -> dict[str, object]:
         """Reuse the peer mappings for the underlay, loopbacks, subnets, and network gateways."""
         LOGGER.info("Translating the supplied EVPN options and network records.")
