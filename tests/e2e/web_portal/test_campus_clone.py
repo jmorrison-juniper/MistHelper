@@ -181,6 +181,27 @@ def test_gateway_time_server_review(
     switch_cloud.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize("server", ["10.0.0.67", "192.0.2.67", "private.invalid"])
+def test_gateway_relay_review(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, server: str
+) -> None:
+    """Do not offer confirmation for a relay without an exact reviewed host translation."""
+    client, _ = operator_client
+    relay = {"type": "relay", "type6": "none", "servers": [server], "server_id_override": True}
+    switch_cloud.gateway["dhcpd_config"] = {"enabled": True, "users": relay}
+    fields = {**switch_fields(), **form_proofs(client.get(PAGE).data), "switch": "gateway_review", "sources": "auto"}
+    reply = client.post(PAGE, data=fields)
+    assert server.encode() not in reply.data
+    if server == "10.0.0.67":
+        assert reply.status_code == 200 and b"172.20.1.67" in reply.data
+        assert b"server_id_override" in reply.data and b"campus-switch-apply" in reply.data
+    else:
+        assert reply.status_code == 422 and b"campus-switch-apply" not in reply.data
+        if server == "private.invalid":
+            assert b"Check dhcpd_config" in reply.data
+    switch_cloud.session.mist_post.assert_not_called()
+
+
 def test_aggregate_route_review(operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud) -> None:
     """Use the device exclusion for both the network and the dependent switch aggregate."""
     client, _ = operator_client
@@ -540,7 +561,7 @@ def test_selected_site_servers(
     assert b"PRIVATE-SITE" not in response.data and server.encode() not in response.data
     if server == "172.20.1.53":
         assert response.status_code == 200 and b"172.20.2.9" in response.data
-        assert b"Lab interface, route, VRF, DNS, and NTP prefixes checked: 1." in response.data
+        assert b"Lab interface, route, VRF, DNS, NTP, and DHCP relay prefixes checked: 1." in response.data
     else:
         assert response.status_code == 422 and b"DNS and NTP" in response.data
         assert b"campus-selected-review" not in response.data
@@ -562,7 +583,7 @@ def test_lab_management_moves_fabric_map(
     fields = selected_fields(client)
     response = client.post(PAGE, data=fields)
     assert response.status_code == 200 and b"172.20.1.77" not in response.data
-    assert b"Lab interface, route, VRF, DNS, and NTP prefixes checked: 1." in response.data
+    assert b"Lab interface, route, VRF, DNS, NTP, and DHCP relay prefixes checked: 1." in response.data
     assert b"private-transit" not in response.data
     assert b"172.20.2.9" in response.data and b"172.20.3.0/24" in response.data
     proof = re.findall(rb'name="selection_proof" value="([^"]+)"', response.data)[0].decode()

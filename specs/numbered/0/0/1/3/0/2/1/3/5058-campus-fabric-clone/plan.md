@@ -265,6 +265,11 @@ Keep only the referenced device network names and subnets in the routing evidenc
 Require the exact translated network name and subnet in the reachable fabric. Do not infer an inherited interface.
 Reject an invalid pair before the report. Repeat both projections before each selected template submission.
 
+For T096, read gateway DHCP relay settings into an immutable address schema.
+Bind each source relay to an exact local network and its explicit subnet families.
+Apply the reviewed host map in both directions. Protect lab gateway template and device relay hosts.
+Do not infer a lease range, create a DHCP service, or copy client state.
+
 For T095, group requests by address family before the existing batch check.
 Check manual protections before adding observed lab routes. Require the same families for sources, pools, and manual protections.
 Restore source order only after both batches succeed. Verify the complete map independently in each review.

@@ -66,6 +66,8 @@ if sys.argv[2:] == ["profiles"]:
     cloud.detail["dns_servers"] = ["10.0.0.53"]
     cloud.expected_switch["dns_servers"] = ["172.20.1.53"]
     cloud.gateway["vrf_instances"] = {"lab-routing": {"networks": ["users"]}}
+    relay = {"type": "relay", "type6": "none", "servers": ["10.0.0.67"]}
+    cloud.gateway["dhcpd_config"] = {"enabled": True, "users": relay}
 if sys.argv[2:] == ["lost-switch"]:
     cloud.session.mist_post.side_effect = TimeoutError("private")
 if sys.argv[2:] == ["applications"]:
@@ -341,7 +343,7 @@ def test_cli_device_request(tmp_path: Path, capsys: pytest.CaptureFixture[str], 
         assert "Source site topologies: 1. Unmatched members: 1." in output
         assert "Source organization networks: 2 supported, 0 blocked." in output
         assert "Distinct lab switch and gateway template prefixes checked: 0." in output
-        assert "Lab interface, route, VRF, DNS, and NTP prefixes checked: 0." in output
+        assert "Lab interface, route, VRF, DNS, NTP, and DHCP relay prefixes checked: 0." in output
         assert "Lab organization EVPN prefixes checked: 0." in output
         assert "Source routing reference: voice -> users" in output
         assert "Source unresolved network: transit" in output
@@ -412,7 +414,7 @@ def test_cli_selected_review(
     assert output.count("Prefix: 2001:db8:1::/64 -> fd00:0:0:1::/64") == 2
     assert '"evpn_auto_loopback_subnet6": "fd00:0:0:1::/64"' in output
     assert "172.20.1.53" in output and "10.0.0.53" not in output
-    assert "Lab interface, route, VRF, DNS, and NTP prefixes checked: 1." in output
+    assert "Lab interface, route, VRF, DNS, NTP, and DHCP relay prefixes checked: 1." in output
     assert "PRIVATE-SITE" not in output and "192.0.2.123" not in output
     assert "private-lab-core" not in output and "Lab organization EVPN prefixes checked:" in output
     assert "Before each creation, the worker checks source devices, networks, and EVPN again." in output
@@ -420,6 +422,8 @@ def test_cli_selected_review(
     assert ("172.20.1.17" in output and '"evpn_anycast": true' in output) == (not dry_run)
     assert "10.0.0.17" not in output
     assert ('"lab-routing"' in output) == (not dry_run)
+    assert ("172.20.1.67" in output) == (not dry_run)
+    assert "10.0.0.67" not in output
     assert '"aggregate_routes": {"172.20.1.128/25": {}}' in output
     assert '"floor-link"' in output and '"networks": ["users"]' in output
     assert '"dhcp_snooping"' in output and '"enable_ip_source_guard": false' in output

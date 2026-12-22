@@ -397,6 +397,18 @@ Identify the source template family, unsupported command or matching fields, inv
 Do not return untrusted field names, settings, exception text, partial reviews, or approval references.
 An access failure or an invalid reply cannot establish a conflict. An apply reply never uses these messages.
 
+### Gateway DHCP relay
+
+For `dhcpd_config`, require Boolean `enabled` and 1 to 256 named local networks.
+Reject wildcard selectors, duplicate normalized names, and aliases of the global `enabled` flag.
+Require explicit `type` and `type6`. Allow `relay` and `none` only.
+Each network needs at least one relay family and a local subnet for that family.
+Require 1 to 32 distinct canonical addresses in `servers` for IPv4 relay or `serversv6` for IPv6 relay.
+Reject a server list for a disabled family. Allow a Boolean `server_id_override` only for IPv4 relay.
+Keep the global flag, server order, and explicit override. Never supply a missing override.
+Reject local service, unknown fields, custom options, and fixed bindings even when the global flag is false.
+Protect every reported gateway relay host in the lab. Never infer a source subnet from a server.
+
 ### Switch DHCP snooping
 
 Reject a switch network with `isolation` other than false or absent. Reject `isolation_vlan_id` until the planner can verify the uplink.

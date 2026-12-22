@@ -298,6 +298,11 @@ The review contains counts, not the set. The result database retains neither the
 
 ## Template servers
 
+`GatewayRelays` stores the global enable flag and immutable `RelayNetwork` records.
+Each record keeps the exact network name, ordered IPv4 and IPv6 hosts, and the optional IPv4 server identifier override.
+Only explicit `none` permits an absent server list. An empty list does not indicate `none`.
+The lab device projection returns host routes only. It does not disclose the device relay map.
+
 The management inventory adds site and device server hosts to its immutable set of exclusions.
 Order and duplicates do not change a protected set. Preserve the ordered values only for templates that the operator wants to copy.
 Keep unrelated site fields and device identifiers outside this evidence.

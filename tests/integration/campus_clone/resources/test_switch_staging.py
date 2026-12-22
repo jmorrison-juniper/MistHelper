@@ -1595,6 +1595,58 @@ def test_automatic_pair_rejects_ambiguous_or_exhausted_map(tmp_path: Path, extra
     cloud.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize("case", ["created", "blocked", "unknown"])
+def test_gateway_relay_read_back(tmp_path: Path, case: str) -> None:
+    """Check both translated server lists and reject changed source or destination order."""
+    cloud = Cloud(tmp_path)
+    cloud.gateway["networks"][0]["subnet6"] = "2001:db8:1::/64"
+    relay = {"type": "relay", "type6": "relay", "servers": ["10.0.0.8", "10.0.0.7"], "server_id_override": False}
+    cloud.gateway["dhcpd_config"] = {"enabled": True, "users": {**relay, "serversv6": ["2001:db8:1::7"]}}
+    inputs = Allocation("auto", "172.20.0.0/22,fd00::/62", "172.20.0.0/24,fd00::/64")
+    request = replace(REQUEST, family="gateway", allocation=inputs)
+    review = cloud.staging.prepare(request)
+    expected = {**relay, "servers": ["172.20.1.8", "172.20.1.7"], "serversv6": ["fd00:0:0:1::7"]}
+    assert json.loads(review.body)["dhcpd_config"] == {"enabled": True, "users": expected}
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Change only the independent response, not the body the worker sent."""
+        reply = cloud.read(uri, query)
+        if case == "unknown" and uri == f"{GATEWAYS}/{NEW}":
+            altered = {**expected, "servers": list(reversed(expected["servers"]))}
+            reply.data = {**reply.data, "dhcpd_config": {"enabled": True, "users": altered}}
+        return reply
+
+    if case == "blocked":
+        relay["servers"].reverse()
+    cloud.session.mist_get.side_effect = read
+    assert cloud.staging.apply(review, "CONFIRM") == case
+    assert Cloud(tmp_path).staging.result(request) == case
+    if case == "blocked":
+        cloud.session.mist_post.assert_not_called()
+    else:
+        cloud.session.mist_post.assert_called_once_with(uri=GATEWAYS, body=json.loads(review.body))
+
+
+@pytest.mark.parametrize("location", ["template", "device"])
+def test_lab_gateway_relay(tmp_path: Path, location: str) -> None:
+    """Exclude both upstream hosts and check changes outside the requested pool."""
+    cloud = Cloud(tmp_path)
+    relay = {"type": "relay", "type6": "relay", "servers": ["172.20.1.7"], "serversv6": ["fd00::7"]}
+    settings = {"dhcpd_config": {"enabled": True, "transit": relay}}
+    if location == "device":
+        cloud.devices[EAST].append({"id": FLOOR, "site_id": EAST, "type": "gateway", **settings})
+    else:
+        local = {"name": "transit", "subnet": "192.0.2.0/24", "subnet6": "fd01::/64"}
+        cloud.lab_gateways.append({"id": FLOOR, "org_id": LAB})
+        cloud.gateways.append({"id": FLOOR, "org_id": LAB, "name": "edge", "networks": [local], **settings})
+    review = cloud.staging.prepare(REQUEST)
+    assert review.exclusions == ("172.20.1.7/32",)
+    assert review.prefixes == ((POOL.sources, "172.20.2.0/24"),)
+    relay["serversv6"] = ["fd00::8"]
+    assert cloud.staging.apply(review, "CONFIRM") == "blocked"
+    cloud.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("drift", [False, True])
 def test_dual_stack_pair(tmp_path: Path, drift: bool) -> None:
     """Use both organization subnets, check the independent map, and recheck IPv6 before the first POST."""
@@ -1763,6 +1815,7 @@ def test_reject_partial_review_envelope(field: str, value: object, tmp_path: Pat
         {"reason": ["source_commands"]},
         {"reason": "private-marker"},
         {"reason": "destination_gateway_name"},
+        {"reason": "source_gateway_relay"},
         {"extra": "private-marker"},
     ],
 )

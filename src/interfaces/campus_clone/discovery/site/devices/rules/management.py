@@ -67,6 +67,9 @@ class ManagementRanges:
         """Keep in-band, out-of-band, and second-node assignments separate."""
         kind = device.get("type")
         prefixes = NamedInterfaces.collect(device) | ServerRanges.collect(device)
+        if kind == "gateway" and "dhcpd_config" in device:
+            relays = TemplateServers.relay_settings(device["dhcpd_config"])
+            prefixes.update(relays.exclusions())
         for field in ("ip_config", "oob_ip_config"):
             if field not in device:
                 continue

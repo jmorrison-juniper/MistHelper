@@ -242,6 +242,84 @@ def test_server_mapping_requires_new_host_in_same_family(bad: str) -> None:
         servers.translate(lambda _: bad)
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"type": "local"},
+        {"type6": None},
+        {"type6": "relay", "servers6": ["2001:db8::1"]},
+        {"serversv6": []},
+        {"servers": []},
+        {"servers": ["10.0.0.1", "10.0.0.1"]},
+        {"servers": [f"10.0.0.{index}" for index in range(1, 34)]},
+        {"servers": ["2001:db8::1"]},
+        {"servers": ["relay.invalid"]},
+        {"servers": ["{{address}}"]},
+        {"server_id_override": 0},
+        {"fixed_bindings": {}},
+        {"options": {}},
+    ],
+)
+def test_invalid_gateway_relay(change: dict[str, object]) -> None:
+    """Never accept local service or unverified settings even under a disabled map."""
+    subnet = {"name": "users", "subnet": "10.0.0.0/24"}
+    relay = {"type": "relay", "type6": "none", "servers": ["10.0.0.7"], **change}
+    template = {"name": "edge", "networks": [subnet], "dhcpd_config": {"enabled": False, "users": relay}}
+    with pytest.raises(ValueError):
+        AssignedTemplate.checked(cloud.FLOOR, "gateway_templates", template, [])
+
+
+@pytest.mark.parametrize("case", ["valid", "missing", "alias", "mode", "override", "subnet", "unmapped", "flag"])
+def test_ipv6_only_gateway_relay(case: str) -> None:
+    """Keep explicit IPv4 disablement and never infer the local server default."""
+    network = {"name": "users", "subnet6": "2001:db8:1::/64"}
+    networks = [network, {**network, "name": "Users"}] if case == "alias" else [network]
+    relay = {"type": "none", "type6": "relay", "serversv6": ["2001:db8:1::7"]}
+    if case == "mode":
+        del relay["type"]
+    if case == "override":
+        relay["server_id_override"] = False
+    if case == "subnet":
+        del network["subnet6"]
+    if case == "unmapped":
+        relay["serversv6"] = ["2001:db8:2::7"]
+    config = {"enabled": 0 if case == "flag" else False, "other" if case == "missing" else "users": relay}
+    template = {"name": "edge", "networks": networks, "dhcpd_config": config}
+    document = json.dumps({"templates": {"gateway_templates": [template]}})
+    planner = GatewayPairComposition((("2001:db8:1::/64", "fd00::/64"),))
+    if case != "valid":
+        with pytest.raises(ValueError):
+            planner.preview(document)
+        return
+    result = json.loads(planner.preview(document))["templates"]["gateway_templates"][0]
+    assert result["dhcpd_config"] == {"enabled": False, "users": {**relay, "serversv6": ["fd00::7"]}}
+
+
+@pytest.mark.parametrize("name", ["*", "users?", "users[01]", "＊", "ENABLED"])
+def test_gateway_relay_requires_literal_network(name: str) -> None:
+    """A matching record cannot turn a selector or a reserved flag into a local network."""
+    local = {"name": name, "subnet": "10.0.0.0/24"}
+    relay = {"type": "relay", "type6": "none", "servers": ["10.0.0.8"]}
+    with pytest.raises(TemplateServers.RelayError):
+        TemplateServers.read({"networks": [local], "dhcpd_config": {"enabled": True, name: relay}})
+
+
+def test_gateway_relay_snapshot() -> None:
+    """Neither a source edit nor a destination edit can change the reviewed server sequence."""
+    local = {"name": "Users", "subnet": "10.0.0.0/24"}
+    hosts = ["10.0.0.8", "10.0.0.7"]
+    relay = {"type": "relay", "type6": "none", "servers": hosts}
+    servers = TemplateServers.read({"networks": [local], "dhcpd_config": {"enabled": False, "Users": relay}})
+    hosts.clear()
+    translate = AddressTranslation("10.0.0.0/24", "172.20.1.0/24").translate_address
+    first = servers.translate(translate)
+    first["dhcpd_config"]["Users"]["servers"].reverse()
+    translated = servers.translate(translate)
+    expected = {"type": "relay", "type6": "none", "servers": ["172.20.1.8", "172.20.1.7"]}
+    assert translated == {"dhcpd_config": {"enabled": False, "Users": expected}}
+    assert servers.exclusions() == {"10.0.0.8/32", "10.0.0.7/32"}
+
+
 def test_template_server_snapshot() -> None:
     """Keep IPv6 exclusions and an explicit empty suffix list independent of both mutable documents."""
     values = ["2001:db8:1::53"]

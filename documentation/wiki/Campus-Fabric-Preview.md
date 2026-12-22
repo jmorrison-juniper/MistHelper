@@ -129,6 +129,7 @@ The report counts distinct template prefixes across both address families. It do
 **Lab device interface and static route prefixes checked** counts distinct interface subnets, specific route destinations, and next hops at the lab site.
 The check covers AP and switch management interfaces, switch out-of-band interfaces, and both gateway out-of-band interfaces.
 The prefix count includes explicit DNS and NTP addresses from the lab site and its devices.
+It also includes upstream DHCP relay addresses from lab gateways.
 The worker protects management DNS addresses even when the global DNS list differs.
 If a server list contains a name instead of an IP address, the worker stops the allocation.
 It also covers explicit IPv4 and IPv6 subnets on additional switch interfaces and gateway network interfaces.
@@ -187,6 +188,11 @@ For example, a default route keeps `0.0.0.0/0`. Its next hop changes from `10.0.
 See the [routing instance limits](../cli-reference.md#campus-routing-instances).
 
 Check the translated DNS and NTP server addresses and the order of the DNS search suffixes.
+For gateway DHCP relay, check `dhcpd_config.enabled` and the exact local network names.
+The worker rejects wildcard characters and names that match the `enabled` flag.
+Use explicit `type` and `type6` modes. Specify `relay` for each active family and `none` for the other family.
+Check the ordered IPv4 `servers` and IPv6 `serversv6` lists. Each relay list accepts 1 to 32 distinct addresses.
+The IPv4 relay can include `server_id_override`. The portal does not copy local DHCP service, client bindings, or custom options.
 For a gateway, also check `dnsOverride` and `ntpOverride`. The worker does not add default values.
 The server lists require IP addresses within the source ranges. A server name or an unmapped address prevents approval.
 The worker protects inherited lab server addresses. It does not check whether the servers respond.

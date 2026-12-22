@@ -152,6 +152,14 @@ Request a pair named `lab-floor`. Verify that the message identifies the gateway
 Submit the original reference to the synthetic worker. Expect a stale review and no creation request.
 Repeat with two unrelated destination names that differ only in case. Do not expect a claim that `lab-floor` exists.
 
+### Check a gateway DHCP relay
+
+1. Use the dual-stack example with a local gateway network named `users`.
+2. Set both relay modes to `relay`. Set `servers` to `["10.0.0.7"]` and `serversv6` to `["2001:db8:1::7"]`.
+3. Set `enabled` to `true` and `server_id_override` to `false`.
+4. Verify both translated addresses and the explicit false value before confirmation.
+5. Omit `type` or specify an unmapped server. Verify refusal without a submission.
+
 ### Check a dual-stack review
 
 1. Use source prefixes `10.0.0.0/24,2001:db8:1::/64`.
