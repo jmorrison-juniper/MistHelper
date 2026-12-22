@@ -31,6 +31,11 @@ The template preview includes supported routing policies, BGP peers, and BFD set
 If the templates and reachable networks share a subnet, they share one lab range.
 An overlap with an EVPN infrastructure range stops the preview.
 
+The address preview lists all members of the selected topology. It distinguishes selected switches, other switches, and unmatched members.
+Read each uplink, downlink, and ESI-LAG reference as a member number in that topology.
+An unavailable list does not mean that the switch has no links. The preview does not add suggested or reverse links.
+Check the reported pods and links before approval. A change to this evidence stops the next selected template creation.
+
 To see device routing, select exactly two gateways in addition to switches on the selected topology.
 Select **Routing, BGP, and BFD** and **Routing policies** with **Fabric topology**, **Networks**, and the lab pool.
 The report shows explicit LAN sessions and local policies separately for each gateway.

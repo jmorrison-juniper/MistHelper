@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 from src.interfaces.campus_clone.discovery.evpn.schemas.checks.switch import SwitchFieldRules
 from src.interfaces.campus_clone.discovery.evpn.schemas.foundation.limits import MAX_SWITCHES
+from src.interfaces.campus_clone.discovery.evpn.schemas.records.dependencies import FabricDependencies
 from src.interfaces.campus_clone.discovery.site.devices.schema.routers import RouterPair
 from src.interfaces.campus_clone.domain.device_selection import Device
 from src.interfaces.campus_clone.domain.plan.source import SourceEvidence
@@ -100,6 +101,7 @@ class FabricReport:
     switches: tuple[SwitchRole, ...]
     options: tuple[tuple[str, bytes], ...]
     fingerprint: str
+    dependencies: FabricDependencies
 
     @classmethod
     def parse(
@@ -115,14 +117,29 @@ class FabricReport:
         switches = tuple(SwitchRole.parse(row, item, ids) for row, item in zip(rows, expected, strict=True))
         options = FabricSettings.parse(reply["options"], ids) if planning else ()
         unmatched = cls._unmatched(reply["unmatched"], len(ids), switches)
-        return cls(len(ids), unmatched, switches, options, SourceEvidence.fingerprint(reply))
+        dependencies = cls._dependencies(reply, ids, switches, unmatched)
+        return cls(len(ids), unmatched, switches, options, SourceEvidence.fingerprint(reply), dependencies)
+
+    @staticmethod
+    def _dependencies(
+        reply: dict[str, object], ids: set[str], switches: tuple[SwitchRole, ...], unmatched: int
+    ) -> FabricDependencies:
+        """Only a planning reply can have links after the scope check."""
+        if "dependencies" not in reply:
+            return FabricDependencies(())
+        roles = {
+            item.identifier: (item.topology, item.role)
+            for item in switches
+            if item.topology is not None and item.role is not None
+        }
+        return FabricDependencies.parse(reply["dependencies"], ids, roles, unmatched)
 
     @staticmethod
     def _scope(reply: dict[str, object], site: str, planning: bool) -> None:
         """Only an explicit planning request can receive site settings."""
         fields = {"ok", "complete", "site_id", "topologies", "unmatched", "rows"}
         if planning:
-            fields.add("options")
+            fields.update(("options", "dependencies"))
         if set(reply) != fields or reply["ok"] is not True or reply["complete"] is not False:
             raise ValueError("Invalid fabric evidence.")
         if reply["site_id"] != site:
@@ -231,6 +248,7 @@ class FabricSettings:
             raise PreviewError("Check the lab pool, source address ranges, and network dependencies.") from None
         return result, (
             f"Address preview for source topology {topology}. No write is available.",
+            *self.source.dependencies.lines(topology, {item.identifier for item in selected}),
             f"Lab pool: {pool.pool}. Operator protections: {pool.protected}.",
             f"Distinct lab switch and gateway template prefixes checked: {len(self.template_prefixes)}.",
             f"Lab device interface and static route prefixes checked: {len(self.management_prefixes)}.",

@@ -1,0 +1,138 @@
+"""Describe reported EVPN links by local member number without exposing switch addresses."""
+
+from dataclasses import dataclass
+
+from ..checks.switch import SwitchFieldRules
+from ..foundation.limits import MAX_POD, MAX_SWITCHES
+from .topology import EvpnSwitchMember
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class MemberLinks:
+    """Keep omitted peer lists distinct from explicit empty lists."""
+
+    device: str | None
+    role: str
+    pod: int | None
+    evpn_id: int | None
+    peers: tuple[tuple[int, ...] | None, ...]
+
+    @staticmethod
+    def project(members: tuple[EvpnSwitchMember, ...], devices: dict[str, str]) -> list[dict[str, object]]:
+        """Resolve only reported links inside this topology, never suggested or inferred links."""
+        numbers = {member.mac: number for number, member in enumerate(members, 1)}
+        rows: list[dict[str, object]] = []
+        for number, member in enumerate(members, 1):
+            lists = (member.uplink_macs, member.downlink_macs, member.esilag_macs)
+            rows.append(
+                {
+                    "device": devices.get(member.mac),
+                    "role": member.role,
+                    "pod": member.pod,
+                    "evpn_id": member.evpn_id,
+                    "peers": [MemberLinks._resolve(links, numbers, number) for links in lists],
+                }
+            )
+        return rows
+
+    @staticmethod
+    def _resolve(links: tuple[str, ...] | None, numbers: dict[str, int], number: int) -> list[int] | None:
+        """Use zero for unknown peers so the same check rejects them on both boundaries."""
+        if links is None:
+            return None
+        if len(links) >= len(numbers):
+            raise ValueError("Too many EVPN peers for this topology.")
+        values = [numbers.get(mac, 0) for mac in links]
+        MemberLinks._checked(values, number, len(numbers))
+        return values
+
+    @staticmethod
+    def _checked(values: object, number: int, count: int) -> tuple[int, ...] | None:
+        """A peer must identify another member exactly once in this link list."""
+        if values is None:
+            return None
+        if not isinstance(values, list) or len(values) >= count:
+            raise ValueError("Invalid EVPN peer list.")
+        for value in values:
+            if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= count or value == number:
+                raise ValueError("Invalid EVPN peer number.")
+        if len(set(values)) != len(values):
+            raise ValueError("Repeated EVPN peer.")
+        return tuple(values)
+
+    @classmethod
+    def parse(cls, row: object, number: int, count: int) -> MemberLinks:
+        """Verify each relationship again at the receiving boundary."""
+        if not isinstance(row, dict) or set(row) != {"device", "role", "pod", "evpn_id", "peers"}:
+            raise ValueError("Invalid EVPN member fields.")
+        peers = row["peers"]
+        if not isinstance(peers, list) or len(peers) != 3:
+            raise ValueError("Expected three EVPN link categories.")
+        if row["device"] is not None and not isinstance(row["device"], str):
+            raise ValueError("Invalid EVPN device reference.")
+        return cls(
+            row["device"],
+            SwitchFieldRules.require_role("member", row["role"]),
+            SwitchFieldRules.optional_int("pod", row["pod"], 1, MAX_POD),
+            SwitchFieldRules.optional_int("EVPN ID", row["evpn_id"], 1, None),
+            tuple(cls._checked(values, number, count) for values in peers),
+        )
+
+    def line(self, number: int, selected: set[str]) -> str:
+        """Show dependent members without silently adding them to the selection."""
+        status = "unmatched"
+        if self.device is not None:
+            status = f"selected {self.device}" if self.device in selected else f"not selected {self.device}"
+        labels = ("uplinks", "downlinks", "ESI-LAG")
+        details = []
+        for label, peers in zip(labels, self.peers, strict=True):
+            values = "unavailable" if peers is None else ", ".join(map(str, peers)) or "none"
+            details.append(f"{label} {values}")
+        return (
+            f"Member {number}: {status}, role {self.role}, pod {self.pod or 'unavailable'}, "
+            f"EVPN ID {self.evpn_id or 'unavailable'}, {', '.join(details)}."
+        )
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class FabricDependencies:
+    """Require exact agreement between topology members and the independent role inventory."""
+
+    groups: tuple[tuple[str, tuple[MemberLinks, ...]], ...]
+
+    @staticmethod
+    def _members(rows: object) -> tuple[MemberLinks, ...]:
+        """Number peers within their own bounded topology."""
+        if not isinstance(rows, list) or len(rows) > MAX_SWITCHES:
+            raise ValueError("Invalid EVPN member list.")
+        return tuple(MemberLinks.parse(row, index, len(rows)) for index, row in enumerate(rows, 1))
+
+    @classmethod
+    def parse(
+        cls, raw: object, topologies: set[str], expected: dict[str, tuple[str, str]], unmatched: int
+    ) -> FabricDependencies:
+        """Reject omitted, extra, duplicated, or incorrectly assigned switches."""
+        if not isinstance(raw, dict) or set(raw) != topologies:
+            raise ValueError("The link evidence does not match the listed topologies.")
+        remaining = expected.copy()
+        groups = []
+        for key in sorted(topologies):
+            members = cls._members(raw[key])
+            for member in members:
+                if member.device is None:
+                    unmatched -= 1
+                elif remaining.pop(member.device, None) != (key, member.role):
+                    raise ValueError("EVPN link evidence conflicts with the switch inventory.")
+            groups.append((key, members))
+        if remaining or unmatched:
+            raise ValueError("Incomplete EVPN membership evidence.")
+        return cls(tuple(groups))
+
+    def lines(self, topology: str, selected: set[str]) -> tuple[str, ...]:
+        """Limit the detailed report to the one topology that supplies the address map."""
+        members = dict(self.groups)[topology]
+        return (
+            "EVPN links use member numbers in this topology. Other members stay outside the selection.",
+            *(member.line(number, selected) for number, member in enumerate(members, 1)),
+            "Reported links do not verify cabling or available ports. The worker does not attach switches.",
+        )
