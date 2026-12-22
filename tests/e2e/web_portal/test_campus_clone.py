@@ -291,7 +291,7 @@ def test_lab_fabric_failure_hides_both_reports(
     switch_cloud.session.mist_post.assert_not_called()
 
 
-@pytest.mark.parametrize("case", ["inherited", "direct", "missing", "exhausted", "comparison"])
+@pytest.mark.parametrize("case", ["inherited", "direct", "missing", "exhausted", "comparison", "gateway", "router"])
 def test_preview_protects_lab_switch_networks(
     operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str
 ) -> None:
@@ -307,7 +307,20 @@ def test_preview_protects_lab_switch_networks(
         fields.update(fabric_pool="172.20.0.0/22", fabric_protected="172.20.0.0/24")
     if case in {"direct", "missing", "comparison"}:
         switch_cloud.lab_site["networktemplate_id"] = staging.OTHER
-    if case not in {"missing", "comparison"}:
+    if case in {"gateway", "router"}:
+        switch_cloud.lab_gateways.append({"id": staging.FLOOR, "org_id": staging.LAB})
+        subnet = "172.20.1.128/25" if case == "gateway" else "192.0.2.0/24"
+        router = "172.20.1.9" if case == "router" else "192.0.2.1"
+        switch_cloud.gateways.append(
+            {
+                "id": staging.FLOOR,
+                "org_id": staging.LAB,
+                "name": "hidden-lab",
+                "router_id": router,
+                "networks": [{"name": "private", "subnet": subnet}],
+            }
+        )
+    elif case not in {"missing", "comparison"}:
         switch_cloud.lab_derived.append({"id": staging.OTHER, "org_id": staging.LAB})
     prefix = "172.20.0.0/22" if case == "exhausted" else "172.20.1.128/25"
     networks = {"management": {"vlan_id": 20, "subnet": prefix}}
@@ -394,7 +407,7 @@ def test_device_browser_selection(
         expect(report).to_contain_text("Lab gateway template: direct missing. Derived: none.")
         expect(report).to_contain_text("Source routing reference: voice -> users")
         expect(report).to_contain_text("10.1.0.0/24 -> 172.20.2.0/24")
-        expect(report).to_contain_text("Lab switch template subnets checked: 0.")
+        expect(report).to_contain_text("Distinct lab switch and gateway template prefixes checked: 0.")
         expect(report).to_contain_text('"gateway": "172.20.1.9"')
         expect(report).to_contain_text("Source unresolved network: transit")
         expect(report).to_contain_text("Lab organization networks: 0 supported, 0 blocked.")

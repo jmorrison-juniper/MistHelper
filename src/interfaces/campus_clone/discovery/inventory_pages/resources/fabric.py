@@ -127,7 +127,7 @@ class FabricSettings:
 
     source: FabricReport
     lab: FabricReport
-    switch_prefixes: frozenset[str]
+    template_prefixes: frozenset[str]
 
     @staticmethod
     def parse(raw: object, expected: set[str]) -> tuple[tuple[str, bytes], ...]:
@@ -173,7 +173,7 @@ class FabricSettings:
         """Show a read-only projection, not an executable or complete copy of the source."""
         topology = self.selected_topology(selected)
         options = self._decode(dict(self.source.options).get(topology))
-        excluded = set(self.switch_prefixes)
+        excluded = set(self.template_prefixes)
         for _, settings in self.lab.options:
             excluded.update(EvpnOptionsSchema.protected_prefixes(self._decode(settings)))
         try:
@@ -185,7 +185,7 @@ class FabricSettings:
         return (
             f"Address preview for source topology {topology}. No write is available.",
             f"Lab pool: {pool.pool}. Operator protections: {pool.protected}.",
-            f"Lab switch template subnets checked: {len(self.switch_prefixes)}.",
+            f"Distinct lab switch and gateway template prefixes checked: {len(self.template_prefixes)}.",
             *(f"Prefix: {source} -> {target}" for source, target in result.prefixes),
             "Only explicit EVPN options and referenced network address settings follow.",
             "Check site use, shared names, management routes, transit routes, and inherited settings separately.",

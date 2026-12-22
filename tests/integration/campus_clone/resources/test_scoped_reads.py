@@ -34,21 +34,32 @@ def test_read_only_lab_prefixes(inherited_lab: cloud.CampusTransport, caplog: py
     """Do not release template identities, network names, VLANs, or settings with the prefixes."""
     args = {"msp_id": cloud.MSP, "org_id": cloud.LAB, "site_id": cloud.EAST}
     reads = CampusReads(inherited_lab.session, inherited_lab.identity)
+    inherited_lab.lab_gateways.append({"id": cloud.FLOOR, "org_id": cloud.LAB})
+    inherited_lab.gateways.append(
+        {
+            "id": cloud.FLOOR,
+            "org_id": cloud.LAB,
+            "name": "hidden-gateway",
+            "router_id": "172.20.2.12",
+            "networks": [{"name": "private", "subnet": "172.20.1.128/25", "subnet6": "fd00:0:0:2::/64"}],
+        }
+    )
     with caplog.at_level(logging.DEBUG):
-        reply = reads.run({"op": "campus", "name": "switch_prefixes", "args": args})
+        reply = reads.run({"op": "campus", "name": "template_prefixes", "args": args})
     assert reply == {
         "ok": True,
         "complete": False,
         "org_id": cloud.LAB,
         "site_id": cloud.EAST,
-        "prefixes": ["172.20.1.128/25", "fd00:0:0:1::/64"],
+        "prefixes": ["172.20.1.128/25", "172.20.2.12/32", "fd00:0:0:1::/64", "fd00:0:0:2::/64"],
     }
     assert all(text not in caplog.text for text in ("hidden-lab", "private-vlan", "172.20.1.128", cloud.OTHER))
+    assert "hidden-gateway" not in caplog.text and "172.20.2.12" not in caplog.text
     assert inherited_lab.paths[-1] == f"/api/v1/sites/{cloud.EAST}"
     inherited_lab.session.mist_post.assert_not_called()
 
 
-@pytest.mark.parametrize("case", ["revoked", "late", "assignment", "contradiction", "unsupported", "foreign"])
+@pytest.mark.parametrize("case", ["revoked", "late", "assignment", "contradiction", "unsupported", "foreign", "cross"])
 def test_discard_lab_prefixes_on_change(inherited_lab: cloud.CampusTransport, case: str) -> None:
     """No partial protection may survive a changed owner, grant, assignment, or derived record."""
     lab = inherited_lab
@@ -61,6 +72,8 @@ def test_discard_lab_prefixes_on_change(inherited_lab: cloud.CampusTransport, ca
             lab.grant["msp_id"] = cloud.OTHER
         if case == "assignment" and uri == detail:
             lab.lab_site["networktemplate_id"] = cloud.OTHER
+        if case == "cross" and uri == f"/api/v1/sites/{cloud.EAST}/gatewaytemplates/derived":
+            lab.lab_site["networktemplate_id"] = None
         return response
 
     if case == "contradiction":
@@ -71,7 +84,7 @@ def test_discard_lab_prefixes_on_change(inherited_lab: cloud.CampusTransport, ca
         lab.target[0]["org_id"] = cloud.PROD
     lab.session.mist_get.side_effect = read
     args = {"msp_id": cloud.MSP, "org_id": cloud.LAB, "site_id": cloud.EAST}
-    reply = CampusReads(lab.session, lab.identity).run({"op": "campus", "name": "switch_prefixes", "args": args})
+    reply = CampusReads(lab.session, lab.identity).run({"op": "campus", "name": "template_prefixes", "args": args})
     denied = case not in {"contradiction", "unsupported"}
     assert reply == {"ok": False, "reason": "campus_access_denied" if denied else "campus_read_failed"}
     assert (detail in lab.paths) == (case != "revoked")

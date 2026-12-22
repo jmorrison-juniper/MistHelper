@@ -243,9 +243,10 @@ Reject blocked inventory records, unresolved reachable references, duplicate sou
 Retain explicit routing references. Do not copy unrelated organization networks. Do not infer site use from a name alone.
 Show the translated address fields, not an executable plan. The session gains no approval or reservation.
 
-For a pool request only, read `switch_prefixes` for the selected lab MSP, organization, and site.
+For a pool request only, read `template_prefixes` for the selected lab MSP, organization, and site.
 Require a current direct assignment check before the derived list, before each detail, and after the last read.
-Require any direct ID in the derived list. Verify at most five organization records and reject conflicting settings.
+Require any direct ID in the derived list. Verify at most five records per family and reject conflicting settings.
+Discard both lists if any assignment changes. Include explicit gateway router IDs as host prefixes.
 Return only `ok`, `complete: false`, `org_id`, `site_id`, and distinct canonical `prefixes`.
 Reject a missing or invalid reply. Never interpret failed discovery as an empty list.
 Read access suffices for a preview. Staging still requires the selected MSP administrator grant.
