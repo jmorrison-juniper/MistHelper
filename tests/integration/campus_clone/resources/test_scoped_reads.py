@@ -11,11 +11,85 @@ from mistapi import APISession
 
 from src.mist.access.auth.operator.identity.identity import OperatorIdentity
 from src.mist.access.auth.operator.worker.campus.composition import CampusReads
+from tests.support.campus import cloud
 
 USER, MSP, OTHER, ORG, SITE, DEVICE = (str(UUID(int=index)) for index in range(1, 7))
 IDENTITY = OperatorIdentity(USER, "operator@example.invalid", {ORG: "admin"}, True)
 PROFILE = {"id": USER, "email": IDENTITY.email, "privileges": [{"scope": "msp", "msp_id": MSP, "role": "read"}]}
 SCOPE = {"msp_id": MSP, "org_id": ORG, "site_id": SITE}
+
+
+@pytest.mark.parametrize("damage", ["foreign", "duplicate", "ambiguous", "role", "bad_mac", "long_mac"])
+def test_fabric_withholds_unverified_roles(damage: str) -> None:
+    """Reject the full comparison if a page, switch identity, or site becomes ambiguous."""
+    source = cloud.CampusTransport()
+    if damage == "foreign":
+        source.fabric["site_id"] = cloud.EAST
+    elif damage == "duplicate":
+        source.members.append(dict(source.members[0]))
+    elif damage == "ambiguous":
+        source.devices[cloud.WEST].append(dict(source.devices[cloud.WEST][0], id=cloud.NEW))
+    elif damage == "role":
+        source.members[0]["role"] = "invented"
+    else:
+        source.devices[cloud.WEST][0]["mac"] = "bad" if damage == "bad_mac" else "0" * 100
+    assert read_fabric(source) == {"ok": False, "reason": "campus_read_failed"}
+
+
+def read_fabric(source: cloud.CampusTransport) -> dict[str, object]:
+    """Exercise the scoped worker command and forbid any mutation."""
+    scope = {"msp_id": cloud.MSP, "org_id": cloud.PROD, "site_id": cloud.WEST}
+    reply = CampusReads(source.session, source.identity).run({"op": "campus", "name": "fabric", "args": scope})
+    source.session.mist_post.assert_not_called()
+    return reply
+
+
+@pytest.mark.parametrize("stage", ["list", "detail"])
+@pytest.mark.parametrize("damage", ["continuation", "denied", "server", "proxy", "total", "revoked"])
+def test_incomplete_or_revoked_fabric_read(stage: str, damage: str) -> None:
+    """Require current access and one verified response at each site endpoint."""
+    source = cloud.CampusTransport()
+    path = f"/api/v1/sites/{cloud.WEST}/evpn_topologies"
+    target = path if stage == "list" else f"{path}/{cloud.OTHER}"
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Apply simulated transport failures only at the topology boundary."""
+        response = source.read(uri, query)
+        if uri == target:
+            response.next = "unexpected" if damage == "continuation" else None
+            response.status_code = {"denied": 403, "server": 500}.get(damage, 200)
+            response.proxy_error = damage == "proxy"
+            if damage == "total":
+                response.headers["X-Page-Total"] = "2"
+            if damage == "revoked":
+                source.grant["msp_id"] = cloud.NEW
+        return response
+
+    source.session.mist_get.side_effect = read
+    reason = "campus_access_denied" if damage == "revoked" else "campus_read_failed"
+    assert read_fabric(source) == {"ok": False, "reason": reason}
+    assert source.paths[-1] == ("/api/v1/self" if damage == "revoked" else target)
+
+
+def test_private_switch_matches_use_only_reported_addresses(caplog: pytest.LogCaptureFixture) -> None:
+    """The normalized address never leaves the worker, including on a successful read."""
+    caplog.set_level(logging.DEBUG)
+    source = cloud.CampusTransport()
+    source.devices[cloud.WEST][0].pop("model")
+    source.members[0]["role"] = "none"
+    source.devices[cloud.WEST].append({"id": cloud.NEW, "site_id": cloud.WEST, "type": "switch"})
+    assert read_fabric(source) == {
+        "ok": True,
+        "complete": False,
+        "site_id": cloud.WEST,
+        "topologies": [cloud.OTHER],
+        "unmatched": 1,
+        "rows": [
+            {"id": cloud.FLOOR, "model": None, "topology_id": cloud.OTHER, "role": "none"},
+            {"id": cloud.NEW, "model": None, "topology_id": None, "role": None},
+        ],
+    }
+    assert not any(value in caplog.text for value in (cloud.OTHER, cloud.WEST, "0200000000ab", "02:00:00:00:00:AB"))
 
 
 class Responses:

@@ -10,10 +10,11 @@ from typing import Protocol, runtime_checkable
 from src.interfaces.campus_clone.cli.requests.directory import Choices, DirectoryPage
 from src.interfaces.campus_clone.cli.requests.review import SwitchDisplay
 from src.interfaces.campus_clone.cli.validation import ChoiceValidator
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.fabric import FabricReport
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import CampusScope, DeviceSurvey
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.templates import TemplateReport
 from src.interfaces.campus_clone.discovery.site.devices.rules.field_rules import FieldRules
-from src.interfaces.campus_clone.domain.device_selection import Device, DeviceRequest
+from src.interfaces.campus_clone.domain.device_selection import Device, DeviceRequest, DeviceSelector
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import PreviewError
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows
@@ -155,12 +156,32 @@ class SwitchFlow:
     ) -> tuple[str, ...]:
         """Validate the choices before requesting any additional private observations."""
         counts = survey.report(request, components, labels)
+        scope = survey.scope
+        if "fabric_topology" in components:
+            selected = DeviceSelector().resolve(request, survey.source)
+            production = self._fabric(scope.msp, scope.source, survey.source, "Source")
+            destination = self._fabric(scope.msp, scope.destination, survey.lab, "Lab")
+            counts = (*counts, *production.compare(destination, selected))
         if not {"switch_templates", "gateway_templates"}.intersection(components):
             return counts
-        scope = survey.scope
         source = self._templates(scope.msp, scope.source, "Source")
         lab = self._templates(scope.msp, scope.destination, "Lab")
         return (*counts, *source, *lab, "These IDs do not establish inheritance order or complete settings.")
+
+    def _fabric(self, msp: str, site: SiteScope, devices: tuple[Device, ...], side: str) -> FabricReport:
+        """Do not display partial or stale fabric observations."""
+        scope = {"msp_id": msp, "org_id": site.org_id, "site_id": site.site_id}
+        message: dict[str, object] = {"op": "campus", "name": "fabric", "args": scope}
+        CampusRequest.parse(message)
+        reply = self._send(message)
+        LOGGER.info("Checking the %s site EVPN membership.", side)
+        try:
+            report = FabricReport.parse(reply, site.site_id, devices)
+        except (ValueError, TypeError, RecursionError):
+            LOGGER.error("Cannot verify the %s site EVPN evidence.", side)
+            raise PreviewError(f"{side} EVPN roles are unavailable. Check access and read both lists again.") from None
+        LOGGER.debug("Checked %d %s site topologies.", report.count, side)
+        return report
 
     def _templates(self, msp: str, site: SiteScope, side: str) -> tuple[str, ...]:
         """Do not release either site's references if the other read fails."""

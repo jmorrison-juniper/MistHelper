@@ -241,7 +241,7 @@ def test_refuse_changed_device_request(
     switch_cloud.session.mist_post.assert_not_called()
 
 
-@pytest.mark.parametrize("component", ["networks", "switch_templates", "gateway_templates"])
+@pytest.mark.parametrize("component", ["networks", "switch_templates", "gateway_templates", "fabric_topology"])
 def test_template_scope_failure_withholds_report(
     operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, component: str
 ) -> None:
@@ -254,13 +254,33 @@ def test_template_scope_failure_withholds_report(
     switch_cloud.lab_derived.append({"id": staging.FLOOR, "org_id": staging.PROD})
     fields.update(inventory_proof=proof, switch="compare", device=staging.FLOOR, component=component)
     response = client.post(PAGE, data=fields)
-    if component == "networks":
+    if component in {"networks", "fabric_topology"}:
         assert response.status_code == 200 and b"campus-device-report" in response.data
         assert not any(path.endswith("/derived") for path in switch_cloud.paths)
+        assert (b"EVPN role border: requested 1, lab 0" in response.data) == (component == "fabric_topology")
     else:
         assert response.status_code == 422 and b"campus-device-report" not in response.data
         assert staging.LAB_DERIVED in switch_cloud.paths and b"Lab template" in response.data
         assert b"Source switch template:" not in response.data
+    assert any("/evpn_topologies" in path for path in switch_cloud.paths) == (component == "fabric_topology")
+    switch_cloud.session.mist_post.assert_not_called()
+
+
+def test_lab_fabric_failure_hides_both_reports(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud
+) -> None:
+    """Withhold the source roles if the lab response names another site."""
+    client, _ = operator_client
+    fields = {key: value for key, value in switch_fields().items() if key.endswith(("_org", "_site")) or key == "msp"}
+    fields.update(form_proofs(client.get(PAGE).data))
+    page = client.post(PAGE, data={**fields, "switch": "devices"})
+    proof = re.findall(rb'name="inventory_proof" value="([^"]+)"', page.data)[0].decode()
+    switch_cloud.lab_fabric.append({**switch_cloud.fabric, "org_id": staging.LAB})
+    fields.update(inventory_proof=proof, switch="compare", device=staging.FLOOR, component="fabric_topology")
+    response = client.post(PAGE, data=fields)
+    assert response.status_code == 422 and b"Lab EVPN roles are unavailable" in response.data
+    assert b"campus-device-report" not in response.data and b"role border" not in response.data
+    assert b"campus-switch-apply" not in response.data
     switch_cloud.session.mist_post.assert_not_called()
 
 
@@ -282,6 +302,7 @@ def test_device_browser_selection(
         for key in ("device-" + staging.FLOOR, "type-gateway", "component-routing", "component-networks"):
             page.get_by_test_id("campus-" + key).check()
         page.get_by_test_id("campus-component-gateway_templates").check()
+        page.get_by_test_id("campus-component-fabric_topology").check()
         page.get_by_test_id("campus-compare").click()
         report = page.get_by_test_id("campus-device-report")
         for text in (staging.FLOOR, staging.OTHER, "gateway: requested 1, lab 0, shortage 1", "Routing, BGP, and BFD"):
@@ -290,6 +311,9 @@ def test_device_browser_selection(
         expect(report).to_contain_text("Lab gateway template: direct missing. Derived: none.")
         expect(report).to_contain_text("switch model EX4400-48P: requested 1, lab 0")
         expect(report).to_contain_text("switch model EX4100-48P: requested 0, lab 1")
+        expect(report).to_contain_text(f"Source switch {staging.FLOOR}: role border, topology {staging.OTHER}.")
+        expect(report).to_contain_text(f"Lab switch {staging.NEW}: role unavailable.")
+        expect(report).not_to_contain_text("0200000000ab")
         expect(report).to_contain_text("These IDs do not establish inheritance order")
         expect(page.get_by_test_id("campus-switch-apply")).to_have_count(0)
     finally:

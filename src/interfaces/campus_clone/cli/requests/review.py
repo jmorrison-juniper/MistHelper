@@ -117,6 +117,8 @@ class SwitchDisplay:
             "The source is read-only. No existing site, device, or template will change.",
             f"Lab pool: {request.allocation.pool}",
             f"Operator protections: {request.allocation.protected}",
+            "The lab check covers organization networks, inherited switch networks, and site EVPN pools.",
+            "The check excludes possible EVPN defaults. Protect management, transit, and other fabric routes.",
             f"Additional lab exclusions: {', '.join(review.exclusions) or 'none observed'}",
             *(f"Prefix: {original} -> {lab}" for original, lab in review.prefixes),
             "Exact settings:",

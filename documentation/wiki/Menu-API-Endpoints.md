@@ -395,7 +395,7 @@ pie showData
 | [307](Menu-API-Endpoints-Safe#menu-307) | Export AP warning and error codes across all sites | `safe` | 7 |
 | [308](Menu-API-Endpoints-Safe#menu-308) | Export cross-org subscription, entitlement, and stock inventory report | `safe` | 8 |
 | [309](Menu-API-Endpoints-Resource-Intensive#menu-309) | Collect EX switch hardware inventory into one CSV report and one XML file | `resource_intensive` | 18 |
-| [310](Menu-API-Endpoints-Destructive#menu-310) | Preview campus fabric settings or create an unattached lab switch template | `destructive` | 12 |
+| [310](Menu-API-Endpoints-Destructive#menu-310) | Preview campus fabric settings or create an unattached lab switch template | `destructive` | 14 |
 
 ## Menu options with no endpoint
 

@@ -1,0 +1,117 @@
+"""Resolve site EVPN membership without releasing switch addresses or configuration."""
+
+import json
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from mistapi import APISession
+
+from src.interfaces.campus_clone.discovery.site.devices.behavior.page_validator import DevicePageValidator
+from src.interfaces.campus_clone.discovery.site.devices.schema.records import DeviceInventoryResult, PageResult
+from src.interfaces.campus_clone.discovery.site.site_ownership import VerifiedSite
+from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsSchema
+
+from .factory import SiteTopologyReads
+from .schemas.checks.mac import MacRules
+from .schemas.records.topology import EvpnTopologyDetail
+
+LOGGER = logging.getLogger(__name__)
+
+
+class SwitchIndex:
+    """Keep the MAC to ID association local to one fabric request, never in the device inventory."""
+
+    def __init__(self) -> None:
+        """Start with no identity evidence from earlier requests."""
+        self._identifiers: dict[str, str] = {}
+
+    def validate_page(self, response: object, site_id: str, page_number: int, page_size: int) -> PageResult:
+        """Use the same validated device rows for the switch identity and the model comparison."""
+        page = DevicePageValidator().validate_page(response, site_id, page_number, page_size)
+        if getattr(response, "proxy_error", None) is not False:
+            raise ValueError("Cannot verify the site devices.")
+        entries = getattr(response, "data", None)
+        if not isinstance(entries, list) or len(entries) != len(page.records):
+            raise ValueError("The site device page changed.")
+        for entry, device in zip(entries, page.records, strict=True):
+            if device.device_type != "switch" or entry.get("mac") is None:
+                continue
+            value = entry["mac"]
+            if not isinstance(value, str) or len(value) > 17:
+                raise ValueError("Invalid site switch address.")
+            mac = MacRules.require_mac("switch", value)
+            if mac in self._identifiers:
+                raise ValueError("Two site switches have the same address.")
+            self._identifiers[mac] = device.device_id.lower()
+        return page
+
+    def match(self, roles: dict[str, tuple[str, str]]) -> dict[str, tuple[str, str]]:
+        """Remove each matched member so the worker can count the unmatched members."""
+        return {device: roles.pop(mac) for mac, device in self._identifiers.items() if mac in roles}
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class SiteFabric:
+    """Keep the details private until every site and switch check succeeds."""
+
+    site_id: str
+    details: tuple[EvpnTopologyDetail, ...]
+
+    def __post_init__(self) -> None:
+        """Refuse conflicting membership for allocation and role comparison alike."""
+        addresses = [member.mac for detail in self.details for member in detail.switches]
+        if len(addresses) != len(set(addresses)):
+            raise ValueError("A switch belongs to multiple site topologies.")
+
+    @classmethod
+    def read(
+        cls, session: APISession, verify: Callable[[], VerifiedSite], *, require_paging: bool = False
+    ) -> SiteFabric:
+        """Require fresh site evidence before every request and before releasing results."""
+        site = verify()
+        scopes = SiteTopologyReads.scopes(session, site, require_paging)
+        details = []
+        for scope in scopes:
+            if verify() != site:
+                raise ValueError("The EVPN site changed.")
+            details.append(SiteTopologyReads.detail(session, site, scope))
+        if verify() != site:
+            raise ValueError("The EVPN site changed.")
+        return cls(site.site_id, tuple(details))
+
+    def protected_prefixes(self) -> set[str]:
+        """Protect reported pools and possible defaults without changing the source settings."""
+        prefixes: set[str] = set()
+        for detail in self.details:
+            if detail.options.status != "available" or detail.options.configuration is None:
+                raise ValueError("Cannot verify the destination EVPN address pools.")
+            prefixes.update(EvpnOptionsSchema.protected_prefixes(json.loads(detail.options.configuration)))
+        return prefixes
+
+    def project(self, inventory: DeviceInventoryResult, index: SwitchIndex) -> dict[str, object]:
+        """Match exact normalized addresses only. A missing address cannot establish a role."""
+        LOGGER.info("Checking site switches against EVPN membership.")
+        if self.site_id != inventory.site_id:
+            raise ValueError("The site inventory and EVPN topology differ.")
+        roles = {
+            member.mac: (detail.topology_id.lower(), member.role)
+            for detail in self.details
+            for member in detail.switches
+        }
+        matches = index.match(roles)
+        rows = []
+        for switch in inventory.devices:
+            if switch.device_type != "switch":
+                continue
+            topology, role = matches.get(switch.device_id.lower(), (None, None))
+            rows.append({"id": switch.device_id.lower(), "model": switch.model, "topology_id": topology, "role": role})
+        LOGGER.debug("Checked %d switches. Unmatched members: %d.", len(rows), len(roles))
+        return {
+            "ok": True,
+            "complete": False,
+            "site_id": inventory.site_id,
+            "topologies": [detail.topology_id.lower() for detail in self.details],
+            "unmatched": len(roles),
+            "rows": rows,
+        }

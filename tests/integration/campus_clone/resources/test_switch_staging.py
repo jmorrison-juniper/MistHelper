@@ -735,6 +735,118 @@ def test_lab_template_change_invalidates_snapshot(inherited: Cloud, after: bool)
     assert inherited.session.mist_post.call_count == int(after)
 
 
+@pytest.fixture
+def site_fabric(tmp_path: Path) -> Cloud:
+    """Keep the lab fabric separate from the source and the new template."""
+    cloud = Cloud(tmp_path)
+    cloud.lab_fabric.append(
+        {"id": OTHER, "org_id": LAB, "site_id": EAST, "for_site": True, "switches": [], "evpn_options": {}}
+    )
+    return cloud
+
+
+def test_site_fabric_pools_protect_the_lab(site_fabric: Cloud) -> None:
+    """Reserve all reported IPv4 pools, including partial overlaps, without exporting membership."""
+    site_fabric.lab_fabric[0]["evpn_options"] = {
+        "auto_loopback_subnet": "172.20.1.0/25",
+        "auto_router_id_subnet": "172.20.1.128/25",
+        "underlay": {"subnet": "172.20.2.0/24"},
+    }
+    review = site_fabric.staging.prepare(REQUEST)
+    assert review.exclusions == ("172.20.1.0/25", "172.20.1.128/25", "172.20.2.0/24")
+    assert review.prefixes == ((POOL.sources, "172.20.3.0/24"),)
+    assert OTHER not in json.dumps(asdict(review))
+    site_fabric.session.mist_post.assert_not_called()
+
+
+def test_site_fabric_defaults_are_exclusions_not_settings(site_fabric: Cloud) -> None:
+    """An empty options object must not make the documented default loopback range available."""
+    allocation = Allocation(POOL.sources, "172.16.192.0/22", POOL.protected)
+    review = site_fabric.staging.prepare(replace(REQUEST, allocation=allocation))
+    assert review.exclusions == ("172.16.192.0/24",)
+    assert review.prefixes == ((POOL.sources, "172.16.193.0/24"),)
+    assert "auto_loopback_subnet" not in review.body
+
+
+@pytest.mark.parametrize("case", ["duplicate", "excess", "member", "error"])
+def test_ambiguous_site_topologies_block_staging(site_fabric: Cloud, case: str) -> None:
+    """Do not approve a plan from a partial, duplicated, or ambiguous lab topology."""
+    topology = site_fabric.lab_fabric[0]
+    if case == "duplicate":
+        site_fabric.lab_fabric.append(dict(topology))
+    elif case == "excess":
+        site_fabric.lab_fabric.extend(dict(topology, id=str(UUID(int=index))) for index in range(30, 35))
+    elif case == "member":
+        topology["switches"] = [{"mac": "0200000000ab", "role": "access"}]
+        site_fabric.lab_fabric.append(dict(topology, id=NEW))
+    else:
+        topology["error"] = "Cannot retrieve all settings"
+    with pytest.raises(ValueError, match="Check the MSP grant"):
+        site_fabric.staging.prepare(REQUEST)
+    site_fabric.session.mist_post.assert_not_called()
+
+
+def test_site_fabric_ipv6_pools_protect_the_lab(site_fabric: Cloud) -> None:
+    """Skip the default IPv6 underlay and an explicit router ID pool."""
+    allocation = Allocation("2001:db8:1::/64", "fd31:5700::/62", "fd31:5700:0:3::/64")
+    site_fabric.detail["networks"] = {"users": {"vlan_id": 40, "subnet6": allocation.sources}}
+    site_fabric.lab_fabric[0]["evpn_options"] = {"auto_router_id_subnet6": "fd31:5700:0:1::/64"}
+    review = site_fabric.staging.prepare(replace(REQUEST, allocation=allocation))
+    assert review.prefixes == ((allocation.sources, "fd31:5700:0:2::/64"),)
+    assert set(review.exclusions) == {"fd31:5700::/64", "fd31:5700:0:1::/64"}
+
+
+@pytest.mark.parametrize("after", [False, True])
+def test_site_fabric_drift_stops_the_clone(site_fabric: Cloud, after: bool) -> None:
+    """A changed topology outside the pool still invalidates the reviewed evidence."""
+    review = site_fabric.staging.prepare(REQUEST)
+    options = {"underlay": {"subnet": "192.0.2.0/24"}}
+
+    def create(uri: str, body: dict[str, object]) -> SimpleNamespace:
+        """Simulate a concurrent change after submission."""
+        site_fabric.lab_fabric[0]["evpn_options"] = options
+        return site_fabric.create(uri, body)
+
+    if after:
+        site_fabric.session.mist_post.side_effect = create
+    else:
+        site_fabric.lab_fabric[0]["evpn_options"] = options
+    assert site_fabric.staging.apply(review, "CONFIRM") == ("unknown" if after else "blocked")
+    assert site_fabric.session.mist_post.call_count == int(after)
+    assert site_fabric.paths.count(f"/api/v1/sites/{EAST}/evpn_topologies/{OTHER}") == (3 if after else 2)
+
+
+@pytest.mark.parametrize("damage", ["missing", "unsupported", "paging", "revoked", "foreign", "exhausted"])
+def test_site_fabric_unverified_inventory_refuses_review(site_fabric: Cloud, damage: str) -> None:
+    """Do not assume an unavailable lab site topology has no address pools."""
+    topology = site_fabric.lab_fabric[0]
+    if damage == "missing":
+        del topology["evpn_options"]
+    elif damage == "unsupported":
+        topology["evpn_options"] = {"unknown": "private"}
+    elif damage == "foreign":
+        topology["org_id"] = PROD
+    elif damage == "exhausted":
+        topology["evpn_options"] = {"auto_loopback_subnet": POOL.pool}
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Remove access or paging after the list request."""
+        reply = site_fabric.read(uri, query)
+        if uri.endswith("/evpn_topologies"):
+            if damage == "paging":
+                reply.headers = {}
+            if damage == "revoked":
+                site_fabric.grant["role"] = "read"
+        return reply
+
+    site_fabric.session.mist_get.side_effect = read
+    assert exchange(SwitchCommands(site_fabric.staging), "review", **asdict(REQUEST)) == {
+        "ok": False,
+        "reason": "switch_unavailable",
+    }
+    site_fabric.session.mist_post.assert_not_called()
+
+
 def test_destination_subnets_extend_the_operator_exclusions(tmp_path: Path) -> None:
     """Exclude overlaps without exposing unrelated network settings in the review."""
     cloud = Cloud(tmp_path)
