@@ -3,7 +3,7 @@
 import json
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from ipaddress import ip_network
 
 from mistapi import APISession
@@ -22,6 +22,7 @@ from src.interfaces.campus_clone.discovery.site.template_references import (
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import LabPreview
 from src.interfaces.campus_clone.planning.composition.names import TemplateNames
+from src.interfaces.campus_clone.planning.composition.templates import TemplateFields
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields
 from src.mist.access.auth.operator.worker.campus.composition import ScopeReads
 from src.mist.access.auth.operator.worker.campus.grants import OperatorGrants
@@ -158,13 +159,20 @@ class Inventory:
 
     def collect(self, request: SwitchRequest, require_free: Callable[[SwitchRequest], None]) -> Snapshot:
         """Repeat the same reads for operator review and for the final preflight."""
-        LabNetworks.preview(request.allocation)  # Reject invalid inputs before the first cloud request.
+        inputs = request.allocation
+        if inputs.sources == "auto":
+            LabPreview.pool_inputs(inputs.pool, inputs.protected)
+        else:
+            LabNetworks.preview(inputs)  # Reject invalid inputs before the first cloud request.
         source, template, original, projection = self._source(request)
+        if inputs.sources == "auto":
+            prefixes = TemplateFields.switch_prefixes(Record.settings(original))
+            inputs = replace(inputs, sources=",".join(prefixes))
         destination, assignment = self.site(request.msp, request.destination)
         self.grants.current(admin_msp=request.msp)
         require_free(request)  # An ambiguous inventory must not hide an unresolved submission.
         lab = self.lab_evidence(request, assignment)
-        preview = LabNetworks.preview(request.allocation, lab.exclusions)
+        preview = LabNetworks.preview(inputs, lab.exclusions)
         body = self.translate(original, request.name, preview)
         inventory = self.targets(request)
         lab.require_membership(inventory)

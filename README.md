@@ -38,7 +38,7 @@ MistHelper has 309 operations. Menu 0 exits the tool.
 | You need | Start at |
 |----------|----------|
 | The full organization in a CSV file or a database | [Menu reference](documentation/menu_reference.md) |
-| Compare devices, site EVPN roles, template IDs, and organization networks under one MSP. Preview lab addresses for a selected topology and its network dependencies. The preview excludes known lab switch template subnets. Dual gateways, BGP, BFD, and application policies require supplied settings. Only a separate review with `CONFIRM` can create one unattached switch template. | [Menu 310](documentation/cli-reference.md#campus-fabric-address-preview) or [Operations](documentation/wiki/Campus-Fabric-Preview.md) |
+| Compare devices, site EVPN roles, template IDs, and organization networks under one MSP. Preview lab addresses for a selected topology and its network dependencies. The preview excludes known lab switch template subnets. Dual gateways, BGP, BFD, and application policies require supplied settings. A separate switch review accepts `auto` for source subnets. Only `CONFIRM` can create one unattached switch template. | [Menu 310](documentation/cli-reference.md#campus-fabric-address-preview) or [Operations](documentation/wiki/Campus-Fabric-Preview.md) |
 | Licensing records for selected MSP organizations in CSV, JSON, and YAML | [Menu 238 licensing workflow](specs/numbered/0/0/1/3/1/1/0/0/5150-msp-license-export/design/quickstart.md) |
 | The same export on a schedule | [Command line reference](documentation/cli-reference.md) |
 | A record of a site before a firmware upgrade and after it | [Upgrade capture portal](documentation/upgrade_capture_portal.md) |

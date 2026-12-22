@@ -231,7 +231,7 @@ class SwitchConsole:
         scope = SwitchScope(sites.msp, sites.source, sites.destination, name)
         if operation == "switch":
             allocation = Allocation(
-                CampusConsole.ask("Source prefixes (1 to 32): "),
+                CampusConsole.ask("Source prefixes (1 to 32) or auto for explicit switch template subnets: "),
                 CampusConsole.ask("Lab pool (one prefix): "),
                 CampusConsole.ask("Protected prefixes, including all lab management and transit routes: "),
             )

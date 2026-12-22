@@ -86,6 +86,85 @@ def test_one_unattached_template(caplog: pytest.LogCaptureFixture, tmp_path: Pat
     assert all(value not in caplog.text for value in (MSP, USER, WEST, LAB, FLOOR, "172.20.", "lab-floor"))
 
 
+@pytest.mark.parametrize("changed", [False, True])
+def test_automatic_source_requires_fresh_evidence(tmp_path: Path, changed: bool) -> None:
+    """A changed source must not reuse the previous address decision."""
+    cloud = Cloud(tmp_path)
+    request = replace(REQUEST, allocation=replace(POOL, sources="auto"))
+    review = cloud.staging.prepare(request)
+    assert review.request == request and review.prefixes == (("10.0.0.0/24", "172.20.1.0/24"),)
+    assert json.loads(review.body) == TRANSLATED
+    cloud.session.mist_post.assert_not_called()
+    if changed:
+        cloud.detail["networks"] = {"users": {"vlan_id": 40, "subnet": "10.1.0.0/24"}}
+        assert cloud.staging.apply(review, "CONFIRM") == "blocked"
+        cloud.session.mist_post.assert_not_called()
+    else:
+        assert cloud.staging.apply(review, "CONFIRM") == "created"
+        cloud.session.mist_post.assert_called_once_with(uri=DESTINATION, body=TRANSLATED)
+
+
+def test_automatic_ipv6_review_preserves_gateway_and_request(tmp_path: Path) -> None:
+    """Do not accept a manual request or a missing pair in place of automatic discovery."""
+    cloud = Cloud(tmp_path)
+    subnet = "2001:db8:1::/64"
+    cloud.detail["networks"] = {"users": {"vlan_id": 40, "subnet6": subnet, "gateway6": "2001:db8:1::9"}}
+    request = replace(REQUEST, allocation=replace(POOL, sources="auto", pool="fd00::/62", protected="fd00::/64"))
+    reply = exchange(SwitchCommands(cloud.staging), "review", **asdict(request))
+    display = SwitchDisplay.parse(request, reply)
+    assert display.review.prefixes == ((subnet, "fd00:0:0:1::/64"),)
+    assert json.loads(display.review.body)["networks"]["users"]["gateway6"] == "fd00:0:0:1::9"
+    manual = replace(request, allocation=replace(request.allocation, sources=subnet))
+    with pytest.raises(ValueError, match="Cannot verify the switch review"):
+        SwitchDisplay.parse(manual, reply)
+    reply["review"]["prefixes"] = []
+    with pytest.raises(ValueError, match="Cannot verify the switch review"):
+        SwitchDisplay.parse(request, reply)
+    cloud.session.mist_post.assert_not_called()
+
+
+def test_automatic_source_orders_blocks_and_rejects_extra_pair(tmp_path: Path) -> None:
+    """Resolve larger blocks first and reject an allocation that the template cannot explain."""
+    cloud = Cloud(tmp_path)
+    cloud.detail["networks"] = {
+        "small": {"vlan_id": 10, "subnet": "10.0.0.0/25", "gateway": "10.0.0.9"},
+        "large": {"vlan_id": 40, "subnet": "10.1.0.0/24"},
+    }
+    request = replace(REQUEST, allocation=replace(POOL, sources="auto"))
+    reply = exchange(SwitchCommands(cloud.staging), "review", **asdict(request))
+    display = SwitchDisplay.parse(request, reply)
+    assert display.review.prefixes == (("10.1.0.0/24", "172.20.1.0/24"), ("10.0.0.0/25", "172.20.2.0/25"))
+    assert json.loads(display.review.body)["networks"]["small"]["gateway"] == "172.20.2.9"
+    reply["review"]["prefixes"].append(["10.0.1.0/25", "172.20.2.128/25"])
+    with pytest.raises(ValueError, match="Cannot verify the switch review"):
+        SwitchDisplay.parse(request, reply)
+    cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("damage", ["empty", "duplicate", "overlap", "mixed", "too-many", "invalid-pool"])
+def test_automatic_source_withholds_ambiguous_templates(damage: str, tmp_path: Path) -> None:
+    """Never infer missing ranges or silently omit a second family."""
+    cloud = Cloud(tmp_path)
+    other = {"duplicate": "10.0.0.0/24", "overlap": "10.0.0.128/25"}
+    networks = cloud.detail["networks"]
+    if damage in other:
+        networks["voice"] = {"vlan_id": 20, "subnet": other[damage]}
+    if damage == "mixed":
+        networks["users"]["subnet6"] = "2001:db8::/64"
+    if damage == "empty":
+        del networks["users"]["subnet"]
+    if damage == "too-many":
+        for index in range(1, 33):
+            networks[f"lab-{index}"] = {"vlan_id": index, "subnet": f"10.1.{index}.0/24"}
+    pool = "invalid" if damage == "invalid-pool" else "172.20.0.0/16"
+    request = replace(REQUEST, allocation=replace(POOL, sources="auto", pool=pool))
+    with pytest.raises(ValueError, match="Check the MSP"):
+        cloud.staging.prepare(request)
+    if damage == "invalid-pool":
+        cloud.session.mist_get.assert_not_called()
+    cloud.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("change", [{"networks": {}}, {"name": "different"}, {"other": True}])
 def test_source_projection_conflict_prevents_review_and_submission(tmp_path: Path, change: dict[str, object]) -> None:
     """Refuse a contradictory setting even if the template ID stays the same."""

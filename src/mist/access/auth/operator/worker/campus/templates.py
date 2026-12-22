@@ -23,7 +23,6 @@ from src.interfaces.campus_clone.discovery.site.template_references import (
 )
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.composition.templates import TemplateFields
-from src.interfaces.campus_clone.planning.routing.network import NetworkFields
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
 from src.mist.access.auth.operator.worker.campus.schema import AccessDenied, CampusRequest, CampusRows
 
@@ -109,9 +108,7 @@ class LabTemplates:
             if verify() != assignment:
                 raise AccessDenied
             settings = cls.settings(row, Record.template(session, scope, key))
-            for item in TemplateFields.networks(settings, switch=True):
-                network = NetworkFields.validate(item)
-                prefixes.update(str(network[field]) for field in ("subnet", "subnet6") if field in network)
+            prefixes.update(TemplateFields.switch_prefixes(settings))
             evidence.append((key, Record.name(settings["name"]), json.dumps(settings, sort_keys=True, allow_nan=False)))
         if verify() != assignment:
             raise AccessDenied

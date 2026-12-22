@@ -184,6 +184,8 @@ The review does not verify a live session or permit a Mist write.
 ## Private switch template review
 
 `SwitchRequest` binds one MSP, two different organizations and sites, a new `lab-` name, and the operator's address inputs.
+`Allocation.sources` retains `auto` for an automatic review. The worker derives a temporary list for each allocation.
+The displayed prefix pairs must reproduce the exact subnets of the reverse translation in automatic allocation order.
 The worker reads the assigned source template. It rejects unresolved inheritance and empty settings.
 `SwitchReview` contains the request, organization and site names, source template identity, prefix pairs, and exact translated settings.
 Its `exclusions` list names the additional destination subnets that overlap the operator pool.

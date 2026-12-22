@@ -249,3 +249,11 @@ Require any direct ID in the derived list. Verify at most five organization reco
 Return only `ok`, `complete: false`, `org_id`, `site_id`, and distinct canonical `prefixes`.
 Reject a missing or invalid reply. Never interpret failed discovery as an empty list.
 Read access suffices for a preview. Staging still requires the selected MSP administrator grant.
+
+### Automatic switch source prefixes
+
+Only `campus_switch` review accepts `auto` in `allocation.sources`. Keep the original request in the review.
+Use explicit `subnet` and `subnet6` values from the verified source switch networks. Do not infer a range from a host.
+Reject empty, duplicate, overlapping, mixed-family, or excessive lists. Retain the 32-prefix limit.
+The client repeats the allocation and reverses the proposed body. Require the resulting source blocks to match the displayed list.
+Repeat source discovery before the single submission. A changed mapping or template invalidates the approval.
