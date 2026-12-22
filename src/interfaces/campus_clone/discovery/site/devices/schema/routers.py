@@ -66,7 +66,11 @@ class RouterPair:
         StaticRoutes.read(row)
         FieldRules.optional_model(row["model"])
         NetworkFields.address(row["router_id"], 4)
-        sessions, policies = row["bgp_config"], row["routing_policies"]
+        RouterPair._routing(row["bgp_config"], row["routing_policies"])
+
+    @staticmethod
+    def _routing(sessions: dict[str, object], policies: dict[str, object]) -> None:
+        """Resolve each session only within this router's policy namespace."""
         for group in (sessions, policies):
             if not isinstance(group, dict) or not NetworkReferenceNames.network_labels(list(group)):
                 raise ValueError("Invalid routing names.")

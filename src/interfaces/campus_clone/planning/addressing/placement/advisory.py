@@ -65,11 +65,18 @@ class WanComparison:
             details.append("BFD is disabled. The example uses BFD.")
         else:
             checks.append(("BFD multiplier", self.multiplier, 3))
+        details.extend(self._timing(checks))
+        if not details:
+            details.append("No difference in the three settings that the comparison checks.")
+        return tuple(details)
+
+    @staticmethod
+    def _timing(checks: list[tuple[str, int | None, int]]) -> list[str]:
+        """Distinguish an absent timer from one that differs from the example."""
+        details: list[str] = []
         for label, value, expected in checks:
             if value is None:
                 details.append(f"{label} unavailable. The input has no explicit value.")
             elif value != expected:
                 details.append(f"{label} {value} differs from {expected}.")
-        if not details:
-            details.append("No difference in the three settings that the comparison checks.")
-        return tuple(details)
+        return details

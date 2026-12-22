@@ -99,35 +99,42 @@ class DeviceSurvey:
         if not components or len(set(components)) != len(components) or not set(components) <= labels.keys():
             raise PreviewError("Select one or more listed components without duplicates.")
         LOGGER.info("Comparing the selected source devices with the lab inventory.")
-        selected = selection.selected
-        source, lab = self.scope.source, self.scope.destination
+        capacity = DeviceCapacity(selection.selected, self.lab)
         lines = [
             f"MSP: {self.scope.msp}",
-            f"Source organization: {source.org_id} / site: {source.site_id}",
-            f"Lab organization: {lab.org_id} / site: {lab.site_id}",
-            *(f"Selected: {item.label}" for item in selected),
+            f"Source organization: {self.scope.source.org_id} / site: {self.scope.source.site_id}",
+            f"Lab organization: {self.scope.destination.org_id} / site: {self.scope.destination.site_id}",
+            *(f"Selected: {item.label}" for item in selection.selected),
             *(f"Requested: {labels[key]}" for key in components),
-            *self._counts(selected),
-            *self._models(selected),
+            *capacity.counts(),
+            *capacity.models(),
             "The model counts do not verify roles, port capacity, availability, or connectivity.",
             "This report does not copy settings, assign devices, or authorize changes.",
         ]
-        LOGGER.debug("Compared %d devices for %d requested components.", len(selected), len(components))
+        LOGGER.debug("Compared %d devices for %d requested components.", len(selection.selected), len(components))
         return tuple(lines)
 
-    def _counts(self, selected: tuple[Device, ...]) -> tuple[str, ...]:
+
+@dataclass(frozen=True, slots=True, repr=False)
+class DeviceCapacity:
+    """Compare the selected inventory without inferring a physical device mapping."""
+
+    selected: tuple[Device, ...]
+    lab: tuple[Device, ...]
+
+    def counts(self) -> tuple[str, ...]:
         """Count each selected ID once even when its type is also selected."""
-        requested = Counter(item.device_type for item in selected)
+        requested = Counter(item.device_type for item in self.selected)
         lab = Counter(item.device_type for item in self.lab)
         return tuple(
             f"{kind}: requested {count}, lab {lab[kind]}, shortage {max(0, count - lab[kind])}"
             for kind, count in sorted(requested.items())
         )
 
-    def _models(self, selected: tuple[Device, ...]) -> tuple[str, ...]:
+    def models(self) -> tuple[str, ...]:
         """Show alternate lab models only for requested types. Never pair devices by position."""
-        types = {device.device_type for device in selected}
-        requested = Counter((device.device_type, device.model) for device in selected)
+        types = {device.device_type for device in self.selected}
+        requested = Counter((device.device_type, device.model) for device in self.selected)
         lab = Counter((device.device_type, device.model) for device in self.lab if device.device_type in types)
         keys = sorted(requested.keys() | lab.keys(), key=lambda pair: (pair[0], pair[1] or ""))
         return tuple(

@@ -113,7 +113,7 @@ description: "Tasks for the campus fabric clone"
 - [ ] T034 Run focused unit, integration, contract, and browser tests and the applicable local gates from `.github/copilot-instructions.md`.
 - [ ] T035 Run the Spec Kit consistency analysis against `spec.md`, `plan.md`, and `tasks.md`.
 - [ ] T036 Commit the verified feature, push the branch, and inspect remote CI. Require a reviewed lab target and exact confirmation for each live change.
-- [ ] T037 Divide the discovery and address modules so their structures meet the repository limits before integration.
+- [X] T037 Divide the discovery and address modules so their structures meet the repository limits before integration.
 
 ## Dependencies and Execution Order
 

@@ -61,11 +61,11 @@ class LabPreview:
         """Return all translations or refuse the entire preview."""
         LOGGER.info("Checking the supplied source prefixes and protected lab routes.")
         try:
-            requests = cls._requests(sources, pool, protected)
+            requests = LabInputs.requests(sources, pool, protected)
             planner = AddressPlanningComposition.batch_mapping_planner()
             mappings = planner.plan(requests, "operator-supplied")
             prefixes = tuple((item.source, item.destination) for item in mappings)
-            translated = cls._hosts(hosts, prefixes)
+            translated = LabInputs.translate_hosts(hosts, prefixes)
         except AddressPoolExhaustedError:
             message = "The lab pool has no free block for a source prefix. Select a larger pool."
         except PreviewError:
@@ -77,6 +77,10 @@ class LabPreview:
             return cls(prefixes, translated)
         LOGGER.error("The manual lab address preview failed validation.")
         raise PreviewError(message)
+
+
+class LabInputs:
+    """Validate operator input independently of the immutable address proposal."""
 
     @staticmethod
     def _items(text: str, limit: int) -> tuple[str, ...]:
@@ -99,13 +103,13 @@ class LabPreview:
         return pool, exclusions
 
     @classmethod
-    def _requests(cls, sources: str, pool: str, protected: str) -> tuple[LabAddressRequest, ...]:
+    def requests(cls, sources: str, pool: str, protected: str) -> tuple[LabAddressRequest, ...]:
         """Use one family so that the allocator never ignores an entered exclusion."""
         pool, exclusions = cls.pool_inputs(pool, protected)
         return tuple(LabAddressRequest(item, pool, "lab", exclusions) for item in cls._items(sources, 32))
 
     @classmethod
-    def _hosts(cls, hosts: str, prefixes: tuple[tuple[str, str], ...]) -> tuple[tuple[str, str], ...]:
+    def translate_hosts(cls, hosts: str, prefixes: tuple[tuple[str, str], ...]) -> tuple[tuple[str, str], ...]:
         """Preserve address order and use the unique mapping that contains each host."""
         if hosts == "":
             return ()

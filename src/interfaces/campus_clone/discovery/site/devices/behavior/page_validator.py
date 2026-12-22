@@ -20,17 +20,37 @@ class DevicePageValidator:
 
     def validate_page(self, response: object, site_id: str, page_number: int, page_size: int) -> PageResult:
         """Return the validated page. Raise SiteDeviceInventoryError for any missing or inconsistent evidence."""
-        LOGGER.info("Validating device page %d.", page_number)
-        ResponseStatusRules.require_success(response)  # Reject every status other than HTTP 200
-        metadata = HeaderRules.read_metadata(response)  # Read the paging headers, failing closed when missing
-        self._require_requested_paging(metadata, page_number, page_size)  # Reject a page or size that differs
-        entries = self._require_entry_list(getattr(response, "data", None))  # Reject a body that is not a list
-        self._require_entry_count(metadata, page_number, page_size, len(entries))  # Reject a short or long page
+        metadata, entries = DevicePage.read(response, page_number, page_size)
+        DevicePage.require_entry_count(metadata, page_number, page_size, len(entries))
         records = tuple(
             self.parse_entry(entry, site_id, position) for position, entry in enumerate(entries, start=1)
         )  # Convert each entry in order, stopping at the first malformed one
         LOGGER.debug("Validated %d device entries on page %d", len(records), page_number)  # Log the accepted count
         return PageResult(metadata=metadata, records=records)
+
+    def parse_entry(self, entry: object, site_id: str, position: int) -> DeviceRecord:
+        """Reject foreign devices and invalid model codes before the private worker sends any rows."""
+        if not isinstance(entry, Mapping):  # Each entry must be one JSON object
+            raise SiteDeviceInventoryError(f"device entry {position} must be an object")
+        device_id = FieldRules.require_uuid(f"device entry {position} id", entry.get("id"))
+        entry_site_id = FieldRules.require_uuid(f"device entry {position} site_id", entry.get("site_id"))
+        if entry_site_id.lower() != site_id.lower():
+            raise SiteDeviceInventoryError(f"device entry {position} names a different site")
+        device_type = FieldRules.require_device_type(f"device entry {position} type", entry.get("type"))
+        return DeviceRecord(device_id, entry_site_id, device_type, FieldRules.optional_model(entry.get("model")))
+
+
+class DevicePage:
+    """Check response boundaries before the selected device projection receives any records."""
+
+    @classmethod
+    def read(cls, response: object, page_number: int, page_size: int) -> tuple[PageMetadata, list[object]]:
+        """Require the exact requested page before using its total or limit."""
+        LOGGER.info("Validating device page %d.", page_number)
+        ResponseStatusRules.require_success(response)  # Reject every status other than HTTP 200
+        metadata = HeaderRules.read_metadata(response)  # Read the paging headers, failing closed when missing
+        cls._require_requested_paging(metadata, page_number, page_size)
+        return metadata, cls._require_entry_list(getattr(response, "data", None))
 
     @staticmethod
     def _require_requested_paging(metadata: PageMetadata, page_number: int, page_size: int) -> None:
@@ -52,24 +72,13 @@ class DevicePageValidator:
         return data
 
     @staticmethod
-    def _require_entry_count(metadata: PageMetadata, page_number: int, page_size: int, count: int) -> None:
+    def require_entry_count(metadata: PageMetadata, page_number: int, page_size: int, count: int) -> None:
         """Require the exact entry count that the total and the page position imply."""
         expected = expected_records_on_page(metadata.total, page_size, page_number)  # Count implied by the headers
         if count != expected:  # A short page is incomplete, and a long page is inconsistent
             raise SiteDeviceInventoryError(
                 f"page {page_number} holds {count} device entries but the paging headers imply {expected}"
             )
-
-    def parse_entry(self, entry: object, site_id: str, position: int) -> DeviceRecord:
-        """Reject foreign devices and invalid model codes before the private worker sends any rows."""
-        if not isinstance(entry, Mapping):  # Each entry must be one JSON object
-            raise SiteDeviceInventoryError(f"device entry {position} must be an object")
-        device_id = FieldRules.require_uuid(f"device entry {position} id", entry.get("id"))  # Identify the device
-        entry_site_id = FieldRules.require_uuid(f"device entry {position} site_id", entry.get("site_id"))  # Check site
-        if entry_site_id.lower() != site_id.lower():  # A different site means the entry is not ours
-            raise SiteDeviceInventoryError(f"device entry {position} names a different site")
-        device_type = FieldRules.require_device_type(f"device entry {position} type", entry.get("type"))  # Keep type
-        return DeviceRecord(device_id, entry_site_id, device_type, FieldRules.optional_model(entry.get("model")))
 
 
 class ConfigurationPage(DevicePageValidator):

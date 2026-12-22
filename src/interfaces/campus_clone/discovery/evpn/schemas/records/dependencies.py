@@ -114,19 +114,20 @@ class FabricDependencies:
         """Reject omitted, extra, duplicated, or incorrectly assigned switches."""
         if not isinstance(raw, dict) or set(raw) != topologies:
             raise ValueError("The link evidence does not match the listed topologies.")
-        remaining = expected.copy()
-        groups = []
-        for key in sorted(topologies):
-            members = cls._members(raw[key])
+        result = cls(tuple((key, cls._members(raw[key])) for key in sorted(topologies)))
+        result._verify(expected.copy(), unmatched)
+        return result
+
+    def _verify(self, remaining: dict[str, tuple[str, str]], unmatched: int) -> None:
+        """Consume each expected role exactly once across all topologies."""
+        for key, members in self.groups:
             for member in members:
                 if member.device is None:
                     unmatched -= 1
                 elif remaining.pop(member.device, None) != (key, member.role):
                     raise ValueError("EVPN link evidence conflicts with the switch inventory.")
-            groups.append((key, members))
         if remaining or unmatched:
             raise ValueError("Incomplete EVPN membership evidence.")
-        return cls(tuple(groups))
 
     def lines(self, topology: str, selected: set[str]) -> tuple[str, ...]:
         """Limit the detailed report to the one topology that supplies the address map."""

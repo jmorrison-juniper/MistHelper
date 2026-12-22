@@ -98,6 +98,12 @@ class RecordRules:
         first_index = (page_number - 1) * page_size
         return min(page_size, total - first_index)
 
+    @classmethod
+    def checked_ids(cls, ordered: tuple[InventoryPage, ...]) -> tuple[str, ...]:
+        """Require a full page sequence before accepting any identities."""
+        cls.require_counts(ordered)
+        return cls.require_unique_ids(ordered)
+
     @staticmethod
     def require_unique_ids(ordered: tuple[InventoryPage, ...]) -> tuple[str, ...]:
         """Return ordered identifiers after rejecting duplicates and count mismatches."""
@@ -121,12 +127,11 @@ class InventoryPageValidator:
         """Return checked identifiers or reject inconsistent evidence."""
         LOGGER.info("Validating inventory page evidence")
         ordered = self._ordered_pages(pages)
-        RecordRules.require_counts(ordered)
         result = InventoryResult(
             resource_scope=ordered[0].resource_scope,
             advertised_total=ordered[0].advertised_total,
             page_count=len(ordered),
-            record_ids=RecordRules.require_unique_ids(ordered),
+            record_ids=RecordRules.checked_ids(ordered),
         )
         LOGGER.debug("Validated %d pages and %d records", result.page_count, len(result.record_ids))
         return result

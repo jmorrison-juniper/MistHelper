@@ -26,15 +26,24 @@ class AddressBlock:
     def __post_init__(self) -> None:
         """Validate every construction path before the block can be used."""
         cidr = self.cidr
-        collision_domain = self.collision_domain
         if not isinstance(cidr, str):
             raise AddressValidationError("CIDR must be text")
+        self._require_domain(self.collision_domain)
+        self._require_network(cidr)
+
+    @staticmethod
+    def _require_domain(collision_domain: str) -> None:
+        """Reject ambiguous scope keys before comparing any address blocks."""
         if not isinstance(collision_domain, str) or not collision_domain.strip():
             raise AddressValidationError("Collision domain must be nonblank text")
         if not collision_domain.isprintable():
             raise AddressValidationError("Collision domain must contain printable text")
         if collision_domain != collision_domain.strip():  # Keep the domain key exact
             raise AddressValidationError("Collision domain must not have surrounding spaces")
+
+    @staticmethod
+    def _require_network(cidr: str) -> None:
+        """Require an exact network boundary and canonical spelling."""
         network: ipaddress.IPv4Network | ipaddress.IPv6Network | None
         try:
             network = ipaddress.ip_network(cidr, strict=True)  # Reject host bits and bare addresses
