@@ -138,6 +138,8 @@ Disable automatic retries and redirects. Verify a new identifier and an unambigu
 Read the new resource and compare its supported settings with the reviewed settings. Never delete or repair a conflicting resource automatically.
 
 The first operation copies one directly assigned switch template with matching derived evidence.
+Compare each supplied derived setting with the organization record before review and again before submission.
+Allow an ID-only projection. Reject any added or contradictory setting, including a difference in JSON type.
 Require separate source and destination organizations and sites under one selected MSP.
 Use a new `lab-` name. Translate only supported fields through the same address planner as the preview.
 Read the destination organization networks with fresh MSP and organization checks for each page.
@@ -188,3 +190,12 @@ Bind the browser form to the original login, both sites, and both inventories.
 Repeat both reads before the report. Reject a changed inventory, duplicate ID, unknown choice, or incomplete reply.
 Report each selected ID, requested component, lab count by selected type, and shortage.
 Counts do not prove model compatibility, availability, or safe attachment. Do not accept confirmation or submit changes here.
+
+### Template references in the device report
+
+If the operator selects switch or gateway templates, read `templates` once per site after validating the choices.
+Show all four families for context. Keep missing fields, null values, and direct identifiers distinct.
+Show empty derived lists separately from unavailable router evidence.
+Report direct identifiers absent from the derived list without changing either list.
+Reject the report if either reply fails validation. Do not treat these observations as a complete configuration or inheritance order.
+Other component selections do not request template evidence.

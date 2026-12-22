@@ -10,10 +10,11 @@ from typing import Protocol, runtime_checkable
 from src.interfaces.campus_clone.cli.requests.directory import Choices, DirectoryPage
 from src.interfaces.campus_clone.cli.requests.review import SwitchDisplay
 from src.interfaces.campus_clone.cli.validation import ChoiceValidator
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import CampusScope, DeviceSurvey
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.templates import TemplateReport
 from src.interfaces.campus_clone.discovery.site.devices.rules.field_rules import FieldRules
-from src.interfaces.campus_clone.domain.device_selection import Device
+from src.interfaces.campus_clone.domain.device_selection import Device, DeviceRequest
 from src.interfaces.campus_clone.domain.selection import SiteScope
-from src.interfaces.campus_clone.inventory.selection import CampusScope, DeviceSurvey
 from src.interfaces.campus_clone.planning.addressing.placement.preview import PreviewError
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows
 from src.mist.access.auth.operator.worker.campus.staging.commands import SwitchCommand
@@ -148,6 +149,30 @@ class SwitchFlow:
         source = self._devices(scope.msp, scope.source)
         lab = self._devices(scope.msp, scope.destination)
         return DeviceSurvey(scope, source, lab)
+
+    def compare(
+        self, survey: DeviceSurvey, request: DeviceRequest, components: tuple[str, ...], labels: dict[str, str]
+    ) -> tuple[str, ...]:
+        """Validate the choices before requesting any additional private observations."""
+        counts = survey.report(request, components, labels)
+        if not {"switch_templates", "gateway_templates"}.intersection(components):
+            return counts
+        scope = survey.scope
+        source = self._templates(scope.msp, scope.source, "Source")
+        lab = self._templates(scope.msp, scope.destination, "Lab")
+        return (*counts, *source, *lab, "These IDs do not establish inheritance order or complete settings.")
+
+    def _templates(self, msp: str, site: SiteScope, side: str) -> tuple[str, ...]:
+        """Do not release either site's references if the other read fails."""
+        scope = {"msp_id": msp, "org_id": site.org_id, "site_id": site.site_id}
+        message: dict[str, object] = {"op": "campus", "name": "templates", "args": scope}
+        CampusRequest.parse(message)
+        reply = self._send(message)
+        try:
+            return TemplateReport.parse(reply).lines(side)
+        except (ValueError, TypeError, RecursionError):
+            LOGGER.error("Cannot verify the %s template evidence.", side)
+            raise PreviewError(f"{side} template references are unavailable. Check the site and MSP access.") from None
 
     def _devices(self, msp: str, site: SiteScope) -> tuple[Device, ...]:
         """Validate the bounded projection again before displaying worker data."""

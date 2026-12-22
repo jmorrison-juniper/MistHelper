@@ -65,6 +65,8 @@ This does not verify a common MSP, read site settings, or authorize a change.
 5. Select **Check both lists again and compare devices**.
 
 The report shows requested components and device shortages by type. It cannot authorize a change.
+Select **Switch templates** or **Gateway templates** to compare direct and derived template IDs at both sites.
+The report identifies differences without changing either site. It does not determine inheritance order.
 See [the device comparison limits](../cli-reference.md#compare-devices).
 
 ### Review one unattached switch template

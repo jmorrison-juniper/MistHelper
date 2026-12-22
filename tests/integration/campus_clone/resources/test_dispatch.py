@@ -1,6 +1,7 @@
 """Use a private child process to exercise the CLI, session gate, and single-use switch command."""
 
 import json
+import subprocess
 import sys
 from dataclasses import asdict
 from datetime import timedelta
@@ -31,10 +32,11 @@ from unittest.mock import Mock
 out, sys.stdout = sys.stdout, sys.stderr
 from tests.unit.mist_access_auth_operator.worker.fake_mist_http import install_network_block
 install_network_block()
-from tests.integration.campus_clone.resources.test_switch_staging import Cloud, BackupAccess
+from tests.support.campus.cloud import CampusTransport
+from src.operations.execution.firmware_policy.recovery.backup import BackupAccess
 from src.mist.access.auth.operator.worker import worker
 folder = Path(sys.argv[1])
-cloud = Cloud(folder.parent.parent)
+cloud = CampusTransport()
 cloud.session.get_cloud.return_value = "api.mist.com"
 worker.login_operator_session = Mock(return_value=SimpleNamespace(reason=worker.REASON_AUTHENTICATED))
 owner = "S-1-5-21-1"
@@ -52,6 +54,20 @@ sys.exit(worker.run_stdio_worker(cloud.session, sys.stdin, send, export_director
 def private_client(identifier: str, _email: str, directory: Path) -> WorkerClient:
     """Keep the parent transport and replace only the child login and Mist responses."""
     return WorkerClient(identifier, command=[sys.executable, "-c", CHILD, str(directory)], export_directory=directory)
+
+
+def test_generic_worker_defers_optional_work_until_requested() -> None:
+    """Keep switch planning and CSV export outside the private login deadline."""
+    script = """
+import sys
+from src.mist.access.auth.operator.worker.worker import OperatorWorker
+worker = OperatorWorker(None)
+optional = {'src.mist.access.auth.operator.worker.campus.staging', 'src.foundation.support.utils.rate_limiting',
+            'src.operations.exporting.export.data_exporter', 'web_portal.services.data_browser'}
+print('startup:', sorted(optional.intersection(sys.modules)))
+"""
+    child = subprocess.run([sys.executable, "-c", script], check=True, capture_output=True, text=True, timeout=60)
+    assert child.stdout.strip().splitlines()[-1] == "startup: []"
 
 
 def test_worker_gate(tmp_path: Path) -> None:
@@ -188,6 +204,9 @@ def test_cli_device_request(tmp_path: Path, capsys: pytest.CaptureFixture[str], 
         assert "gateway: requested 1, lab 0, shortage 1" in output
         assert "switch: requested 1, lab 1, shortage 0" in output
         assert "Routing, BGP, and BFD" in output and staging.OTHER in output
+        assert f"Source switch template: direct {staging.FLOOR}. Derived: {staging.FLOOR}." in output
+        assert f"Lab site template: direct missing. Derived: {staging.NEW}." in output
+        assert "Lab router template: direct missing. Derived: unavailable." in output
     assert not (tmp_path / "operator_exports" / ".campus").exists()
 
 

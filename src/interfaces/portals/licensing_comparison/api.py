@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = ("src.foundation.support.utils.rate_limiting",)  # Load the numeric backend at the first paced read.
+
 import logging
 import re
 import time

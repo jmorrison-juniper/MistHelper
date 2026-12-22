@@ -27,9 +27,11 @@ description: "Tasks for the campus fabric clone"
 **Independent test**: Create a plan through each interface with simulated organizations. Verify zero writes.
 
 - [X] T011 [P] [US1] Test MSP selection, site membership, pagination, missing permissions, and source read-only behavior in `tests/integration/test_campus_clone_selection.py` and `tests/integration/campus_clone/resources/test_scoped_reads.py`. Worker dispatch remains part of T010.
-- [ ] T012 [P] [US1] Test CLI review, end-of-file handling, and cancellation in `tests/unit/campus_clone/test_cli.py`.
-- [ ] T013 [P] [US1] Test portal selection, review, authorization, and stable controls in `tests/e2e/web_portal/test_campus_clone.py`.
-- [X] T047 [US1] Compare both device lists through the selected MSP in `src/interfaces/campus_clone/inventory/`. Test device and component choices, stale evidence, and cancellation in the CLI and portal. Keep selection separate from creation.
+- [X] T012 [P] [US1] Test CLI review, end-of-file handling, and cancellation in `tests/unit/campus_clone/cli/`, `tests/integration/campus_clone/test_preview_cli.py`, and `tests/integration/campus_clone/resources/test_dispatch.py`.
+- [X] T013 [P] [US1] Test portal selection, review, authorization, and stable controls in `tests/e2e/web_portal/test_campus_clone.py`.
+- [X] T047 [US1] Compare both device lists through the selected MSP in `src/interfaces/campus_clone/discovery/inventory_pages/resources/selection.py`. Test device and component choices, stale evidence, and cancellation in the CLI and portal. Keep selection separate from creation.
+- [X] T048 [US1] Report direct and derived template references at both sites in `src/interfaces/campus_clone/discovery/inventory_pages/resources/templates.py`. Test unavailable evidence, invalid replies, and both interfaces. Keep template discovery read only.
+- [X] T050 [US1] Keep optional campus and export dependencies outside the private login deadline. Check cold startup, device cancellation, and licensing exports in separate processes.
 - [ ] T014 [US1] Implement source and destination inventory and dependency collection in `src/interfaces/campus_clone/discovery/`.
 - [ ] T015 [US1] Implement read-only plan construction in `src/interfaces/campus_clone/planning/`.
 - [X] T043 [US1] Select two organizations and their sites for the manual preview in `src/interfaces/campus_clone/cli/requests/directory.py` and `web_portal/routes/campus_clone/`. Test fresh membership, expiry, cancellation, and both displays.
@@ -48,6 +50,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T038 [US2] Test and implement one unattached switch template under `src/mist/access/auth/operator/worker/campus/staging/`. Bind the translated settings to both sites and fresh inventory.
 - [X] T039 [US2] Connect the private switch review to both interfaces through the original operator worker. Test both interfaces with isolated child processes.
 - [X] T044 [US2] Protect destination switch template subnets in `src/mist/access/auth/operator/worker/campus/staging/inventory.py`. Test direct and inherited templates, changed evidence, and incomplete reads in `tests/integration/campus_clone/resources/test_switch_staging.py`.
+- [X] T049 [US2] Refuse contradictory derived source settings in `src/mist/access/auth/operator/worker/campus/staging/inventory.py` before review and submission. Test partial and changed settings.
 - [X] T041 [US2] Bind a single switch review to one private worker in `src/mist/access/auth/operator/worker/campus/staging/commands.py`. Test JSON transport, cancellation, replacement, and status after restart.
 - [X] T042 [US2] Exclude destination organization networks in `src/mist/access/auth/operator/worker/campus/staging/inventory.py`. Test changed networks, access, incomplete pages, unsupported records, and exhausted pools.
 - [X] T023 [US2] Add exact `CONFIRM` and source and destination review to the CLI and portal under `src/interfaces/campus_clone/` and `web_portal/`.
@@ -59,7 +62,7 @@ description: "Tasks for the campus fabric clone"
 **Independent test**: Translate a simulated dual-router fabric and compare its topology and policy references with the source.
 
 - [X] T024 [P] [US3] Test IPv4 and IPv6 pools, overlaps, exhaustion, protected routes, and deterministic mappings in `tests/unit/campus_clone/domain/test_address_mapping.py` and `tests/unit/campus_clone/planning/test_address_allocation.py`.
-- [ ] T025 [P] [US3] Test templates, device mappings, BGP, BFD, policy references, and unsupported fields in `tests/integration/campus_clone/test_fabric_mapping.py`.
+- [X] T025 [P] [US3] Test templates, device mappings, BGP, BFD, policy references, and unsupported fields in `tests/integration/campus_clone/test_fabric_mapping.py`.
 - [X] T026 [US3] Define address mappings in `src/interfaces/campus_clone/domain/addressing/mapping.py`, following [data-model.md](design/data-model.md) for `AddressMapping.source`, `AddressMapping.destination`, `AddressMapping.collision_domain`, and `AddressMapping.provenance`.
 - [X] T027 [US3] Implement address planning and conflict checks in `src/interfaces/campus_clone/planning/addressing/`.
 - [ ] T028 [US3] Implement verified fabric, template, network, routing, and policy transformations in `src/interfaces/campus_clone/planning/`.

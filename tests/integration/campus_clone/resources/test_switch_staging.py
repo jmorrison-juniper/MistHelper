@@ -14,27 +14,36 @@ from uuid import UUID
 
 import pytest
 import requests
-from mistapi import APISession
 from mistapi.__api_request import APIRequest
 
 from src.interfaces.campus_clone.cli.requests.review import SwitchDisplay
 from src.interfaces.campus_clone.domain.selection import SiteScope
-from src.mist.access.auth.operator.identity.identity import OperatorIdentity
 from src.mist.access.auth.operator.worker.campus.staging import SwitchStaging
 from src.mist.access.auth.operator.worker.campus.staging.commands import SwitchCommands
 from src.mist.access.auth.operator.worker.campus.staging.history import SwitchHistory
 from src.mist.access.auth.operator.worker.campus.staging.schema import Allocation, SwitchRequest
 from src.operations.execution.firmware_policy.recovery.backup import BackupAccess
+from tests.support.campus.cloud import (
+    DESTINATION,
+    EAST,
+    FLOOR,
+    LAB,
+    LAB_DERIVED,
+    LAB_NETWORKS,
+    MSP,
+    NEW,
+    OTHER,
+    PROD,
+    TRANSLATED,
+    USER,
+    WEST,
+    CampusTransport,
+)
 
-USER, MSP, PROD, WEST, LAB, EAST, FLOOR, NEW, OTHER = (str(UUID(int=index)) for index in range(1, 10))
 SOURCE = SiteScope(PROD, WEST)
 TARGET = SiteScope(LAB, EAST)
 POOL = Allocation("10.0.0.0/24", "172.20.0.0/22", "172.20.0.0/24")
 REQUEST = SwitchRequest(MSP, SOURCE, TARGET, "lab-floor", POOL)
-DESTINATION = f"/api/v1/orgs/{LAB}/networktemplates"
-LAB_NETWORKS = f"/api/v1/orgs/{LAB}/networks"
-LAB_DERIVED = f"/api/v1/sites/{EAST}/networktemplates/derived"
-TRANSLATED = {"name": "lab-floor", "networks": {"users": {"vlan_id": 40, "subnet": "172.20.1.0/24"}}}
 
 
 @pytest.fixture(autouse=True)
@@ -47,67 +56,13 @@ def private_acl(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(BackupAccess, "windows_document", Mock(return_value=document))
 
 
-class Cloud:
-    """Keep two organizations, one assignment, and an independent destination inventory."""
+class Cloud(CampusTransport):
+    """Add a local planner for tests that do not start a worker."""
 
     def __init__(self, directory: Path) -> None:
-        """Use the real SDK functions and replace only their transport."""
-        self.session = Mock(spec=APISession)
-        self.session._session = requests.Session()
-        self.session._MAX_429_RETRIES = 3
-        self.session.mist_get.side_effect = self.read
-        self.session.mist_post.side_effect = self.create
-        self.identity = OperatorIdentity(USER, "operator@example.invalid", {}, True)
-        self.grant = {"scope": "msp", "msp_id": MSP, "role": "admin"}
-        self.detail = {"id": FLOOR, "org_id": PROD, "name": "floor"}
-        self.detail["networks"] = {"users": {"vlan_id": 40, "subnet": "10.0.0.0/24"}}
-        self.target: list[dict[str, object]] = []
-        self.networks: list[dict[str, object]] = []
-        self.lab_site = {"id": EAST, "org_id": LAB}
-        self.derived = [{"id": FLOOR, "org_id": PROD}]
-        self.lab_derived: list[dict[str, object]] = []
-        self.devices = {
-            WEST: [{"id": FLOOR, "site_id": WEST, "type": "switch"}, {"id": OTHER, "site_id": WEST, "type": "gateway"}],
-            EAST: [{"id": NEW, "site_id": EAST, "type": "switch"}],
-        }
-        self.paths: list[str] = []
+        """Bind the fixture to the test directory and the synthetic operator."""
+        super().__init__()
         self.staging = SwitchStaging(self.session, self.identity, directory)
-
-    def read(self, uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
-        """Refuse any path outside the selected MSP and both sites."""
-        self.paths.append(uri)
-        profile = {"id": self.identity.mist_user_id, "email": self.identity.email, "privileges": [self.grant]}
-        rows = {
-            "/api/v1/self": profile,
-            f"/api/v1/msps/{MSP}/orgs": [
-                {"id": PROD, "msp_id": MSP, "name": "Production"},
-                {"id": LAB, "msp_id": MSP, "name": "Test"},
-            ],
-            f"/api/v1/orgs/{PROD}/sites": [{"id": WEST, "org_id": PROD, "name": "West"}],
-            f"/api/v1/orgs/{LAB}/sites": [{"id": EAST, "org_id": LAB, "name": "East"}],
-            f"/api/v1/sites/{WEST}": {"id": WEST, "org_id": PROD, "networktemplate_id": FLOOR},
-            f"/api/v1/sites/{EAST}": self.lab_site,
-            **{f"/api/v1/sites/{site}/devices": devices for site, devices in self.devices.items()},
-            f"/api/v1/sites/{WEST}/networktemplates/derived": self.derived,
-            f"/api/v1/orgs/{PROD}/networktemplates/{FLOOR}": self.detail,
-            DESTINATION: self.target,
-            LAB_NETWORKS: self.networks,
-            LAB_DERIVED: self.lab_derived,
-            **{f"{DESTINATION}/{row['id']}": row for row in self.target},
-        }
-        data = rows[uri]
-        total = len(data) if isinstance(data, list) else 1
-        headers = {"X-Page-Page": "1", "X-Page-Limit": (query or {}).get("limit", "100"), "X-Page-Total": str(total)}
-        return SimpleNamespace(status_code=200, proxy_error=False, headers=headers, data=data, next=None)
-
-    def create(self, uri: str, body: dict[str, object]) -> SimpleNamespace:
-        """Prove that a single POST uses the translated body and never attaches a device."""
-        assert self.paths[-1] == uri == DESTINATION
-        assert self.session._MAX_429_RETRIES == self.session._session.max_redirects == 0
-        assert body == TRANSLATED
-        row = {"org_id": LAB, "id": NEW, **body}
-        self.target.append(row)
-        return SimpleNamespace(status_code=200, proxy_error=False, data=row, next=None)
 
 
 def test_one_unattached_template(caplog: pytest.LogCaptureFixture, tmp_path: Path) -> None:
@@ -129,6 +84,32 @@ def test_one_unattached_template(caplog: pytest.LogCaptureFixture, tmp_path: Pat
     assert cloud.session._MAX_429_RETRIES == 3 and cloud.session._session.max_redirects == 30
     assert {method[0] for method in cloud.session.method_calls} == {"mist_get", "mist_post"}
     assert all(value not in caplog.text for value in (MSP, USER, WEST, LAB, FLOOR, "172.20.", "lab-floor"))
+
+
+@pytest.mark.parametrize("change", [{"networks": {}}, {"name": "different"}, {"other": True}])
+def test_source_projection_conflict_prevents_review_and_submission(tmp_path: Path, change: dict[str, object]) -> None:
+    """Refuse a contradictory setting even if the template ID stays the same."""
+    cloud = Cloud(tmp_path)
+    cloud.derived[0].update({"site_id": WEST, "name": "floor"})
+    review = cloud.staging.prepare(REQUEST)
+    cloud.derived[0].update(change)
+    assert cloud.staging.apply(review, "CONFIRM") == "blocked"
+    with pytest.raises(ValueError, match="Check the MSP"):
+        cloud.staging.prepare(REQUEST)
+    cloud.session.mist_post.assert_not_called()
+
+
+def test_source_projection_compares_json_types_and_presence(tmp_path: Path) -> None:
+    """A changed projection needs another review even when JSON numbers compare equal in Python."""
+    cloud = Cloud(tmp_path)
+    review = cloud.staging.prepare(REQUEST)
+    cloud.derived[0]["networks"] = cloud.detail["networks"]
+    assert cloud.staging.apply(review, "CONFIRM") == "blocked"
+    cloud.staging.prepare(REQUEST)
+    cloud.derived[0]["networks"] = {"users": {"vlan_id": 40.0, "subnet": "10.0.0.0/24"}}
+    with pytest.raises(ValueError, match="Check the MSP"):
+        cloud.staging.prepare(REQUEST)
+    cloud.session.mist_post.assert_not_called()
 
 
 @pytest.mark.parametrize("case", ["same-org", "same-site", "path", "name", "empty", "none"])

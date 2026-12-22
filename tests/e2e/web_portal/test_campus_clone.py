@@ -237,6 +237,29 @@ def test_refuse_changed_device_request(
     switch_cloud.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize("component", ["networks", "switch_templates", "gateway_templates"])
+def test_template_scope_failure_withholds_report(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, component: str
+) -> None:
+    """A foreign lab template must block both template reports but not an independent count."""
+    client, _ = operator_client
+    fields = {key: value for key, value in switch_fields().items() if key.endswith(("_org", "_site")) or key == "msp"}
+    fields.update(form_proofs(client.get(PAGE).data))
+    page = client.post(PAGE, data={**fields, "switch": "devices"})
+    proof = re.findall(rb'name="inventory_proof" value="([^"]+)"', page.data)[0].decode()
+    switch_cloud.lab_derived.append({"id": staging.FLOOR, "org_id": staging.PROD})
+    fields.update(inventory_proof=proof, switch="compare", device=staging.FLOOR, component=component)
+    response = client.post(PAGE, data=fields)
+    if component == "networks":
+        assert response.status_code == 200 and b"campus-device-report" in response.data
+        assert not any(path.endswith("/derived") for path in switch_cloud.paths)
+    else:
+        assert response.status_code == 422 and b"campus-device-report" not in response.data
+        assert staging.LAB_DERIVED in switch_cloud.paths and b"Lab template" in response.data
+        assert b"Source switch template:" not in response.data
+    switch_cloud.session.mist_post.assert_not_called()
+
+
 def test_device_browser_selection(
     page: Page, campus_server: str, flask_app: Flask, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -254,10 +277,14 @@ def test_device_browser_selection(
         page.get_by_test_id("campus-devices").click()
         for key in ("device-" + staging.FLOOR, "type-gateway", "component-routing", "component-networks"):
             page.get_by_test_id("campus-" + key).check()
+        page.get_by_test_id("campus-component-gateway_templates").check()
         page.get_by_test_id("campus-compare").click()
         report = page.get_by_test_id("campus-device-report")
         for text in (staging.FLOOR, staging.OTHER, "gateway: requested 1, lab 0, shortage 1", "Routing, BGP, and BFD"):
             expect(report).to_contain_text(text)
+        expect(report).to_contain_text(f"Source gateway template: direct missing. Derived: {staging.OTHER}.")
+        expect(report).to_contain_text("Lab gateway template: direct missing. Derived: none.")
+        expect(report).to_contain_text("These IDs do not establish inheritance order")
         expect(page.get_by_test_id("campus-switch-apply")).to_have_count(0)
     finally:
         service.close(opened.token)

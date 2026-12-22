@@ -6,6 +6,7 @@ from typing import cast
 
 import pytest
 
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.templates import TemplateReport
 from src.interfaces.campus_clone.discovery.site.template_references import (
     SiteTemplateReferenceError,
     SiteTemplateReferenceProjector,
@@ -15,6 +16,71 @@ SITE = "11111111-2222-4333-8444-555555555555"
 ORG = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 GATEWAY = "11111111-2222-4333-8444-666666666666"
 ROUTER = "11111111-2222-4333-8444-777777777777"
+
+
+@pytest.fixture
+def references() -> list[dict[str, object]]:
+    """Include a direct assignment that differs from the observed list."""
+    return [
+        {"field": "gatewaytemplate_id", "state": "present", "id": GATEWAY, "derived_ids": [SITE, ORG]},
+        {"field": "networktemplate_id", "state": "null", "id": None, "derived_ids": []},
+        {"field": "routertemplate_id", "state": "present", "id": ROUTER, "derived_ids": None},
+        {"field": "sitetemplate_id", "state": "missing", "id": None, "derived_ids": [SITE]},
+    ]
+
+
+def test_template_report_distinguishes_unavailable_and_empty(
+    references: list[dict[str, object]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Retain observations without inferring router inheritance or exposing identifiers in logs."""
+    caplog.set_level(logging.DEBUG)
+    result = TemplateReport.parse({"ok": True, "complete": False, "rows": references[::-1]})
+    references[0]["derived_ids"] = []
+    assert result.lines("Source") == (
+        f"Source gateway template: direct {GATEWAY}. Derived: {SITE}, {ORG}.",
+        "Source gateway: the direct ID is absent from the derived list.",
+        "Source switch template: direct null. Derived: none.",
+        f"Source router template: direct {ROUTER}. Derived: unavailable.",
+        f"Source site template: direct missing. Derived: {SITE}.",
+    )
+    assert GATEWAY not in repr(result) and ORG not in caplog.text and ROUTER not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "index,change",
+    [
+        (0, {"field": "routertemplate_id", "derived_ids": None}),
+        (0, {"field": "unknown"}),
+        (0, {"state": "missing"}),
+        (0, {"id": None}),
+        (0, {"id": "private-value"}),
+        (0, {"derived_ids": [ORG, ORG.upper()]}),
+        (0, {"derived_ids": ["private-value"]}),
+        (0, {"derived_ids": None}),
+        (1, {"state": "absent"}),
+        (2, {"derived_ids": []}),
+        (3, {"settings": "private-value"}),
+    ],
+)
+def test_invalid_template_row_blocks_report(
+    references: list[dict[str, object]], index: int, change: dict[str, object]
+) -> None:
+    """Reject a malformed family instead of reporting that it has no templates."""
+    references[index].update(change)
+    with pytest.raises(ValueError) as error:
+        TemplateReport.parse({"ok": True, "complete": False, "rows": references})
+    assert "private-value" not in "".join(traceback.format_exception(error.value))
+
+
+def test_invalid_template_envelope_blocks_report(references: list[dict[str, object]]) -> None:
+    """A partial reply cannot assert completeness, include extra data, or omit a family."""
+    reply = {"ok": True, "complete": False, "rows": references}
+    for change in ({"ok": 1}, {"complete": True}, {"complete": 0}, {"extra": 1}, {"rows": references[1:]}):
+        with pytest.raises(ValueError):
+            TemplateReport.parse({**reply, **change})
+    references[0]["derived_ids"] = [str(index).zfill(36) for index in range(2000)]
+    with pytest.raises(ValueError, match="too large"):
+        TemplateReport.parse(reply)
 
 
 def test_projects_explicit_missing_and_null_references_without_authorizing_writes() -> None:

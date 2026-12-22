@@ -4,6 +4,7 @@ from uuid import UUID
 
 import pytest
 
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import CampusScope, DeviceSurvey
 from src.interfaces.campus_clone.domain.device_selection import (
     Device,
     DeviceRequest,
@@ -11,7 +12,6 @@ from src.interfaces.campus_clone.domain.device_selection import (
     DeviceSelector,
 )
 from src.interfaces.campus_clone.domain.selection import SiteScope
-from src.interfaces.campus_clone.inventory.selection import CampusScope, DeviceSurvey
 from src.interfaces.campus_clone.planning.addressing.placement.preview import PreviewError
 
 INVENTORY = (

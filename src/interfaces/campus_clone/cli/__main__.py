@@ -14,9 +14,9 @@ from src.interfaces.campus_clone.cli.requests.device_selection import DeviceSele
 from src.interfaces.campus_clone.cli.requests.directory import Choices, PreviewDirectory
 from src.interfaces.campus_clone.cli.requests.switch import SwitchFlow, SwitchOutcome
 from src.interfaces.campus_clone.cli.validation import ChoiceValidator, SelectionValidationError
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import CampusScope
 from src.interfaces.campus_clone.domain.device_selection import DeviceRequest, DeviceSelector
 from src.interfaces.campus_clone.domain.selection import SiteScope
-from src.interfaces.campus_clone.inventory.selection import CampusScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import LabPreview, PreviewError
 from src.mist.access.auth.operator.login.clouds import OperatorCloudCatalog
 from src.mist.access.auth.operator.sessions.operator_sessions import OperatorSessionService
@@ -178,7 +178,9 @@ class InventoryConsole:
         if flow.inventory(scope) != survey:
             raise PreviewError("The device inventory changed. Select the sites and devices again.")
         request = DeviceRequest(scope.source.site_id, selection.device_ids, ())
-        for line in survey.report(request, components.components, dict(ComponentSelectionCli.CATEGORIES)):
+        if {"switch_templates", "gateway_templates"}.intersection(components.components):
+            print("Reading direct and derived template IDs at both sites.")
+        for line in flow.compare(survey, request, components.components, dict(ComponentSelectionCli.CATEGORIES)):
             print(line)
 
 

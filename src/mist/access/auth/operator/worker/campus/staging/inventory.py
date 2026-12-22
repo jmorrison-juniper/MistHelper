@@ -61,6 +61,16 @@ class Record:
         return {key: value for key, value in data.items() if key not in metadata}
 
     @classmethod
+    def check_derived(cls, derived: dict[str, object], settings: dict[str, object]) -> str:
+        """Accept a partial projection only if each supplied setting matches the organization record."""
+        supplied = cls.settings(derived)
+        supplied.pop("site_id", None)  # The derived reader already checked the site owner.
+        expected = json.dumps(settings, sort_keys=True, allow_nan=False)
+        if json.dumps({**settings, **supplied}, sort_keys=True, allow_nan=False) != expected:
+            raise ValueError("The derived switch template differs from its organization record.")
+        return json.dumps(supplied, sort_keys=True, allow_nan=False)
+
+    @classmethod
     def translate(cls, original: dict[str, object], name: str, preview: LabPreview) -> str:
         """Use the operator preview rules to build the exact body for one template."""
         LOGGER.info("Translating the assigned switch template.")
@@ -133,12 +143,7 @@ class LabTemplates:
         if set(settings) != {"name", "networks"}:
             raise ValueError("The lab switch template has unsupported settings.")
         TemplateFields.validate(settings, switch=True)
-        supplied = Record.settings(derived)
-        supplied.pop("site_id", None)  # The derived reader already checked the site owner.
-        if json.dumps({**settings, **supplied}, sort_keys=True, allow_nan=False) != json.dumps(
-            settings, sort_keys=True, allow_nan=False
-        ):
-            raise ValueError("The derived switch template differs from its organization record.")
+        Record.check_derived(derived, settings)
         return settings
 
     def require_membership(self, inventory: tuple[tuple[str, str], ...]) -> None:
@@ -217,7 +222,7 @@ class Inventory:
     def collect(self, request: SwitchRequest, require_free: Callable[[SwitchRequest], None]) -> Snapshot:
         """Repeat the same reads for operator review and for the final preflight."""
         LabNetworks.preview(request.allocation)  # Reject invalid inputs before the first cloud request.
-        source, template, original = self._source(request)
+        source, template, original, projection = self._source(request)
         destination, assignment = self.site(request.msp, request.destination)
         self.grants.current(admin_msp=request.msp)
         require_free(request)  # An ambiguous inventory must not hide an unresolved submission.
@@ -229,17 +234,17 @@ class Inventory:
         inventory = self.targets(request)
         templates.require_membership(inventory)
         TemplateNames.require_free("switch", (request.name,), [name for _, name in inventory])
-        review = SwitchReview(request, source, destination, template, preview.prefixes, body, exclusions)
         return Snapshot(
-            review,
+            SwitchReview(request, source, destination, template, preview.prefixes, body, exclusions),
             json.dumps(original, sort_keys=True, allow_nan=False),
+            projection,
             inventory,
             assignment,
             networks.evidence,
             templates.evidence,
         )
 
-    def _source(self, request: SwitchRequest) -> tuple[tuple[str, str], tuple[str, str], dict[str, object]]:
+    def _source(self, request: SwitchRequest) -> tuple[tuple[str, str], tuple[str, str], dict[str, object], str]:
         """Do not flatten unresolved inheritance or trust a stale assignment."""
         scope = request.source
         source, reference = self.site(request.msp, scope)
@@ -250,8 +255,9 @@ class Inventory:
         response = listSiteNetworkTemplatesDerived(self.session, scope.site_id)
         if DerivedTemplateDiscovery.validate_response(response, scope.site_id, scope.org_id) != (identifier,):
             raise ValueError("The source has unresolved switch template dependencies.")
-        LOGGER.debug("Verified one derived switch template.")
         data = self.template(scope, CampusRequest.identifier(identifier))
+        projection = Record.check_derived(response.data[0], Record.settings(data))
         if self.site(request.msp, scope)[1].template_id != identifier:
             raise AccessDenied
-        return source, (identifier, Record.name(data.get("name"))), data
+        LOGGER.debug("Verified one derived switch template and its settings.")
+        return source, (identifier, Record.name(data.get("name"))), data, projection

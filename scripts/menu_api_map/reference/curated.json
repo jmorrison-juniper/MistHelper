@@ -38,7 +38,9 @@
         "api.v1.sites.sites.getSiteInfo",
         "api.v1.sites.devices.listSiteDevices",
         "api.v1.orgs.networks.listOrgNetworks",
+        "api.v1.sites.gatewaytemplates.listSiteGatewayTemplatesDerived",
         "api.v1.sites.networktemplates.listSiteNetworkTemplatesDerived",
+        "api.v1.sites.sitetemplates.listSiteSiteTemplatesDerived",
         "api.v1.orgs.networktemplates.listOrgNetworkTemplates",
         "api.v1.orgs.networktemplates.getOrgNetworkTemplate",
         "api.v1.orgs.networktemplates.createOrgNetworkTemplate"

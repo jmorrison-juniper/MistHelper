@@ -46,6 +46,10 @@ Retain completed attempts for operator inspection. Do not remove them when a ses
 
 ## Project Structure
 
+The inventory reports belong to `discovery.inventory_pages.resources`, not a sixth top-level package.
+The selection logger and `CampusScope` and `DeviceSurvey` module names now use `src.interfaces.campus_clone.discovery.inventory_pages.resources.selection`.
+The former top-level inventory package has no remaining consumers.
+
 The `planning.composition` package keeps the existing composition classes in `__init__.py`.
 The move from `planning/composition.py` preserves the logger name and the `__module__` values.
 The template and application service modules use the same host and subnet translators as the site preview.
@@ -158,6 +162,8 @@ worker. Its result remains incomplete and does not authorize writes.
 5. Implement a read-only plan and both review interfaces. Do not expose an apply control until the write gates pass.
    Read device IDs and types at both sites through the selected MSP. Compare the requested counts with lab counts by type.
    Use the same device resolver and component choices in both interfaces. Repeat the reads before the report.
+   For a template request, read both sites through the private `templates` command after the device check.
+   Separate direct assignments from derived references. Do not infer settings or attachment safety from identifiers.
 6. Start with a new, unattached switch template. Recheck ownership, source settings, and destination inventory before one submission. Verify the new identifier, name, and settings.
    Keep the reviewed object inside one worker. Exchange a single-use reference through the fixed switch command schema.
    Separate the result scope from the allocation so the operator can check a result without the original address inputs.
@@ -167,5 +173,8 @@ worker. Its result remains incomplete and does not authorize writes.
 10. Update operator documentation, generated menu references, and a unique changelog fragment. Run applicable local gates, commit, push, and inspect remote CI.
 
 ## Complexity Tracking
+
+The shared worker must not load the switch planner or the CSV export backends to authenticate an operator.
+Use the Python 3.15 `__lazy_modules__` declaration for the optional modules. Keep the existing login and command deadlines.
 
 The existing broad menu and portal files are integration points, not a reason to expand their existing violations. Record any touched violation and its separate remediation action in the implementation change. No exception permits weakening the destination safety gates.

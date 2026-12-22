@@ -4,8 +4,8 @@ import re
 from dataclasses import dataclass
 from typing import ClassVar
 
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import CampusScope
 from src.interfaces.campus_clone.discovery.site.template_references import SiteTemplateReference
-from src.interfaces.campus_clone.inventory.selection import CampusScope
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -72,6 +72,7 @@ class Snapshot:
 
     review: SwitchReview
     original: str
+    source_projection: str
     inventory: tuple[tuple[str, str], ...]
     assignment: SiteTemplateReference
     networks: tuple[tuple[str, str], ...]
