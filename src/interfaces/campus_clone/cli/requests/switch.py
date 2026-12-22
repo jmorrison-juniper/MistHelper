@@ -10,6 +10,10 @@ from typing import Protocol, runtime_checkable
 from src.interfaces.campus_clone.cli.requests.directory import Choices, DirectoryPage
 from src.interfaces.campus_clone.cli.requests.review import SwitchDisplay
 from src.interfaces.campus_clone.cli.validation import ChoiceValidator
+from src.interfaces.campus_clone.discovery.site.devices.rules.field_rules import FieldRules
+from src.interfaces.campus_clone.domain.device_selection import Device
+from src.interfaces.campus_clone.domain.selection import SiteScope
+from src.interfaces.campus_clone.inventory.selection import CampusScope, DeviceSurvey
 from src.interfaces.campus_clone.planning.addressing.placement.preview import PreviewError
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows
 from src.mist.access.auth.operator.worker.campus.staging.commands import SwitchCommand
@@ -108,18 +112,26 @@ class SwitchFlow:
         LOGGER.debug("Received the campus reply for the original login.")
         return reply
 
+    def _rows(self, name: str, scope: dict[str, str]) -> list[object]:
+        """Do not show a partial inventory when a worker refuses a page."""
+        message: dict[str, object] = {"op": "campus", "name": name, "args": scope}
+        CampusRequest.parse(message)
+        received = self._send(message)
+        if received.get("ok") is not True:
+            raise PreviewError("Mist could not verify the complete list. Check access and the selected scope.")
+        reply = SwitchCommand.fields(received, {"ok", "rows"})
+        CampusRows.bounded(reply)
+        rows = reply["rows"]
+        if not isinstance(rows, list):
+            raise PreviewError("Mist could not verify the complete list.")
+        return rows
+
     def choices(self, **scope: str) -> Choices:
         """Use the explicit MSP grant for organization and site selection."""
         if len(scope) > 2:
             raise PreviewError("Select one MSP and at most one organization per site list.")
         name = ("msps", "organizations", "sites")[len(scope)]
-        message: dict[str, object] = {"op": "campus", "name": name, "args": scope}
-        CampusRequest.parse(message)
-        reply = SwitchCommand.fields(self._send(message), {"ok", "rows"})
-        CampusRows.bounded(reply)
-        rows = reply["rows"]
-        if reply["ok"] is not True or not isinstance(rows, list):
-            raise PreviewError("Mist could not verify the complete list.")
+        rows = self._rows(name, scope)
         records = [SwitchCommand.fields(row, {"id", "name"}) for row in rows]
         validator = ChoiceValidator()
         if name == "msps":
@@ -130,6 +142,25 @@ class SwitchFlow:
             org = scope["org_id"]
             return validator.site_choices([{**row, "org_id": org} for row in records], org)
         return validator.org_choices(records)
+
+    def inventory(self, scope: CampusScope) -> DeviceSurvey:
+        """Use one verified MSP for both lists. Do not use the aggregate preview directory."""
+        source = self._devices(scope.msp, scope.source)
+        lab = self._devices(scope.msp, scope.destination)
+        return DeviceSurvey(scope, source, lab)
+
+    def _devices(self, msp: str, site: SiteScope) -> tuple[Device, ...]:
+        """Validate the bounded projection again before displaying worker data."""
+        rows = self._rows("devices", {"msp_id": msp, "org_id": site.org_id, "site_id": site.site_id})
+        if len(rows) > 200:
+            raise PreviewError("The device list exceeds 200 entries. No partial selection is available.")
+        devices = []
+        for row in rows:
+            record = SwitchCommand.fields(row, {"id", "type"})
+            identifier = CampusRequest.identifier(record["id"])
+            kind = FieldRules.require_device_type("device type", record["type"])
+            devices.append(Device(identifier, kind, site.site_id))
+        return tuple(devices)
 
     def sites(self, msp: str, source: str, destination: str) -> DirectoryPage:
         """Show only the sites of two different organizations in this MSP."""

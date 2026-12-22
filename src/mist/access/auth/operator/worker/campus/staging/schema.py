@@ -5,8 +5,7 @@ from dataclasses import dataclass
 from typing import ClassVar
 
 from src.interfaces.campus_clone.discovery.site.template_references import SiteTemplateReference
-from src.interfaces.campus_clone.domain.selection import SelectionRules, SiteScope
-from src.mist.access.auth.operator.worker.campus.schema import CampusRequest
+from src.interfaces.campus_clone.inventory.selection import CampusScope
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -25,23 +24,14 @@ class Allocation:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
-class SwitchScope:
+class SwitchScope(CampusScope):
     """Identify a private result without asking the operator to retain the address plan."""
 
-    msp: str
-    source: SiteScope
-    destination: SiteScope
     name: str
 
     def __post_init__(self) -> None:
         """Require two different organizations and sites before building any SDK path."""
-        SelectionRules.validate_scope("source", self.source)
-        SelectionRules.validate_scope("destination", self.destination)
-        SelectionRules.require_distinct_scopes(self.source, self.destination)
-        for scope in (self.source, self.destination):
-            for key in (self.msp, scope.org_id, scope.site_id):
-                if CampusRequest.identifier(key) != key:
-                    raise ValueError("Use lowercase campus identifiers.")
+        CampusScope.__post_init__(self)  # A slotted dataclass replaces its class during decoration.
         if not isinstance(self.name, str) or not re.fullmatch(r"lab-[A-Za-z0-9][A-Za-z0-9_-]{0,58}", self.name):
             raise ValueError("Use a new lab- template name.")
 

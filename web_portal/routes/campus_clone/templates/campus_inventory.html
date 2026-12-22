@@ -1,0 +1,42 @@
+{% set inventory = switch.inventory %}
+{% set survey = inventory.survey %}
+{% if inventory.report %}
+<section data-testid="campus-device-report" aria-labelledby="campus-device-title">
+  <h2 id="campus-device-title" class="h4">Device comparison and requested components</h2>
+  {% for line in inventory.report %}<p class="text-break mb-1">{{ line }}</p>{% endfor %}
+</section>
+{% else %}
+<input type="hidden" name="inventory_proof" value="{{ inventory.proof }}">
+<input type="hidden" name="msp" value="{{ survey.scope.msp }}">
+<p>MSP: {{ survey.scope.msp }}</p>
+{% for side, site in [("source", survey.scope.source), ("destination", survey.scope.destination)] %}
+<input type="hidden" name="{{ side }}_org" value="{{ site.org_id }}">
+<input type="hidden" name="{{ side }}_site" value="{{ site.site_id }}">
+<p>{{ side|capitalize }} organization: {{ site.org_id }} / site: {{ site.site_id }}</p>
+{% endfor %}
+<p>Select source devices, device types, or both. The report counts each device once.</p>
+<fieldset class="mb-3">
+  <legend class="h5">Source devices ({{ survey.source|length }})</legend>
+  {% for device in survey.source %}
+  <label class="d-block text-break"><input type="checkbox" name="device" value="{{ device.identifier }}"
+    data-testid="campus-device-{{ device.identifier }}"> {{ device.identifier }} ({{ device.device_type }})</label>
+  {% endfor %}
+</fieldset>
+<fieldset class="mb-3">
+  <legend class="h5">All source devices of a type</legend>
+  {% for kind in survey.types %}
+  <label class="d-block"><input type="checkbox" name="device_type" value="{{ kind }}"
+    data-testid="campus-type-{{ kind }}"> {{ kind }}</label>
+  {% endfor %}
+</fieldset>
+<fieldset class="mb-3">
+  <legend class="h5">Requested components</legend>
+  {% for key, label in inventory.categories %}
+  <label class="d-block"><input type="checkbox" name="component" value="{{ key }}"
+    data-testid="campus-component-{{ key }}"> {{ label }}</label>
+  {% endfor %}
+</fieldset>
+<p>Choose at least one component. This report does not copy settings or change Mist.</p>
+<button class="btn btn-primary" type="submit" name="switch" value="compare"
+        data-testid="campus-compare">Check both lists again and compare devices</button>
+{% endif %}

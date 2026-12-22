@@ -56,12 +56,23 @@ The directory combines MSP grants. It accepts up to 200 organizations and one co
 The portal checks the selections again before it shows their names and identifiers with the result.
 This does not verify a common MSP, read site settings, or authorize a change.
 
+### Compare devices
+
+1. Select **Compare devices, review a lab switch template, or check a result**.
+2. Select an MSP and different source and lab organizations. Select one site in each organization.
+3. Leave the template and address fields empty. Select **Read both device lists**.
+4. Select individual source devices, device types, or both. Select at least one component.
+5. Select **Check both lists again and compare devices**.
+
+The report shows requested components and device shortages by type. It cannot authorize a change.
+See [the device comparison limits](../cli-reference.md#compare-devices).
+
 ### Review one unattached switch template
 
 The separate switch form requires a private operator service with campus commands.
 If the service lacks these commands, the portal offers only the address preview.
 
-1. Select **Review a lab switch template or check a result**.
+1. Select **Compare devices, review a lab switch template, or check a result**.
 2. Select the MSP that manages both organizations. Use its identifier if the name is unavailable.
 3. Select different source and lab organizations. Select one site in each organization.
 4. Enter a new name that starts with `lab-`. Enter the source prefixes, lab pool, and protected prefixes.

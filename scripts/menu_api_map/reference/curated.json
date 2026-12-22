@@ -36,6 +36,7 @@
         "api.v1.msps.orgs.listMspOrgs",
         "api.v1.orgs.sites.listOrgSites",
         "api.v1.sites.sites.getSiteInfo",
+        "api.v1.sites.devices.listSiteDevices",
         "api.v1.orgs.networks.listOrgNetworks",
         "api.v1.sites.networktemplates.listSiteNetworkTemplatesDerived",
         "api.v1.orgs.networktemplates.listOrgNetworkTemplates",

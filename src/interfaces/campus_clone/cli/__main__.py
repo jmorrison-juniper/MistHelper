@@ -9,10 +9,14 @@ import warnings
 from pathlib import Path
 
 from src.foundation.support.utils.input_utils import InputUtils
+from src.interfaces.campus_clone.cli.requests.component_selection import ComponentSelectionCli
+from src.interfaces.campus_clone.cli.requests.device_selection import DeviceSelectionCli
 from src.interfaces.campus_clone.cli.requests.directory import Choices, PreviewDirectory
 from src.interfaces.campus_clone.cli.requests.switch import SwitchFlow, SwitchOutcome
 from src.interfaces.campus_clone.cli.validation import ChoiceValidator, SelectionValidationError
+from src.interfaces.campus_clone.domain.device_selection import DeviceRequest, DeviceSelector
 from src.interfaces.campus_clone.domain.selection import SiteScope
+from src.interfaces.campus_clone.inventory.selection import CampusScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import LabPreview, PreviewError
 from src.mist.access.auth.operator.login.clouds import OperatorCloudCatalog
 from src.mist.access.auth.operator.sessions.operator_sessions import OperatorSessionService
@@ -103,8 +107,9 @@ class CampusConsole:
         directory.require_access()
         print("MSP access verified. Use one IP family. Separate entries with commas. An empty answer cancels.")
         print("Enter sites for preview labels, switch for an unattached lab template, or result for a saved status.")
-        sources = cls.ask("Source prefixes (1 to 32), sites, switch, or result: ")
-        if sources in ("switch", "result"):
+        print("Enter devices for a read-only comparison of source and lab device counts by type.")
+        sources = cls.ask("Source prefixes (1 to 32), sites, devices, switch, or result: ")
+        if sources in ("devices", "switch", "result"):
             SwitchConsole.run(directory, sources, dry_run=dry_run)
             return
         selection = cls.select(directory) if sources == "sites" else ()
@@ -146,11 +151,42 @@ class CampusConsole:
         return LabPreview.build(sources, pool, protected, "" if hosts == "-" else hosts).with_routing(routing)
 
 
+class InventoryConsole:
+    """Use the existing terminal selectors and the same report as the portal."""
+
+    @staticmethod
+    def ask(prompt: str) -> str:
+        """Cancel if the terminal closes while the operator selects devices."""
+        return CampusConsole.ask(prompt)
+
+    @staticmethod
+    def show(text: str) -> None:
+        """Keep device and component prompts on the private terminal."""
+        print(text)
+
+    def compare(self, flow: SwitchFlow, scope: CampusScope) -> None:
+        """Refuse to reinterpret an earlier choice against a changed list."""
+        print("Reading all device types at the source and lab sites.")
+        survey = flow.inventory(scope)
+        selection = DeviceSelectionCli(self, DeviceSelector().resolve).run(scope.source.site_id, survey.source)
+        if not selection.device_ids:
+            raise PreviewError(selection.reason)
+        components = ComponentSelectionCli(self).run()
+        if not components.components:
+            raise PreviewError(components.reason)
+        print("Checking both site inventories again.")
+        if flow.inventory(scope) != survey:
+            raise PreviewError("The device inventory changed. Select the sites and devices again.")
+        request = DeviceRequest(scope.source.site_id, selection.device_ids, ())
+        for line in survey.report(request, components.components, dict(ComponentSelectionCli.CATEGORIES)):
+            print(line)
+
+
 class SwitchConsole:
     """Keep the selected MSP and both sites in scope for one operation."""
 
     @staticmethod
-    def select(flow: SwitchFlow, directory: PreviewDirectory) -> SwitchScope:
+    def select(flow: SwitchFlow, directory: PreviewDirectory) -> CampusScope:
         """Bind both organizations to one verified MSP before reading either site list."""
         choose = CampusConsole.choose
         print("Reading MSP grants for this login.")
@@ -163,14 +199,18 @@ class SwitchConsole:
         sites = flow.sites(msp, source, target).sites
         first = SiteScope(source, choose("Source site", sites[0], directory))
         second = SiteScope(target, choose("Destination lab site", sites[1], directory))
-        name = CampusConsole.ask("Lab switch template name (starts with lab-): ")
-        return SwitchScope(msp, first, second, name)
+        return CampusScope(msp, first, second)
 
     @staticmethod
     def run(directory: PreviewDirectory, operation: str, *, dry_run: bool) -> None:
         """Show the verified proposal before approval. A status read never prepares a submission."""
         flow = SwitchFlow(directory.service, directory.token)
-        scope = SwitchConsole.select(flow, directory)
+        sites = SwitchConsole.select(flow, directory)
+        if operation == "devices":
+            InventoryConsole().compare(flow, sites)
+            return
+        name = CampusConsole.ask("Lab switch template name (starts with lab-): ")
+        scope = SwitchScope(sites.msp, sites.source, sites.destination, name)
         if operation == "switch":
             allocation = Allocation(
                 CampusConsole.ask("Source prefixes (1 to 32): "),

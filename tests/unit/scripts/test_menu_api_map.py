@@ -492,6 +492,7 @@ def test_private_worker_map_only_creates_switch_templates() -> None:
     writes = [line for line in section.splitlines() if line.startswith(("| POST", "| PUT", "| DELETE", "| PATCH"))]
     assert len(writes) == 1 and "createOrgNetworkTemplate" in writes[0]
     assert "listMspOrgs" in section and "listSiteNetworkTemplatesDerived" in section
+    assert "listSiteDevices" in section
 
 
 def test_sdk_index_load_stops_on_malformed_json(tmp_path: Path) -> None:

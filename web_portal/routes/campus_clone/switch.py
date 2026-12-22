@@ -14,6 +14,7 @@ from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.portals.licensing_comparison.export.operator_access.operator_routes import OperatorPortalRuntime
 from src.mist.access.auth.operator.worker.campus.staging.commands import Decision
 from src.mist.access.auth.operator.worker.campus.staging.schema import Allocation, SwitchRequest, SwitchScope
+from web_portal.routes.campus_clone.inventory import InventoryForm, InventoryPage
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -25,6 +26,7 @@ class SwitchPage:
     directory: DirectoryPage | None = None
     review: SwitchDisplay | None = None
     result: str = ""
+    inventory: InventoryPage | None = None
 
 
 class SwitchForm:
@@ -56,6 +58,9 @@ class SwitchForm:
         """Accept only the listed fields, including exactly one CSRF token and login proof."""
         form = request.form
         step = form["switch"]
+        if step in ("devices", "compare"):
+            InventoryForm.validate(step)
+            return step
         orgs = {"msp", "source_org", "destination_org"}
         scope = orgs | {"source_site", "destination_site", "name"}
         address = {"sources", "pool", "protected"}
@@ -82,6 +87,8 @@ class SwitchForm:
     def submit(cls, flow: SwitchFlow, step: str) -> SwitchPage:
         """Never send a browser-supplied template body or operator identifier to the worker."""
         form = request.form
+        if step in ("devices", "compare"):
+            return SwitchPage(inventory=InventoryForm.submit(flow, step))
         if step == "msps":
             return SwitchPage(choices=flow.choices())
         if step == "organizations":
@@ -90,11 +97,7 @@ class SwitchForm:
             sites = flow.sites(form["msp"], form["source_org"], form["destination_org"])
             return SwitchPage(form["msp"], directory=sites)
         if step in ("apply", "cancel"):
-            reference = Decision.parse("cancel", {"reference": form["reference"]}).reference
-            proof = form["review_proof"]
-            if not proof.isascii() or not hmac.compare_digest(proof, cls.proof(flow, reference)):
-                raise PermissionError("Invalid switch proof.")
-            return SwitchPage(result=flow.decide(reference, form["answer"] if step == "apply" else ""))
+            return cls._decision(flow, step)
         source = SiteScope(form["source_org"], form["source_site"])
         lab = SiteScope(form["destination_org"], form["destination_site"])
         scope = SwitchScope(form["msp"], source, lab, form["name"])
@@ -103,3 +106,13 @@ class SwitchForm:
             scope = SwitchRequest(scope.msp, source, lab, scope.name, inputs)
         result = flow.inspect(scope)
         return SwitchPage(result=result) if isinstance(result, str) else SwitchPage(review=result)
+
+    @classmethod
+    def _decision(cls, flow: SwitchFlow, step: str) -> SwitchPage:
+        """Check the original switch proof. A device report cannot authorize a decision."""
+        form = request.form
+        reference = Decision.parse("cancel", {"reference": form["reference"]}).reference
+        proof = form["review_proof"]
+        if not proof.isascii() or not hmac.compare_digest(proof, cls.proof(flow, reference)):
+            raise PermissionError("Invalid switch proof.")
+        return SwitchPage(result=flow.decide(reference, form["answer"] if step == "apply" else ""))

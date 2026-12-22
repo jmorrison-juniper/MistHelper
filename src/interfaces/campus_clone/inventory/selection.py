@@ -1,0 +1,87 @@
+"""Bind device choices to the two inventories that the operator reviewed."""
+
+from __future__ import annotations
+
+import logging
+from collections import Counter
+from dataclasses import dataclass
+
+from src.interfaces.campus_clone.discovery.site.devices.rules.field_rules import FieldRules
+from src.interfaces.campus_clone.domain.device_selection import Device, DeviceRequest, DeviceSelector
+from src.interfaces.campus_clone.domain.selection import SelectionRules, SiteScope
+from src.interfaces.campus_clone.planning.addressing.placement.preview import PreviewError
+
+LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class CampusScope:
+    """Require distinct sites in different organizations before any site read."""
+
+    msp: str
+    source: SiteScope
+    destination: SiteScope
+
+    def __post_init__(self) -> None:
+        """Reject paths and ambiguous case before comparing the scope with worker evidence."""
+        SelectionRules.validate_scope("source", self.source)
+        SelectionRules.validate_scope("destination", self.destination)
+        SelectionRules.require_distinct_scopes(self.source, self.destination)
+        for site in (self.source, self.destination):
+            for key in (self.msp, site.org_id, site.site_id):
+                if FieldRules.require_uuid("campus identifier", key).lower() != key:
+                    raise ValueError("Use lowercase campus identifiers.")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class DeviceSurvey:
+    """Keep both lists together so a type choice cannot silently select a new device."""
+
+    scope: CampusScope
+    source: tuple[Device, ...]
+    lab: tuple[Device, ...]
+
+    def __post_init__(self) -> None:
+        """A lab can be empty, but a source must offer a selection."""
+        if not self.source:
+            raise PreviewError("The source has no devices. Select a different site.")
+        for devices, site in ((self.source, self.scope.source), (self.lab, self.scope.destination)):
+            if any(device.site_id != site.site_id for device in devices):
+                raise PreviewError("A device belongs to a different site. Check both site inventories.")
+        identifiers = {device.identifier for device in self.source + self.lab}
+        if len(identifiers) != len(self.source) + len(self.lab):
+            raise PreviewError("A device ID occurs more than once. Check both site inventories.")
+
+    @property
+    def types(self) -> tuple[str, ...]:
+        """Offer only types present at the source site."""
+        return tuple(sorted({device.device_type for device in self.source}))
+
+    def report(self, request: DeviceRequest, components: tuple[str, ...], labels: dict[str, str]) -> tuple[str, ...]:
+        """Compare quantities only. A count cannot prove that the lab hardware is suitable."""
+        if not components or len(set(components)) != len(components) or not set(components) <= labels.keys():
+            raise PreviewError("Select one or more listed components without duplicates.")
+        LOGGER.info("Comparing the selected source devices with the lab inventory.")
+        selected = DeviceSelector().resolve(request, self.source)
+        source, lab = self.scope.source, self.scope.destination
+        lines = [
+            f"MSP: {self.scope.msp}",
+            f"Source organization: {source.org_id} / site: {source.site_id}",
+            f"Lab organization: {lab.org_id} / site: {lab.site_id}",
+            *(f"Selected: {item.identifier} ({item.device_type})" for item in selected),
+            *(f"Requested: {labels[key]}" for key in components),
+            *self._counts(selected),
+            "These counts do not verify models, availability, or connectivity.",
+            "This report does not copy settings, assign devices, or authorize changes.",
+        ]
+        LOGGER.debug("Compared %d devices for %d requested components.", len(selected), len(components))
+        return tuple(lines)
+
+    def _counts(self, selected: tuple[Device, ...]) -> tuple[str, ...]:
+        """Count each selected ID once even when its type is also selected."""
+        requested = Counter(item.device_type for item in selected)
+        lab = Counter(item.device_type for item in self.lab)
+        return tuple(
+            f"{kind}: requested {count}, lab {lab[kind]}, shortage {max(0, count - lab[kind])}"
+            for kind, count in sorted(requested.items())
+        )
