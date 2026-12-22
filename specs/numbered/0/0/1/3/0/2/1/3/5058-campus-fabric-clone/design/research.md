@@ -202,4 +202,15 @@ documents defaults for some EVPN subnets. An omitted source field is not proof t
 used. The current options preview does not resolve implicit defaults or establish their live
 applicability. Block dependent writes until effective source and destination pools are verified.
 
+For each existing lab site topology, the switch review reserves these possible defaults from `evpn_options` and `evpn_options_underlay`:
+
+| Purpose | IPv4 | IPv6 |
+| - | - | - |
+| Loopback | `172.16.192.0/24` | `fd33:ab00:2::/64` |
+| Router ID | `172.16.254.0/23` | No documented default |
+| Underlay | `10.255.240.0/20` | `fd31:5700::/64` |
+
+The IPv6 router ID example is not a default. Protect explicit values for both families.
+The review does not add default settings to a source template or claim that a lab uses them.
+
 The examined VMM revision is `2a80ccb8a8cd7e15b267fae0b1468aa3f6ad51d7`. See its [allocation model](https://github.com/jmorrison-juniper/vmm-topology-automation/blob/2a80ccb8a8cd7e15b267fae0b1468aa3f6ad51d7/framework/src/vmm_topology/domain/allocations.py) and [Mist preflight](https://github.com/jmorrison-juniper/vmm-topology-automation/blob/2a80ccb8a8cd7e15b267fae0b1468aa3f6ad51d7/framework/src/vmm_topology/application/mist_preflight.py).

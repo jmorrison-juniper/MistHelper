@@ -68,6 +68,10 @@ The report shows requested components and device shortages by type. It cannot au
 Compare the reported model codes for each selected type. An equal switch count can hide a different model.
 `unavailable` means Mist did not supply the model. The report does not infer a device pair or a fabric role.
 If a model changes before the comparison, read both device lists again.
+Select **Fabric topology** to compare site EVPN roles for selected source switches with all lab switches.
+The worker checks up to five site topologies per site. It does not send switch MAC addresses to the browser.
+`none` is a reported role. `unavailable` means the worker could not verify membership.
+Neither value counts as an assigned role. The report cannot prove that a lab switch is free.
 Select **Switch templates** or **Gateway templates** to compare direct and derived template IDs at both sites.
 The report identifies differences without changing either site. It does not determine inheritance order.
 See [the device comparison limits](../cli-reference.md#compare-devices).
@@ -86,7 +90,9 @@ If the service lacks these commands, the portal offers only the address preview.
 7. To stop, select **Cancel review**. To create the template, type `CONFIRM` and select **Create one unattached template**.
 
 Warning: Another client can create a conflict after the last check. The template does not configure a site or verify connectivity.
-The worker checks organization networks and supported switch template networks. It cannot detect every management or transit route.
+The worker checks organization networks, supported switch templates, and up to five lab site EVPN topologies.
+It protects reported EVPN pools and possible Mist defaults. Missing page totals or topology options block the review.
+Include management, transit, and organization-wide fabric prefixes in the protected list.
 If the result is unknown, do not repeat the submission.
 Use the same account, MSP, organizations, sites, and name. Leave the three address fields empty.
 Select **Check saved result**. Check the lab inventory before any further action.

@@ -9,11 +9,13 @@ from mistapi.api.v1.sites.devices import listSiteDevices
 from mistapi.api.v1.sites.sites import getSiteInfo
 from requests import RequestException
 
+from src.interfaces.campus_clone.discovery.evpn.site import SiteFabric, SwitchIndex
 from src.interfaces.campus_clone.discovery.msp_orgs.composition import MspOrgDiscoveryComposition
+from src.interfaces.campus_clone.discovery.site.devices.behavior.inventory import SiteDeviceInventory
 from src.interfaces.campus_clone.discovery.site.devices.schema.inputs import DeviceInventoryBounds
 from src.interfaces.campus_clone.discovery.site.devices.wiring import build_site_device_inventory
 from src.interfaces.campus_clone.discovery.site.site_list.composition import SiteDiscoveryComposition
-from src.interfaces.campus_clone.discovery.site.site_ownership import SiteOwnershipVerifier
+from src.interfaces.campus_clone.discovery.site.site_ownership import SiteOwnershipVerifier, VerifiedSite
 from src.mist.access.auth.operator.identity.errors import OperatorAuthenticationError
 from src.mist.access.auth.operator.identity.identity import OperatorIdentity
 from src.mist.access.auth.operator.worker.campus.grants import OperatorGrants
@@ -53,8 +55,18 @@ class ScopeReads:
         result = SiteDiscoveryComposition(page_read).discovery().discover(self._session, organization)
         return CampusRows(tuple((site.site_id.lower(), site.name) for site in result.sites))
 
-    def devices(self, msp: str, organization: str, site: str) -> dict[str, object]:
+    def verify_site(self, msp: str, organization: str, site: str) -> VerifiedSite:
+        """Require the current MSP grant, organization membership, site list, and site owner."""
+        if site not in dict(self.sites(msp, organization).entries):
+            raise AccessDenied
+        detail = getSiteInfo(self._session, site)
+        if detail.proxy_error is not False or detail.next:
+            raise AccessDenied
+        return SiteOwnershipVerifier(lambda _: detail).verify(site, organization)
+
+    def devices(self, request: CampusRequest) -> dict[str, object]:
         """Check the site list and detail before each all-device GET."""
+        msp, organization, site = request.scope
 
         def page_read(
             mist_session: APISession,
@@ -67,11 +79,14 @@ class ScopeReads:
             """A caller-supplied site UUID alone cannot establish ownership."""
             if mist_session is not self._session or site_id != site or filters != {"type": "all"}:
                 raise AccessDenied
-            if site not in dict(self.sites(msp, organization).entries):
-                raise AccessDenied
-            SiteOwnershipVerifier(lambda key: getSiteInfo(mist_session, key)).verify(site, organization)
+            self.verify_site(msp, organization, site)
             return listSiteDevices(mist_session, site_id, type="all", limit=limit, page=page)
 
+        if request.name == "fabric":
+            index = SwitchIndex()
+            result = SiteDeviceInventory(page_read, index).discover(self._session, site, DeviceInventoryBounds())
+            fabric = SiteFabric.read(self._session, lambda: self.verify_site(msp, organization, site))
+            return CampusRows.bounded(fabric.project(result, index))
         result = build_site_device_inventory(page_read).discover(self._session, site, DeviceInventoryBounds())
         rows = [
             {"id": item.device_id.lower(), "type": item.device_type, "model": item.model} for item in result.devices
@@ -117,4 +132,6 @@ class CampusReads:
             return scope.sites(request.scope[0], request.scope[1]).reply()
         if request.name == "templates":
             return TemplateReads(self._session, scope.sites).read(request).reply()
-        return scope.devices(request.scope[0], request.scope[1], request.scope[2])
+        if request.name in {"devices", "fabric"}:
+            return scope.devices(request)
+        raise ValueError("Unsupported campus read.")

@@ -1,0 +1,103 @@
+"""Check site EVPN evidence against the original inventory before either interface shows it."""
+
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass
+
+from src.interfaces.campus_clone.discovery.evpn.schemas.checks.switch import SwitchFieldRules
+from src.interfaces.campus_clone.discovery.evpn.schemas.foundation.limits import MAX_SWITCHES
+from src.interfaces.campus_clone.domain.device_selection import Device
+from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class SwitchRole:
+    """Use only a role that the worker tied to a listed topology and a specific switch."""
+
+    identifier: str
+    topology: str | None
+    role: str | None
+
+    @classmethod
+    def parse(cls, row: object, device: Device, topologies: set[str]) -> SwitchRole:
+        """Reject stale devices, unexpected fields, and partial membership evidence."""
+        if not isinstance(row, dict) or set(row) != {"id", "model", "topology_id", "role"}:
+            raise ValueError("Invalid fabric switch fields.")
+        if row["id"] != device.identifier or row["model"] != device.model:
+            raise ValueError("The switch inventory changed.")
+        if row["topology_id"] is None and row["role"] is None:
+            return cls(device.identifier, None, None)
+        topology = CampusRequest.identifier(row["topology_id"])
+        if topology not in topologies:
+            raise ValueError("The switch topology is not listed.")
+        return cls(device.identifier, topology, SwitchFieldRules.require_role("switch", row["role"]))
+
+    def line(self, side: str) -> str:
+        """Distinguish the Mist role code none from missing evidence."""
+        label = f"{side} switch {self.identifier}"
+        if self.role is None:
+            return f"{label}: role unavailable."
+        return f"{label}: role {self.role}, topology {self.topology}."
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class FabricReport:
+    """Compare the selected switches with lab members without assuming that roles are interchangeable."""
+
+    count: int
+    unmatched: int
+    switches: tuple[SwitchRole, ...]
+
+    @classmethod
+    def parse(cls, reply: dict[str, object], site: str, devices: tuple[Device, ...]) -> FabricReport:
+        """Verify all switch IDs and models, including switches outside the selection."""
+        fields = {"ok", "complete", "site_id", "topologies", "unmatched", "rows"}
+        if set(reply) != fields or reply["ok"] is not True or reply["complete"] is not False:
+            raise ValueError("Invalid fabric evidence.")
+        if reply["site_id"] != site:
+            raise ValueError("Cannot verify the fabric scope.")
+        rows = CampusRows.bounded(reply)["rows"]
+        expected = tuple(device for device in devices if device.device_type == "switch")
+        if not isinstance(rows, list) or len(rows) != len(expected):
+            raise ValueError("The switch count changed.")
+        ids = cls._topologies(reply["topologies"])
+        switches = tuple(SwitchRole.parse(row, item, ids) for row, item in zip(rows, expected, strict=True))
+        return cls(len(ids), cls._unmatched(reply["unmatched"], len(ids), switches), switches)
+
+    @staticmethod
+    def _unmatched(unmatched: object, count: int, switches: tuple[SwitchRole, ...]) -> int:
+        """Do not accept more members than the validated site topologies can hold."""
+        if not isinstance(unmatched, int) or isinstance(unmatched, bool) or unmatched < 0:
+            raise ValueError("Invalid unmatched member count.")
+        if unmatched + sum(item.role is not None for item in switches) > count * MAX_SWITCHES:
+            raise ValueError("The member count exceeds the topology limit.")
+        return unmatched
+
+    @staticmethod
+    def _topologies(values: object) -> set[str]:
+        """Reject duplicate or unbounded topology identifiers before matching members."""
+        if not isinstance(values, list) or len(values) > 5:
+            raise ValueError("Invalid site topology list.")
+        identifiers = {CampusRequest.identifier(value) for value in values}
+        if len(identifiers) != len(values):
+            raise ValueError("Duplicate site topology.")
+        return identifiers
+
+    def lines(self, side: str, selected: set[str] | None = None) -> tuple[str, ...]:
+        """Show site totals separately from the selected switch roles."""
+        header = f"{side} site topologies: {self.count}. Unmatched members: {self.unmatched}."
+        return (header, *(item.line(side) for item in self.switches if selected is None or item.identifier in selected))
+
+    def compare(self, lab: FabricReport, selected: tuple[Device, ...]) -> tuple[str, ...]:
+        """Exclude unobserved roles and the explicit none code from role capacity."""
+        identifiers = {item.identifier for item in selected}
+        source = Counter(item.role for item in self.switches if item.identifier in identifiers)
+        target = Counter(item.role for item in lab.switches)
+        roles = sorted(role for role in source if role not in (None, "none"))
+        return (
+            *self.lines("Source", identifiers),
+            *lab.lines("Lab"),
+            *(f"EVPN role {role}: requested {source[role]}, lab {target[role]}" for role in roles),
+            "Site EVPN roles do not prove complete membership, available ports, or permission to attach devices.",
+        )

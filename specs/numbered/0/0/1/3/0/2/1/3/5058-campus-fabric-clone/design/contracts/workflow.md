@@ -55,6 +55,7 @@ The operator worker does not yet dispatch these commands. They are available onl
 | `organizations` | `msp_id` | `id`, `name` |
 | `sites` | `msp_id`, `org_id` | `id`, `name` |
 | `devices` | `msp_id`, `org_id`, `site_id` | `id`, `type`, `model` |
+| `fabric` | `msp_id`, `org_id`, `site_id` | `id`, `model`, `topology_id`, `role` for each switch |
 | `templates` | `msp_id`, `org_id`, `site_id` | `field`, `state`, `id`, `derived_ids` |
 
 The template reply reports `complete=false`. It preserves `missing`, `null`, and `present` for each direct reference.
@@ -195,6 +196,18 @@ Keep the optional model code from the same device page as the ID and type. Rejec
 Represent a missing or null model as unavailable. Never count it as a match, even against another unavailable model.
 Compare the exact model and type together. Report the selected source count and the lab count for each model.
 Bind this evidence to the original site pair and reject a change before the report. Do not infer an EVPN role.
+
+For `fabric`, return `ok`, `complete=false`, `site_id`, `rows`, `topologies`, and `unmatched`.
+Accept up to five site topologies. Reject continuation, conflicting ownership, duplicate members, and unknown role codes.
+Keep MAC addresses inside the worker. An unmatched switch has null topology and role fields.
+Report the number of topology members without a site switch match. Compare the switch IDs and models with the survey.
+Show the selected source switches and lab roles. This evidence cannot establish organization membership or port compatibility.
+
+For switch template staging, require page totals for the lab site EVPN list, including an empty list.
+Require administrator access and verified ownership for each read. Reject absent or unsupported topology options.
+Exclude overlapping explicit underlay, loopback, and router ID pools. Also reserve the documented defaults for each topology.
+The defaults are conservative exclusions, not settings to insert or evidence of active use.
+Compare the original site topology evidence before and after the single POST. Never send topology details to the parent.
 
 ### Template references in the device report
 

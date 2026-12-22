@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass
 from typing import ClassVar
 
+from src.interfaces.campus_clone.discovery.evpn.schemas.records.topology import EvpnTopologyDetail
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import CampusScope
 from src.interfaces.campus_clone.discovery.site.template_references import SiteTemplateReference
 
@@ -67,6 +68,22 @@ class SwitchReview:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class LabEvidence:
+    """Bind all private destination address sources to the same review."""
+
+    networks: tuple[tuple[str, str], ...]
+    templates: tuple[tuple[str, str, str], ...]
+    fabric: tuple[EvpnTopologyDetail, ...]
+    exclusions: tuple[str, ...]
+
+    def require_membership(self, inventory: tuple[tuple[str, str], ...]) -> None:
+        """Reject a stale or foreign detail even when its name does not collide."""
+        names = dict(inventory)
+        if any(names.get(identifier) != name for identifier, name, _ in self.templates):
+            raise ValueError("The lab template list does not match the site.")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class Snapshot:
     """Keep inventory and original source evidence private, separate from the operator display."""
 
@@ -75,5 +92,4 @@ class Snapshot:
     source_projection: str
     inventory: tuple[tuple[str, str], ...]
     assignment: SiteTemplateReference
-    networks: tuple[tuple[str, str], ...]
-    templates: tuple[tuple[str, str, str], ...]
+    lab: LabEvidence

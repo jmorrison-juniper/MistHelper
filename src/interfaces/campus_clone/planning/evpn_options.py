@@ -50,6 +50,20 @@ class EvpnOptionsSchema:
     }
 
     @staticmethod
+    def protected_prefixes(options: dict[str, object]) -> set[str]:
+        """Reserve both documented underlay defaults. A missing family flag does not prove either range is free."""
+        prefixes = {"172.16.192.0/24", "fd33:ab00:2::/64", "172.16.254.0/23", "10.255.240.0/20", "fd31:5700::/64"}
+        underlay = options.get("underlay", {})
+        if not isinstance(underlay, dict):
+            raise EvpnOptionsError("Invalid underlay address settings.")
+        for scope, fields in (("options", options), ("underlay", underlay)):
+            for key, value in fields.items():
+                kind = EvpnOptionsSchema.FIELDS[scope][key]
+                if kind in ("network", "ipv4", "ipv6"):
+                    prefixes.add(str(EvpnOptionsSchema.network(value, kind)))
+        return prefixes
+
+    @staticmethod
     def network(value: object, kind: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network:
         """Reject malformed, noncanonical, or wrong-family subnet text."""
         if not isinstance(value, str) or "%" in value:

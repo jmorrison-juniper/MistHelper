@@ -90,7 +90,7 @@ class ResponseRules:
     def body_object(response: object) -> Mapping[str, object]:
         """Return the body when it is one JSON object. Any other shape is rejected."""
         data = getattr(response, "data", None)  # Read the parsed body that the SDK recorded
-        if not isinstance(data, Mapping):  # The detail endpoint defines one JSON object
+        if not isinstance(data, Mapping) or "error" in data:  # A partial error body cannot prove membership.
             raise EvpnDiscoveryError("response body must be one EVPN topology object")
         return data
 
@@ -122,7 +122,7 @@ class TopologyListValidator:
     @staticmethod
     def _parse_entry(entry: object, org_id: str, position: int) -> EvpnTopologySummary:
         """Validate one list entry and return its summary."""
-        if not isinstance(entry, Mapping):  # Each entry must be one JSON object
+        if not isinstance(entry, Mapping) or "error" in entry:  # An error row cannot prove site ownership.
             raise EvpnDiscoveryError(f"topology entry {position} must be an object")
         return EvpnTopologySummary(
             topology_id=IdentifierRules.require_uuid(f"topology entry {position} id", entry.get("id")),  # Identify it
@@ -142,7 +142,7 @@ class TopologyDetailValidator:
 
     def validate(self, response: object, scope: EvpnTopologyScope) -> EvpnTopologyDetail:
         """Return the detail record. Raise EvpnDiscoveryError when the body names another topology or site."""
-        LOGGER.info("Validating EVPN topology detail %s", scope.topology_id)  # Log before the checks run
+        LOGGER.info("Validating EVPN topology detail.")  # Keep selected identifiers out of worker logs.
         ResponseRules.require_success(response)  # Reject every status other than HTTP 200
         body = ResponseRules.body_object(response)  # Reject a body that is not one JSON object
         returned_id = IdentifierRules.require_uuid("topology id", body.get("id"))  # Read the identifier that came back
@@ -204,7 +204,7 @@ class TopologyDetailValidator:
     @staticmethod
     def _parse_switch(entry: object, position: int) -> EvpnSwitchMember:
         """Validate one switch member. Switch configuration is not copied into the record."""
-        if not isinstance(entry, Mapping):  # Each switch member must be one JSON object
+        if not isinstance(entry, Mapping) or "error" in entry:  # Refuse partial member settings.
             raise EvpnDiscoveryError(f"switch member {position} must be an object")
         return EvpnSwitchMember(
             mac=MacRules.require_mac(f"switch member {position} mac", entry.get("mac")),  # Identify the switch

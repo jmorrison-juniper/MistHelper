@@ -37,11 +37,14 @@ class CampusTransport:
         self.lab_derived: list[dict[str, object]] = []
         self.devices = {
             WEST: [
-                {"id": FLOOR, "site_id": WEST, "type": "switch", "model": "EX4400-48P"},
+                {"id": FLOOR, "site_id": WEST, "type": "switch", "model": "EX4400-48P", "mac": "02:00:00:00:00:AB"},
                 {"id": OTHER, "site_id": WEST, "type": "gateway"},
             ],
             EAST: [{"id": NEW, "site_id": EAST, "type": "switch", "model": "EX4100-48P"}],
         }
+        self.fabric = {"id": OTHER, "site_id": WEST, "org_id": PROD, "for_site": True}
+        self.members = [{"mac": "0200000000ab", "role": "border"}, {"mac": "0200000000cc", "role": "access"}]
+        self.lab_fabric: list[dict[str, object]] = []
         self.paths: list[str] = []
 
     def _sites(self) -> dict[str, object]:
@@ -52,6 +55,10 @@ class CampusTransport:
             f"/api/v1/sites/{WEST}": {"id": WEST, "org_id": PROD, "networktemplate_id": FLOOR},
             f"/api/v1/sites/{EAST}": self.lab_site,
             **{f"/api/v1/sites/{site}/devices": devices for site, devices in self.devices.items()},
+            f"/api/v1/sites/{WEST}/evpn_topologies": [self.fabric],
+            f"/api/v1/sites/{WEST}/evpn_topologies/{OTHER}": {**self.fabric, "switches": self.members},
+            f"/api/v1/sites/{EAST}/evpn_topologies": self.lab_fabric,
+            **{f"/api/v1/sites/{EAST}/evpn_topologies/{row['id']}": row for row in self.lab_fabric},
             f"/api/v1/sites/{WEST}/gatewaytemplates/derived": [{"id": OTHER, "org_id": PROD}],
             f"/api/v1/sites/{EAST}/gatewaytemplates/derived": [],
             f"/api/v1/sites/{WEST}/sitetemplates/derived": [],

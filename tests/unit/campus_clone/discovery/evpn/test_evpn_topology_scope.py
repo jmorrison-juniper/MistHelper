@@ -303,7 +303,12 @@ class TestNoWrites:
 
     def test_only_get_and_list_sdk_functions_are_declared(self) -> None:
         """The declared SDK functions are the list and the two detail reads, and none of them writes."""
-        assert READ_ONLY_SDK_FUNCTIONS == ("listOrgEvpnTopologies", "getOrgEvpnTopology", "getSiteEvpnTopology")
+        assert READ_ONLY_SDK_FUNCTIONS == (
+            "listOrgEvpnTopologies",
+            "getOrgEvpnTopology",
+            "getSiteEvpnTopology",
+            "listSiteEvpnTopologies",
+        )
         assert not any(
             name.startswith(("create", "update", "delete", "put", "post")) for name in READ_ONLY_SDK_FUNCTIONS
         )

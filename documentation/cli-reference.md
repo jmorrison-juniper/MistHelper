@@ -64,6 +64,12 @@ For example, one lab EX4100-48P satisfies the switch count but does not match a 
 `unavailable` means Mist omitted the model or returned null. The report does not count an unknown model as a match.
 If a device model changes during selection, read both inventories again.
 Lab counts do not prove availability, model compatibility, or connectivity.
+
+Select **Fabric topology** to compare the selected source switch roles with the lab switch roles.
+The worker checks up to five site EVPN topologies per site. It does not read organization-wide topologies.
+The report shows `none` when Mist reports that role. It shows `unavailable` when the worker cannot match a switch.
+Neither value counts as an assigned role. Unmatched members are topology entries without a matching site switch.
+If either read fails or the switch list changes, repeat the comparison. The report does not assign devices.
 The report does not copy settings or authorize a change. The switch template procedure is separate.
 
 If you select switch or gateway templates, the report shows four template families at both sites.
@@ -91,6 +97,11 @@ The source site must have one direct switch template that agrees with its derive
 The worker compares each supplied derived setting with the source organization template before review and before creation.
 If the settings disagree or the source evidence changes, the worker stops without a submission.
 The worker checks destination organization networks and supported switch templates at the lab site.
+It also checks up to five lab site EVPN topologies. It excludes overlapping underlay, loopback, and router ID pools.
+The exclusions include possible Mist defaults, even when Mist reports a different range.
+If Mist omits the page totals or topology options, the worker refuses the review.
+If the evidence changes before submission, the worker blocks creation. A change during verification gives an unknown result.
+Supply management, transit, and organization-wide fabric prefixes separately. The site checks cannot verify all lab connectivity.
 It refuses unsupported settings, unverified ownership, name conflicts, and changes to the reviewed inventory.
 The review expires five minutes after the first check starts. The operation does not assign a template or change existing resources.
 

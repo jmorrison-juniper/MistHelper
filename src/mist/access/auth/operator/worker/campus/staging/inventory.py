@@ -12,9 +12,11 @@ from mistapi.api.v1.orgs.networktemplates import getOrgNetworkTemplate, listOrgN
 from mistapi.api.v1.sites.networktemplates import listSiteNetworkTemplatesDerived
 from mistapi.api.v1.sites.sites import getSiteInfo
 
+from src.interfaces.campus_clone.discovery.evpn.site import SiteFabric
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.network import NetworkInventory
 from src.interfaces.campus_clone.discovery.site.derived_templates import DerivedTemplateDiscovery, DerivedTemplatePage
 from src.interfaces.campus_clone.discovery.site.site_list.rules.paging.headers import HeaderRules
+from src.interfaces.campus_clone.discovery.site.site_ownership import VerifiedSite
 from src.interfaces.campus_clone.discovery.site.template_references import (
     SiteTemplateReference,
     SiteTemplateReferenceProjector,
@@ -29,7 +31,13 @@ from src.interfaces.campus_clone.planning.routing.schema import NetworkReference
 from src.mist.access.auth.operator.worker.campus.composition import ScopeReads
 from src.mist.access.auth.operator.worker.campus.grants import OperatorGrants
 from src.mist.access.auth.operator.worker.campus.schema import AccessDenied, CampusRequest
-from src.mist.access.auth.operator.worker.campus.staging.schema import Allocation, Snapshot, SwitchRequest, SwitchReview
+from src.mist.access.auth.operator.worker.campus.staging.schema import (
+    Allocation,
+    LabEvidence,
+    Snapshot,
+    SwitchRequest,
+    SwitchReview,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -118,9 +126,16 @@ class LabNetworks:
         """Exclude only canonical subnets that can intersect this allocation."""
         pool = ip_network(allocation.pool.strip())
         field = "subnet" if pool.version == 4 else "subnet6"
+        subnets = {str(NetworkFields.network(record[field], pool.version)) for record in records if field in record}
+        return LabNetworks.exclusions_for(allocation, subnets)
+
+    @staticmethod
+    def exclusions_for(allocation: Allocation, prefixes: set[str]) -> tuple[str, ...]:
+        """Keep only additional exclusions for the selected address family and lab pool."""
+        pool = ip_network(allocation.pool.strip())
         protected = {item.strip() for item in allocation.protected.split(",")}
-        subnets = {NetworkFields.network(record[field], pool.version) for record in records if field in record}
-        return tuple(sorted(str(net) for net in subnets if net.overlaps(pool) and str(net) not in protected))
+        subnets = (ip_network(prefix) for prefix in prefixes - protected)
+        return tuple(sorted(str(net) for net in subnets if net.version == pool.version and net.overlaps(pool)))
 
     @staticmethod
     def preview(allocation: Allocation, exclusions: tuple[str, ...] = ()) -> LabPreview:
@@ -145,12 +160,6 @@ class LabTemplates:
         TemplateFields.validate(settings, switch=True)
         Record.check_derived(derived, settings)
         return settings
-
-    def require_membership(self, inventory: tuple[tuple[str, str], ...]) -> None:
-        """Reject a stale or foreign detail even when its name does not collide."""
-        names = dict(inventory)
-        if any(names.get(identifier) != name for identifier, name, _ in self.evidence):
-            raise ValueError("The lab template list does not match the site.")
 
 
 @dataclass(frozen=True, repr=False)
@@ -219,6 +228,24 @@ class Inventory:
         LOGGER.debug("Checked %d destination switch templates.", len(evidence))
         return LabTemplates(tuple(evidence), tuple(sorted(exclusions)))
 
+    def lab_evidence(self, request: SwitchRequest, assignment: SiteTemplateReference) -> LabEvidence:
+        """Require administrator access before each site topology request and after the final response."""
+        scope = request.destination
+        reads = ScopeReads(self.session, self.grants)
+
+        def verify() -> VerifiedSite:
+            """Verify the site and administrator independently of the previous inventory."""
+            site = reads.verify_site(request.msp, scope.org_id, scope.site_id)
+            self.grants.current(admin_msp=request.msp)
+            return site
+
+        networks = LabNetworks.read(self.session, self.grants, request)
+        templates = self.lab_templates(request, assignment)
+        fabric = SiteFabric.read(self.session, verify, require_paging=True)
+        prefixes = fabric.protected_prefixes().union(networks.exclusions, templates.exclusions)
+        exclusions = LabNetworks.exclusions_for(request.allocation, prefixes)
+        return LabEvidence(networks.evidence, templates.evidence, fabric.details, exclusions)
+
     def collect(self, request: SwitchRequest, require_free: Callable[[SwitchRequest], None]) -> Snapshot:
         """Repeat the same reads for operator review and for the final preflight."""
         LabNetworks.preview(request.allocation)  # Reject invalid inputs before the first cloud request.
@@ -226,22 +253,19 @@ class Inventory:
         destination, assignment = self.site(request.msp, request.destination)
         self.grants.current(admin_msp=request.msp)
         require_free(request)  # An ambiguous inventory must not hide an unresolved submission.
-        networks = LabNetworks.read(self.session, self.grants, request)
-        templates = self.lab_templates(request, assignment)
-        exclusions = tuple(sorted(set(networks.exclusions).union(templates.exclusions)))
-        preview = LabNetworks.preview(request.allocation, exclusions)
+        lab = self.lab_evidence(request, assignment)
+        preview = LabNetworks.preview(request.allocation, lab.exclusions)
         body = Record.translate(original, request.name, preview)
         inventory = self.targets(request)
-        templates.require_membership(inventory)
+        lab.require_membership(inventory)
         TemplateNames.require_free("switch", (request.name,), [name for _, name in inventory])
         return Snapshot(
-            SwitchReview(request, source, destination, template, preview.prefixes, body, exclusions),
+            SwitchReview(request, source, destination, template, preview.prefixes, body, lab.exclusions),
             json.dumps(original, sort_keys=True, allow_nan=False),
             projection,
             inventory,
             assignment,
-            networks.evidence,
-            templates.evidence,
+            lab,
         )
 
     def _source(self, request: SwitchRequest) -> tuple[tuple[str, str], tuple[str, str], dict[str, object], str]:

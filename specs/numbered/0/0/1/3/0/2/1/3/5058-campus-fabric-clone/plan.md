@@ -159,6 +159,14 @@ Use the read-only `model` from `listSiteDevices` for the device comparison.
 The `device_ap`, `device_gateway`, and `device_switch` schemas define this field in the Mist OpenAPI document.
 Compare counts by type and exact model without extra SDK requests. Do not use the counts to assign devices.
 
+For **Fabric topology**, read the selected site topology list and its site details under fresh MSP authorization.
+Use the EVPN validators and an exact switch MAC match inside the worker. Never derive a MAC from a device ID.
+Compare each reported role with lab observations. The report cannot authorize attachment or infer an organization fabric.
+
+For switch template staging, repeat the lab site EVPN reads with administrator checks and mandatory list page evidence.
+Keep the topology evidence in the private review. Exclude reported pools and documented default ranges from allocation.
+Refuse missing or unsupported options. Treat changes after submission as an unknown outcome.
+
 1. Verify SDK signatures, authentication, resource schemas, dependency closure, destination mutation semantics, and available atomic create protection.
 2. Define immutable selection, evidence, address mapping, plan, approval, action, and result schemas. Fail on missing evidence.
 3. Implement source-only discovery and destination inventory with bounded reads. Record the provenance and freshness of each observation.

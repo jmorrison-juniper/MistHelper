@@ -494,6 +494,7 @@ def test_private_worker_map_only_creates_switch_templates() -> None:
     assert "listMspOrgs" in section and "listSiteNetworkTemplatesDerived" in section
     assert "listSiteGatewayTemplatesDerived" in section and "listSiteSiteTemplatesDerived" in section
     assert "listSiteDevices" in section
+    assert "listSiteEvpnTopologies" in section and "getSiteEvpnTopology" in section
 
 
 def test_sdk_index_load_stops_on_malformed_json(tmp_path: Path) -> None:
