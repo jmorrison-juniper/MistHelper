@@ -1,8 +1,8 @@
 ### Show cached WAN gateway port status in the dashboard Details view
 
-- **Fixed**: The WAN dashboard **Details** control no longer returns HTTP 503 for a
-  gateway in the cached snapshot. It shows the port name, the link status, the link
-  speed, the interface MAC address, and the snapshot collection time from the
-  existing overview snapshot. It makes no Mist request. Port configuration, traffic
-  counters, VPN peer paths, and WAN Insights show as unavailable, not as 0.
-  Issue #5318.
+- **Fixed**: On the WAN dashboard, **Details** shows cached ports for a gateway
+  without a Mist request. The table shows each port name on one line with the
+  link status, link speed, and interface MAC address. The panel keeps the initial
+  collection time and warns you when a newer snapshot exists. Port configuration,
+  traffic counters, VPN peer paths, and WAN Insights remain unavailable in this
+  view (issue #5318).

@@ -14,6 +14,8 @@
         peersByPort: {},
         peersAvailable: false, // A missing peer map means unavailable data, not zero paths.
         overviewReady: false, // A pending or failed read cannot supply gateway counts.
+        overviewCollectedAt: NaN, // Keep the displayed rows separate from the worker's latest snapshot.
+        lastCompleteAt: NaN, // A missing worker time cannot establish a newer snapshot.
     };
 
     const elements = {
@@ -92,6 +94,8 @@
             elements.refreshPhase.textContent = result.current_phase || "Idle"; // Show the current bulk read.
             elements.refreshPages.textContent = pageSummary || "None"; // Show only validated page counts.
             elements.refreshTime.textContent = displayTimestamp(result.last_complete_at); // Show the latest full snapshot.
+            state.lastCompleteAt = Date.parse(result.last_complete_at);
+            updateDetailWarnings(); // A status poll does not replace the open port rows.
             const disabledNotice = status === "disabled" // A missing snapshot alone does not prove the collector is disabled.
                 ? "The WAN collector is disabled. A browser reload does not collect data from Mist. " +
                   "The dashboard requires a complete cached snapshot."
@@ -240,6 +244,7 @@
                 throw new Error("Gateway data is unavailable."); // Do not count an incomplete response as an empty snapshot.
             }
             state.gateways = result.data;
+            state.overviewCollectedAt = Date.parse(result.collected_at);
             state.overviewReady = true; // A complete snapshot can have zero gateways.
             populateSites();
             renderGateways();
@@ -330,6 +335,22 @@
         return row;
     }
 
+    function updateDetailWarnings() {
+        for (const warning of elements.rows.querySelectorAll(".wan-details-row [data-collected-at]")) {
+            const collected = Date.parse(warning.dataset.collectedAt);
+            let message = "";
+            if (!Number.isFinite(collected)) {
+                message = "The collection time for these port details is unavailable.";
+            } else if (collected < state.lastCompleteAt || collected < state.overviewCollectedAt) {
+                message = "These port details are stale. Reload the page to read the latest cached snapshot.";
+            } else if (collected > state.lastCompleteAt || collected > state.overviewCollectedAt) {
+                message = "The snapshot times differ. Reload the page to compare the same snapshot.";
+            }
+            if (warning.textContent !== message) warning.textContent = message; // Avoid repeated announcements on each poll.
+            warning.hidden = !message;
+        }
+    }
+
     function detailsHeader(result) {
         const header = document.createDocumentFragment(); // Group the heading and its scope lines.
         header.append(node("h3", "WAN port details")); // Keep the existing section title.
@@ -343,6 +364,11 @@
             collected.dataset.testid = "wan-port-details-collected"; // Give browser tests a stable target.
             header.append(collected);
         }
+        const warning = node("p", undefined, "wan-status");
+        warning.dataset.state = "stale";
+        warning.dataset.collectedAt = result.collected_at || ""; // Compare each panel's original time, not the local display text.
+        warning.setAttribute("role", "status");
+        header.append(warning);
         return header;
     }
 
@@ -375,6 +401,7 @@
             state.peersAvailable = data.peers_by_port !== null && typeof data.peers_by_port === "object"; // Null means unavailable.
             state.peersByPort = state.peersAvailable ? data.peers_by_port : {}; // Keep no stale paths from another gateway.
             detailCellElement.append(detailsHeader(result));
+            updateDetailWarnings(); // The worker can publish a new snapshot between the overview and Details reads.
             if (ports.length) detailCellElement.append(portTable(gateway, ports));
             else detailCellElement.append(node("p", "No WAN port data is available.", "wan-muted"));
         } catch (error) {
