@@ -78,10 +78,9 @@ def cached_snapshot() -> dict[str, Any]:
     }  # Include raw counters so the page must not show them.
 
 
-def test_details_show_limited_snapshot_ports(
-    page: Any, dashboard_url: str, flask_app: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Details shows cached port state and labels configuration, counters, and peers as unavailable."""
+@pytest.fixture
+def blocked_collector(flask_app: Any, monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    """Serve one cached gateway and reject collection during browser requests."""
     from src.interfaces.portals.wan_dashboard.services import WanDashboardService
 
     snapshot = cached_snapshot()  # Hold the one cached value that every read returns.
@@ -91,6 +90,11 @@ def test_details_show_limited_snapshot_ports(
     monkeypatch.setattr(service, "_read_one", collector)  # Block per-device reads.
     monkeypatch.setitem(flask_app.config, "WAN_DASHBOARD_SERVICE", service)  # Use the real cache reader.
     monkeypatch.delitem(flask_app.extensions, "wan_dashboard_worker", raising=False)  # Keep the worker disabled.
+    return collector
+
+
+def test_details_show_limited_snapshot_ports(page: Any, dashboard_url: str, blocked_collector: MagicMock) -> None:
+    """Details shows cached port state and labels configuration, counters, and peers as unavailable."""
     observed: list[tuple[str, str]] = []  # Keep each dashboard API method and path.
     page.on(
         "request",
@@ -118,6 +122,33 @@ def test_details_show_limited_snapshot_ports(
     expect(cells.nth(13)).to_have_text("Unavailable")  # Do not show the raw receive counter.
     expect(cells.nth(14)).to_have_text("Unavailable")  # Do not show the raw transmit counter.
     expect(page.get_by_role("button", name="Peer paths unavailable")).to_be_disabled()  # Do not show zero paths.
-    assert collector.call_count == 0  # Prove that no Mist read ran.
+    assert blocked_collector.call_count == 0  # Prove that no Mist read ran.
     assert ("GET", "/wan-dashboard/api/gateways/gw-a/ports") in observed  # Read the cache-only detail route.
     assert [method for method, _path in observed if method != "GET"] == []  # Send no refresh or write request.
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+def test_port_rows_stay_compact_on_narrow_screens(
+    page: Any, dashboard_url: str, blocked_collector: MagicMock, width: int
+) -> None:
+    """Keep port names on one line and horizontal scrolling inside the gateway panel."""
+    page.set_viewport_size({"width": width, "height": 844})
+    page.goto(f"{dashboard_url}/wan-dashboard", wait_until="networkidle", timeout=15000)
+    page.get_by_role("button", name="Show details for Gateway A").click()
+    port = page.get_by_test_id("wan-port-details-row").locator("tbody td").first
+    expect(port).to_have_text("ge-0/0/0")
+
+    lines = port.evaluate("""cell => {
+            const text = document.createRange();
+            text.selectNodeContents(cell);
+            return text.getClientRects().length;
+        }""")
+    assert lines == 1
+    assert port.evaluate("cell => cell.offsetHeight <= 2 * parseFloat(getComputedStyle(cell).lineHeight)") is True
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth") is True
+    port.scroll_into_view_if_needed()
+    expect(port).to_be_in_viewport()
+    last_action = page.get_by_role("button", name="Peer paths unavailable")
+    last_action.scroll_into_view_if_needed()
+    expect(last_action).to_be_in_viewport()
+    assert blocked_collector.call_count == 0
