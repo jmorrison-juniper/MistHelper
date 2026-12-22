@@ -225,7 +225,7 @@ openai==3.61.0
     # via misthelper
 packageurl-python==0.17.6
     # via cyclonedx-python-lib
-packaging==26.3
+packaging==26.4
     # via
     #   black
     #   deprecation

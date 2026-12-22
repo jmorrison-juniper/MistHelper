@@ -134,7 +134,7 @@ opentelemetry-util-http==0.66b2
     #   opentelemetry-instrumentation-fastapi
 orderly-set==5.5.0
     # via deepdiff
-packaging==26.3
+packaging==26.4
     # via
     #   deprecation
     #   kombu
