@@ -55,7 +55,10 @@ The report identifies unavailable settings separately from a device count of zer
 ## Continue to a template review
 
 With a pool, the preview includes the selected templates in the fabric address map.
-Each template needs one direct assignment and one matching derived record.
+Each template needs one derived record. A direct assignment must match that record.
+For `derived only`, the site list and detail must explicitly report a null direct assignment.
+The worker reads the derived record twice. All settings must match the organization template.
+This check does not prove which settings a device uses.
 The template preview includes supported routing policies, BGP peers, and BFD settings.
 If the templates and reachable networks share a subnet, they share one lab range.
 An overlap with an EVPN infrastructure range stops the preview.
@@ -214,7 +217,7 @@ Start a new review. Do not change the production template to remove a warning.
 Warning: Another client can create a conflict after the last check. The review does not verify connectivity.
 Missing page totals or topology options block the review.
 Check both site identifiers, exclusions, translations, and exact settings. To stop, select **Cancel review**.
-Check the direct source site count for each template. It includes the selected site.
+Check the direct source site count for each template. It excludes the selected site for `derived only`.
 The review counts other sites with a missing assignment field separately. An explicit null is not a missing field.
 The site list does not show inherited use at other sites.
 The worker checks reported direct switch and gateway assignments across the lab organization.

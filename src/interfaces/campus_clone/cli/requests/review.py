@@ -79,6 +79,8 @@ class SelectedPlan:
             row = settings[template.collection][0]
             if review.source_template.identity != (template.identifier, row["name"]):
                 return False
+            if review.source_template.derived_only is not template.derived_only:
+                return False
             expected = {**row, "name": review.request.name}
             if review.body != json.dumps(expected, sort_keys=True, allow_nan=False):
                 return False
@@ -193,9 +195,10 @@ class SwitchDisplay:
         data = SwitchCommand.fields(raw, {field.name for field in fields(SwitchReview)})
         if json.dumps(data["request"], sort_keys=True, allow_nan=False) != json.dumps(asdict(request), sort_keys=True):
             raise ValueError("The template scope changed.")
-        origin = SwitchCommand.fields(data["source_template"], {"identity", "usage"})
+        origin = SwitchCommand.fields(data["source_template"], {"identity", "usage", "derived_only"})
         template = ReviewFields.pair(origin["identity"])
         CampusRequest.identifier(template[0])
+        usage = DirectAssignments.counts(origin["usage"], derived_only=origin["derived_only"])
         exclusions = data["exclusions"]
         preview = ReviewFields.allocation(request, exclusions, data["prefixes"])
         if not isinstance(exclusions, list) or data["prefixes"] != [list(pair) for pair in preview.prefixes]:
@@ -207,7 +210,7 @@ class SwitchDisplay:
             request,
             ReviewFields.pair(data["source"]),
             ReviewFields.pair(data["destination"]),
-            TemplateOrigin(template, DirectAssignments.counts(origin["usage"])),
+            TemplateOrigin(template, usage, origin["derived_only"]),
             preview.prefixes,
             body,
             tuple(exclusions),

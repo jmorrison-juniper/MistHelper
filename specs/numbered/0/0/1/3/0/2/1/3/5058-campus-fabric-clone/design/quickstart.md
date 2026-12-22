@@ -152,6 +152,14 @@ Request a pair named `lab-floor`. Verify that the message identifies the gateway
 Submit the original reference to the synthetic worker. Expect a stale review and no creation request.
 Repeat with two unrelated destination names that differ only in case. Do not expect a claim that `lab-floor` exists.
 
+### Check a derived source
+
+1. Set `networktemplate_id` to null in the synthetic source list and site detail.
+2. Supply one derived record with all organization template settings.
+3. Verify the derived-only label and zero direct sites in the review.
+4. Change the assignment to direct without changing the template ID. Verify that confirmation cannot submit the old plan.
+5. Remove one derived setting. Verify that the worker refuses a new derived-only review.
+
 ### Check a gateway DHCP relay
 
 1. Use the dual-stack example with a local gateway network named `users`.

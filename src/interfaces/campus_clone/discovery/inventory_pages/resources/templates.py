@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from src.interfaces.campus_clone.discovery.site.template_references import SiteTemplateReferenceProjector
 from src.interfaces.campus_clone.domain.selection import SiteScope
@@ -157,7 +157,7 @@ class TemplateReport:
     families: tuple[TemplateFamily, ...]
 
     def assigned(self, reply: dict[str, object], site: SiteScope, family: str) -> AssignedTemplate:
-        """Require a single matching owner, direct assignment, and derived ID from the comparison."""
+        """Bind the verified origin to the direct state and the single observed identifier."""
         self._require_site(reply, site)
         if family not in ("switch", "gateway"):
             raise ValueError("Invalid template family.")
@@ -165,15 +165,19 @@ class TemplateReport:
         collection = f"{key}_templates"
         assignment = next(item for item in self.families if item.field == f"{key}template_id")
         identifier = CampusRequest.identifier(reply["id"])
-        if reply["collection"] != collection or assignment.direct != identifier or assignment.derived != (identifier,):
+        derived_only = assignment.direct == "null"
+        if reply["derived_only"] is not derived_only or assignment.direct not in ("null", identifier):
+            raise ValueError("The source template origin changed.")
+        if reply["collection"] != collection or assignment.derived != (identifier,):
             raise ValueError("The source template assignment changed.")
         settings = CampusRows.bounded(reply)["settings"]
-        return AssignedTemplate.checked(identifier, collection, settings, reply["services"])
+        template = AssignedTemplate.checked(identifier, collection, settings, reply["services"])
+        return replace(template, derived_only=derived_only)
 
     @staticmethod
     def _require_site(reply: object, site: SiteScope) -> None:
         """Refuse another site's settings or a claim of complete configuration."""
-        fields = {"ok", "complete", "org_id", "site_id", "id", "collection", "settings", "services"}
+        fields = {"ok", "complete", "org_id", "site_id", "id", "collection", "settings", "services", "derived_only"}
         if (
             not isinstance(reply, dict)
             or set(reply) != fields

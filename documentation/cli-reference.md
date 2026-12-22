@@ -143,7 +143,8 @@ If a check fails after the first creation, the first template remains in the lab
 If the comparison changes, repeat the selection. If you use `--dry-run`, the CLI cancels after the review.
 Only `CONFIRM` after the review permits creation. The worker creates only the reviewed unattached templates.
 
-The review counts source sites with a direct assignment to each template. The count includes the selected site.
+The review counts source sites with a direct assignment to each template.
+The count excludes the selected site if the review shows `derived only`.
 The second count shows other sites where the site list omits the assignment field.
 An explicit null means no direct assignment. Neither count proves inherited use at other sites.
 
@@ -185,7 +186,11 @@ If Mist rejects the switch request, the independent gateway request can still pr
 If a switch check fails or the result is unknown, the worker skips the gateway.
 The worker reports each result separately. It never removes a successful template if the other creation fails.
 
-The source site must have one direct template of the selected type that agrees with its derived template.
+The source site must have one derived template of the selected type.
+If the site has a direct assignment, its ID must match the derived template.
+For `derived only`, the site list and site detail must both report a null direct assignment.
+The worker checks all derived settings against the organization template before and after the detail request.
+This comparison verifies a template copy, not the effective configuration on a device.
 For a switch, check `port_usages` in the exact settings. The worker copies up to 256 access and trunk profiles.
 Each access profile needs a native `port_network` and can specify a `voip_network`.
 Each trunk needs an explicit `networks` list. It can specify a native network and `all_networks: false`.

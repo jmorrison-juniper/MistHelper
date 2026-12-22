@@ -186,7 +186,7 @@ Check the reversed template against the displayed automatic list. Do not infer p
 
 Extend the same review to one standalone gateway template. Bind the family before discovery.
 Use the gateway list, detail, derived list, and creation methods from the SDK. Never select a method from input text.
-Require one direct assignment and matching derived settings. Use the existing gateway planner for embedded LAN routing.
+Require a verified source assignment under T097. Use the existing gateway planner for embedded LAN routing.
 Read both lab template families before each submission. Reject any unsupported destination settings rather than omit a possible management subnet.
 Keep switch reservation keys unchanged. Separate gateway reservations and results from switch records.
 
@@ -264,6 +264,12 @@ For T077, read each selected gateway's explicit `ip_configs` separately from its
 Keep only the referenced device network names and subnets in the routing evidence.
 Require the exact translated network name and subnet in the reachable fabric. Do not infer an inherited interface.
 Reject an invalid pair before the report. Repeat both projections before each selected template submission.
+
+For T097, share source resolution between discovery and staging.
+Require one derived record. Accept a partial record only for a matching direct identifier.
+Otherwise require explicit null in both site records and all organization settings in the derived record.
+Bind the origin to the selected comparison and each new administrator review.
+Repeat the source checks before submission. Copy only an unattached template.
 
 For T096, read gateway DHCP relay settings into an immutable address schema.
 Bind each source relay to an exact local network and its explicit subnet families.

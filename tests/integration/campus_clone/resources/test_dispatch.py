@@ -1,6 +1,7 @@
 """Use a private child process to exercise the CLI, session gate, and single-use switch command."""
 
 import json
+import logging
 import subprocess
 import sys
 from dataclasses import asdict
@@ -33,7 +34,6 @@ out, sys.stdout = sys.stdout, sys.stderr
 from tests.unit.mist_access_auth_operator.worker.fake_mist_http import install_network_block
 install_network_block()
 from tests.support.campus.cloud import EAST, LAB, OTHER, PROD, WEST, CampusTransport
-from src.operations.execution.firmware_policy.recovery.backup import BackupAccess
 from src.mist.access.auth.operator.worker import worker
 folder = Path(sys.argv[1])
 cloud = CampusTransport()
@@ -68,6 +68,8 @@ if sys.argv[2:] == ["profiles"]:
     cloud.gateway["vrf_instances"] = {"lab-routing": {"networks": ["users"]}}
     relay = {"type": "relay", "type6": "none", "servers": ["10.0.0.67"]}
     cloud.gateway["dhcpd_config"] = {"enabled": True, "users": relay}
+    cloud.source_site["gatewaytemplate_id"] = cloud.source_sites[0]["gatewaytemplate_id"] = None
+    cloud.source_gateways = [{**cloud.gateway, "site_id": WEST}]
 if sys.argv[2:] == ["lost-switch"]:
     cloud.session.mist_post.side_effect = TimeoutError("private")
 if sys.argv[2:] == ["applications"]:
@@ -87,16 +89,25 @@ if sys.argv[2:] == ["routers"]:
     cloud.devices[WEST][2]["extra_routes"] = {"10.0.0.64/26": {"via": "10.0.0.17"}}
 cloud.session.get_cloud.return_value = "api.mist.com"
 worker.login_operator_session = Mock(return_value=SimpleNamespace(reason=worker.REASON_AUTHENTICATED))
-owner = "S-1-5-21-1"
-BackupAccess.windows_document = Mock(return_value={
-    "current": owner, "owner": owner, "null_dacl": False, "rules": [{"sid": owner, "allowed": True, "rights": 1}]
-})
+def commands():
+    '''Keep the test storage dependency outside the real worker login deadline.'''
+    storage_ready = False
+    for line in sys.stdin:
+        if not storage_ready and json.loads(line).get("op") == "campus_switch":
+            from src.operations.execution.firmware_policy.recovery.backup import BackupAccess
+            owner = "S-1-5-21-1"
+            BackupAccess.windows_document = Mock(return_value={
+                "current": owner, "owner": owner, "null_dacl": False,
+                "rules": [{"sid": owner, "allowed": True, "rights": 1}]
+            })
+            storage_ready = True
+        yield line
 def send(line):
     corrupt = len(sys.argv) == 3 and sys.argv[2] not in {"profiles", "invalid-profile"}
     if corrupt and cloud.session.mist_post.called and json.loads(line).get("status") == "created":
         line = sys.argv[2]
     print(line, file=out, flush=True)
-sys.exit(worker.run_stdio_worker(cloud.session, sys.stdin, send, export_directory=folder))
+sys.exit(worker.run_stdio_worker(cloud.session, commands(), send, export_directory=folder))
 """
 
 
@@ -396,10 +407,11 @@ def selected_prompts(components: str) -> list[str]:
 
 @pytest.mark.parametrize("components,dry_run", [("1,3,5", True), ("1,2,3,4,5", False)])
 def test_cli_selected_review(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], components: str, dry_run: bool
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], components: str, dry_run: bool, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Keep the selected scope and fabric range through a fresh, separate template decision."""
     service = OperatorSessionService(OperatorSessionStore(), profile_client, tmp_path)
+    caplog.set_level(logging.INFO, logger=WorkerClient.__module__)
     with (
         patch.object(CampusConsole, "service", return_value=service),
         patch("getpass.getpass", side_effect=[workers.GOOD_PASSWORD, ""]),
@@ -423,6 +435,8 @@ def test_cli_selected_review(
     assert "10.0.0.17" not in output
     assert ('"lab-routing"' in output) == (not dry_run)
     assert ("172.20.1.67" in output) == (not dry_run)
+    assert ("Source gateway assignment: derived only." in output) == (not dry_run)
+    assert ("Direct source sites for the gateway template: 0." in output) == (not dry_run)
     assert "10.0.0.67" not in output
     assert '"aggregate_routes": {"172.20.1.128/25": {}}' in output
     assert '"floor-link"' in output and '"networks": ["users"]' in output
@@ -440,8 +454,11 @@ def test_cli_selected_review(
 
 @pytest.mark.parametrize("family", ["switch", "gateway", "pair"])
 @pytest.mark.parametrize("answer", ["CONFIRM", " CONFIRM", "", "dry-run"])
-def test_cli_switch(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: str, family: str) -> None:
+def test_cli_switch(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: str, family: str, caplog: pytest.LogCaptureFixture
+) -> None:
     """Only the final exact terminal prompt can submit. A new login reads the saved status."""
+    caplog.set_level(logging.INFO, logger=WorkerClient.__module__)
     service = OperatorSessionService(OperatorSessionStore(), private_client, tmp_path)
     location = ["1", "1", "2", "1", "1", "lab-floor"]
     sources = "auto" if answer == "dry-run" else staging.POOL.sources

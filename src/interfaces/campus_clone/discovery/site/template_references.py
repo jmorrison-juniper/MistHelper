@@ -26,6 +26,14 @@ class SiteTemplateReference:
     state: Literal["missing", "null", "present"]
     template_id: str | None = field(default=None, repr=False)
 
+    def resolve(self, identifiers: tuple[str, ...]) -> str:
+        """Never select a record by precedence or treat an omitted field as explicit null."""
+        if self.state == "missing" or len(identifiers) != 1:
+            raise SiteTemplateReferenceError("The source needs one verified derived template.")
+        if self.state == "present" and self.template_id != identifiers[0]:
+            raise SiteTemplateReferenceError("The direct and derived template identifiers differ.")
+        return identifiers[0]
+
 
 @dataclass(frozen=True)
 class SiteTemplateReferences:
@@ -128,21 +136,27 @@ class DirectAssignments:
             raise SiteTemplateReferenceError("Check the site assignment and site list.")
         return direct
 
-    def verify(self, site: SiteTemplateReferences) -> str:
-        """Only a direct source assignment can identify the template to copy."""
+    def verify(self, site: SiteTemplateReferences) -> SiteTemplateReference:
+        """A derived-only source requires explicit null in both independent site reads."""
         direct = self.selected(site)
-        if direct.template_id is None:
+        if direct.state == "missing" or (direct.state == "null" and self.entries[site.site_id] != direct):
             raise SiteTemplateReferenceError("Check the direct source assignment and site list.")
-        return direct.template_id
+        return direct
 
     @staticmethod
-    def counts(value: object) -> tuple[int, int]:
+    def counts(value: object, *, derived_only: bool = False) -> tuple[int, int]:
         """Reject impossible direct and unreported site counts at the private message boundary."""
         if not isinstance(value, list) or len(value) != 2:
             raise SiteTemplateReferenceError("Supply both source site counts.")
         direct, missing = value
         if not all(isinstance(item, int) and not isinstance(item, bool) for item in value):
             raise SiteTemplateReferenceError("Supply integer source site counts.")
-        if direct < 1 or missing < 0 or direct + missing > DiscoveryBounds().max_records:
+        if not isinstance(derived_only, bool):
+            raise SiteTemplateReferenceError("Invalid source assignment origin.")
+        if (
+            direct < int(not derived_only)
+            or missing < 0
+            or direct + missing + int(derived_only) > DiscoveryBounds().max_records
+        ):
             raise SiteTemplateReferenceError("Invalid source site counts.")
         return direct, missing

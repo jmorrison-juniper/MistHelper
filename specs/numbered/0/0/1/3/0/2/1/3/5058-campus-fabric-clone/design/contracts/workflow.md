@@ -107,10 +107,16 @@ Do not send another site identity to either interface.
 
 ### Shared source templates
 
-Each review has a `source_template` object with `identity` (identifier and name) and `usage` (two integers).
-The first integer counts direct sites, including the selected site.
-The second counts other sites without the requested field. Reject Boolean values, negative counts, zero direct sites, or a sum above 2,000.
+Each review has a `source_template` object with `identity`, `usage`, and a Boolean `derived_only`.
+The first integer in `usage` counts direct sites. Include the selected site only for a direct assignment.
+The second counts other sites without the requested field. Reject Boolean values and negative counts.
+Require at least one direct site for a direct assignment. Reserve one of the 2,000 site slots for the selected derived-only site.
 An explicit null means no direct assignment. A missing field does not prove absence.
+Require explicit null in both the list and detail for a derived-only template.
+Require one complete derived record with the same owner, identifier, and settings as the organization template.
+Read that record before and after the organization detail. Verify the site owner and access again before release.
+Require the same `derived_only` value in the selected plan and final review.
+Never infer effective device settings or attachment permission from this record.
 Keep other site identifiers inside the worker. Reject incomplete pages and changes to assignments before submission.
 
 ### Lab management ranges
@@ -177,7 +183,7 @@ The owner accepts this risk. Show the warning before confirmation. Compare the c
 Disable automatic retries and redirects. Verify a new identifier and an unambiguous name in the destination list.
 Read the new resource and compare its supported settings with the reviewed settings. Never delete or repair a conflicting resource automatically.
 
-The first operation copies one directly assigned switch template with matching derived evidence.
+The first operation copies one verified switch template under the shared source rules.
 Compare each supplied derived setting with the organization record before review and again before submission.
 Allow an ID-only projection. Reject any added or contradictory setting, including a difference in JSON type.
 Require separate source and destination organizations and sites under one selected MSP.
@@ -432,7 +438,7 @@ One invalid profile blocks the whole template. The worker creates no port assign
 
 The private review and result commands require `family` equal to `switch` or `gateway`.
 The decision still takes only a reference and an answer. Only the original worker can choose the submission endpoint.
-For `gateway`, require one direct `gatewaytemplate_id` and one matching derived record. Do not use `routertemplate_id`.
+For `gateway`, apply the shared source rules to `gatewaytemplate_id`. Do not use `routertemplate_id`.
 Require explicit `standalone` type. Reject external service references, missing network or policy definitions, unresolved addresses, and unsupported settings.
 Allow `ip_configs` only for explicit local template networks. Require one static address family per interface.
 Reject ambiguous network names, different masks, missing subnets, duplicate addresses, and unsupported settings.

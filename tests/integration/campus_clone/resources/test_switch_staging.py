@@ -76,6 +76,94 @@ class Cloud(CampusTransport):
         self.staging = SwitchStaging(self.session, self.identity, directory)
 
 
+@pytest.mark.parametrize("family", ["switch", "gateway"])
+@pytest.mark.parametrize(
+    "case", ["complete", "shared", "direct", "partial", "missing", "absent", "multiple", "foreign"]
+)
+def test_derived_only_source(tmp_path: Path, family: str, case: str) -> None:
+    """A derived source needs two null fields and one complete record before each creation."""
+    cloud = Cloud(tmp_path)
+    switch = family == "switch"
+    field = "networktemplate_id" if switch else "gatewaytemplate_id"
+    detail = cloud.detail if switch else cloud.gateway
+    records = cloud.derived if switch else cloud.source_gateways
+    records[:] = [{**detail, "site_id": WEST}]
+    cloud.source_sites[0][field] = cloud.source_site[field] = None
+    if case == "shared":
+        cloud.source_sites.append({"id": str(UUID(int=112)), "org_id": PROD, field: detail["id"]})
+    if case == "missing":
+        del cloud.source_sites[0][field]
+    if case == "absent":
+        del cloud.source_site[field]
+    if case == "partial":
+        del records[0]["networks"]
+    if case == "multiple":
+        records.append({"id": NEW, "org_id": PROD})
+    if case == "foreign":
+        records[0]["site_id"] = EAST
+    check_derived_review(cloud, replace(REQUEST, family=family), case, field)
+
+
+@pytest.mark.parametrize("value", [40.0, True, "40"])
+def test_derived_only_setting_type(tmp_path: Path, value: object) -> None:
+    """A numerically equal value with a different JSON type cannot prove complete settings."""
+    cloud = Cloud(tmp_path)
+    cloud.source_site["networktemplate_id"] = cloud.source_sites[0]["networktemplate_id"] = None
+    network = {**cloud.detail["networks"]["users"], "vlan_id": value}
+    cloud.derived = [{**cloud.detail, "networks": {"users": network}}]
+    reply = exchange(SwitchCommands(cloud.staging), "review", **asdict(REQUEST))
+    assert reply == {"ok": False, "reason": "switch_unavailable"}
+    cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("change", ["removed", "replaced", "partial", "altered", "revoked"])
+def test_derived_only_late_change(tmp_path: Path, change: str) -> None:
+    """The selected site can lose its derived template while the organization detail remains unchanged."""
+    cloud = Cloud(tmp_path)
+    cloud.source_site["networktemplate_id"] = cloud.source_sites[0]["networktemplate_id"] = None
+    cloud.derived = [cloud.detail.copy()]
+    review = cloud.staging.prepare(REQUEST)
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Change the derived list only after the organization returns its original template."""
+        response = cloud.read(uri, query)
+        if uri == f"/api/v1/orgs/{PROD}/networktemplates/{FLOOR}":
+            if change == "removed":
+                cloud.derived = []
+            elif change == "replaced":
+                cloud.derived = [{**cloud.detail, "id": NEW}]
+            elif change == "partial":
+                cloud.derived = [{"id": FLOOR, "org_id": PROD}]
+            elif change == "altered":
+                cloud.derived = [{**cloud.detail, "networks": {}}]
+            else:
+                cloud.grant.clear()
+        return response
+
+    cloud.session.mist_get.side_effect = read
+    assert cloud.staging.apply(review, "CONFIRM") == "blocked"
+    cloud.session.mist_post.assert_not_called()
+
+
+def check_derived_review(cloud: Cloud, request: SwitchRequest, case: str, field: str) -> None:
+    """A direct reassignment to the same identifier must invalidate a previously verified copy."""
+    commands = SwitchCommands(cloud.staging)
+    reply = exchange(commands, "review", **asdict(request))
+    if case not in ("complete", "shared", "direct"):
+        assert reply == {"ok": False, "reason": "switch_unavailable"}
+        cloud.session.mist_post.assert_not_called()
+        return
+    review = SwitchDisplay.parse(request, reply)
+    origin = review.review.source_template
+    assert origin.derived_only is True and origin.usage == (int(case == "shared"), 0)
+    assert f"Source {request.family} assignment: derived only." in review.lines()
+    if case == "direct":
+        cloud.source_sites[0][field] = cloud.source_site[field] = origin.identity[0]
+    result = exchange(commands, "apply", reference=reply["reference"], answer="CONFIRM")
+    assert result == {"ok": True, "status": "blocked" if case == "direct" else "created"}
+    assert cloud.session.mist_post.call_count == int(case != "direct")
+
+
 @pytest.mark.parametrize("change", ["order", "replace", "missing", "null", "new"])
 def test_shared_template_sites(tmp_path: Path, change: str, caplog: pytest.LogCaptureFixture) -> None:
     """Compare identities, not counts, without releasing the other sites."""
@@ -1769,9 +1857,12 @@ def test_display_and_decision(
         ("source", ["Production", "West\nDestination: Lab"]),
         ("destination", ["Lab"]),
         ("source_template", ["not-an-id", "name"]),
-        ("source_template", {"identity": ["not-an-id", "name"], "usage": [1, 0]}),
-        ("source_template", {"identity": [FLOOR, "floor"], "usage": [1, 0], "private": "other-site"}),
-        ("source_template", {"identity": [FLOOR, "floor"], "usage": [True, 0]}),
+        ("source_template", {"identity": ["not-an-id", "name"], "usage": [1, 0], "derived_only": False}),
+        ("source_template", {"identity": [FLOOR, "floor"], "usage": [1, 0], "derived_only": False, "private": "x"}),
+        ("source_template", {"identity": [FLOOR, "floor"], "usage": [True, 0], "derived_only": False}),
+        ("source_template", {"identity": [FLOOR, "floor"], "usage": [1, 0], "derived_only": 1}),
+        ("source_template", {"identity": [FLOOR, "floor"], "usage": [0, 0], "derived_only": False}),
+        ("source_template", {"identity": [FLOOR, "floor"], "usage": [1, 1999], "derived_only": True}),
         ("prefixes", [[POOL.sources, POOL.protected]]),
         ("exclusions", None),
         ("exclusions", ["192.0.2.0/24"]),
@@ -1841,7 +1932,8 @@ def test_worker_review_and_recovery(tmp_path: Path, caplog: pytest.LogCaptureFix
     assert set(reply) == {"ok", "reference", "review", "warning"} and reply["ok"] is True
     review = reply["review"]
     assert set(review) == {"request", "source", "destination", "source_template", "prefixes", "body", "exclusions"}
-    assert review["request"] == args and review["source_template"] == {"identity": [FLOOR, "floor"], "usage": [1, 0]}
+    assert review["request"] == args
+    assert review["source_template"] == {"identity": [FLOOR, "floor"], "usage": [1, 0], "derived_only": False}
     assert review["source"] == ["Production", "West"] and review["destination"] == ["Test", "East"]
     assert json.loads(review["body"]) == TRANSLATED and "unattached" in reply["warning"]
     cloud.session.mist_post.assert_not_called()

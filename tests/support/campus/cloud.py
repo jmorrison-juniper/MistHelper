@@ -58,6 +58,8 @@ class CampusTransport:
             {"id": FLOOR, "org_id": PROD, "name": "voice", "routed_for_networks": ["users", "transit"]},
         ]
         self.source_sites: list[dict[str, object]] = [{"id": WEST, "org_id": PROD, "name": "West"}]
+        self.source_site = {"id": WEST, "org_id": PROD, "networktemplate_id": FLOOR, "gatewaytemplate_id": OTHER}
+        self.source_gateways = [{"id": OTHER, "org_id": PROD}]
         self.lab_sites: list[dict[str, object]] = [{"id": EAST, "org_id": LAB, "name": "East"}]
         self.lab_site = {"id": EAST, "org_id": LAB}
         self.lab_settings: dict[str, object] = {"site_id": EAST, "org_id": LAB}
@@ -127,12 +129,7 @@ class CampusTransport:
         return {
             f"/api/v1/orgs/{PROD}/sites": self.source_sites,
             f"/api/v1/orgs/{LAB}/sites": self.lab_sites,
-            f"/api/v1/sites/{WEST}": {
-                "id": WEST,
-                "org_id": PROD,
-                "networktemplate_id": FLOOR,
-                "gatewaytemplate_id": OTHER,
-            },
+            f"/api/v1/sites/{WEST}": self.source_site.copy(),
             f"/api/v1/sites/{EAST}": self.lab_site,
             f"/api/v1/sites/{EAST}/setting": self.lab_settings,
             **{f"/api/v1/sites/{site}/devices": devices for site, devices in self.devices.items()},
@@ -146,7 +143,7 @@ class CampusTransport:
             f"/api/v1/orgs/{LAB}/evpn_topologies": self.organization_fabric,
             **{f"/api/v1/orgs/{LAB}/evpn_topologies/{row['id']}": row for row in self.organization_fabric},
             **{f"/api/v1/sites/{EAST}/evpn_topologies/{row['id']}": row for row in self.lab_fabric},
-            f"/api/v1/sites/{WEST}/gatewaytemplates/derived": [{"id": OTHER, "org_id": PROD}],
+            f"/api/v1/sites/{WEST}/gatewaytemplates/derived": self.source_gateways,
             f"/api/v1/sites/{EAST}/gatewaytemplates/derived": self.lab_gateways,
             f"/api/v1/sites/{WEST}/sitetemplates/derived": [],
             f"/api/v1/sites/{EAST}/sitetemplates/derived": [{"id": NEW, "org_id": LAB}],

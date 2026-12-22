@@ -294,6 +294,9 @@ The set ignores row order and site names. Neither the review nor the result data
 The worker keeps one immutable set of site identifiers and reference states for each source template family.
 Each reference is missing, null, or an explicit template identifier. List order and unrelated site labels do not affect equality.
 The selected site detail supplies the direct assignment if the list omits the field.
+For a derived-only source, both the list and the detail must explicitly report null.
+`derived_only` distinguishes this origin from a direct assignment even when another site uses the same template directly.
+The signed selection and private approval retain this distinction. The creation body contains no origin fields.
 The review contains counts, not the set. The result database retains neither the set nor other site labels.
 
 ## Template servers

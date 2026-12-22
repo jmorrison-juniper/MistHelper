@@ -110,6 +110,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T094 [US3] Refuse switch templates with unverified client isolation. Keep explicit false and absent settings distinct. (#5548)
 - [X] T095 [US3] Allocate IPv4 and IPv6 in one review. Verify both pools and protection lists through the CLI, portal, and worker. (#5550)
 - [X] T096 [US3] Translate gateway DHCP relay hosts and protect lab relay hosts. Verify the order, modes, dependencies, and independent read. (#5552)
+- [X] T097 [US1] Verify a single derived source template without a direct assignment. Bind the origin to selection, review, and creation. (#5555)
 - [X] T029 [US3] Report supported reference-design deviations without changing the source design in `src/interfaces/campus_clone/planning/`. Compare the explicit local AS, group hold time, and BFD multiplier for two IPv4 eBGP groups. Report absent evidence separately.
 
 ## Phase 6: User Story 4 - Inspect progress and results
