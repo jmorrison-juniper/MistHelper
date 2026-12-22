@@ -68,13 +68,16 @@ class TemplateOrigin:
 
     identity: tuple[str, str]
     usage: tuple[int, int]
+    derived_only: bool
 
-    def lines(self, family: str) -> tuple[str, str]:
+    def lines(self, family: str) -> tuple[str, ...]:
         """Label direct use separately from the uncertainty in the site list."""
         identifier, name = self.identity
         direct, missing = self.usage
+        origin = "derived only" if self.derived_only else "direct"
         return (
             f"Source {family} template: {name} ({identifier})",
+            f"Source {family} assignment: {origin}.",
             f"Direct source sites for the {family} template: {direct}. Other sites without the field: {missing}.",
         )
 

@@ -204,6 +204,13 @@ not prove how the server handles concurrent requests.
 
 An existing destination site or device may need a write to attach a fabric. Such a write conflicts with the requested prohibition on modifying existing resources. A safe create-only attachment must be proven before that path is enabled.
 
+## Single derived source record
+
+The site schema permits null for `networktemplate_id` and `gatewaytemplate_id`.
+The site derived endpoints do not establish precedence between records.
+Require one record and compare its complete settings with the organization detail when no direct assignment exists.
+This verifies a template copy, not the effective configuration of a device.
+
 ## Gateway DHCP relay
 
 The local OpenAPI schemas `gateway_template` and `device_gateway` reference `dhcpd_config`.

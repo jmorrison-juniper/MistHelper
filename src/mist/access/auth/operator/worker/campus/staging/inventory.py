@@ -110,13 +110,14 @@ class SourceTemplate:
     consumers: frozenset[tuple[str, SiteTemplateReference]]
 
     def origin(self) -> TemplateOrigin:
-        """Count the selected detail once, even when the list omits its field."""
+        """Count the selected site only when its detail proves a direct assignment."""
         LOGGER.info("Checking direct source template use.")
+        derived_only = dict(self.consumers)[self.request.source.site_id].state == "null"
         others = [item for site, item in self.consumers if site != self.request.source.site_id]
-        direct = 1 + sum(item.template_id == self.template[0] for item in others)
+        direct = int(not derived_only) + sum(item.template_id == self.template[0] for item in others)
         missing = sum(item.state == "missing" for item in others)
         LOGGER.debug("Found %d direct sites and %d other sites without the field.", direct, missing)
-        return TemplateOrigin(self.template, (direct, missing))
+        return TemplateOrigin(self.template, (direct, missing), derived_only)
 
     def snapshot(self) -> SourceSnapshot:
         """Compare exact JSON types and assignment identities during the final check."""
@@ -328,14 +329,19 @@ class Inventory:
         field = "networktemplate_id" if switch else "gatewaytemplate_id"
         initial, final = DirectAssignments(field), DirectAssignments(field)
         source, references = self.site(request.msp, scope, initial)
-        identifier = initial.verify(references)
-        data, projection = self._derived(request, identifier)
+        assignment = initial.verify(references)
+        identifier, data, projection = self._derived(request, assignment)
         if self.site(request.msp, scope, final) != (source, references) or initial != final:
             raise AccessDenied
+        if assignment.state == "null":
+            LabTemplates.verify_source(self.session, scope, assignment, data)
+            confirmed = DirectAssignments(field)
+            if self.site(request.msp, scope, confirmed) != (source, references) or initial != confirmed:
+                raise AccessDenied
         template = identifier, Record.name(data.get("name"))
         return SourceTemplate(request, source, template, data, projection, frozenset(initial.entries.items()))
 
-    def _derived(self, request: SwitchRequest, identifier: str) -> tuple[dict[str, object], str]:
+    def _derived(self, request: SwitchRequest, assignment: SiteTemplateReference) -> tuple[str, dict[str, object], str]:
         """Check the selected derived settings between two independent source assignment reads."""
         scope = request.source
         switch = request.family == "switch"
@@ -345,11 +351,11 @@ class Inventory:
             if switch
             else listSiteGatewayTemplatesDerived(self.session, scope.site_id)
         )
-        if DerivedTemplateDiscovery.validate_response(response, scope.site_id, scope.org_id) != (identifier,):
-            raise ValueError("The source has unresolved template dependencies.")
+        identifiers = DerivedTemplateDiscovery.validate_response(response, scope.site_id, scope.org_id)
+        identifier = assignment.resolve(identifiers)
         data = Record.template(self.session, scope, CampusRequest.identifier(identifier), switch=switch)
         if not switch and data.get("type") != "standalone":
             raise ValueError("Select a standalone gateway template.")
-        projection = Record.check_derived(response.data[0], Record.settings(data))
+        projection = Record.check_derived(response.data[0], Record.settings(data), complete=assignment.state == "null")
         LOGGER.debug("Verified one derived %s template and its settings.", request.family)
-        return data, projection
+        return identifier, data, projection

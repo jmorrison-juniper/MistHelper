@@ -552,7 +552,7 @@ class SwitchFlow:
             )
         if scope.family == "gateway":
             raise PreviewError(
-                "Cannot verify the gateway review. Check the MSP grant, direct standalone assignment, and lab name. "
+                "Cannot verify the gateway review. Check the MSP grant, standalone template assignment, and lab name. "
                 "Check the pool, subnets, and routing references. External services are preview only."
             )
         raise PreviewError("Cannot verify the switch review. Start a new review.")

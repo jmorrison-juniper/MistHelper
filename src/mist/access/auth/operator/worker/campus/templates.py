@@ -19,6 +19,7 @@ from src.interfaces.campus_clone.discovery.site.derived_templates import (
     DerivedTemplateInventory,
 )
 from src.interfaces.campus_clone.discovery.site.template_references import (
+    DirectAssignments,
     SiteTemplateReference,
     SiteTemplateReferenceProjector,
     SiteTemplateReferences,
@@ -120,12 +121,13 @@ class Record:
         return {key: value for key, value in data.items() if key not in metadata}
 
     @classmethod
-    def check_derived(cls, derived: dict[str, object], settings: dict[str, object]) -> str:
-        """Accept a partial projection only if each supplied setting matches the organization record."""
+    def check_derived(cls, derived: dict[str, object], settings: dict[str, object], *, complete: bool = False) -> str:
+        """A source without a direct assignment must prove every organization setting."""
         supplied = cls.settings(derived)
         supplied.pop("site_id", None)  # The derived reader already checked the site owner.
         expected = json.dumps(settings, sort_keys=True, allow_nan=False)
-        if json.dumps({**settings, **supplied}, sort_keys=True, allow_nan=False) != expected:
+        comparison = supplied if complete else {**settings, **supplied}
+        if json.dumps(comparison, sort_keys=True, allow_nan=False) != expected:
             raise ValueError("The derived template differs from its organization record.")
         return json.dumps(supplied, sort_keys=True, allow_nan=False)
 
@@ -182,6 +184,19 @@ class LabTemplates:
         if len(identifiers) > 5 or (assignment.template_id and assignment.template_id not in identifiers):
             raise ValueError("Cannot verify all destination templates.")
         return tuple(zip(identifiers, response.data, strict=True))
+
+    @classmethod
+    def verify_source(
+        cls, session: APISession, scope: SiteScope, assignment: SiteTemplateReference, original: dict[str, object]
+    ) -> None:
+        """A second null direct field cannot prove that the site still inherits the same template."""
+        LOGGER.info("Checking the derived source after the organization template read.")
+        rows = cls.records(session, scope, assignment)
+        identifier = assignment.resolve(tuple(key for key, _ in rows))
+        if identifier != original["id"]:
+            raise AccessDenied
+        Record.check_derived(rows[0][1], Record.settings(original), complete=True)
+        LOGGER.debug("Verified the single derived source and all its settings.")
 
     @classmethod
     def pair(
@@ -260,7 +275,7 @@ class TemplateReads:
     """Repeat the scope check before each derived GET and before releasing its result."""
 
     session: APISession
-    sites: Callable[[str, str], CampusRows]
+    sites: Callable[[str, str, *tuple[DirectAssignments, ...]], CampusRows]
 
     def project(self, request: CampusRequest) -> dict[str, object]:
         """Only explicit source plan commands may return supported settings."""
@@ -283,12 +298,12 @@ class TemplateReads:
         matches = request.matches
         if matches is None:
             raise ValueError("Missing proposed services.")
-        initial = self._references(*request.scope)
         _, organization, site = request.scope
+        initial = self._references(request)
         names = tuple(name for name, _ in matches.pairs)
         inventory = NetworkInventoryComposition(self.session)
         index = inventory.service_index(SiteScope(organization, site), names)
-        if self._references(*request.scope) != initial:
+        if self._references(request) != initial:
             raise AccessDenied
         results = []
         for pair in matches.pairs:
@@ -298,33 +313,40 @@ class TemplateReads:
 
     def _assigned(self, request: CampusRequest) -> dict[str, object]:
         """Reject inherited ambiguity and changed assignments before returning a fixed projection."""
-        initial = self._references(*request.scope)
-        identifier, settings, projection = self._settings(request, initial)
-        services = self._services(request, initial, settings)
-        if services and self._settings(request, initial)[2] != projection:
-            raise AccessDenied
-        collection = "network_templates" if request.name == "switch_plan" else "gateway_templates"
-        if self._references(*request.scope) != initial:
-            raise AccessDenied
-        TemplateChecks.source(settings, request.name == "switch_plan")
-        plan = AssignedTemplate.checked(identifier, collection, settings, services)
-        return request.site_report(
-            {"id": identifier, "collection": plan.collection, "settings": plan.record(), "services": services}
-        )
-
-    def _settings(self, request: CampusRequest, initial: SiteTemplateReferences) -> tuple[str, dict[str, object], str]:
-        """Check both template records against the original assignment on each side of the service read."""
-        msp, organization, site = request.scope
-        scope = SiteScope(organization, site)
         switch = request.name == "switch_plan"
         field = "networktemplate_id" if switch else "gatewaytemplate_id"
-        assignment = next(item for item in initial.references if item.field_name == field)
-        identifier = CampusRequest.identifier(assignment.template_id)
-        rows = LabTemplates.records(self.session, scope, assignment)
-        if len(rows) != 1 or rows[0][0] != identifier or self._references(msp, organization, site) != initial:
+        before, after = DirectAssignments(field), DirectAssignments(field)
+        initial = self._references(request, before)
+        assignment = before.verify(initial)
+        identifier, settings, projection = self._settings(request, initial, assignment)
+        services = self._services(request, initial, settings)
+        if services and self._settings(request, initial, assignment)[2] != projection:
             raise AccessDenied
-        settings = Record.settings(Record.template(self.session, scope, identifier, switch=switch))
-        derived = Record.check_derived(rows[0][1], settings)
+        collection = "network_templates" if switch else "gateway_templates"
+        if self._references(request, after) != initial or before != after:
+            raise AccessDenied
+        TemplateChecks.source(settings, switch)
+        plan = AssignedTemplate.checked(identifier, collection, settings, services)
+        fields = {"id": identifier, "collection": plan.collection, "settings": plan.record(), "services": services}
+        return request.site_report({**fields, "derived_only": assignment.state == "null"})
+
+    def _settings(
+        self, request: CampusRequest, initial: SiteTemplateReferences, assignment: SiteTemplateReference
+    ) -> tuple[str, dict[str, object], str]:
+        """Check both template records against the original assignment on each side of the service read."""
+        _, organization, site = request.scope
+        scope = SiteScope(organization, site)
+        rows = LabTemplates.records(self.session, scope, assignment)
+        identifier = assignment.resolve(tuple(key for key, _ in rows))
+        if self._references(request) != initial:
+            raise AccessDenied
+        original = Record.template(self.session, scope, identifier, switch=request.name == "switch_plan")
+        settings = Record.settings(original)
+        derived = Record.check_derived(rows[0][1], settings, complete=assignment.state == "null")
+        if assignment.state == "null":
+            if self._references(request) != initial:
+                raise AccessDenied
+            LabTemplates.verify_source(self.session, scope, assignment, original)
         projection = json.dumps((identifier, settings, derived), sort_keys=True, allow_nan=False)
         return identifier, settings, projection
 
@@ -335,34 +357,34 @@ class TemplateReads:
         names = ServiceDependencies.references(settings)
         if not names:
             return []
-        msp, organization, site = request.scope
-        if request.name != "gateway_plan" or self._references(msp, organization, site) != initial:
+        _, organization, site = request.scope
+        if request.name != "gateway_plan" or self._references(request) != initial:
             raise AccessDenied
         inventory = NetworkInventoryComposition(self.session)
         records = inventory.services(SiteScope(organization, site), names)
-        if self._references(msp, organization, site) != initial:
+        if self._references(request) != initial:
             raise AccessDenied
         return [Record.settings(row) for row in records]
 
     def template_prefixes(self, request: CampusRequest) -> dict[str, object]:
         """Release only the validated lab prefixes under the selected MSP grant."""
-        msp, organization, site = request.scope
+        _, organization, site = request.scope
 
         def refresh() -> SiteTemplateReferences:
             """Require current read access to the selected lab, not an administrator grant."""
-            return self._references(msp, organization, site)
+            return self._references(request)
 
         switches, gateways = LabTemplates.pair(self.session, SiteScope(organization, site), refresh(), refresh)
         return request.site_report({"prefixes": sorted(switches.prefixes | gateways.prefixes)})
 
     def read(self, request: CampusRequest) -> TemplateEvidence:
         """Discard all three lists if an assignment or parent grant changes."""
-        msp, organization, site = request.scope
-        initial = self._references(msp, organization, site)
+        _, organization, site = request.scope
+        initial = self._references(request)
 
         def checked(key: str) -> str:
             """Recheck ownership without relying on the first site response."""
-            if key != site or self._references(msp, organization, site) != initial:
+            if key != site or self._references(request) != initial:
                 raise AccessDenied
             return key
 
@@ -375,9 +397,10 @@ class TemplateReads:
         checked(site)
         return TemplateEvidence(initial, inventory)
 
-    def _references(self, msp: str, organization: str, site: str) -> SiteTemplateReferences:
+    def _references(self, request: CampusRequest, *assignments: DirectAssignments) -> SiteTemplateReferences:
         """Require both a current site list entry and matching site detail identifiers."""
-        if site not in dict(self.sites(msp, organization).entries):
+        msp, organization, site = request.scope
+        if site not in dict(self.sites(msp, organization, *assignments).entries):
             raise AccessDenied
         LOGGER.info("Reading the selected site template assignments.")
         detail = getSiteInfo(self.session, site)

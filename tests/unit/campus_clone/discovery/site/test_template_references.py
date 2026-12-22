@@ -95,6 +95,26 @@ def references() -> list[dict[str, object]]:
     ]
 
 
+@pytest.mark.parametrize("state,origin", [("null", False), ("present", True), ("missing", True), ("null", 1)])
+def test_inconsistent_source_origin(references: list[dict[str, object]], state: str, origin: object) -> None:
+    """Reject a substituted origin even if the source template identifier and settings did not change."""
+    references[1].update(state=state, id=GATEWAY if state == "present" else None, derived_ids=[GATEWAY])
+    report = TemplateReport.parse({"ok": True, "complete": False, "rows": references})
+    reply = {
+        "ok": True,
+        "complete": False,
+        "org_id": ORG,
+        "site_id": SITE,
+        "id": GATEWAY,
+        "collection": "network_templates",
+        "settings": {"name": "floor", "networks": {"users": {"vlan_id": 40, "subnet": "10.0.0.0/24"}}},
+        "services": [],
+        "derived_only": origin,
+    }
+    with pytest.raises(ValueError, match="origin changed"):
+        report.assigned(reply, SiteScope(ORG, SITE), "switch")
+
+
 @pytest.mark.parametrize("case", ["extra", "omitted", "invalid", "order", "unrelated", "duplicate"])
 def test_gateway_plan_rejects_inconsistent_services(references: list[dict[str, object]], case: str) -> None:
     """The client must reject a partial or substituted service list even after a successful read."""
@@ -104,7 +124,13 @@ def test_gateway_plan_rejects_inconsistent_services(references: list[dict[str, o
     settings = {"name": "wan", "networks": [{"name": "users", "subnet": "10.0.0.0/24"}], "service_policies": [rule]}
     services = [{"name": name, "type": "apps", "apps": ["app"]} for name in ("one", "two")]
     envelope = {"ok": True, "complete": False, "org_id": ORG, "site_id": SITE, "id": GATEWAY}
-    reply = {**envelope, "collection": "gateway_templates", "settings": settings, "services": services}
+    reply = {
+        **envelope,
+        "collection": "gateway_templates",
+        "settings": settings,
+        "services": services,
+        "derived_only": False,
+    }
     if case == "extra":
         services.append({"name": "three", "type": "apps", "apps": ["extra"]})
     if case == "omitted":

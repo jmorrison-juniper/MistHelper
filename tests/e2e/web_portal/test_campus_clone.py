@@ -483,6 +483,36 @@ def selected_fields(client: FlaskClient) -> dict[str, object]:
     }
 
 
+@pytest.mark.parametrize("case", ["complete", "partial", "changed", "unreported"])
+def test_selected_derived_only(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str
+) -> None:
+    """Keep the source origin in the signed selection even when every setting remains the same."""
+    client, _ = operator_client
+    field = "networktemplate_id"
+    switch_cloud.source_site[field] = switch_cloud.source_sites[0][field] = None
+    switch_cloud.derived = [switch_cloud.detail.copy()]
+    if case == "partial":
+        del switch_cloud.derived[0]["networks"]
+    if case == "unreported":
+        del switch_cloud.source_sites[0][field]
+    fields = selected_fields(client)
+    page = client.post(PAGE, data=fields)
+    if case in ("partial", "unreported"):
+        assert page.status_code == 422 and b"campus-selected-review" not in page.data
+    else:
+        assert page.status_code == 200 and b"campus-selected-review" in page.data
+        proof = re.findall(rb'name="selection_proof" value="([^"]+)"', page.data)[0].decode()
+        if case == "changed":
+            switch_cloud.source_site[field] = switch_cloud.source_sites[0][field] = staging.FLOOR
+        fields.update(switch="selected_review", name="lab-floor", selection_proof=proof)
+        review = client.post(PAGE, data=fields)
+        assert review.status_code == (422 if case == "changed" else 200)
+        assert (b"Source switch assignment: derived only." in review.data) == (case == "complete")
+        assert (b"campus-switch-apply" in review.data) == (case == "complete")
+    switch_cloud.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("protected", ["172.20.0.0/24", "172.20.0.0/24,fd00::/64"])
 def test_dual_stack_selected_review(
     operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, protected: str

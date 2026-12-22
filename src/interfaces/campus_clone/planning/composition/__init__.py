@@ -47,6 +47,7 @@ class AssignedTemplate:
     settings: str
     prefixes: tuple[str, ...]
     services: tuple[str, ...]
+    derived_only: bool = False
 
     @classmethod
     def checked(cls, identifier: str, collection: str, raw: object, services: object) -> AssignedTemplate:

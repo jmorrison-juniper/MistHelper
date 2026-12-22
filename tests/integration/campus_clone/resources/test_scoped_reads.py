@@ -432,6 +432,35 @@ def test_assigned_service_scope(
     lab.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize("case", ["valid", "removed", "replaced", "partial"])
+def test_derived_only_plan(inherited_lab: cloud.CampusTransport, case: str) -> None:
+    """Discard a read-only projection when the derived source changes during the detail request."""
+    lab = inherited_lab
+    lab.source_site["networktemplate_id"] = lab.source_sites[0]["networktemplate_id"] = None
+    lab.derived = [lab.detail.copy()]
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Keep the organization template and the explicit null reference stable."""
+        response = lab.read(uri, query)
+        if uri.endswith(f"/networktemplates/{cloud.FLOOR}"):
+            if case == "removed":
+                lab.derived = []
+            elif case == "replaced":
+                lab.derived = [{**lab.detail, "id": cloud.NEW}]
+            elif case == "partial":
+                lab.derived = [{"id": cloud.FLOOR, "org_id": cloud.PROD}]
+        return response
+
+    lab.session.mist_get.side_effect = read
+    args = {"msp_id": cloud.MSP, "org_id": cloud.PROD, "site_id": cloud.WEST}
+    reply = CampusReads(lab.session, lab.identity).run({"op": "campus", "name": "switch_plan", "args": args})
+    if case == "valid":
+        assert reply["derived_only"] is True and reply["settings"]["networks"] == lab.detail["networks"]
+    else:
+        assert reply["ok"] is False and "settings" not in reply
+    lab.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("case", ["success", "revoked", "unsupported", "foreign", "contradiction"])
 def test_source_template_plan(
     inherited_lab: cloud.CampusTransport, case: str, caplog: pytest.LogCaptureFixture
