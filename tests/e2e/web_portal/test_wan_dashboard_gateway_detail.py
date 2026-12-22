@@ -127,10 +127,8 @@ def test_details_show_limited_snapshot_ports(page: Any, dashboard_url: str, bloc
     assert [method for method, _path in observed if method != "GET"] == []  # Send no refresh or write request.
 
 
-@pytest.mark.parametrize("width", [390, 1280])
-def test_port_rows_stay_compact_on_narrow_screens(
-    page: Any, dashboard_url: str, blocked_collector: MagicMock, width: int
-) -> None:
+@pytest.mark.parametrize("width", [390, 1080, 1700])
+def test_port_rows_stay_compact(page: Any, dashboard_url: str, blocked_collector: MagicMock, width: int) -> None:
     """Keep port names on one line and horizontal scrolling inside the gateway panel."""
     page.set_viewport_size({"width": width, "height": 844})
     page.goto(f"{dashboard_url}/wan-dashboard", wait_until="networkidle", timeout=15000)
@@ -146,9 +144,12 @@ def test_port_rows_stay_compact_on_narrow_screens(
     assert lines == 1
     assert port.evaluate("cell => cell.offsetHeight <= 2 * parseFloat(getComputedStyle(cell).lineHeight)") is True
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth") is True
-    port.scroll_into_view_if_needed()
-    expect(port).to_be_in_viewport()
+    port.evaluate(
+        "cell => cell.scrollIntoView({block: 'center', inline: 'start'})"
+    )  # Avoid fractional bottom clipping.
+    expect(port).to_be_in_viewport(ratio=1)
     last_action = page.get_by_role("button", name="Peer paths unavailable")
-    last_action.scroll_into_view_if_needed()
-    expect(last_action).to_be_in_viewport()
+    if width < 1700:  # Only narrower screens need to scroll to the last column.
+        last_action.scroll_into_view_if_needed()
+    expect(last_action).to_be_in_viewport(ratio=1)
     assert blocked_collector.call_count == 0
