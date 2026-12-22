@@ -1,20 +1,49 @@
-# Preview a selected campus topology
+# Campus fabric lab tools
+
+In **Operations**, select **Campus fabric lab tools**.
+Use HTTPS or a local loopback connection. Enable JavaScript.
+Shared environment mode cannot provide a private operator session.
+If the portal requests an MSP account, open the sign-in link in a new tab.
+Return to the original tab. Select **Check MSP access**.
+
+The portal hides the form and results when you leave the tab.
+It checks the original MSP session when you return and every 15 seconds while the tab stays visible.
+If the session changes, expires, or fails verification, the portal removes the form and results.
+Open a new preview from **Operations**.
+
+For inventory or template operations, select **Compare devices, review switch and gateway templates, or check a result**.
+If the private service lacks campus commands, use only the [manual preview](#preview-supplied-addresses).
+
+## Preview a selected campus topology
 
 Use this procedure to reproduce an addressing problem in a lab without changing Mist.
 The preview does not create a topology, assign a device, or authorize a change.
 
-1. In **Operations**, open the campus fabric page. Sign in with an MSP account.
-2. Select one MSP, the production organization and site, and a different lab organization and site.
-3. Read the device lists. Select source switches with assigned EVPN roles on one site topology.
-4. Select **Fabric topology** and **Networks**. Optionally select **Switch templates** or **Gateway templates**, or both.
-5. For comparison only, leave both address fields empty.
-6. For a translation, enter one **Lab pool** and a comma-separated list of **Protected prefixes**.
-7. Select **Check both lists again and compare devices**.
+1. Select the MSP that manages both organizations. If the name is unavailable, use its identifier.
+2. Select **Read organizations**. Select different source and lab organizations.
+3. Select **Read sites**. Select one site in each organization.
+4. Leave the template and address fields empty. Select **Read both device lists**.
+5. Select source devices, device types, or both. Include switches with assigned EVPN roles on one site topology.
+6. Select **Fabric topology** and **Networks**. Optionally select **Switch templates** or **Gateway templates**, or both.
+7. For comparison only, leave both address fields empty.
+8. For a translation, enter one **Lab pool** and a comma-separated list of **Protected prefixes**.
+9. Select **Check both lists again and compare devices**.
 
 Include all management, transit, inherited, and organization-wide fabric routes in the protected list.
 The preview cannot verify connectivity. It does not read every route or infer addresses from device models.
 
 ## Read the comparison
+
+For a device comparison without a topology, select at least one component and omit the pool.
+Check shortages by type and model. Equal quantities can hide different models.
+If a model changes before comparison, read both lists again. `unavailable` means Mist did not supply a model.
+The report does not infer device pairs or prove that a lab switch is free.
+**Fabric topology** compares selected source switch roles with all lab switch roles.
+The worker checks up to five topologies per site. It does not send switch MAC addresses to the browser.
+For a role, `none` is a reported value. `unavailable` means the worker could not verify membership.
+Neither means an assigned role.
+The template comparison checks direct and derived identifiers at both sites. It does not determine inheritance order.
+See [the device comparison limits](../cli-reference.md#compare-devices).
 
 The worker verifies the selected MSP, organization, and site for each network page.
 It reads up to 200 organization networks per side. If either read fails, it withholds both reports.
@@ -147,6 +176,9 @@ An incomplete inventory does not prove a name conflict. A failed replacement rev
 Start a new review. Do not change the production template to remove a warning.
 
 Warning: Another client can create a conflict after the last check. The review does not verify connectivity.
+Missing page totals or topology options block the review.
+Check both site identifiers, exclusions, translations, and exact settings. To stop, select **Cancel review**.
+To proceed, type `CONFIRM`. Select **Create one unattached template** or **Create two unattached templates**.
 Only `CONFIRM` permits creation of the displayed templates. No site or device assignment changes.
 The worker checks both requests before the first creation. It checks the gateway again before the second creation.
 If Mist rejects the switch, the independent gateway can still succeed.
@@ -161,3 +193,37 @@ The saved results distinguish a blocked check from a skipped gateway, even after
 For an unknown result, the portal compares the current lab settings with the approved settings when possible.
 Neither a match nor an absent name resolves the uncertainty. The name stays reserved.
 If the comparison is unavailable, check your access and inspect the lab inventory.
+
+## Preview supplied addresses
+
+Use this form to check your own entries without a creation request.
+To add labels, select **Select organizations and sites** before you enter addresses.
+Select different organizations. Select **Read sites**. Select one site from each list.
+To remove the labels, select **Cancel site selection**.
+The directory combines MSP grants. It accepts up to 200 organizations and one complete page of up to 100 sites per organization.
+The portal checks the names and identifiers again before display.
+This does not verify a common MSP, read site settings, or authorize a change.
+
+Enter source prefixes, one lab pool, and protected lab prefixes. Include management and transit routes.
+Separate entries with commas. For router addresses, use the host field.
+For optional JSON, expand the example below the field. Do not enter credentials, keys, or complete device exports.
+You can combine `fabric`, `gateways`, `policies`, and `templates` in one object.
+
+- For `fabric`, supply EVPN options and each referenced network once.
+- For two gateways, supply both addresses, BGP settings, and all referenced routing policies.
+- For each template, supply its own networks and routing policies.
+- For application policies, supply named services and network tenants. The preview preserves the order of allow and deny rules.
+- Under `templates`, use `device_pairs` with unique device aliases. Match the type, model, and switch role.
+  For gateways, omit the role and select a gateway template.
+
+For name checks, replace the `destination_names` examples with current lab names for each selected template type.
+Use an empty list only for a type with no existing templates.
+If the switch list includes `FLOOR`, the portal rejects `floor`. If you omit `destination_names`, the portal skips name checks.
+Warning: Another client can use a proposed name after the check. The preview does not reserve names.
+
+Select **Calculate address pairs**. The preview preserves prefix sizes, host offsets, explicit BFD settings, and policy term order.
+One map covers EVPN, network gateways, BGP neighbors, template router IDs, custom service subnets, and supported policy prefixes.
+For two external IPv4 LAN gateway groups, **Reference design comparison** uses the Juniper Layer 3 eBGP MX example.
+It checks the local AS, group hold time, and BFD multiplier. It reports unavailable values separately without changing the proposal.
+An unresolved network reference prevents a partial result. If the session expires during calculation, the portal discards the result.
+The manual preview cannot verify inventory, device compatibility, inherited settings, or peer reachability. It does not assign templates or change Mist.
