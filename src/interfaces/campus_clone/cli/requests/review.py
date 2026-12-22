@@ -7,6 +7,7 @@ from ipaddress import ip_network
 
 from src.foundation.support.utils.input_utils import InputUtils
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import CampusScope
+from src.interfaces.campus_clone.discovery.site.template_references import DirectAssignments
 from src.interfaces.campus_clone.domain.device_selection import Device
 from src.interfaces.campus_clone.domain.plan.source import SourceEvidence
 from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, LabPreview, PreviewError
@@ -21,6 +22,7 @@ from src.mist.access.auth.operator.worker.campus.staging.schema import (
     PairedReview,
     SwitchRequest,
     SwitchReview,
+    TemplateOrigin,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -72,7 +74,7 @@ class SelectedPlan:
             if review.request.collection != template.collection or review.prefixes != self.preview.prefixes:
                 return False
             row = settings[template.collection][0]
-            if review.source_template != (template.identifier, row["name"]):
+            if review.source_template.identity != (template.identifier, row["name"]):
                 return False
             expected = {**row, "name": review.request.name}
             if review.body != json.dumps(expected, sort_keys=True, allow_nan=False):
@@ -190,7 +192,8 @@ class SwitchDisplay:
         data = SwitchCommand.fields(raw, {field.name for field in fields(SwitchReview)})
         if json.dumps(data["request"], sort_keys=True, allow_nan=False) != json.dumps(asdict(request), sort_keys=True):
             raise ValueError("The template scope changed.")
-        template = ReviewFields.pair(data["source_template"])
+        origin = SwitchCommand.fields(data["source_template"], {"identity", "usage"})
+        template = ReviewFields.pair(origin["identity"])
         CampusRequest.identifier(template[0])
         exclusions = data["exclusions"]
         preview = ReviewFields.allocation(request, exclusions, data["prefixes"])
@@ -203,7 +206,7 @@ class SwitchDisplay:
             request,
             ReviewFields.pair(data["source"]),
             ReviewFields.pair(data["destination"]),
-            template,
+            TemplateOrigin(template, DirectAssignments.counts(origin["usage"])),
             preview.prefixes,
             body,
             tuple(exclusions),
@@ -222,7 +225,8 @@ class SwitchDisplay:
             f"MSP: {request.msp}",
             f"Source: {review.source[0]} ({source.org_id}) / {review.source[1]} ({source.site_id})",
             f"Destination: {review.destination[0]} ({target.org_id}) / {review.destination[1]} ({target.site_id})",
-            f"Source {request.family} template: {review.source_template[1]} ({review.source_template[0]})",
+            *review.source_template.lines(request.family),
+            "The site list does not show inherited use at other sites.",
             f"Create one unattached {request.family} template: {request.name}",
             "The source is read-only. No existing site, device, or template will change.",
             f"Source prefixes: {origin}.",
@@ -262,10 +266,9 @@ class SwitchDisplay:
         lines = self._scope_lines()
         if self.gateway is None:
             return (*lines, self.review.warning)
-        identifier, name = self.gateway.source_template
         return (
             *lines,
-            f"Source gateway template: {name} ({identifier})",
+            *self.gateway.source_template.lines("gateway"),
             f"Create one unattached gateway template: {self.gateway.request.name}",
             "Use the same prefix map. Check the switch first. Skip the gateway after a failed check or unknown result.",
             "Exact gateway settings:",

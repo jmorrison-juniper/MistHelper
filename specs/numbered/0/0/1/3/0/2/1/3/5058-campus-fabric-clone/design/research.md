@@ -204,6 +204,13 @@ not prove how the server handles concurrent requests.
 
 An existing destination site or device may need a write to attach a fabric. Such a write conflicts with the requested prohibition on modifying existing resources. A safe create-only attachment must be proven before that path is enabled.
 
+## Direct use across source sites
+
+The OpenAPI `listOrgSites` response uses `SitesArray`, then `sites`, then `site`.
+The site schema permits nullable `networktemplate_id` and `gatewaytemplate_id` fields.
+Use those fields for direct assignments only. A site list does not prove effective inheritance at other sites.
+Reuse the selected site detail and derived reads. Do not request the configuration of each unrelated site.
+
 ## DNS and NTP inheritance
 
 `getSiteSetting` reads `/api/v1/sites/{site_id}/setting`. The `site_setting` schema documents `org_id`, `site_id`, `dns_servers`, and `ntp_servers`.

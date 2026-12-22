@@ -102,6 +102,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T086 [US3] Allocate and translate explicit switch VRF loopback pools. Reject infrastructure reuse and protect inherited lab ranges. (#5535)
 - [X] T087 [US3] Translate template DNS and NTP hosts, preserve DNS suffixes and gateway flags, and protect inherited lab servers. (#5539)
 - [X] T088 [US3] Protect explicit lab site and device DNS and NTP hosts. Verify the owner and the host set before each creation. (#5541)
+- [X] T089 [US1] Check direct template use across source sites. Show counts in both reviews and reject assignment changes before each creation. (#5542)
 - [X] T029 [US3] Report supported reference-design deviations without changing the source design in `src/interfaces/campus_clone/planning/`. Compare the explicit local AS, group hold time, and BFD multiplier for two IPv4 eBGP groups. Report absent evidence separately.
 
 ## Phase 6: User Story 4 - Inspect progress and results

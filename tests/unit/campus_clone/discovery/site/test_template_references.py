@@ -12,6 +12,7 @@ from src.interfaces.campus_clone.discovery.inventory_pages.resources.templates i
     TemplateReport,
 )
 from src.interfaces.campus_clone.discovery.site.template_references import (
+    DirectAssignments,
     SiteTemplateReferenceError,
     SiteTemplateReferenceProjector,
 )
@@ -21,6 +22,21 @@ SITE = "11111111-2222-4333-8444-555555555555"
 ORG = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 GATEWAY = "11111111-2222-4333-8444-666666666666"
 ROUTER = "11111111-2222-4333-8444-777777777777"
+
+
+@pytest.mark.parametrize("counts", [[True, 0], [1, False], [0, 1], [1, -1], [1, 2000], [1], None])
+def test_invalid_usage(counts: object) -> None:
+    """Reject malformed counts before an operator can confirm the review."""
+    with pytest.raises(SiteTemplateReferenceError, match="source site counts"):
+        DirectAssignments.counts(counts)
+
+
+@pytest.mark.parametrize("direct,missing", [(1, 1999), (2000, 0), (1, 0)])
+def test_usage_limits(direct: int, missing: int) -> None:
+    """Accept the full site inventory only when the two groups fit together."""
+    assert DirectAssignments.counts([direct, missing]) == (direct, missing)
+    with pytest.raises(SiteTemplateReferenceError, match="Invalid source site counts"):
+        DirectAssignments.counts([direct, 2001 - direct])
 
 
 @pytest.mark.parametrize(

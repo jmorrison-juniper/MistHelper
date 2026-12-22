@@ -81,6 +81,13 @@ It rejects unknown fields and does not establish a safe destination or authorize
 7. Add another lab service named `TOOLS`. Verify `Lab service tools: ambiguous.`
 8. Remove `tools` from the simulated source organization. Verify that neither interface shows a partial plan.
 
+### Check shared source templates
+
+1. Use synthetic source sites with a shared switch template and a separate gateway template.
+2. Check both counts before confirmation. Check that the other site names and identifiers remain private.
+3. Replace one direct site with another site before confirmation. Expect no submission.
+4. Repeat the change for the gateway after switch creation. Expect only the switch to exist.
+
 ### Check DNS and NTP translation
 
 Set the synthetic lab site time server to `172.20.1.123`. Check that the proposed users network moves to `172.20.2.0/24`.

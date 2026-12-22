@@ -7,6 +7,10 @@ from dataclasses import dataclass, field
 from typing import Literal
 from uuid import UUID
 
+from src.interfaces.campus_clone.discovery.site.site_list.rules.page_shape import ResponseStatusRules
+from src.interfaces.campus_clone.discovery.site.site_list.rules.paging.headers import HeaderRules
+from src.interfaces.campus_clone.discovery.site.site_list.schema.inputs import DiscoveryBounds
+
 LOGGER = logging.getLogger(__name__)
 
 
@@ -58,10 +62,10 @@ class SiteTemplateReferenceProjector:
             raise SiteTemplateReferenceError("The site record is invalid")
         if self._uuid(record.get("id")) != site_id or self._uuid(record.get("org_id")) != org_id:
             raise SiteTemplateReferenceError("The site record does not match the requested scope")
-        references = tuple(self._reference(record, name) for name in self.FIELDS)
+        references = tuple(self.reference(record, name) for name in self.FIELDS)
         return SiteTemplateReferences(site_id, org_id, references)
 
-    def _reference(self, record: dict[str, object], name: str) -> SiteTemplateReference:
+    def reference(self, record: dict[str, object], name: str) -> SiteTemplateReference:
         """Preserve the distinction between absent, null, and explicit references."""
         if name not in record:
             return SiteTemplateReference(name, "missing")
@@ -82,3 +86,56 @@ class SiteTemplateReferenceProjector:
         if parsed is None or str(parsed) != value.lower():
             raise SiteTemplateReferenceError("A site template identifier is invalid")
         return str(parsed)
+
+
+@dataclass(slots=True, repr=False)
+class DirectAssignments:
+    """Collect one family while the site reader checks page counts, owners, and unique site IDs."""
+
+    key: str
+    entries: dict[str, SiteTemplateReference] = field(default_factory=dict, init=False)
+
+    @staticmethod
+    def _page(response: object) -> list[object]:
+        """Check transport and size before extracting references from a page."""
+        ResponseStatusRules.require_success(response)
+        page = HeaderRules.read_metadata(response)
+        rows = getattr(response, "data", None)
+        if getattr(response, "proxy_error", None) is not False:
+            raise SiteTemplateReferenceError("Cannot verify the source site list.")
+        if page.page * page.limit >= page.total and getattr(response, "next", None) not in (None, ""):
+            raise SiteTemplateReferenceError("The final source site page has a continuation.")
+        if not isinstance(rows, list) or len(rows) > DiscoveryBounds().page_size:
+            raise SiteTemplateReferenceError("Invalid assignment page size.")
+        return rows
+
+    def capture(self, response: object) -> None:
+        """Hold only reference states until the caller verifies the complete inventory."""
+        LOGGER.info("Checking a source site assignment page.")
+        rows = self._page(response)
+        projector = SiteTemplateReferenceProjector()
+        for row in rows:
+            if not isinstance(row, dict) or "error" in row or not isinstance(row.get("id"), str):
+                raise SiteTemplateReferenceError("Invalid source site assignment.")
+            self.entries[row["id"].lower()] = projector.reference(row, self.key)
+        LOGGER.debug("Checked %d source site assignments.", len(rows))
+
+    def verify(self, site: SiteTemplateReferences) -> str:
+        """Require detail evidence when the site list omits the selected assignment."""
+        direct = next(item for item in site.references if item.field_name == self.key)
+        listed = self.entries.get(site.site_id)
+        if direct.template_id is None or listed is None or (listed.state != "missing" and listed != direct):
+            raise SiteTemplateReferenceError("Check the direct source assignment and site list.")
+        return direct.template_id
+
+    @staticmethod
+    def counts(value: object) -> tuple[int, int]:
+        """Reject impossible direct and unreported site counts at the private message boundary."""
+        if not isinstance(value, list) or len(value) != 2:
+            raise SiteTemplateReferenceError("Supply both source site counts.")
+        direct, missing = value
+        if not all(isinstance(item, int) and not isinstance(item, bool) for item in value):
+            raise SiteTemplateReferenceError("Supply integer source site counts.")
+        if direct < 1 or missing < 0 or direct + missing > DiscoveryBounds().max_records:
+            raise SiteTemplateReferenceError("Invalid source site counts.")
+        return direct, missing

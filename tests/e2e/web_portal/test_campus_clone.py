@@ -86,6 +86,23 @@ def decision_fields(client: FlaskClient, operation: str = "review") -> dict[str,
     return {**proofs, **fields, "switch": "apply", "answer": "CONFIRM"}
 
 
+def test_source_template_usage(operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud) -> None:
+    """Show both counts without naming other sites in the review."""
+    client, _ = operator_client
+    other = "53e47ff8-9941-4381-9edd-d9f6533b10cb"
+    switch_cloud.source_sites.append(
+        {"id": other, "org_id": staging.PROD, "name": "private-site", "networktemplate_id": staging.FLOOR}
+    )
+    fields = {**switch_fields(), **form_proofs(client.get(PAGE).data), "switch": "pair_review"}
+    reply = client.post(PAGE, data=fields)
+    assert reply.status_code == 200 and b"campus-switch-apply" in reply.data
+    assert b"Direct source sites for the switch template: 2. Other sites without the field: 0." in reply.data
+    assert b"Direct source sites for the gateway template: 1. Other sites without the field: 1." in reply.data
+    assert b"The site list does not show inherited use at other sites." in reply.data
+    assert other.encode() not in reply.data and b"private-site" not in reply.data
+    switch_cloud.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("case", ["profile", "matching", "conflict"])
 def test_refused_template_review(
     operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str
@@ -1206,6 +1223,8 @@ def confirm_and_check_result(page: Page, family: str) -> None:
     families = ("switch", "gateway") if family == "pair" else (family,)
     origin = "switch and gateway templates" if family == "pair" else f"{family} template"
     expect(review).to_contain_text(f"Source prefixes: assigned {origin}.")
+    for kind in families:
+        expect(review).to_contain_text(f"Direct source sites for the {kind} template: 1.")
     for kind in families:
         expect(review).to_contain_text(f"Create one unattached {kind} template: lab-floor")
     expect(review).to_contain_text("Prefix: 10.0.0.0/24 -> 172.20.1.0/24")

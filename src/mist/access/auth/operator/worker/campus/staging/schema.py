@@ -6,7 +6,7 @@ from typing import ClassVar
 
 from src.interfaces.campus_clone.discovery.evpn.schemas.records.topology import EvpnTopologyDetail
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import CampusScope
-from src.interfaces.campus_clone.discovery.site.template_references import SiteTemplateReferences
+from src.interfaces.campus_clone.discovery.site.template_references import SiteTemplateReference, SiteTemplateReferences
 from src.interfaces.campus_clone.domain.plan.source import SourceEvidence
 
 
@@ -63,13 +63,30 @@ class SwitchRequest(SwitchScope):
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class TemplateOrigin:
+    """Expose the selected template and aggregate site counts without exposing other sites."""
+
+    identity: tuple[str, str]
+    usage: tuple[int, int]
+
+    def lines(self, family: str) -> tuple[str, str]:
+        """Label direct use separately from the uncertainty in the site list."""
+        identifier, name = self.identity
+        direct, missing = self.usage
+        return (
+            f"Source {family} template: {name} ({identifier})",
+            f"Direct source sites for the {family} template: {direct}. Other sites without the field: {missing}.",
+        )
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class SwitchReview:
     """Bind the displayed scope and translation to the original source and destination evidence."""
 
     request: SwitchRequest
     source: tuple[str, str]
     destination: tuple[str, str]
-    source_template: tuple[str, str]
+    source_template: TemplateOrigin
     prefixes: tuple[tuple[str, str], ...]
     body: str
     exclusions: tuple[str, ...]
@@ -121,12 +138,20 @@ class LabEvidence:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class SourceSnapshot:
+    """Keep the original settings, derived settings, and exact site membership inside the worker."""
+
+    original: str
+    projection: str
+    consumers: frozenset[tuple[str, SiteTemplateReference]]
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class Snapshot:
     """Keep inventory and original source evidence private, separate from the operator display."""
 
     review: SwitchReview
-    original: str
-    source_projection: str
+    source: SourceSnapshot
     inventory: tuple[tuple[str, str], ...]
     assignment: SiteTemplateReferences
     lab: LabEvidence
