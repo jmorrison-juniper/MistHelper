@@ -107,6 +107,8 @@ curl http://127.0.0.1:8055/ready
 
 The list shows three containers. When all checks pass, the ready address returns code 200 and the status `ready`.
 
+If the start log reports a DNS warning, read the [DNS name resolution repair](documentation/container-deployment.md#dns-name-resolution-repair) section.
+
 ### Step 6: Open the menu
 
 ```powershell

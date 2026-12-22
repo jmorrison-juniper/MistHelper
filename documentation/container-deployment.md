@@ -367,6 +367,60 @@ The custom rotating handler locks the file before each write and rollover.
 The handler reopens the active file after another process rotates it.
 Keep both files on the same mount. The lock must use the same filesystem as the log.
 
+## DNS name resolution repair
+
+The container start runs a DNS preflight before any service starts. The preflight checks whether the container resolves `api.mist.com`. If the name does not resolve, the preflight tests each fallback resolver. It adds the first resolver that answers to the container resolver file.
+
+Each start writes one result line that starts with `[DNS]`. A line that starts with `[DNS] Detail:` explains a warning. It does not count as a result. To read the lines, run this command:
+
+```powershell
+podman logs misthelper-app 2>&1 | Select-String '\[DNS\]'
+```
+
+### Set the fallback resolver list
+
+Set `DNS_FALLBACK_SERVERS` in `.env` to a comma list of IPv4 addresses.
+
+| Value in `.env` | Result |
+| - | - |
+| Not set | The compose file supplies `1.1.1.1` and `8.8.8.8`. |
+| Blank, for example `DNS_FALLBACK_SERVERS=` | The repair is off. The preflight tests no resolver. |
+| A list, for example `10.10.1.53,10.10.1.54` | The preflight tests each address in the order that you write it. |
+
+Caution: a blank value turns the repair off, even when the host resolver list exists. Set a blank value only when your network needs no repair.
+
+The preflight drops an entry that is not an IPv4 address. The log names each dropped entry in a detail line.
+
+### Read the result lines
+
+| The line starts with | Meaning | What to do |
+| - | - | - |
+| `[DNS] The container resolves external names.` | The container already resolves the name. | None. |
+| `[DNS] Added the resolver` | The preflight added a resolver that answers. | None. |
+| `[DNS] WARNING: the resolver` | A resolver answered, but the container cannot write its resolver file. The line says that the write was refused. | Read the detail line above it for the cause. |
+| `[DNS] WARNING: no resolver answered.` | No candidate answered. The line lists each address that was tried. | Check the firewall rules and the value of `DNS_FALLBACK_SERVERS`. |
+| `[DNS] WARNING: the container cannot resolve external names` | The repair had no address to try. | Set `DNS_FALLBACK_SERVERS` to a list of IPv4 addresses. |
+| `[DNS] WARNING: the value of MIST_HOST is not a bare host name` | The probe host has a scheme, a path, or a port. The preflight sent no DNS query. | Set `MIST_HOST` to a bare host name, such as `api.mist.com`. |
+| `[DNS] WARNING: the name resolution preflight did not finish.` | The preflight stopped with an error. The line gives the exit status and the last error line. | Read the detail lines above it. |
+
+### The probe host
+
+`MIST_HOST` sets the name that the preflight tests. Use a bare host name, such as `api.mist.com`. Do not add `https://`, a path, or a port. A value with one of these parts sends no DNS query, and the preflight changes no file.
+
+### The host resolver list
+
+On a Linux host, you can mount the host resolver list at `/etc/resolv.conf.host` by using an override file. The shipped compose file does not mount `/etc/resolv.conf.host`. macOS and Windows cannot provide this file, so set `DNS_FALLBACK_SERVERS` on those hosts.
+
+### Reproduce the result
+
+Run this command to start the preflight in a new container. The command starts no other service.
+
+```powershell
+podman compose run --rm --no-deps misthelper /bin/sh -c 'cd /app && /usr/local/bin/python3 -m src.foundation.runtime.bootstrap.dns_preflight; echo EXIT=$?'
+```
+
+The output shows one result line, and the last line shows `EXIT=0`.
+
 ## Corporate proxy and TLS certificates
 
 The container image verifies every TLS certificate. It never disables the check.

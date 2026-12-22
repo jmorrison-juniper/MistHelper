@@ -132,7 +132,8 @@ services:
       #
       # Set this in .env to your own resolvers when your network blocks a public
       # resolver. Set it to an empty value to turn the repair off.
-      - DNS_FALLBACK_SERVERS=${DNS_FALLBACK_SERVERS:-1.1.1.1,8.8.8.8}
+      # The - operator keeps a blank value, because :- would replace it with the default.
+      - DNS_FALLBACK_SERVERS=${DNS_FALLBACK_SERVERS-1.1.1.1,8.8.8.8}
       # Reuse the existing lowercase organization setting from .env.
       - METRICS_ORG_ID=${org_id}
       # Database connection. The service names below resolve on the project
