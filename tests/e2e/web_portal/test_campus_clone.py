@@ -906,7 +906,9 @@ def test_pending_read_restores_controls(page: Page, campus_server: str, review_l
     page.evaluate('window.dispatchEvent(new PageTransitionEvent("pageshow", {persisted: true}))')
     expect(start).to_be_visible()
     expect(message).to_be_hidden()
-    start.click()
+    with page.expect_request(lambda request: request.url == campus_server + PAGE and request.method == "POST") as sent:
+        start.click()
+    assert sent.value.post_data_json["switch"] == "msps"
     expect(page.get_by_test_id("campus-switch-msp")).to_be_visible()
     select_sites(page)
     lookup = page.get_by_test_id("campus-gateway-result")
