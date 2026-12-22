@@ -224,7 +224,12 @@ The settings include reported gateways and routing references. They exclude acce
 
 Only a `fabric_plan` request adds validated options for each listed topology to `FabricReport`.
 `FabricSettings` requires the selected switches to share one assigned topology.
-`TemplatePrefixes` binds the combined switch and gateway prefixes to the verified lab organization and site.
+`SitePrefixes` binds each template or management prefix report to the verified lab organization and site.
+`ManagementIndex` collects distinct subnets from validated device pages. It retains no host settings.
+`LabEvidence.infrastructure` holds topology details and the full management prefix set, including ranges outside the pool.
+The worker compares this evidence before each creation and during independent verification.
+
+The template report combines switch and gateway prefixes.
 The set includes explicit gateway router IDs. A subnet that occurs in both template families contributes one prefix.
 `LabTemplates` retains the records for staging. Only distinct prefixes and scope evidence enter the address preview.
 `FabricPool` holds the lab pool and operator protections. It uses reachable network settings and explicit EVPN prefixes.

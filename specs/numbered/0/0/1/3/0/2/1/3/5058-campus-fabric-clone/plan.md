@@ -208,6 +208,10 @@ Compare each reported role with lab observations. The report cannot authorize at
 
 For switch template staging, repeat the lab site EVPN reads with administrator checks and mandatory list page evidence.
 Keep the topology evidence in the private review. Exclude reported pools and documented default ranges from allocation.
+For T068, read all device types at the selected lab site with the existing bounded page reader.
+Protect explicit AP and switch management ranges and switch and gateway out-of-band ranges, including the second gateway node.
+Use the same projection for the fabric preview, review, final check, and independent verification.
+Never treat a configured address as proof of the current management route. Require operator exclusions for unreported routes.
 Refuse missing or unsupported options. Treat changes after submission as an unknown outcome.
 
 1. Verify SDK signatures, authentication, resource schemas, dependency closure, destination mutation semantics, and available atomic create protection.

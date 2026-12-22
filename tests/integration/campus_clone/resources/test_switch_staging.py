@@ -1340,6 +1340,52 @@ def test_site_fabric_unverified_inventory_refuses_review(site_fabric: Cloud, dam
     site_fabric.session.mist_post.assert_not_called()
 
 
+def test_lab_management_drift_blocks_creation(tmp_path: Path) -> None:
+    """An unselected lab switch still owns its management subnet during a gateway review."""
+    cloud = Cloud(tmp_path)
+    settings = {"type": "static", "ip": "172.20.1.91", "netmask": "255.255.255.0"}
+    cloud.devices[EAST][0]["ip_config"] = settings
+    review = cloud.staging.prepare(replace(REQUEST, family="gateway"))
+    assert review.prefixes == (("10.0.0.0/24", "172.20.2.0/24"),)
+    settings["ip"] = "172.20.2.91"
+    assert cloud.staging.apply(review, "CONFIRM") == "blocked"
+    cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("family", ["switch", "gateway"])
+def test_management_exhausts_pool(tmp_path: Path, family: str) -> None:
+    """A conflicting second gateway node prevents either family from using the lab pool."""
+    cloud = Cloud(tmp_path)
+    secondary = {"type": "static", "ip": "172.20.1.56", "netmask": "22"}
+    cloud.devices[EAST][0].update(type="gateway", oob_ip_config={"node1": secondary})
+    with pytest.raises(ValueError, match="Check the MSP grant"):
+        cloud.staging.prepare(replace(REQUEST, family=family))
+    cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("after", [False, True])
+def test_lab_management_change_outside_pool(tmp_path: Path, after: bool) -> None:
+    """A changed subnet invalidates the evidence even if it cannot change the allocation."""
+    cloud = Cloud(tmp_path)
+    review = cloud.staging.prepare(REQUEST)
+
+    def change() -> None:
+        """Add an explicit management subnet outside the current pool."""
+        cloud.devices[EAST][0]["oob_ip_config"] = {"ip": "192.0.2.8", "netmask": "24"}
+
+    def create(uri: str, body: dict[str, object]) -> SimpleNamespace:
+        """Change the management evidence after the only submission."""
+        reply = cloud.create(uri, body)
+        change()
+        return reply
+
+    cloud.session.mist_post.side_effect = create
+    if not after:
+        change()
+    assert cloud.staging.apply(review, "CONFIRM") == ("unknown" if after else "blocked")
+    assert cloud.session.mist_post.call_count == int(after)
+
+
 def test_destination_subnets_extend_the_operator_exclusions(tmp_path: Path) -> None:
     """Exclude overlaps without exposing unrelated network settings in the review."""
     cloud = Cloud(tmp_path)

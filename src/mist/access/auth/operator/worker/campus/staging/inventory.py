@@ -208,9 +208,14 @@ class Inventory:
         networks = LabNetworks.read(self.session, self.grants, request)
         templates, gateways = LabTemplates.pair(self.session, scope, assignment, refresh)
         fabric = SiteFabric.read(self.session, verify, require_paging=True)
-        prefixes = fabric.protected_prefixes().union(networks.exclusions, templates.prefixes, gateways.prefixes)
+        management = reads.management((request.msp, scope.org_id, scope.site_id), admin=True)
+        prefixes = fabric.protected_prefixes().union(
+            networks.exclusions, templates.prefixes, gateways.prefixes, management
+        )
         exclusions = LabNetworks.exclusions_for(request.allocation, prefixes)
-        return LabEvidence(networks.evidence, templates.evidence, gateways.evidence, fabric.details, exclusions)
+        return LabEvidence(
+            networks.evidence, templates.evidence, gateways.evidence, (fabric.details, management), exclusions
+        )
 
     def collect(
         self, source: SourceTemplate, require_free: Callable[[SwitchRequest], None], peer_prefixes: tuple[str, ...] = ()

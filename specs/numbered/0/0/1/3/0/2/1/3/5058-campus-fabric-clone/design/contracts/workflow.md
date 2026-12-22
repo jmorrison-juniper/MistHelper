@@ -94,6 +94,15 @@ A new review invalidates the old reference. Each confirmation attempt consumes t
 Never put a reference in a URL or a log. Discard it when the operator session ends.
 After a restart, the operator needs no address inputs to check a result. A result never authorizes another submission.
 
+### Lab management ranges
+
+Use `management_prefixes` with `msp_id`, `org_id`, and `site_id`. Check the grant before each page and after the last page.
+Return only the verified site scope, `ok=true`, `complete=false`, and sorted distinct `prefixes`.
+Read `ip_config` for access points and switches. Read `oob_ip_config` for switches and gateways, including gateway `node1`.
+Require an address and a valid mask for a static setting. Reject ambiguous ownership, families, modes, and masks.
+Dynamic settings do not prove a range. Manual protection remains mandatory.
+Keep the complete management prefix set in private review evidence. Reject drift even outside the selected pool.
+
 ### Operator confirmation
 
 The CLI and portal show the full review before accepting exact `CONFIRM`. Approval belongs to the authenticated operator and exact plan fingerprint. A changed plan, expired evidence, another operator, or a different destination invalidates approval.

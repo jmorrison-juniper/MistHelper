@@ -30,6 +30,85 @@ def inherited_lab() -> cloud.CampusTransport:
     return lab
 
 
+@pytest.mark.parametrize("case", ["valid", "foreign", "revoked", "proxy", "paging", "malformed"])
+def test_lab_management_projection(
+    inherited_lab: cloud.CampusTransport, case: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Read every device type with a read grant and disclose only validated management ranges."""
+    lab = inherited_lab
+    args = {"msp_id": cloud.MSP, "org_id": cloud.LAB, "site_id": cloud.EAST}
+    device = lab.devices[cloud.EAST][0]
+    device["org_id"] = cloud.PROD if case == "foreign" else cloud.LAB
+    device["ip_config"] = {"ip": "172.20.1.92", "netmask": "24" if case != "malformed" else "PRIVATE"}
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Revoke the selected grant or break the final page before the worker uses it."""
+        response = lab.read(uri, query)
+        if uri.endswith("/devices"):
+            assert query["type"] == "all"
+            if case == "revoked":
+                lab.grant["msp_id"] = cloud.OTHER
+            if case == "paging":
+                response.headers = {}
+            response.proxy_error = case == "proxy"
+        return response
+
+    lab.session.mist_get.side_effect = read
+    with caplog.at_level(logging.DEBUG):
+        reply = CampusReads(lab.session, lab.identity).run(
+            {"op": "campus", "name": "management_prefixes", "args": args}
+        )
+    if case == "valid":
+        assert reply == {
+            "ok": True,
+            "complete": False,
+            "org_id": cloud.LAB,
+            "site_id": cloud.EAST,
+            "prefixes": ["172.20.1.0/24"],
+        }
+    else:
+        assert reply["ok"] is False and "prefixes" not in reply
+    assert "172.20.1.92" not in caplog.text and "PRIVATE" not in caplog.text
+    lab.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ["complete", "revoked", "total", "continuation", "site"])
+def test_management_pages(inherited_lab: cloud.CampusTransport, case: str) -> None:
+    """Withhold earlier ranges if access, ownership, or the final device count changes."""
+    lab = inherited_lab
+    pages: list[int] = []
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Return one repeated range on page one and a distinct range on page two."""
+        response = lab.read(uri, query)
+        if not uri.endswith("/devices"):
+            return response
+        page = int(query["page"])
+        pages.append(page)
+        site = cloud.WEST if case == "site" and page == 2 else cloud.EAST
+        total = 102 if case == "total" and page == 2 else 101
+        response.headers.update({"X-Page-Page": str(page), "X-Page-Total": str(total)})
+        response.next = "unused" if page == 1 or case == "continuation" else None
+        settings = {"ip": f"172.20.{page}.92", "netmask": "24"}
+        response.data = [
+            {"id": str(UUID(int=index)), "site_id": site, "type": "ap", "ip_config": settings}
+            for index in range(100 * page, min(100 * page + 100, 100 + total))
+        ]
+        if case == "revoked":
+            lab.grant["msp_id"] = cloud.OTHER
+        return response
+
+    lab.session.mist_get.side_effect = read
+    args = {"msp_id": cloud.MSP, "org_id": cloud.LAB, "site_id": cloud.EAST}
+    result = CampusReads(lab.session, lab.identity).run({"op": "campus", "name": "management_prefixes", "args": args})
+    assert pages == ([1] if case == "revoked" else [1, 2])
+    if case == "complete":
+        assert result["prefixes"] == ["172.20.1.0/24", "172.20.2.0/24"]
+    else:
+        assert result["ok"] is False and "prefixes" not in result
+    lab.session.mist_post.assert_not_called()
+
+
 def test_read_only_lab_prefixes(inherited_lab: cloud.CampusTransport, caplog: pytest.LogCaptureFixture) -> None:
     """Do not release template identities, network names, VLANs, or settings with the prefixes."""
     args = {"msp_id": cloud.MSP, "org_id": cloud.LAB, "site_id": cloud.EAST}

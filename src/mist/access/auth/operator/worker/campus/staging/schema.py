@@ -105,7 +105,7 @@ class LabEvidence:
     networks: tuple[tuple[str, str], ...]
     templates: tuple[tuple[str, str, str], ...]
     gateways: tuple[tuple[str, str, str], ...]
-    fabric: tuple[EvpnTopologyDetail, ...]
+    infrastructure: tuple[tuple[EvpnTopologyDetail, ...], frozenset[str]]
     exclusions: tuple[str, ...]
 
     def require_membership(self, family: str, inventory: tuple[tuple[str, str], ...]) -> None:

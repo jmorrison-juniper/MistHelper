@@ -4,6 +4,7 @@ import logging  # Record each validation step for operators
 from collections.abc import Mapping  # Read each entry without trusting its exact type
 
 from src.interfaces.campus_clone.discovery.site.devices.rules.field_rules import FieldRules
+from src.interfaces.campus_clone.discovery.site.devices.rules.management import ManagementRanges
 from src.interfaces.campus_clone.discovery.site.devices.rules.paging import HeaderRules, expected_records_on_page
 from src.interfaces.campus_clone.discovery.site.devices.rules.status import ResponseStatusRules
 from src.interfaces.campus_clone.discovery.site.devices.schema.errors import SiteDeviceInventoryError
@@ -24,7 +25,7 @@ class DevicePageValidator:
         entries = self._require_entry_list(getattr(response, "data", None))  # Reject a body that is not a list
         self._require_entry_count(metadata, page_number, page_size, len(entries))  # Reject a short or long page
         records = tuple(
-            self._parse_entry(entry, site_id, position) for position, entry in enumerate(entries, start=1)
+            self.parse_entry(entry, site_id, position) for position, entry in enumerate(entries, start=1)
         )  # Convert each entry in order, stopping at the first malformed one
         LOGGER.debug("Validated %d device entries on page %d", len(records), page_number)  # Log the accepted count
         return PageResult(metadata=metadata, records=records)
@@ -57,8 +58,7 @@ class DevicePageValidator:
                 f"page {page_number} holds {count} device entries but the paging headers imply {expected}"
             )
 
-    @staticmethod
-    def _parse_entry(entry: object, site_id: str, position: int) -> DeviceRecord:
+    def parse_entry(self, entry: object, site_id: str, position: int) -> DeviceRecord:
         """Reject foreign devices and invalid model codes before the private worker sends any rows."""
         if not isinstance(entry, Mapping):  # Each entry must be one JSON object
             raise SiteDeviceInventoryError(f"device entry {position} must be an object")
@@ -68,3 +68,31 @@ class DevicePageValidator:
             raise SiteDeviceInventoryError(f"device entry {position} names a different site")
         device_type = FieldRules.require_device_type(f"device entry {position} type", entry.get("type"))  # Keep type
         return DeviceRecord(device_id, entry_site_id, device_type, FieldRules.optional_model(entry.get("model")))
+
+
+class ManagementIndex(DevicePageValidator):
+    """Collect ranges only after the normal ownership and page checks succeed."""
+
+    def __init__(self, organization: str) -> None:
+        """Limit evidence to one inventory read for one organization."""
+        self.organization = organization
+        self.prefixes: set[str] = set()
+
+    def validate_page(self, response: object, site_id: str, page_number: int, page_size: int) -> PageResult:
+        """Do not use a management range from a proxy error response."""
+        if getattr(response, "proxy_error", None) is not False:
+            raise SiteDeviceInventoryError("Cannot verify the management inventory.")
+        LOGGER.info("Checking management settings on device page %d.", page_number)
+        page = super().validate_page(response, site_id, page_number, page_size)
+        if page_number * page_size >= page.metadata.total and getattr(response, "next", None):
+            raise SiteDeviceInventoryError("The final management page reports more devices.")
+        LOGGER.debug("Checked %d distinct management ranges.", len(self.prefixes))
+        return page
+
+    def parse_entry(self, entry: object, site_id: str, position: int) -> DeviceRecord:
+        """Project the same validated row without retaining the original configuration."""
+        record = super().parse_entry(entry, site_id, position)
+        if not isinstance(entry, Mapping) or entry.get("org_id", self.organization) != self.organization:
+            raise SiteDeviceInventoryError("The management inventory names a different organization.")
+        self.prefixes.update(ManagementRanges.collect(entry))
+        return record

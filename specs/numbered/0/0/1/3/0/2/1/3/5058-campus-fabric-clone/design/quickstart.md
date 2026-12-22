@@ -49,6 +49,16 @@ It rejects unknown fields and does not establish a safe destination or authorize
 6. Confirm that the source receives no writes in every test.
 7. For a live change, verify the specific lab target and require exact `CONFIRM` after review.
 
+### Check lab management exclusions
+
+1. In the synthetic lab, configure `172.20.1.77/24` on the out-of-band switch interface.
+2. Select the pool `172.20.0.0/22` and protect `172.20.0.0/24`.
+3. Check that the report counts one management prefix and omits the device address.
+4. Check the translated gateway `172.20.2.9` and underlay `172.20.3.0/24`.
+5. Continue to the template review. Check that the router ID is `172.20.2.2`.
+6. Change a management subnet outside the pool before simulated confirmation. Verify that the worker sends no POST.
+7. Repeat with the change after the simulated POST. Verify one submission and an unknown result.
+
 ### Check recovery after an interrupted switch request
 
 Run `python -m pytest tests/integration/campus_clone/resources/test_switch_staging.py` with the project environment.

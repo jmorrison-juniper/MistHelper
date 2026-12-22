@@ -17,7 +17,7 @@ from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection i
     DeviceChoices,
     DeviceSurvey,
 )
-from src.interfaces.campus_clone.discovery.inventory_pages.resources.templates import TemplatePrefixes, TemplateReport
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.templates import SitePrefixes, TemplateReport
 from src.interfaces.campus_clone.discovery.site.devices.rules.field_rules import FieldRules
 from src.interfaces.campus_clone.domain.device_selection import Device, DeviceSelector
 from src.interfaces.campus_clone.domain.selection import SiteScope
@@ -255,7 +255,13 @@ class SwitchFlow:
         counts = production.compare(destination, selected)
         if not pool or not networks:
             return counts, None
-        settings = FabricSettings(production, destination, self._template_prefixes(survey.scope), templates)
+        settings = FabricSettings(
+            production,
+            destination,
+            self._lab_prefixes(survey.scope, "template_prefixes"),
+            templates,
+            self._lab_prefixes(survey.scope, "management_prefixes"),
+        )
         preview, lines = settings.preview(selected, networks, pool)
         if not templates:
             return (*counts, *lines), None
@@ -354,20 +360,22 @@ class SwitchFlow:
         LOGGER.debug("Checked %d %s site topologies.", report.count, side)
         return report
 
-    def _template_prefixes(self, scope: CampusScope) -> frozenset[str]:
-        """Require verified lab protections even if the operator did not select template comparison."""
+    def _lab_prefixes(self, scope: CampusScope, name: str) -> frozenset[str]:
+        """Require lab protections even when the corresponding component is not selected."""
         site = scope.destination
         args = {"msp_id": scope.msp, "org_id": site.org_id, "site_id": site.site_id}
-        message: dict[str, object] = {"op": "campus", "name": "template_prefixes", "args": args}
+        message: dict[str, object] = {"op": "campus", "name": name, "args": args}
         CampusRequest.parse(message)
-        LOGGER.info("Checking direct and inherited switch and gateway templates in the lab.")
+        LOGGER.info("Checking lab address exclusions for %s.", name)
         reply = self._send(message)
         try:
-            result = TemplatePrefixes.parse(reply, site)
+            result = SitePrefixes.parse(reply, site)
         except (ValueError, TypeError, RecursionError):
-            LOGGER.error("Cannot verify the lab template prefixes.")
+            LOGGER.error("Cannot verify the lab address exclusions for %s.", name)
+            if name == "management_prefixes":
+                raise PreviewError("Check lab management addresses, masks, device ownership, and MSP access.") from None
             raise PreviewError("Check switch and gateway assignments, network settings, and MSP access.") from None
-        LOGGER.debug("Checked %d distinct lab template prefixes.", len(result.prefixes))
+        LOGGER.debug("Checked %d distinct ranges for %s.", len(result.prefixes), name)
         return result.prefixes
 
     def _templates(self, msp: str, site: SiteScope, side: str) -> TemplateReport:
