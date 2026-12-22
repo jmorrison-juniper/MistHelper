@@ -18,7 +18,7 @@ import requests
 from mistapi.__api_request import APIRequest
 
 from src.interfaces.campus_clone.cli.requests.review import SwitchDisplay
-from src.interfaces.campus_clone.cli.requests.switch import SavedTemplate
+from src.interfaces.campus_clone.cli.requests.switch import SavedTemplate, SwitchOutcome
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import PreviewError
 from src.mist.access.auth.operator.worker.campus.staging import SwitchStaging
@@ -688,6 +688,24 @@ def test_pair_execution(tmp_path: Path, case: str, switch: str, gateway: str) ->
     restarted = Cloud(tmp_path).staging
     assert restarted.result(REQUEST) == (None if case == "wrong" else switch)
     assert restarted.result(replace(REQUEST, family="gateway")) == (None if case == "wrong" else gateway)
+
+
+@pytest.mark.parametrize("failure", ["activate", "result"])
+def test_pair_storage_interruption(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
+    """A storage interruption must not cause the immediate report to contradict the saved action."""
+    cloud = Cloud(tmp_path)
+    pair = cloud.staging.prepare_pair(REQUEST)
+    with monkeypatch.context() as local:
+        local.setattr(SwitchHistory, failure, Mock(side_effect=OSError("private")))
+        reply = cloud.staging.apply_pair(pair, "CONFIRM")
+    restarted = Cloud(tmp_path).staging
+    expected = "created" if failure == "activate" else "unknown"
+    assert restarted.result(REQUEST) == expected
+    assert restarted.result(pair.gateway.request) == "skipped"
+    assert reply == {"switch": expected, "gateway": "skipped"}
+    outcome = SwitchOutcome.paired({"ok": True, **reply})
+    assert "Gateway: Skipped" in outcome.text and outcome.successful is False
+    assert cloud.session.mist_post.call_count == int(failure == "activate")
 
 
 def test_pair_storage_failure_rolls_back_both_actions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -101,7 +101,7 @@ class SwitchOutcome:
             fields = SwitchCommand.fields(reply, {"ok", "switch", "gateway"})
             first, second = fields["switch"], fields["gateway"]
             allowed = ("created", "failed", "unknown", "blocked")
-            expected = ("skipped",) if first in ("blocked", "unknown") else allowed
+            expected = ("skipped",) if first in ("blocked", "unknown") else (*allowed, "skipped")
             if fields["ok"] is not True or first not in allowed or second not in expected:
                 raise ValueError("Invalid action sequence.")
         except ValueError:

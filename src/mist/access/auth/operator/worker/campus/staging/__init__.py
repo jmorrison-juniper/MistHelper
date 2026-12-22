@@ -177,7 +177,7 @@ class SwitchStaging:
             self._history.activate(attempt)
         except STORE_ERRORS + (ValueError,) as error:
             LOGGER.error("Cannot start the deferred gateway action: %s.", type(error).__name__)
-            return "blocked"
+            return "skipped"
         return self._execute(pending, attempt)
 
     def _execute(self, pending: Snapshot, attempt: str, companion: Snapshot | None = None) -> str:
@@ -191,9 +191,6 @@ class SwitchStaging:
                     self._recheck(companion)
                 self._recheck(pending)
                 self._history.reserve(pending.review, attempt)
-                if monotonic() >= self._deadline:
-                    self._history.finish(attempt, "blocked")
-                    return "blocked"
                 return self._submit(pending, transport, attempt)
         except READ_ERRORS + STORE_ERRORS as error:
             LOGGER.error("Template operation stopped with %s.", type(error).__name__)
@@ -218,8 +215,13 @@ class SwitchStaging:
         return transport
 
     def _submit(self, pending: Snapshot, transport: Session, attempt: str) -> str:
-        """Keep the durable unknown result if submission, verification, or final recording fails."""
+        """After the commit, keep uncertainty if a separate read cannot verify the reservation."""
         try:
+            if self._history.result(pending.review.request) != "unknown":
+                raise ValueError("Cannot verify the template reservation.")
+            if monotonic() >= self._deadline:
+                self._history.finish(attempt, "blocked")
+                return "blocked"
             result = self._create(pending, transport)
             self._history.finish(attempt, result)
             return result

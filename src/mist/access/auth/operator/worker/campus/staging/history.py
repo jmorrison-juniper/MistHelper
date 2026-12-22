@@ -84,9 +84,9 @@ class SwitchHistory:
             "RETURNING attempt",
             (datetime.now(UTC).isoformat(), attempt, resource, owner, fingerprint),
         )
-        if saved != attempt or self.result(request) != "unknown":
+        if saved != attempt:
             raise ValueError("Cannot verify the template reservation.")
-        LOGGER.debug("Verified one %s template reservation.", request.family)
+        LOGGER.debug("Recorded one %s template reservation.", request.family)
 
     def finish(self, attempt: str, status: str) -> None:
         """Keep an uncertain record unless the worker verifies a final result."""

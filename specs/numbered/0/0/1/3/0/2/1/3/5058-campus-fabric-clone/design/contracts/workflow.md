@@ -286,6 +286,8 @@ An unknown switch result stops the pair. A definite rejection permits the indepe
 Record nothing for a cancellation, an incorrect answer, or a stale reference.
 Record both actions before any submission. A storage failure must stop submission.
 Allow `skipped` only for a saved gateway result or the second action in a stopped pair.
+If the worker cannot start the gateway action, keep `skipped` even after a verified switch creation.
+If the independent reservation read fails, report `unknown` without a submission. Keep the name reserved.
 For an uncertain action, the result lookup can report a matching template, a different template, or no matching name.
 Require fresh administrator access and complete destination evidence. An unavailable observation leaves the result unknown.
 Do not store raw settings. Do not retry, release the reservation, or claim a successful creation from a name or settings match.
