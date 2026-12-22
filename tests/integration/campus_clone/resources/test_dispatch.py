@@ -61,6 +61,8 @@ if sys.argv[2:] == ["profiles"]:
     }
     cloud.detail["vrf_instances"]["users"]["evpn_auto_loopback_subnet"] = "10.2.0.0/26"
     cloud.expected_switch["vrf_instances"]["users"]["evpn_auto_loopback_subnet"] = "172.20.4.0/26"
+    cloud.detail["vrf_instances"]["users"]["evpn_auto_loopback_subnet6"] = "2001:db8:1::/64"
+    cloud.expected_switch["vrf_instances"]["users"]["evpn_auto_loopback_subnet6"] = "fd00:0:0:1::/64"
     cloud.detail["dns_servers"] = ["10.0.0.53"]
     cloud.expected_switch["dns_servers"] = ["172.20.1.53"]
     cloud.gateway["vrf_instances"] = {"lab-routing": {"networks": ["users"]}}
@@ -387,7 +389,7 @@ def selected_prompts(components: str) -> list[str]:
     clouds = [entry["host"] for entry in OperatorCloudCatalog.choices()]
     login = [str(clouds.index(workers.PINNED_CLOUD_HOST) + 1), "operator@example.invalid"]
     choices = ["devices", "1", "1", "2", "1", "1", "1,type:gateway", components]
-    return [*login, *choices, "172.20.0.0/21", staging.POOL.protected, "lab-floor"]
+    return [*login, *choices, "172.20.0.0/21,fd00::/62", f"{staging.POOL.protected},fd00::/64", "lab-floor"]
 
 
 @pytest.mark.parametrize("components,dry_run", [("1,3,5", True), ("1,2,3,4,5", False)])
@@ -407,6 +409,8 @@ def test_cli_selected_review(
     assert output.count("Prefix: 10.1.0.0/24 -> 172.20.3.0/24") == 2
     assert output.count("Prefix: 10.2.0.0/26 -> 172.20.4.0/26") == 2
     assert '"evpn_auto_loopback_subnet": "172.20.4.0/26"' in output
+    assert output.count("Prefix: 2001:db8:1::/64 -> fd00:0:0:1::/64") == 2
+    assert '"evpn_auto_loopback_subnet6": "fd00:0:0:1::/64"' in output
     assert "172.20.1.53" in output and "10.0.0.53" not in output
     assert "Lab interface, route, VRF, DNS, and NTP prefixes checked: 1." in output
     assert "PRIVATE-SITE" not in output and "192.0.2.123" not in output

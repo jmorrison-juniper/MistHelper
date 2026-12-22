@@ -26,7 +26,7 @@ The preview does not create a topology, assign a device, or authorize a change.
 5. Select source devices, device types, or both. Include switches with assigned EVPN roles on one site topology.
 6. Select **Fabric topology** and **Networks**. Optionally select **Switch templates** or **Gateway templates**, or both.
 7. For comparison only, leave both address fields empty.
-8. For a translation, enter one **Lab pool** and a comma-separated list of **Protected prefixes**.
+8. For a translation, enter one **Lab pool** and at least one **Protected prefix** per source IP family.
 9. Select **Check both lists again and compare devices**.
 
 Include all management, transit, inherited, and organization-wide fabric routes in the protected list.
@@ -141,7 +141,9 @@ Include DHCP, automatic IPv6, and unreported routes in your protected list. The 
 If a template has unsupported settings or the assignment changes, the preview stops. Compare without a pool to inspect template IDs.
 It uses only explicit source prefixes. It preserves prefix lengths, gateway offsets, and supported EVPN settings.
 
-Use one address family and up to 32 source prefixes. The combined protected list can contain up to 128 entries.
+Use up to 32 source prefixes across IPv4 and IPv6. The combined protected list can contain up to 128 entries.
+For example, enter `172.20.0.0/22,fd00::/62` in **Lab pool** and `172.20.0.0/24,fd00::/64` in **Protected prefixes**.
+If either family lacks a pool, a protected prefix, or available space, the portal cannot offer a partial review.
 If a reachable reference is missing, check the exact network name and routing references.
 If a record is unsupported, compare the inventories without a pool to identify the record.
 If a switch has no verified role, check its membership. Do not infer a role from the model.
@@ -241,7 +243,7 @@ The directory combines MSP grants. It accepts up to 200 organizations and one co
 The portal checks the names and identifiers again before display.
 This does not verify a common MSP, read site settings, or authorize a change.
 
-Enter source prefixes, one lab pool, and protected lab prefixes. Include management and transit routes.
+Enter source prefixes, one lab pool per IP family, and protected lab prefixes. Include management and transit routes.
 Separate entries with commas. For router addresses, use the host field.
 For optional JSON, expand the example below the field. Do not enter credentials, keys, or complete device exports.
 You can combine `fabric`, `gateways`, `policies`, and `templates` in one object.

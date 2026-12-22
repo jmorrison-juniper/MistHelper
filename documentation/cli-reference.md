@@ -83,7 +83,8 @@ An organization network does not prove site use. A missing conflict does not pro
 The report identifies selected components that lack a settings reader.
 
 For an address preview, select switches from one site topology. Enter `1,5` for **Fabric topology** and **Networks**.
-At the lab pool prompt, enter `-` for comparison only. Otherwise, enter one lab pool and the protected prefixes.
+At the lab pool prompt, enter `-` for comparison only. Otherwise, enter one lab pool per source IP family.
+Enter at least one protected prefix per family. Separate the pools with a comma.
 Include management, transit, inherited, and organization-wide fabric routes. Use commas between protected prefixes.
 The preview excludes known lab switch and gateway template subnets and explicit gateway router IDs, even without a template comparison.
 If the worker cannot verify those subnets, the preview stops. Use `-` to compare without a pool.
@@ -226,7 +227,7 @@ A failed replacement review cancels the previous approval. Start a new review be
 Enter `auto` to read up to 32 explicit source subnets from the assigned template.
 The worker allocates larger blocks first. It does not infer a subnet from a gateway, peer, or policy.
 If routing needs a range outside the template subnets, supply the full source list manually.
-Both modes require one address family. Review every source and lab pair before confirmation.
+Both modes support IPv4 and IPv6 together. Review every source and lab pair before confirmation.
 The worker compares each supplied derived setting with the source organization template before review and before creation.
 If the settings disagree or the source evidence changes, the worker stops without a submission.
 The worker checks destination organization networks and up to five lab site templates of each type.
@@ -281,7 +282,7 @@ The worker preserves a Boolean `discard` and a `metric` or `preference` from 0 t
 It keeps null values for `metric` and `preference`. It does not add missing attributes.
 Default aggregates and multicast settings in source instances prevent review.
 Switch instances can specify `evpn_auto_loopback_subnet` for IPv4 or `evpn_auto_loopback_subnet6` for IPv6.
-With `auto`, the worker reserves each explicit loopback pool separately. The request supports one address family.
+With `auto`, the worker reserves each explicit loopback pool separately.
 With manual ranges, include the entire loopback pool. Do not reuse a network, underlay, or another loopback pool.
 The worker excludes inherited lab loopback pools. It does not add an omitted pool.
 The lab check protects aggregate destinations on switches and in inherited switch templates.
@@ -332,15 +333,17 @@ An absent name does not prove that the request failed. The worker keeps the rese
 4. To label the preview, enter `sites` at the first prefix prompt.
 5. If you entered `sites`, select two different organizations and one site from each list.
 6. Enter up to 32 source prefixes in allocation order.
-7. Enter one lab pool in CIDR notation.
-8. Enter 1 to 128 protected lab prefixes. Include the management and transit routes.
+7. Enter one lab pool per source IP family in CIDR notation.
+8. Enter at least one protected prefix per family. Include management and transit routes. The combined list permits 128 entries.
 9. Enter up to 128 hosts, `fabric`, `bgp`, `templates`, or `-` for prefixes only.
 
 The optional directory combines MSP grants. It accepts up to 200 organizations and one complete page of up to 100 sites per organization.
 The preview checks the selected identifiers again before it shows the organization and site names with the result.
 The selection does not verify a common MSP, read site settings, or authorize a change.
 
-Separate entries with commas. Use IPv4 or IPv6 in one routing domain per preview.
+Separate entries with commas. Use one routing domain per preview.
+For a dual-stack example, enter `172.20.0.0/22,fd00::/62` as the pools and `172.20.0.0/24,fd00::/64` as the protected prefixes.
+The planner checks each IP family separately. If either pool lacks space, the planner returns no proposal.
 Use canonical network prefixes. Each field accepts up to 8192 characters.
 An empty required answer cancels the preview. The terminal closes its private session on exit.
 

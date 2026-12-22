@@ -204,6 +204,14 @@ not prove how the server handles concurrent requests.
 
 An existing destination site or device may need a write to attach a fabric. Such a write conflicts with the requested prohibition on modifying existing resources. A safe create-only attachment must be proven before that path is enabled.
 
+## Dual-stack allocation
+
+`BatchRules` requires one pool and one protected inventory for each batch.
+`BatchAddressMappingPlanner` reserves all source blocks before it assigns destinations in input order.
+Separate IPv4 and IPv6 batches preserve both rules. The automatic source order places larger blocks first within each family.
+The worker and the client check both pools before they add observed exclusions.
+An unused pool can indicate a missing source range. Reject the review instead of ignoring that pool.
+
 ## Switch client isolation
 
 The Mist `switch_network.isolation` description requires a unique `isolation_vlan_id`, a Juniper uplink device, and `inter_switch_link`.

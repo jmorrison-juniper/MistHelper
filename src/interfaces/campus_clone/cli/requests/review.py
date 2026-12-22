@@ -3,17 +3,20 @@
 import json
 import logging
 from dataclasses import asdict, dataclass, fields, replace
-from ipaddress import ip_network
 
 from src.foundation.support.utils.input_utils import InputUtils
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import CampusScope
 from src.interfaces.campus_clone.discovery.site.template_references import DirectAssignments
 from src.interfaces.campus_clone.domain.device_selection import Device
 from src.interfaces.campus_clone.domain.plan.source import SourceEvidence
-from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, LabPreview, PreviewError
+from src.interfaces.campus_clone.planning.addressing.placement.preview import (
+    FabricPool,
+    LabInputs,
+    LabPreview,
+    PreviewError,
+)
 from src.interfaces.campus_clone.planning.composition import AssignedTemplate, GatewayPairComposition
 from src.interfaces.campus_clone.planning.composition.templates import TemplateFields, TemplatePlanner, TemplateSubnets
-from src.interfaces.campus_clone.planning.routing.network import NetworkFields
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows
 from src.mist.access.auth.operator.worker.campus.staging.commands import Decision, SwitchCommand
@@ -105,10 +108,8 @@ class ReviewFields:
         if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
             raise ValueError("Invalid lab exclusions.")
         inputs = request.allocation
-        pool = ip_network(inputs.pool.strip())
-        if value != sorted(set(value)) or any(
-            not NetworkFields.network(item, pool.version).overlaps(pool) for item in value
-        ):
+        pools = LabInputs.pool_inputs(inputs.pool, inputs.protected)
+        if len(value) > 128 or tuple(value) != pools.additional(set(value)):
             raise ValueError("Inconsistent lab exclusions.")
         sources = ReviewFields.automatic_sources(pairs) if inputs.sources == "auto" else inputs.sources
         return LabPreview.build(sources, inputs.pool, ",".join((inputs.protected, *value)), "")

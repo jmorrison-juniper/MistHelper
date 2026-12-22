@@ -265,6 +265,11 @@ Keep only the referenced device network names and subnets in the routing evidenc
 Require the exact translated network name and subnet in the reachable fabric. Do not infer an inherited interface.
 Reject an invalid pair before the report. Repeat both projections before each selected template submission.
 
+For T095, group requests by address family before the existing batch check.
+Check manual protections before adding observed lab routes. Require the same families for sources, pools, and manual protections.
+Restore source order only after both batches succeed. Verify the complete map independently in each review.
+Retain the combined input limits and the original approval and recovery rules.
+
 For T094, reject switch client isolation before the planner accepts a VLAN.
 Keep the separate organization network projection unchanged.
 

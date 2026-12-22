@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass
-from ipaddress import ip_network
+from ipaddress import IPv4Network, IPv6Network, ip_network
 
 from src.interfaces.campus_clone.planning.addressing.placement.advisory import WanComparison
 from src.interfaces.campus_clone.planning.addressing.rules import AddressPoolExhaustedError, SchemaRules
@@ -61,10 +61,8 @@ class LabPreview:
         """Return all translations or refuse the entire preview."""
         LOGGER.info("Checking the supplied source prefixes and protected lab routes.")
         try:
-            requests = LabInputs.requests(sources, pool, protected)
-            planner = AddressPlanningComposition.batch_mapping_planner()
-            mappings = planner.plan(requests, "operator-supplied")
-            prefixes = tuple((item.source, item.destination) for item in mappings)
+            pools = LabInputs.pool_inputs(pool, protected)
+            prefixes = pools.allocate(LabInputs.items(sources, 32))
             translated = LabInputs.translate_hosts(hosts, prefixes)
         except AddressPoolExhaustedError:
             message = "The lab pool has no free block for a source prefix. Select a larger pool."
@@ -79,11 +77,58 @@ class LabPreview:
         raise PreviewError(message)
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class LabPools:
+    """Keep manual protection separate from additional routes that the worker observes."""
+
+    pools: tuple[IPv4Network | IPv6Network, ...]
+    protected: tuple[ProtectedPrefix, ...]
+
+    def __post_init__(self) -> None:
+        """Require explicit operator protection for each family before discovery can add routes."""
+        families = {pool.version for pool in self.pools}
+        if not families or len(families) != len(self.pools):
+            raise PreviewError("Supply one lab pool per address family.")
+        if families != {ip_network(item.cidr).version for item in self.protected}:
+            raise PreviewError("Supply protected routes for each lab pool family and no other family.")
+
+    def additional(self, observed: set[str]) -> tuple[str, ...]:
+        """Expose only canonical routes that overlap a requested pool and are not manual entries."""
+        manual = {item.cidr for item in self.protected}
+        ranges = (SchemaRules.parse_canonical_cidr(item, "Lab route") for item in observed - manual)
+        matches = (
+            net for net in ranges if any(net.version == pool.version and net.overlaps(pool) for pool in self.pools)
+        )
+        return tuple(sorted(map(str, matches)))
+
+    def _requests(
+        self, pool: IPv4Network | IPv6Network, networks: tuple[IPv4Network | IPv6Network, ...]
+    ) -> tuple[LabAddressRequest, ...]:
+        """Give the batch planner only sources and protected routes from its own family."""
+        protected = tuple(item for item in self.protected if ip_network(item.cidr).version == pool.version)
+        selected = (str(net) for net in networks if net.version == pool.version)
+        return tuple(LabAddressRequest(item, str(pool), "lab", protected) for item in selected)
+
+    def allocate(self, sources: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
+        """Run each strict batch separately and publish only the complete map in source order."""
+        LOGGER.info("Checking the source address families against the lab pools.")
+        networks = tuple(SchemaRules.parse_canonical_cidr(item, "Source prefix") for item in sources)
+        if {net.version for net in networks} != {pool.version for pool in self.pools}:
+            raise PreviewError("Supply exactly one lab pool for each source address family.")
+        planner = AddressPlanningComposition.batch_mapping_planner()
+        destinations: dict[str, str] = {}
+        for pool in self.pools:
+            mappings = planner.plan(self._requests(pool, networks), "operator-supplied")
+            destinations.update((item.source, item.destination) for item in mappings)
+        LOGGER.debug("Allocated %d source ranges across %d lab pools.", len(destinations), len(self.pools))
+        return tuple((source, destinations[source]) for source in sources)
+
+
 class LabInputs:
     """Validate operator input independently of the immutable address proposal."""
 
     @staticmethod
-    def _items(text: str, limit: int) -> tuple[str, ...]:
+    def items(text: str, limit: int) -> tuple[str, ...]:
         """Reject empty entries and bound work before the allocator runs."""
         if not isinstance(text, str) or len(text) > 8192 or text.count(",") >= limit:
             raise PreviewError(f"Supply at most {limit} entries and 8192 characters per field.")
@@ -93,20 +138,11 @@ class LabInputs:
         return entries
 
     @classmethod
-    def pool_inputs(cls, pool: str, protected: str) -> tuple[str, tuple[ProtectedPrefix, ...]]:
+    def pool_inputs(cls, pool: str, protected: str) -> LabPools:
         """Check the lab inputs before an automatic review reads the source template."""
-        pool = cls._items(pool, 1)[0]
-        exclusions = tuple(ProtectedPrefix(item, "lab") for item in cls._items(protected, 128))
-        family = SchemaRules.parse_canonical_cidr(pool, "Pool prefix").version
-        if any(ip_network(item.cidr).version != family for item in exclusions):
-            raise PreviewError("Use the same address family for the lab pool and all protected routes.")
-        return pool, exclusions
-
-    @classmethod
-    def requests(cls, sources: str, pool: str, protected: str) -> tuple[LabAddressRequest, ...]:
-        """Use one family so that the allocator never ignores an entered exclusion."""
-        pool, exclusions = cls.pool_inputs(pool, protected)
-        return tuple(LabAddressRequest(item, pool, "lab", exclusions) for item in cls._items(sources, 32))
+        pools = tuple(SchemaRules.parse_canonical_cidr(item, "Pool prefix") for item in cls.items(pool, 2))
+        exclusions = tuple(ProtectedPrefix(item, "lab") for item in cls.items(protected, 128))
+        return LabPools(pools, exclusions)
 
     @classmethod
     def translate_hosts(cls, hosts: str, prefixes: tuple[tuple[str, str], ...]) -> tuple[tuple[str, str], ...]:
@@ -115,7 +151,7 @@ class LabInputs:
             return ()
         routes = GatewayPairComposition(prefixes)
         try:
-            return tuple((host, routes.translate_host(host)) for host in cls._items(hosts, 128))
+            return tuple((host, routes.translate_host(host)) for host in cls.items(hosts, 128))
         except PreviewError:
             raise
         except ValueError:
@@ -194,8 +230,5 @@ class FabricPool:
 
     def _exclusions(self, observed: set[str]) -> str:
         """Retain all operator protections, even when a site reports no matching ranges."""
-        pool = ip_network(self.pool)
-        manual = {item.strip() for item in self.protected.split(",")}
-        ranges = (ip_network(item) for item in sorted(observed - manual))
-        additional = (str(item) for item in ranges if item.version == pool.version and item.overlaps(pool))
-        return ",".join((self.protected, *additional))
+        pools = LabInputs.pool_inputs(self.pool, self.protected)
+        return ",".join((self.protected, *pools.additional(observed)))

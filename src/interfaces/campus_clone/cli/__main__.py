@@ -110,7 +110,8 @@ class CampusConsole:
         """Use the same input limits, exclusions, and translation rules as the web form."""
         directory = PreviewDirectory(service, cls.sign_in(service))
         directory.require_access()
-        print("MSP access verified. Use one IP family. Separate entries with commas. An empty answer cancels.")
+        print("MSP access verified. Supply one pool and protected routes per IP family. Separate entries with commas.")
+        print("An empty answer cancels.")
         print("Enter sites for preview labels. Enter switch or gateway to review one unattached lab template.")
         print("Enter pair to review both unattached templates with the same name and address map.")
         print("Enter result for a switch result or gateway-result for a gateway result.")
@@ -142,7 +143,7 @@ class CampusConsole:
     @classmethod
     def calculate(cls, sources: str) -> LabPreview:
         """Translate only the operator inputs, never the settings of a selected site."""
-        pool = cls.ask("Lab pool (one prefix): ")
+        pool = cls.ask("Lab pool (one prefix per IP family): ")
         protected = cls.ask("Protected lab prefixes, including management and transit routes (1 to 128): ")
         hosts = cls.ask("Enter up to 128 hosts, fabric, bgp, templates, or - for none: ")
         routing = ""
@@ -176,7 +177,7 @@ class InventoryConsole:
         """A comparison needs no pool unless the operator requests address translation."""
         if not {"fabric_topology", "networks"}.issubset(components):
             return None
-        pool = CampusConsole.ask("Enter the lab pool for an EVPN address preview or - for comparison only: ")
+        pool = CampusConsole.ask("Enter one lab pool per IP family for the EVPN preview or - for comparison only: ")
         if pool == "-":
             return None
         protected = CampusConsole.ask("Protected prefixes, including management, transit, and inherited routes: ")
@@ -255,7 +256,7 @@ class SwitchConsole:
                 print("Include each secondary IPv4 subnet in the source list. The auto option includes these subnets.")
             allocation = Allocation(
                 CampusConsole.ask("Source prefixes (1 to 32) or auto for explicit template subnets: "),
-                CampusConsole.ask("Lab pool (one prefix): "),
+                CampusConsole.ask("Lab pool (one prefix per IP family): "),
                 CampusConsole.ask("Protected prefixes, including all lab management and transit routes: "),
             )
             scope = SwitchRequest(scope.msp, scope.source, scope.destination, scope.name, allocation, family=family)

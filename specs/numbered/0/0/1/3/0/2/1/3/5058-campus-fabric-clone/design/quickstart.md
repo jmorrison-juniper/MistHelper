@@ -152,6 +152,14 @@ Request a pair named `lab-floor`. Verify that the message identifies the gateway
 Submit the original reference to the synthetic worker. Expect a stale review and no creation request.
 Repeat with two unrelated destination names that differ only in case. Do not expect a claim that `lab-floor` exists.
 
+### Check a dual-stack review
+
+1. Use source prefixes `10.0.0.0/24,2001:db8:1::/64`.
+2. Use pools `172.20.0.0/22,fd00::/62` and protect `172.20.0.0/24,fd00::/64`.
+3. Without other exclusions, verify `172.20.1.0/24` and `fd00:0:0:1::/64` in one review.
+4. Remove the manual IPv6 protection. Verify refusal even when the lab reports IPv6 routes.
+5. Restore both protections. Change a lab IPv6 server after review and verify zero submissions.
+
 ### Check switch DHCP snooping
 
 1. In a test template with two local VLANs, set `dhcp_snooping` to `{"enabled":true,"all_networks":false,"networks":["voice","users"],"enable_ip_source_guard":false}`.
