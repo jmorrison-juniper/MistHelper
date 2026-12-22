@@ -38,10 +38,11 @@ With no other overlapping exclusions, the preview gives these results.
 
 The preview follows routing references from the selected topology. It excludes unrelated networks from the translated settings.
 The allocator protects reported lab organization subnets, lab site EVPN pools, possible lab EVPN defaults, and your protected prefixes.
-It also excludes subnets from up to five direct or inherited lab switch templates, even without **Switch templates**.
+It also excludes direct and inherited lab switch and gateway template subnets, even without a template comparison.
+The worker checks up to five templates of each type. Each explicit gateway router ID protects one host address.
 For example, an inherited `172.20.1.128/25` blocks the entire `172.20.1.0/24` allocation.
 The proposed users gateway then becomes `172.20.2.9`. The underlay becomes `172.20.3.0/24`.
-The report counts distinct switch subnets across both address families. It does not show the lab template settings.
+The report counts distinct template prefixes across both address families. It does not show the lab template settings.
 If a template has unsupported settings or the assignment changes, the preview stops. Compare without a pool to inspect template IDs.
 It uses only explicit source prefixes. It preserves prefix lengths, gateway offsets, and supported EVPN settings.
 

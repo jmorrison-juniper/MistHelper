@@ -18,7 +18,6 @@ from src.interfaces.campus_clone.discovery.inventory_pages.composition import Ne
 from src.interfaces.campus_clone.discovery.site.derived_templates import DerivedTemplateDiscovery, DerivedTemplatePage
 from src.interfaces.campus_clone.discovery.site.site_ownership import VerifiedSite
 from src.interfaces.campus_clone.discovery.site.template_references import (
-    SiteTemplateReference,
     SiteTemplateReferenceProjector,
     SiteTemplateReferences,
 )
@@ -149,16 +148,14 @@ class Inventory:
             self.grants.current(admin_msp=request.msp)
             return site
 
-        def verify_assignment(field: str) -> SiteTemplateReference:
-            """Reject a changed assignment or a read-only grant before staging uses a lab record."""
-            if self.site(request.msp, scope)[1] != assignment:
-                raise AccessDenied
+        def refresh() -> SiteTemplateReferences:
+            """A read-only grant cannot authorize staging even if both assignments still match."""
+            current = self.site(request.msp, scope)[1]
             self.grants.current(admin_msp=request.msp)
-            return next(item for item in assignment.references if item.field_name == field)
+            return current
 
         networks = LabNetworks.read(self.session, self.grants, request)
-        templates = LabTemplates.read(self.session, scope, lambda: verify_assignment("networktemplate_id"))
-        gateways = LabTemplates.read(self.session, scope, lambda: verify_assignment("gatewaytemplate_id"))
+        templates, gateways = LabTemplates.pair(self.session, scope, assignment, refresh)
         fabric = SiteFabric.read(self.session, verify, require_paging=True)
         prefixes = fabric.protected_prefixes().union(networks.exclusions, templates.prefixes, gateways.prefixes)
         exclusions = LabNetworks.exclusions_for(request.allocation, prefixes)

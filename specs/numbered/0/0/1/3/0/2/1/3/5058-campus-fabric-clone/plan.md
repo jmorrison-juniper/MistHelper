@@ -165,7 +165,8 @@ When the operator supplies a pool and protections for both Fabric topology and N
 Use one topology for the selected switches and resolve its virtual switch references against the organization network records.
 Pass only the reachable networks and explicit EVPN options to the existing allocation and translation code.
 Require complete page evidence, exclude lab network and site EVPN ranges, and never create an approval from this preview.
-Share the lab switch template reader with staging. Inject the current site and grant checks for each operation.
+Share both lab template readers with staging. Compare all assignment states across both families.
+Inject the current site and grant checks for each operation. A preview needs read access, not administrator access.
 Keep the settings in the worker. Send only the verified lab scope and distinct subnet prefixes to the preview.
 
 For a separate switch review, accept `auto` instead of a manual source list.

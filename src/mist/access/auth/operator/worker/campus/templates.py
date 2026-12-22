@@ -101,9 +101,9 @@ class LabTemplates:
         Record.check_derived(derived, settings)
         return settings
 
-    @classmethod
+    @staticmethod
     def _records(
-        cls, session: APISession, scope: SiteScope, assignment: SiteTemplateReference
+        session: APISession, scope: SiteScope, assignment: SiteTemplateReference
     ) -> tuple[tuple[str, dict[str, object]], ...]:
         """Keep the two derived endpoints separate. A router assignment is not a gateway assignment."""
         if assignment.field_name == "networktemplate_id":
@@ -118,7 +118,27 @@ class LabTemplates:
         return tuple(zip(identifiers, response.data, strict=True))
 
     @classmethod
-    def read(cls, session: APISession, scope: SiteScope, verify: Callable[[], SiteTemplateReference]) -> LabTemplates:
+    def pair(
+        cls,
+        session: APISession,
+        scope: SiteScope,
+        initial: SiteTemplateReferences,
+        refresh: Callable[[], SiteTemplateReferences],
+    ) -> tuple[LabTemplates, LabTemplates]:
+        """Discard both inventories if any assignment changes between the two families."""
+
+        def verify(field: str) -> SiteTemplateReference:
+            """Use current site access for every read and compare all four assignment states."""
+            if refresh() != initial:
+                raise AccessDenied
+            return next(item for item in initial.references if item.field_name == field)
+
+        switches = cls._read(session, scope, lambda: verify("networktemplate_id"))
+        gateways = cls._read(session, scope, lambda: verify("gatewaytemplate_id"))
+        return switches, gateways
+
+    @classmethod
+    def _read(cls, session: APISession, scope: SiteScope, verify: Callable[[], SiteTemplateReference]) -> LabTemplates:
         """Require the caller's original grant and assignment before each read and after the last one."""
         assignment = verify()
         LOGGER.info("Checking the destination template assignments.")
@@ -175,17 +195,16 @@ class TemplateReads:
     session: APISession
     sites: Callable[[str, str], CampusRows]
 
-    def switch_prefixes(self, request: CampusRequest) -> dict[str, object]:
+    def template_prefixes(self, request: CampusRequest) -> dict[str, object]:
         """Release only the validated lab prefixes under the selected MSP grant."""
         msp, organization, site = request.scope
 
-        def verify() -> SiteTemplateReference:
-            """Bind the direct assignment to fresh ownership evidence."""
-            refs = self._references(msp, organization, site)
-            return next(item for item in refs.references if item.field_name == "networktemplate_id")
+        def refresh() -> SiteTemplateReferences:
+            """Require current read access to the selected lab, not an administrator grant."""
+            return self._references(msp, organization, site)
 
-        records = LabTemplates.read(self.session, SiteScope(organization, site), verify)
-        return request.site_report({"prefixes": sorted(records.prefixes)})
+        switches, gateways = LabTemplates.pair(self.session, SiteScope(organization, site), refresh(), refresh)
+        return request.site_report({"prefixes": sorted(switches.prefixes | gateways.prefixes)})
 
     def read(self, request: CampusRequest) -> TemplateEvidence:
         """Discard all three lists if an assignment or parent grant changes."""

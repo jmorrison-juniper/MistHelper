@@ -83,7 +83,7 @@ The report identifies selected components that lack a settings reader.
 For an address preview, select switches from one site topology. Enter `1,5` for **Fabric topology** and **Networks**.
 At the lab pool prompt, enter `-` for comparison only. Otherwise, enter one lab pool and the protected prefixes.
 Include management, transit, inherited, and organization-wide fabric routes. Use commas between protected prefixes.
-The preview excludes known lab switch template subnets even when you do not select **Switch templates**.
+The preview excludes known lab switch and gateway template subnets and explicit gateway router IDs, even without a template comparison.
 If the worker cannot verify those subnets, the preview stops. Use `-` to compare without a pool.
 The preview follows explicit virtual switch references and routing references. It does not translate unrelated organization networks.
 See [the address example and limits](wiki/Campus-Fabric-Preview.md#address-example).

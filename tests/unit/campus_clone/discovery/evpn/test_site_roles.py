@@ -40,7 +40,7 @@ def test_inherited_ipv6_intersection_excludes_the_whole_allocation() -> None:
     empty = NetworkReport((), ())
     lines = pair.preview(DEVICES[:1], (empty, empty), FabricPool("fd00::/62", "fd00::/64"))
     assert "Prefix: 2001:db8:1::/64 -> fd00:0:0:2::/64" in lines
-    assert "Lab switch template subnets checked: 2." in lines
+    assert "Distinct lab switch and gateway template prefixes checked: 2." in lines
 
 
 def test_role_counts_ignore_unknown_and_none() -> None:

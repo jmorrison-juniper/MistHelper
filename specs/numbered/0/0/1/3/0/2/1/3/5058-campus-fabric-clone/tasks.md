@@ -55,6 +55,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T057 [US2] Derive source prefixes from the verified switch template on explicit request. Test review, dry run, confirmation, source changes, and malformed mappings.
 - [X] T058 [US2] Stage one standalone gateway template through the private worker. Test LAN BGP, BFD, policies, both lab template families, isolated history, and single submission.
 - [X] T059 [US2] Add gateway review and recovery to both clients. Verify dry run, cancellation, confirmation, and the generated API map.
+- [X] T060 [US2] Use the same lab switch and gateway evidence for the site EVPN preview and template review. Test router ID overlap, loss of access, and changed assignments.
 - [X] T039 [US2] Connect the private switch review to both interfaces through the original operator worker. Test both interfaces with isolated child processes.
 - [X] T044 [US2] Protect destination switch template subnets in `src/mist/access/auth/operator/worker/campus/staging/inventory.py`. Test direct and inherited templates, changed evidence, and incomplete reads in `tests/integration/campus_clone/resources/test_switch_staging.py`.
 - [X] T049 [US2] Refuse contradictory derived source settings in `src/mist/access/auth/operator/worker/campus/staging/inventory.py` before review and submission. Test partial and changed settings.
