@@ -175,6 +175,83 @@ def test_paired_consumer_change_between_creations(tmp_path: Path) -> None:
     cloud.session.mist_post.assert_called_once_with(uri=DESTINATION, body=TRANSLATED)
 
 
+@pytest.mark.parametrize("family,field", [("switch", "networktemplate_id"), ("gateway", "gatewaytemplate_id")])
+@pytest.mark.parametrize("change", ["order", "replace", "reassign", "null", "omit", "other_family"])
+def test_lab_site_assignments(tmp_path: Path, family: str, field: str, change: str) -> None:
+    """Check the actual consumer set, not just the count or the selected site."""
+    cloud = Cloud(tmp_path)
+    collection = cloud.target if family == "switch" else cloud.gateways
+    collection.extend({"id": key, "org_id": LAB, "name": name} for key, name in [(OTHER, "a"), (FLOOR, "b")])
+    site: dict[str, object] = {"id": str(UUID(int=111)), "org_id": LAB, field: OTHER}
+    cloud.lab_sites.append(site)
+    request = replace(REQUEST, family=family)
+    review = cloud.staging.prepare(request)
+    cloud.lab_sites.reverse()
+    if change == "replace":
+        site["id"] = str(UUID(int=112))
+    elif change == "reassign":
+        site[field] = FLOOR
+    elif change == "null":
+        site[field] = None
+    elif change == "omit":
+        del site[field]
+    elif change == "other_family":
+        site["gatewaytemplate_id" if family == "switch" else "networktemplate_id"] = None
+    assert cloud.staging.apply(review, "CONFIRM") == ("created" if change == "order" else "blocked")
+    assert cloud.session.mist_post.call_count == int(change == "order")
+
+
+@pytest.mark.parametrize("value", [NEW, False, "invalid"])
+def test_lab_site_unknown_reference(tmp_path: Path, value: object) -> None:
+    """An unverified direct assignment must not point to a future template."""
+    cloud = Cloud(tmp_path)
+    cloud.lab_sites.append({"id": str(UUID(int=114)), "org_id": LAB, "networktemplate_id": value})
+    reply = exchange(SwitchCommands(cloud.staging), "review", **asdict(REQUEST))
+    assert reply == {"ok": False, "reason": "switch_unavailable"}
+    cloud.session.mist_post.assert_not_called()
+
+
+def test_lab_site_contradiction(tmp_path: Path) -> None:
+    """The selected site detail cannot silently override a conflicting list value."""
+    cloud = Cloud(tmp_path)
+    cloud.target.append({"id": OTHER, "org_id": LAB, "name": "old"})
+    cloud.lab_sites[0]["networktemplate_id"] = OTHER
+    cloud.lab_site["networktemplate_id"] = None
+    with pytest.raises(ValueError, match="site assignments"):
+        cloud.staging.prepare(REQUEST)
+    cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("stage", ["submit", "detail"])
+def test_lab_site_external_attachment(tmp_path: Path, caplog: pytest.LogCaptureFixture, stage: str) -> None:
+    """Keep the reservation when another site attaches the switch before verification."""
+    caplog.set_level(logging.DEBUG)
+    cloud = Cloud(tmp_path)
+    other = str(UUID(int=113))
+    site = {"id": other, "org_id": LAB, "name": "private-lab"}
+    cloud.lab_sites.append(site)
+    pair = cloud.staging.prepare_pair(REQUEST)
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Change the assignment after submission or during the last detail read."""
+        reply = cloud.read(uri, query)
+        if cloud.target and (stage == "submit" or uri == f"{DESTINATION}/{NEW}"):
+            site["networktemplate_id"] = NEW
+        return reply
+
+    cloud.session.mist_get.side_effect = read
+    assert cloud.staging.apply_pair(pair, "CONFIRM") == {"switch": "unknown", "gateway": "skipped"}
+    cloud.session.mist_post.assert_called_once_with(uri=DESTINATION, body=TRANSLATED)
+    restarted = Cloud(tmp_path)
+    assert restarted.staging.result(REQUEST) == "unknown"
+    with pytest.raises(ValueError, match="uncertain"):
+        restarted.staging.prepare(REQUEST)
+    database = (tmp_path / "operator_exports" / ".campus" / "results.sqlite3").read_bytes()
+    assert other.encode() not in database and b"private-lab" not in database
+    assert other not in caplog.text and "private-lab" not in caplog.text
+    assert other not in json.dumps(asdict(pair))
+
+
 @pytest.mark.parametrize("change", ["none", "source", "destination"])
 def test_switch_port_profiles(tmp_path: Path, change: str) -> None:
     """Verify ordered VLAN references through the independent destination read."""
@@ -1205,7 +1282,9 @@ def test_sdk_success_needs_matching_read_back(
     monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
     staging = SwitchStaging(sdk, cloud.identity, tmp_path)
     assert staging.apply(staging.prepare(replace(REQUEST, family=family)), "CONFIRM") == "created"
-    assert send.call_count == 1 and cloud.paths[-1] == f"{endpoint}/{NEW}"
+    assert send.call_count == 1 and cloud.paths.count(f"{endpoint}/{NEW}") == 1
+    after_detail = cloud.paths[cloud.paths.index(f"{endpoint}/{NEW}") + 1 :]
+    assert after_detail[-3:] == [f"/api/v1/orgs/{LAB}/sites", f"/api/v1/sites/{EAST}", "/api/v1/self"]
 
 
 def test_interrupted_post_survives_restart(tmp_path: Path) -> None:

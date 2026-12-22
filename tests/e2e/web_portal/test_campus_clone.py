@@ -99,7 +99,21 @@ def test_source_template_usage(operator_client: tuple[FlaskClient, Mock], switch
     assert b"Direct source sites for the switch template: 2. Other sites without the field: 0." in reply.data
     assert b"Direct source sites for the gateway template: 1. Other sites without the field: 1." in reply.data
     assert b"The site list does not show inherited use at other sites." in reply.data
+    assert b"The lab check covers reported direct assignments only." in reply.data
     assert other.encode() not in reply.data and b"private-site" not in reply.data
+    switch_cloud.session.mist_post.assert_not_called()
+
+
+def test_lab_site_assignment_change(operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud) -> None:
+    """Block a stale paired approval without revealing the other lab site."""
+    client, _ = operator_client
+    site = {"id": "53e47ff8-9941-4381-9edd-d9f6533b10cb", "org_id": staging.LAB, "name": "private-lab"}
+    switch_cloud.lab_sites.append(site)
+    fields = decision_fields(client, "pair_review")
+    site["gatewaytemplate_id"] = None
+    reply = client.post(PAGE, data=fields)
+    assert b"Gateway: Skipped" in reply.data
+    assert site["id"].encode() not in reply.data and b"private-lab" not in reply.data
     switch_cloud.session.mist_post.assert_not_called()
 
 

@@ -447,6 +447,7 @@ def test_cli_switch(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: 
         assert main(dry_run=answer == "dry-run") == 0
         output = capsys.readouterr().out
         assert "172.20.1.0/24" in output and "Production" in output and "Another client" in output
+        assert "The lab check covers reported direct assignments only." in output
         for kind in ("switch", "gateway") if family == "pair" else (family,):
             assert f"Create one unattached {kind} template: lab-floor" in output
             assert f"Direct source sites for the {kind} template: 1. Other sites without the field: 0." in output

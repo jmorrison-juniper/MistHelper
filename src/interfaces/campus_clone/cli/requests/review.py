@@ -227,6 +227,7 @@ class SwitchDisplay:
             f"Destination: {review.destination[0]} ({target.org_id}) / {review.destination[1]} ({target.site_id})",
             *review.source_template.lines(request.family),
             "The site list does not show inherited use at other sites.",
+            "The lab check covers reported direct assignments only. Missing fields leave other site use unknown.",
             f"Create one unattached {request.family} template: {request.name}",
             "The source is read-only. No existing site, device, or template will change.",
             f"Source prefixes: {origin}.",

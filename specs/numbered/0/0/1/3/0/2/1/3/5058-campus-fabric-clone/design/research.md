@@ -204,6 +204,12 @@ not prove how the server handles concurrent requests.
 
 An existing destination site or device may need a write to attach a fabric. Such a write conflicts with the requested prohibition on modifying existing resources. A safe create-only attachment must be proven before that path is enabled.
 
+## Direct use across lab sites
+
+The same `listOrgSites` schema applies to the lab. A new template ID alone does not prove that the template remains unattached.
+The list can show a new direct reference at a different site. Compare both fields without a detail request to each site.
+An omitted field and indirect use remain unverified. Mist does not lock these observations during a submission.
+
 ## Direct use across source sites
 
 The OpenAPI `listOrgSites` response uses `SitesArray`, then `sites`, then `site`.
