@@ -241,7 +241,14 @@ Switch instances can contain `extra_routes` and `extra_routes6` with a single `v
 The [static route rules](#campus-static-routes) also apply inside each instance.
 Include the source ranges for every specific destination and next hop. A route does not define an allocation range.
 The worker excludes specific destinations and next hops from inherited lab templates.
-It does not copy aggregate routes, multicast settings, or automatic loopback pools inside an instance.
+For a switch VRF, the worker also translates `aggregate_routes` and `aggregate_routes6`.
+Each map can contain up to 256 specific destinations. Each destination must fit one source range.
+For example, `10.0.0.128/25` becomes `172.20.1.128/25` when the map pairs `10.0.0.0/24` with `172.20.1.0/24`.
+The worker preserves a Boolean `discard` and a `metric` or `preference` from 0 through 4294967295.
+It keeps null values for `metric` and `preference`. It does not add missing attributes.
+Default aggregates, multicast settings, and automatic loopback pools in source instances prevent review.
+The lab check protects aggregate destinations on switches and in inherited switch templates.
+It also protects explicit switch VRF loopback pools, static destinations, and static next hops on lab devices.
 These fields stop the review. No template review changes a device or verifies forwarding.
 
 #### Campus static routes

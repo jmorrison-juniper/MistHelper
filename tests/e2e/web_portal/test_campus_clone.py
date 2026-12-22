@@ -108,6 +108,19 @@ def test_refused_template_review(
     switch_cloud.session.mist_post.assert_not_called()
 
 
+def test_aggregate_route_review(operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud) -> None:
+    """Use the device exclusion for both the network and the dependent switch aggregate."""
+    client, _ = operator_client
+    switch_cloud.devices[staging.EAST][0]["aggregate_routes"] = {"172.20.1.128/25": {"discard": True}}
+    instance = {"networks": ["users"], "aggregate_routes": {"10.0.0.128/25": {"metric": 4294967295}}}
+    switch_cloud.detail["vrf_instances"] = {"users": instance}
+    review = client.post(PAGE, data={**switch_fields(), **form_proofs(client.get(PAGE).data)})
+    assert review.status_code == 200 and b"campus-switch-apply" in review.data
+    assert b"172.20.2.128/25" in review.data and b"4294967295" in review.data
+    assert b"10.0.0.128/25" not in review.data
+    switch_cloud.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("drift", [False, True])
 def test_gateway_routing_instance(
     operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, drift: bool
@@ -411,7 +424,7 @@ def test_lab_management_moves_fabric_map(
     fields = selected_fields(client)
     response = client.post(PAGE, data=fields)
     assert response.status_code == 200 and b"172.20.1.77" not in response.data
-    assert b"Lab device interface and static route prefixes checked: 1." in response.data
+    assert b"Lab device interface, route, and VRF prefixes checked: 1." in response.data
     assert b"private-transit" not in response.data
     assert b"172.20.2.9" in response.data and b"172.20.3.0/24" in response.data
     proof = re.findall(rb'name="selection_proof" value="([^"]+)"', response.data)[0].decode()

@@ -91,6 +91,36 @@ def test_lab_service_evidence(
     lab.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize("case", ["valid", "malformed", "foreign-family", "unknown", "wrong-type"])
+def test_lab_device_route_projection(
+    inherited_lab: cloud.CampusTransport, case: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Release only complete device route and loopback exclusions, never private instance names."""
+    lab = inherited_lab
+    device = lab.devices[cloud.EAST][0]
+    device["aggregate_routes"] = {"172.20.2.0/24": {"preference": None}}
+    instance = {"aggregate_routes6": {"fd00::/64": {}}, "evpn_auto_loopback_subnet": "172.20.3.0/24"}
+    device["vrf_instances"] = {"PRIVATE-LAB": instance}
+    if case == "malformed":
+        device["vrf_instances"] = None
+    if case == "foreign-family":
+        instance["evpn_auto_loopback_subnet"] = "fd00::/64"
+    if case == "unknown":
+        instance["unverified"] = True
+    if case == "wrong-type":
+        device["type"] = "gateway"
+    args = {"msp_id": cloud.MSP, "org_id": cloud.LAB, "site_id": cloud.EAST}
+    message = {"op": "campus", "name": "management_prefixes", "args": args}
+    with caplog.at_level(logging.DEBUG):
+        reply = CampusReads(lab.session, lab.identity).run(message)
+    if case == "valid":
+        assert reply["prefixes"] == ["172.20.2.0/24", "172.20.3.0/24", "fd00::/64"]
+    else:
+        assert reply["ok"] is False and "prefixes" not in reply
+    assert "PRIVATE-LAB" not in str(reply) and "PRIVATE-LAB" not in caplog.text
+    lab.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("case", ["valid", "foreign", "revoked", "proxy", "paging", "malformed"])
 def test_lab_management_projection(
     inherited_lab: cloud.CampusTransport, case: str, caplog: pytest.LogCaptureFixture

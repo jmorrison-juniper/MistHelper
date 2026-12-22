@@ -152,6 +152,65 @@ def changed_instance(cloud: Cloud) -> Callable[..., SimpleNamespace]:
     return read
 
 
+@pytest.mark.parametrize("ipv6", [False, True])
+@pytest.mark.parametrize("change", ["none", "source", "destination"])
+def test_switch_aggregate_routes(tmp_path: Path, ipv6: bool, change: str) -> None:
+    """Retain nulls, explicit zero, and false through review, submission, and detail verification."""
+    cloud = Cloud(tmp_path)
+    field, source, target = "aggregate_routes", "10.0.0.128/25", "172.20.1.128/25"
+    users = {"vlan_id": 40, "subnet": "172.20.1.0/24"}
+    request = replace(REQUEST, allocation=replace(POOL, sources="auto"))
+    if ipv6:
+        field, source, target = "aggregate_routes6", "2001:db8:1::80/121", "fd00:0:0:1::80/121"
+        cloud.detail["networks"] = {"users": {"vlan_id": 40, "subnet6": "2001:db8:1::/64"}}
+        users = {"vlan_id": 40, "subnet6": "fd00:0:0:1::/64"}
+        request = replace(REQUEST, allocation=Allocation("auto", "fd00::/62", "fd00::/64"))
+    settings = {"discard": False, "metric": None, "preference": 0}
+    cloud.detail["vrf_instances"] = {"users": {"networks": ["users"], field: {source: settings}}}
+    expected = {"users": {"networks": ["users"], field: {target: dict(settings)}}}
+    cloud.expected_switch = {"name": "lab-floor", "networks": {"users": users}, "vrf_instances": expected}
+    review = cloud.staging.prepare(request)
+    assert json.loads(review.body) == cloud.expected_switch
+    if change == "source":
+        settings["preference"] = 1
+    if change == "destination":
+        cloud.session.mist_get.side_effect = changed_instance(cloud)
+    expected_status = {"none": "created", "source": "blocked", "destination": "unknown"}[change]
+    assert cloud.staging.apply(review, "CONFIRM") == expected_status
+    assert cloud.session.mist_post.call_count == int(change != "source")
+
+
+def test_unmapped_aggregate_blocks_automatic_review(tmp_path: Path) -> None:
+    """Do not allocate a larger range just to make a covering route fit."""
+    cloud = Cloud(tmp_path)
+    instance = {"networks": ["users"], "aggregate_routes": {"10.0.0.0/23": {"discard": True}}}
+    cloud.detail["vrf_instances"] = {"users": instance}
+    request = replace(REQUEST, allocation=replace(POOL, sources="auto"))
+    response = exchange(SwitchCommands(cloud.staging), "review", **asdict(request))
+    assert response["ok"] is False and "reference" not in response
+    cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("level", ["inherited", "switch", "instance"])
+def test_lab_aggregate_exclusions(inherited: Cloud, level: str) -> None:
+    """Reserve even a partial intersection, then detect a new destination before submission."""
+    device = inherited.devices[EAST][0]
+    routes = {"172.20.2.128/25": {"discard": True, "metric": 4294967295}}
+    instance = {"networks": ["transit"], "aggregate_routes": routes}
+    if level == "switch":
+        device["aggregate_routes"] = routes
+    elif level == "instance":
+        device["vrf_instances"] = {"transit": {**instance, "extra_routes": {"0.0.0.0/0": {"via": "172.20.2.7"}}}}
+    else:
+        inherited.target[0]["vrf_instances"] = {"transit": instance}
+    review = inherited.staging.prepare(REQUEST)
+    assert review.prefixes == ((POOL.sources, "172.20.3.0/24"),)
+    assert ("172.20.2.7/32" in review.exclusions) == (level == "instance")
+    routes["172.20.3.0/24"] = {}
+    assert inherited.staging.apply(review, "CONFIRM") == "blocked"
+    inherited.session.mist_post.assert_not_called()
+
+
 def test_inherited_routing_instance(inherited: Cloud) -> None:
     """Exclude a lab VRF route and default next hop even outside the assigned subnet."""
     routes = {"0.0.0.0/0": {"via": "172.20.2.7"}, "172.20.2.128/25": {"via": "172.20.1.7"}}

@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Literal
 
-from src.interfaces.campus_clone.planning.routing.schema import NetworkAccessFields, NetworkReferenceNames
+from src.interfaces.campus_clone.planning.routing.schema import NetworkAccessFields, NetworkReferenceNames, RouteTables
 
 LOGGER = logging.getLogger(__name__)
 
@@ -29,10 +29,8 @@ class NetworkPreview:
 class NetworkFields:
     """Validate the supported network fields before any address translation."""
 
-    @classmethod
-    def validate(cls, source: object) -> dict[str, object]:
-        """Reject unknown fields and address relationships that cannot be translated."""
-        allowed = {
+    SUPPORTED = frozenset(
+        {
             "name",
             "vlan_id",
             "subnet",
@@ -45,7 +43,12 @@ class NetworkFields:
             "internal_access",
             "internet_access",
         }
-        if not isinstance(source, dict) or set(source) - allowed:
+    )
+
+    @classmethod
+    def validate(cls, source: object) -> dict[str, object]:
+        """Reject unknown fields and address relationships that cannot be translated."""
+        if not isinstance(source, dict) or set(source) - cls.SUPPORTED:
             raise NetworkPreviewError("The network contains unsupported fields")
         cls._identity(source)
         cls._booleans(source)
@@ -137,12 +140,7 @@ class StaticRoutes:
     def read(cls, record: Mapping[str, object]) -> StaticRoutes:
         """Preserve the difference between an absent route map and an explicit empty map."""
         tables = []
-        for key, version in cls.FAMILIES.items():
-            if key not in record:
-                continue
-            routes = record[key]
-            if not isinstance(routes, dict) or len(routes) > 256:
-                raise ValueError("Check the static route map and its size.")
+        for key, version, routes in RouteTables.present(record, cls.FAMILIES, "static"):
             entries = []
             for prefix, options in routes.items():
                 if not isinstance(options, dict) or set(options) != {"via"}:
@@ -171,7 +169,7 @@ class StaticRoutes:
         for key, routes in self.tables:
             translated: dict[str, dict[str, str]] = {}
             for destination, via in routes:
-                target = self._destination(destination, subnet)
+                target = self.destination(destination, subnet, "static")
                 next_hop = NetworkPreviewPlanner.translate_value(host, via)
                 if target in translated or next_hop == via:
                     raise ValueError("Check the static route destination and next hop mapping.")
@@ -181,7 +179,7 @@ class StaticRoutes:
         return result
 
     @staticmethod
-    def _destination(prefix: str, subnet: Callable[[str], str]) -> str:
+    def destination(prefix: str, subnet: Callable[[str], str], kind: Literal["static", "aggregate"]) -> str:
         """A default route selects all destinations and does not claim the entire address family."""
         source = ipaddress.ip_network(prefix)
         if not source.prefixlen:
@@ -189,7 +187,7 @@ class StaticRoutes:
         value = NetworkPreviewPlanner.translate_value(subnet, prefix)
         target = NetworkFields.network(value, source.version)
         if target.prefixlen != source.prefixlen or source.overlaps(target):
-            raise ValueError("Check the static route destination mapping.")
+            raise ValueError(f"Check the {kind} route destination mapping.")
         return value
 
 

@@ -1,15 +1,61 @@
-"""Project a supported organization network record into a read-only preview input."""
+"""Validate immutable network records and aggregate route tables before address translation."""
 
 from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Literal
 from uuid import UUID
 
+from src.interfaces.campus_clone.planning.routing.network import NetworkFields, StaticRoutes
+from src.interfaces.campus_clone.planning.routing.schema import RouteTables
+
 LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class AggregateRoutes:
+    """Keep route attributes separate from address claims and static next hops."""
+
+    FAMILIES = {"aggregate_routes": 4, "aggregate_routes6": 6}
+    type Entry = tuple[str, tuple[tuple[str, int | None], ...]]
+    tables: tuple[tuple[str, tuple[Entry, ...]], ...]
+
+    @classmethod
+    def read(cls, record: Mapping[str, object]) -> AggregateRoutes:
+        """Retain explicit empty tables but reject default aggregates and uncertain family boundaries."""
+        tables = []
+        for key, version, routes in RouteTables.present(record, cls.FAMILIES, "aggregate"):
+            LOGGER.info("Checking the switch aggregate route map.")
+            entries = []
+            for prefix, options in routes.items():
+                destination = NetworkFields.network(prefix, version)
+                if not destination.prefixlen:
+                    raise ValueError("A default aggregate requires a separate review.")
+                entries.append((str(destination), RouteTables.aggregate_attributes(options)))
+            LOGGER.debug("Checked %d aggregate destinations.", len(entries))
+            tables.append((key, tuple(entries)))
+        return cls(tuple(tables))
+
+    def exclusions(self) -> set[str]:
+        """Reserve every specific lab aggregate, including routes with no attributes."""
+        return {prefix for _, routes in self.tables for prefix, _ in routes}
+
+    def translate(self, subnet: Callable[[str], str]) -> dict[str, object]:
+        """Require a distinct destination for every route before releasing a table."""
+        result: dict[str, object] = {}
+        for key, routes in self.tables:
+            LOGGER.info("Translating the switch aggregate route map.")
+            translated = {
+                StaticRoutes.destination(prefix, subnet, "aggregate"): dict(settings) for prefix, settings in routes
+            }
+            if len(translated) != len(routes):
+                raise ValueError("Two aggregate routes have the same lab destination.")
+            result[key] = translated
+            LOGGER.debug("Translated %d aggregate destinations.", len(translated))
+        return result
 
 
 def _copy_fields(fields: tuple[tuple[str, object], ...]) -> dict[str, object]:
@@ -67,24 +113,8 @@ class NetworkSourceProjector:
         org_id = self._uuid(expected_org)
         if not isinstance(record, dict):
             raise NetworkSourceError("The network record must be an object")
-        allowed = {
-            "id",
-            "org_id",
-            "created_time",
-            "modified_time",
-            "name",
-            "vlan_id",
-            "subnet",
-            "gateway",
-            "subnet6",
-            "gateway6",
-            "isolation",
-            "disallow_mist_services",
-            "routed_for_networks",
-            "internal_access",
-            "internet_access",
-        }
-        if set(record) - allowed:
+        metadata = {"id", "org_id", "created_time", "modified_time"}
+        if set(record) - metadata - NetworkFields.SUPPORTED:
             raise NetworkSourceError("The network record contains unsupported fields")
         resource_id = self._uuid(record.get("id"))
         if self._uuid(record.get("org_id")) != org_id:
@@ -92,9 +122,7 @@ class NetworkSourceProjector:
         for key in ("created_time", "modified_time"):
             if key in record:
                 self._timestamp(record[key])
-        config = {
-            key: value for key, value in record.items() if key not in {"id", "org_id", "created_time", "modified_time"}
-        }
+        config = {key: value for key, value in record.items() if key not in metadata}
         checked = self._configuration(config)
         return NetworkSource(org_id, resource_id, checked)
 

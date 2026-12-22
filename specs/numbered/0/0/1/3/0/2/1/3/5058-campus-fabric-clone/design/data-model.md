@@ -280,6 +280,12 @@ The worker creates the evidence and blocked attempt rows together. A deferred ga
 An active reservation takes precedence over a later blocked attempt. Existing records without evidence retain their original status.
 Only a transition from `blocked` to `unknown` can reserve a name. A lookup never releases a reservation.
 
+## Switch aggregate route tables
+
+Each table retains its family, canonical destination prefixes, and immutable pairs of attribute names and values.
+An empty table differs from an absent table. A null metric differs from an omitted metric.
+Lab device observations release only protected ranges. Device routing never enters a template request.
+
 ## Organization EVPN exclusions
 
 The private worker retains immutable organization topology details beside the lab site details in `LabEvidence`.

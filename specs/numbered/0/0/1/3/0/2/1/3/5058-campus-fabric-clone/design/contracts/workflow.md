@@ -308,6 +308,14 @@ Reject empty, duplicate, overlapping, mixed-family, or excessive lists. Retain t
 The client repeats the allocation and reverses the proposed body. Require the resulting source blocks to match the displayed list.
 Repeat source discovery before the single submission. A changed mapping or template invalidates the approval.
 
+### Switch VRF aggregate routes
+
+Accept up to 256 specific canonical prefixes per family. Each destination must fit one reviewed address mapping.
+Reject a default aggregate, an unknown attribute, a numeric Boolean substitute, or an invalid family.
+Retain explicit null metrics and preferences. Do not supply omitted defaults.
+Exclude aggregate destinations in inherited lab templates and lab switches, including switch VRFs.
+Protect nested lab switch static routes and reported VRF loopback subnets as well.
+
 ### Organization EVPN exclusions
 
 The `organization_prefixes` command uses the selected MSP, lab organization, and site. It returns the site prefix envelope.
