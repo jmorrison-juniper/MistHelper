@@ -18,7 +18,9 @@ import requests
 from mistapi.__api_request import APIRequest
 
 from src.interfaces.campus_clone.cli.requests.review import SwitchDisplay
+from src.interfaces.campus_clone.cli.requests.switch import SavedTemplate
 from src.interfaces.campus_clone.domain.selection import SiteScope
+from src.interfaces.campus_clone.planning.addressing.placement.preview import PreviewError
 from src.mist.access.auth.operator.worker.campus.staging import SwitchStaging
 from src.mist.access.auth.operator.worker.campus.staging.commands import SwitchCommands
 from src.mist.access.auth.operator.worker.campus.staging.history import SwitchHistory
@@ -618,14 +620,16 @@ def test_final_record_failure_preserves_uncertainty(tmp_path: Path, monkeypatch:
 def test_concurrent_claims_across_operators(tmp_path: Path) -> None:
     """Hold two operators at the last local decision before one commits the reservation."""
     barrier = Barrier(2, timeout=10)
+    review = Cloud(tmp_path).staging.prepare(REQUEST)
 
     def claim(operator: str) -> str:
         """Use separate connections so the database must resolve the race."""
         history = SwitchHistory(tmp_path, operator)
         history.require_free(REQUEST)
+        (attempt,) = history.begin(review)
         barrier.wait()
         try:
-            history.reserve(REQUEST)
+            history.reserve(review, attempt)
         except sqlite3.IntegrityError:
             return "blocked"
         return "reserved"
@@ -633,7 +637,7 @@ def test_concurrent_claims_across_operators(tmp_path: Path) -> None:
     with ThreadPoolExecutor(max_workers=2) as workers:
         assert sorted(workers.map(claim, [USER, OTHER])) == ["blocked", "reserved"]
     statuses = [SwitchHistory(tmp_path, operator).result(REQUEST) for operator in (USER, OTHER)]
-    assert statuses.count("unknown") == 1 and statuses.count(None) == 1
+    assert sorted(statuses) == ["blocked", "unknown"]
 
 
 def test_expiry_during_reservation_prevents_submission(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -682,8 +686,34 @@ def test_pair_execution(tmp_path: Path, case: str, switch: str, gateway: str) ->
     expected = [] if switch == "blocked" else [DESTINATION]
     assert submitted == (expected + [GATEWAYS] if gateway == "created" else expected)
     restarted = Cloud(tmp_path).staging
-    assert restarted.result(REQUEST) == (None if switch == "blocked" else switch)
-    assert restarted.result(replace(REQUEST, family="gateway")) == ("created" if gateway == "created" else None)
+    assert restarted.result(REQUEST) == (None if case == "wrong" else switch)
+    assert restarted.result(replace(REQUEST, family="gateway")) == (None if case == "wrong" else gateway)
+
+
+def test_pair_storage_failure_rolls_back_both_actions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A duplicate attempt ID makes the second insert fail after the first action reaches SQLite."""
+    cloud = Cloud(tmp_path)
+    pair = cloud.staging.prepare_pair(REQUEST)
+    monkeypatch.setattr("src.mist.access.auth.operator.worker.campus.staging.history.uuid4", lambda: UUID(int=1))
+    assert cloud.staging.apply_pair(pair, "CONFIRM") == {"switch": "blocked", "gateway": "skipped"}
+    assert cloud.staging.result(REQUEST) is None
+    assert cloud.staging.result(pair.gateway.request) is None
+    cloud.session.mist_post.assert_not_called()
+
+
+def test_interrupted_pair_keeps_both_actions(tmp_path: Path) -> None:
+    """A killed worker cannot record the deferred gateway after the switch request."""
+    cloud = Cloud(tmp_path)
+    pair = cloud.staging.prepare_pair(REQUEST)
+    cloud.session.mist_post.side_effect = KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        cloud.staging.apply_pair(pair, "CONFIRM")
+    restarted = Cloud(tmp_path)
+    assert restarted.staging.result(REQUEST) == "unknown"
+    assert restarted.staging.result(pair.gateway.request) == "skipped"
+    assert SwitchHistory(tmp_path, OTHER).result(pair.gateway.request) is None
+    assert restarted.staging.prepare(pair.gateway.request).request == pair.gateway.request
+    restarted.session.mist_post.assert_not_called()
 
 
 def pair_response(cloud: Cloud, case: str) -> Callable[[str, dict[str, object]], SimpleNamespace]:
@@ -977,6 +1007,43 @@ def test_malformed_answer_consumes_reference(tmp_path: Path, answer: object) -> 
     cloud.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "reply",
+    [
+        {"ok": True, "status": "skipped"},
+        {"ok": True, "status": "created", "observation": "matching"},
+        {"ok": True, "status": "unknown", "observation": "private-marker"},
+        {"ok": 1, "status": "unknown", "observation": "matching"},
+        {"ok": True, "status": "unknown"},
+    ],
+)
+def test_reject_unverified_saved_switch_result(reply: dict[str, object]) -> None:
+    """A damaged worker response must not invite a second submission."""
+    with pytest.raises(PreviewError, match="Do not submit again") as caught:
+        SavedTemplate.describe(REQUEST, reply)
+    assert "private-marker" not in str(caught.value)
+
+
+def test_legacy_unknown_reservation(tmp_path: Path) -> None:
+    """An earlier database has no settings fingerprint. Keep its reservation and require inspection."""
+    cloud = Cloud(tmp_path)
+    cloud.session.mist_post.side_effect = TimeoutError("private")
+    assert cloud.staging.apply(cloud.staging.prepare(REQUEST), "CONFIRM") == "unknown"
+    database = tmp_path / "operator_exports" / ".campus" / "results.sqlite3"
+    with sqlite3.connect(database) as connection:
+        connection.execute("DROP TABLE review_evidence")
+    connection.close()
+    restarted = Cloud(tmp_path)
+    scope = asdict(REQUEST)
+    del scope["allocation"]
+    reply = exchange(SwitchCommands(restarted.staging), "result", **scope)
+    assert reply == {"ok": True, "status": "unknown", "observation": "unavailable"}
+    assert DESTINATION not in restarted.paths
+    with pytest.raises(ValueError, match="uncertain"):
+        restarted.staging.prepare(REQUEST)
+    restarted.session.mist_post.assert_not_called()
+
+
 def test_uncertain_result_and_revoked_access(tmp_path: Path) -> None:
     """Keep the result private when the operator loses the MSP grant after an ambiguous POST."""
     cloud = Cloud(tmp_path)
@@ -988,10 +1055,57 @@ def test_uncertain_result_and_revoked_access(tmp_path: Path) -> None:
     cloud.session.mist_post.side_effect = requests.Timeout("private")
     assert exchange(commands, "apply", reference=reference, answer="CONFIRM") == {"ok": True, "status": "unknown"}
     assert exchange(commands, "review", **asdict(REQUEST)) == {"ok": False, "reason": "switch_reserved"}
-    assert exchange(commands, "result", **scope) == {"ok": True, "status": "unknown"}
+    assert exchange(commands, "result", **scope) == {"ok": True, "status": "unknown", "observation": "absent"}
     cloud.grant["role"] = "read"
     assert exchange(commands, "result", **scope) == {"ok": False, "reason": "switch_unavailable"}
     cloud.session.mist_post.assert_called_once_with(uri=DESTINATION, body=TRANSLATED)
+
+
+@pytest.mark.parametrize("family", ["switch", "gateway"])
+@pytest.mark.parametrize("case", ["matching", "different", "ambiguous", "revoked"])
+def test_unknown_observation(tmp_path: Path, family: str, case: str, caplog: pytest.LogCaptureFixture) -> None:
+    """Even an exact match does not prove who created the template or permit another submission."""
+    cloud = Cloud(tmp_path)
+    request = replace(REQUEST, family=family)
+    review = cloud.staging.prepare(request)
+    cloud.session.mist_post.side_effect = TimeoutError("private")
+    assert cloud.staging.apply(review, "CONFIRM") == "unknown"
+    restarted = Cloud(tmp_path)
+    target = restarted.target if family == "switch" else restarted.gateways
+    target.append({"org_id": LAB, "id": NEW, **json.loads(review.body)})
+    change_observation(restarted, target, case)
+    scope = asdict(request)
+    del scope["allocation"]
+    reply = exchange(SwitchCommands(restarted.staging), "result", **scope)
+    if case == "revoked":
+        assert reply == {"ok": False, "reason": "switch_unavailable"}
+    else:
+        observation = "unavailable" if case == "ambiguous" else case
+        assert reply == {"ok": True, "status": "unknown", "observation": observation}
+        message = SavedTemplate.describe(request, reply)
+        assert "Do not submit again" in message and "Created and verified" not in message
+    assert "private-marker" not in caplog.text and "172.20." not in caplog.text
+    with pytest.raises(ValueError, match="uncertain"):
+        Cloud(tmp_path).staging.prepare(request)
+    restarted.session.mist_post.assert_not_called()
+
+
+def change_observation(cloud: Cloud, target: list[dict[str, object]], case: str) -> None:
+    """Simulate ambiguity, changed settings, or loss of authority on the last detail read."""
+    if case == "different":
+        target[0]["extra"] = "private-marker"
+    if case == "ambiguous":
+        target.append({"org_id": LAB, "id": OTHER, "name": "LAB-FLOOR"})
+    if case == "revoked":
+
+        def revoke(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+            """Preserve the actual detail reply while the next identity read loses access."""
+            response = cloud.read(uri, query)
+            if uri.endswith(f"/{NEW}"):
+                cloud.grant["role"] = "read"
+            return response
+
+        cloud.session.mist_get.side_effect = revoke
 
 
 @pytest.fixture

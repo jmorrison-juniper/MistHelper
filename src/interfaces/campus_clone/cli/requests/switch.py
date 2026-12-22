@@ -54,6 +54,7 @@ class SwitchOutcome:
     successful: bool
 
     UNKNOWN = "Unknown result. Check the lab and the saved result. Do not submit again."
+    SKIPPED = "Skipped. Check the switch result first."
     MESSAGES = {
         "created": "Created and verified one unattached template. No site or device changed.",
         "failed": "Mist rejected the request. Check the account and settings before a new review.",
@@ -106,8 +107,50 @@ class SwitchOutcome:
         except ValueError:
             LOGGER.error("The template pair has no verified result.")
             return cls(cls.UNKNOWN + " Check both saved template results.", False)
-        message = "Skipped. Check the switch result first." if second == "skipped" else cls.MESSAGES[second]
+        message = cls.SKIPPED if second == "skipped" else cls.MESSAGES[second]
         return cls(f"Switch: {cls.MESSAGES[first]} Gateway: {message}", first == second == "created")
+
+
+class SavedTemplate:
+    """Keep recovery observations separate from immediate creation replies."""
+
+    OBSERVATIONS = {
+        "matching": "The current lab settings match. This does not prove who created the template.",
+        "different": "The current lab settings differ. Check the name and settings with the lab administrator.",
+        "absent": "No matching name appears in the current lab list. A request can still be in progress.",
+        "unavailable": "Cannot compare current lab settings. Check access and the lab inventory.",
+    }
+
+    @classmethod
+    def validate(cls, family: str, reply: object) -> tuple[str | None, str | None]:
+        """Never accept a skipped switch or an observation for a successful action."""
+        if not isinstance(reply, dict) or reply.get("ok") is not True:
+            raise ValueError("Invalid saved result.")
+        if reply.get("status") == "unknown":
+            observation = SwitchCommand.fields(reply, {"ok", "status", "observation"})["observation"]
+            if not isinstance(observation, str) or observation not in cls.OBSERVATIONS:
+                raise ValueError("Invalid destination observation.")
+            return "unknown", observation
+        if family == "gateway" and reply == {"ok": True, "status": "skipped"}:
+            return "skipped", None
+        return SwitchOutcome.validate("result", reply), None
+
+    @classmethod
+    def describe(cls, scope: SwitchScope, reply: object) -> str:
+        """Keep all private evidence out of the recovery message."""
+        label = f"Saved {scope.family} template result for {scope.name}: "
+        try:
+            status, observation = cls.validate(scope.family, reply)
+        except ValueError:
+            LOGGER.error("Cannot verify the private template result.")
+            raise PreviewError("Cannot verify the saved result. Check the lab. Do not submit again.") from None
+        if observation is not None:
+            return f"{label}{SwitchOutcome.UNKNOWN} {cls.OBSERVATIONS[observation]}"
+        if status == "skipped":
+            return label + SwitchOutcome.SKIPPED
+        if status is None:
+            return label + "No result exists for this operator, scope, and name. Check the lab before a new review."
+        return label + SwitchOutcome.MESSAGES[status]
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -375,8 +418,7 @@ class SwitchFlow:
         operation = self._operation(scope, paired)
         reply = self._send({"op": "campus_switch", "name": operation, "args": asdict(scope)})
         if not isinstance(scope, SwitchRequest):
-            status = SwitchOutcome.describe(operation, reply)
-            return f"Saved {scope.family} template result for {scope.name}: {status.text}"
+            return SavedTemplate.describe(scope, reply)
         if reply == {"ok": False, "reason": "switch_reserved"}:
             raise PreviewError("A previous submission reserves this name. Check the saved result and the lab.")
         if paired and reply == {"ok": False, "reason": "switch_unavailable"}:

@@ -129,7 +129,10 @@ class SwitchCommands:
                 elif isinstance(command, (SwitchRequest, PairRequest)):
                     reply = self._prepare(command)
                 else:
-                    reply = {"ok": True, "status": self._staging.result(command)}
+                    status = self._staging.result(command)
+                    reply = {"ok": True, "status": status}
+                    if status == "unknown":
+                        reply["observation"] = self._staging.observe(command)
                 return reply
             except ReservedTemplate:
                 LOGGER.error("A prior template submission requires inspection.")

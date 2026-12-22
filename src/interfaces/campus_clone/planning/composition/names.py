@@ -14,11 +14,16 @@ class TemplateNames:
     """Apply the same collision rule to supplied names and the worker's fresh inventory."""
 
     @staticmethod
-    def _keys(names: Collection[str]) -> set[str]:
+    def key(name: str) -> str:
+        """Use the same spelling rules for conflict detection and recovery."""
+        return normalize("NFKC", name).casefold().strip()
+
+    @classmethod
+    def _keys(cls, names: Collection[str]) -> set[str]:
         """Compare normalized names without changing the spelling sent to Mist."""
         if len(names) > 1000 or not NetworkReferenceNames.labels(list(names)):
             raise TemplateReferenceError("Supply up to 1000 valid destination template names per device type.")
-        keys = {normalize("NFKC", name).casefold().strip() for name in names}
+        keys = {cls.key(name) for name in names}
         if len(keys) != len(names) or "" in keys:
             raise TemplateReferenceError("Remove ambiguous template names before review.")
         return keys

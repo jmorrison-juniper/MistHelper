@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from src.mist.access.auth.operator.worker.campus.staging.schema import SwitchRequest, SwitchScope
+from src.mist.access.auth.operator.worker.campus.staging.schema import SwitchRequest, SwitchReview, SwitchScope
 from src.mist.access.auth.operator.worker.campus.staging.storage import ResultStorage
 
 LOGGER = logging.getLogger(__name__)
@@ -44,19 +44,49 @@ class SwitchHistory:
         if record is not None:
             raise ReservedTemplate("Check the destination for a previous or uncertain creation before another review.")
 
-    def reserve(self, request: SwitchRequest) -> str:
-        """Persist uncertainty first so an interruption cannot permit an automatic retry."""
-        resource, owner = self._keys(request)
-        attempt = str(uuid4())
-        LOGGER.info("Reserving one %s template submission.", request.family)
-        self._storage.execute(
-            "INSERT INTO attempts VALUES (?, ?, ?, 'unknown', ?)",
-            (attempt, resource, owner, datetime.now(UTC).isoformat()),
+    def begin(self, *reviews: SwitchReview) -> tuple[str, ...]:
+        """Record every confirmed action before a failed check or interruption can hide it."""
+        attempts = tuple(str(uuid4()) for _ in reviews)
+        LOGGER.info("Recording %d confirmed template actions.", len(reviews))
+        with self._storage.transaction() as database:
+            for index, (review, attempt) in enumerate(zip(reviews, attempts, strict=True)):
+                resource, owner = self._keys(review.request)
+                database.execute(
+                    "INSERT INTO attempts VALUES (?, ?, ?, 'blocked', ?)",
+                    (attempt, resource, owner, datetime.now(UTC).isoformat()),
+                )
+                database.execute(
+                    "INSERT INTO review_evidence VALUES (?, ?, ?)",
+                    (attempt, hashlib.sha256(review.body.encode()).hexdigest(), int(index > 0)),
+                )
+        LOGGER.debug("Recorded %d confirmed template actions.", len(attempts))
+        return attempts
+
+    def activate(self, attempt: str) -> None:
+        """Distinguish a gateway preflight failure from a gateway that never started."""
+        saved = self._storage.execute(
+            "UPDATE review_evidence SET deferred = 0 WHERE attempt = ? AND deferred = 1 RETURNING attempt",
+            (attempt,),
         )
-        if self.result(request) != "unknown":
+        if saved != attempt:
+            raise ValueError("Cannot verify the deferred gateway action.")
+
+    def reserve(self, review: SwitchReview, attempt: str) -> None:
+        """Persist uncertainty first so an interruption cannot permit an automatic retry."""
+        request = review.request
+        resource, owner = self._keys(request)
+        LOGGER.info("Reserving one %s template submission.", request.family)
+        fingerprint = hashlib.sha256(review.body.encode()).hexdigest()
+        saved = self._storage.execute(
+            "UPDATE attempts SET status = 'unknown', changed = ? "
+            "WHERE attempt = ? AND resource = ? AND owner = ? AND status = 'blocked' "
+            "AND attempt IN (SELECT attempt FROM review_evidence WHERE deferred = 0 AND fingerprint = ?) "
+            "RETURNING attempt",
+            (datetime.now(UTC).isoformat(), attempt, resource, owner, fingerprint),
+        )
+        if saved != attempt or self.result(request) != "unknown":
             raise ValueError("Cannot verify the template reservation.")
         LOGGER.debug("Verified one %s template reservation.", request.family)
-        return attempt
 
     def finish(self, attempt: str, status: str) -> None:
         """Keep an uncertain record unless the worker verifies a final result."""
@@ -70,11 +100,21 @@ class SwitchHistory:
             raise ValueError("Cannot verify the final template result.")
 
     def result(self, request: SwitchScope) -> str | None:
-        """Return only the latest status for this operator and this exact site pair."""
+        """Never let a competing blocked action hide an active reservation for this operator."""
         status = self._storage.execute(
-            "SELECT status FROM attempts WHERE resource = ? AND owner = ? ORDER BY rowid DESC LIMIT 1",
+            "SELECT CASE WHEN status = 'blocked' AND deferred = 1 THEN 'skipped' ELSE status END "
+            "FROM attempts LEFT JOIN review_evidence USING(attempt) WHERE resource = ? AND owner = ? "
+            "ORDER BY status IN ('unknown','created') DESC, attempts.rowid DESC LIMIT 1",
             self._keys(request),
         )
-        if status not in (None, "unknown", "created", "failed", "blocked"):
+        if status not in (None, "unknown", "created", "failed", "blocked", "skipped"):
             raise ValueError("Invalid template history.")
         return status
+
+    def fingerprint(self, request: SwitchScope) -> str | None:
+        """Older reservations lack a fingerprint and must remain uncertain."""
+        return self._storage.execute(
+            "SELECT fingerprint FROM attempts JOIN review_evidence USING(attempt) "
+            "WHERE resource = ? AND owner = ? AND status = 'unknown'",
+            self._keys(request),
+        )

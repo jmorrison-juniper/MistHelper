@@ -241,6 +241,11 @@ Only a verified creation changes the status to `created`. A definite rejection o
 An interruption leaves the name reserved. A new worker can inspect the status after it verifies the original operator and both sites.
 Other names remain available. The reservation does not cover a different data directory or an external Mist client.
 
+For each confirmed action, `review_evidence` stores the attempt ID, a settings fingerprint, and a deferred flag.
+The worker creates the evidence and blocked attempt rows together. A deferred gateway reports `skipped` until its own checks start.
+An active reservation takes precedence over a later blocked attempt. Existing records without evidence retain their original status.
+Only a transition from `blocked` to `unknown` can reserve a name. A lookup never releases a reservation.
+
 ## Selected template review
 
 `DeviceChoices` holds the original device request, component keys, and optional pool.

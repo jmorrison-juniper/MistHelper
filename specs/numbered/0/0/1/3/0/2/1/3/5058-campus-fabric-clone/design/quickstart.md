@@ -73,6 +73,9 @@ Verify that both templates use `172.20.1.0/24` and that the router ID is `172.20
 Cancel once. Start a new review and type `CONFIRM` only in the simulated environment.
 Check both results with `result` and `gateway-result`. Repeat the checks after a new login.
 Simulate a lost switch response. Verify that no gateway request follows and that the switch reservation remains.
+Start a new login for each result. Verify that the gateway result says `skipped`.
+Check the switch result with and without a matching destination template. Both results must remain `unknown`.
+Revoke administrator access during the detail read. Verify that the worker returns no settings or observation.
 
 ### Continue from a device comparison
 
