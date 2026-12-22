@@ -485,12 +485,15 @@ def test_curated_rules_match_the_source_tree() -> None:
     assert set(curated.no_endpoint_reasons) <= menu_ids  # Each reason names a real menu option.
 
 
-def test_private_worker_map_only_creates_switch_templates() -> None:
-    """The cross-process call must include the POST without other organization mutations."""
+def test_private_worker_map_only_creates_unattached_templates() -> None:
+    """Show both allowed POST methods and no other mutations."""
     page = (REPO_ROOT / "documentation/menu-api/destructive.md").read_text(encoding="utf-8")
     section = page.split("## Menu 310\n", 1)[1].split("\n## ", 1)[0]
     writes = [line for line in section.splitlines() if line.startswith(("| POST", "| PUT", "| DELETE", "| PATCH"))]
-    assert len(writes) == 1 and "createOrgNetworkTemplate" in writes[0]
+    assert len(writes) == 2 and all(line.startswith("| POST") for line in writes)
+    for method in ("createOrgNetworkTemplate", "createOrgGatewayTemplate"):
+        assert sum(method in line for line in writes) == 1
+    assert "getOrgGatewayTemplate" in section and "listOrgGatewayTemplates" in section
     assert "listMspOrgs" in section and "listSiteNetworkTemplatesDerived" in section
     assert "listSiteGatewayTemplatesDerived" in section and "listSiteSiteTemplatesDerived" in section
     assert "listSiteDevices" in section

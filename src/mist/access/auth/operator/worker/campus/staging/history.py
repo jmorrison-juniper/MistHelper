@@ -29,6 +29,8 @@ class SwitchHistory:
         """An organization template can conflict across sites, MSP grants, or operators."""
         source, destination = request.source, request.destination
         target = [destination.org_id, request.name.casefold()]
+        if request.family == "gateway":  # Keep the original switch keys so an upgrade cannot release a reservation.
+            target.append("gateway")
         owner = [self._operator, request.msp, source.org_id, source.site_id, destination.site_id]
         resource = hashlib.sha256(json.dumps(target).encode()).hexdigest()
         return resource, hashlib.sha256(json.dumps(owner).encode()).hexdigest()
@@ -46,26 +48,26 @@ class SwitchHistory:
         """Persist uncertainty first so an interruption cannot permit an automatic retry."""
         resource, owner = self._keys(request)
         attempt = str(uuid4())
-        LOGGER.info("Reserving one switch template submission.")
+        LOGGER.info("Reserving one %s template submission.", request.family)
         self._storage.execute(
             "INSERT INTO attempts VALUES (?, ?, ?, 'unknown', ?)",
             (attempt, resource, owner, datetime.now(UTC).isoformat()),
         )
         if self.result(request) != "unknown":
-            raise ValueError("Cannot verify the switch template reservation.")
-        LOGGER.debug("Verified one switch template reservation.")
+            raise ValueError("Cannot verify the template reservation.")
+        LOGGER.debug("Verified one %s template reservation.", request.family)
         return attempt
 
     def finish(self, attempt: str, status: str) -> None:
         """Keep an uncertain record unless the worker verifies a final result."""
         if status not in ("created", "failed", "blocked"):
-            raise ValueError("Invalid final switch template result.")
+            raise ValueError("Invalid final template result.")
         saved = self._storage.execute(
             "UPDATE attempts SET status = ?, changed = ? WHERE attempt = ? AND status = 'unknown' RETURNING status",
             (status, datetime.now(UTC).isoformat(), attempt),
         )
         if saved != status:
-            raise ValueError("Cannot verify the final switch template result.")
+            raise ValueError("Cannot verify the final template result.")
 
     def result(self, request: SwitchScope) -> str | None:
         """Return only the latest status for this operator and this exact site pair."""
@@ -74,5 +76,5 @@ class SwitchHistory:
             self._keys(request),
         )
         if status not in (None, "unknown", "created", "failed", "blocked"):
-            raise ValueError("Invalid switch template history.")
+            raise ValueError("Invalid template history.")
         return status

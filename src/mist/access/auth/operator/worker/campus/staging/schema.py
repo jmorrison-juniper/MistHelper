@@ -1,12 +1,12 @@
-"""Keep the reviewed switch template and its two site scopes immutable inside one worker."""
+"""Keep the reviewed template family and its two site scopes immutable inside one worker."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import ClassVar
 
 from src.interfaces.campus_clone.discovery.evpn.schemas.records.topology import EvpnTopologyDetail
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import CampusScope
-from src.interfaces.campus_clone.discovery.site.template_references import SiteTemplateReference
+from src.interfaces.campus_clone.discovery.site.template_references import SiteTemplateReferences
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -29,12 +29,20 @@ class SwitchScope(CampusScope):
     """Identify a private result without asking the operator to retain the address plan."""
 
     name: str
+    family: str = field(kw_only=True)
 
     def __post_init__(self) -> None:
         """Require two different organizations and sites before building any SDK path."""
         CampusScope.__post_init__(self)  # A slotted dataclass replaces its class during decoration.
+        if self.family not in ("switch", "gateway"):
+            raise ValueError("Select a switch or gateway template.")
         if not isinstance(self.name, str) or not re.fullmatch(r"lab-[A-Za-z0-9][A-Za-z0-9_-]{0,58}", self.name):
             raise ValueError("Use a new lab- template name.")
+
+    @property
+    def collection(self) -> str:
+        """Use the same document section for translation and independent display checks."""
+        return "network_templates" if self.family == "switch" else "gateway_templates"
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -73,13 +81,15 @@ class LabEvidence:
 
     networks: tuple[tuple[str, str], ...]
     templates: tuple[tuple[str, str, str], ...]
+    gateways: tuple[tuple[str, str, str], ...]
     fabric: tuple[EvpnTopologyDetail, ...]
     exclusions: tuple[str, ...]
 
-    def require_membership(self, inventory: tuple[tuple[str, str], ...]) -> None:
+    def require_membership(self, family: str, inventory: tuple[tuple[str, str], ...]) -> None:
         """Reject a stale or foreign detail even when its name does not collide."""
         names = dict(inventory)
-        if any(names.get(identifier) != name for identifier, name, _ in self.templates):
+        records = self.templates if family == "switch" else self.gateways
+        if any(names.get(identifier) != name for identifier, name, _ in records):
             raise ValueError("The lab template list does not match the site.")
 
 
@@ -91,5 +101,5 @@ class Snapshot:
     original: str
     source_projection: str
     inventory: tuple[tuple[str, str], ...]
-    assignment: SiteTemplateReference
+    assignment: SiteTemplateReferences
     lab: LabEvidence

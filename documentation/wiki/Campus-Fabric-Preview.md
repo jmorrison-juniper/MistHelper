@@ -51,11 +51,22 @@ If a record is unsupported, compare the inventories without a pool to identify t
 If a switch has no verified role, check its membership. Do not infer a role from the model.
 If the pool has no space, select a larger pool. Keep all protected routes.
 
-## Review a separate switch template
+## Review one switch or standalone gateway template
 
-The topology preview cannot create a template. Start a separate switch review with the selected source and lab sites.
-In **Source prefixes**, enter `auto` to read the assigned switch template subnets.
+The topology preview cannot create a template. Select the source and lab sites for a separate review.
+Enter a new template name that starts with `lab-`.
+In **Source prefixes**, enter `auto` to read the assigned template subnets.
 Supply the lab pool and protected routes. Check the new mappings before confirmation.
-The switch review uses its own allocation. Do not assume that its addresses match the topology preview.
+Select **Review switch template** or **Review gateway template**.
+Each review uses its own allocation. Do not assume that its addresses match the topology preview.
+The worker excludes known lab switch and gateway subnets, gateway router IDs, organization networks, and site EVPN pools.
+Include all other management and transit routes in the protected prefixes.
 If a peer needs another subnet, enter the complete source list instead.
-Only `CONFIRM` creates one new, unattached switch template. No site or device assignment changes.
+For a gateway, check the router ID, network gateways, LAN BGP peers, BFD settings, and routing policies.
+The worker rejects unsupported settings. It does not copy a router template or create application services.
+
+Warning: Another client can create a conflict after the last check. The review does not verify connectivity.
+Only `CONFIRM` creates one new, unattached template. No site or device assignment changes.
+If the result is unknown, do not submit again.
+Use the same login, MSP, sites, and template name. Leave all three address fields empty.
+Select **Check switch result** or **Check gateway result**. Check the lab inventory before further action.

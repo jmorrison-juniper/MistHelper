@@ -232,8 +232,9 @@ def test_cli_device_request(tmp_path: Path, capsys: pytest.CaptureFixture[str], 
     assert not (tmp_path / "operator_exports" / ".campus").exists()
 
 
+@pytest.mark.parametrize("family", ["switch", "gateway"])
 @pytest.mark.parametrize("answer", ["CONFIRM", " CONFIRM", "", "dry-run"])
-def test_cli_switch(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: str) -> None:
+def test_cli_switch(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: str, family: str) -> None:
     """Only the final exact terminal prompt can submit. A new login reads the saved status."""
     service = OperatorSessionService(OperatorSessionStore(), private_client, tmp_path)
     location = ["1", "1", "2", "1", "1", "lab-floor"]
@@ -241,7 +242,8 @@ def test_cli_switch(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: 
     inputs = [*location, sources, staging.POOL.pool, staging.POOL.protected]
     clouds = [entry["host"] for entry in OperatorCloudCatalog.choices()]
     login = [str(clouds.index(workers.PINNED_CLOUD_HOST) + 1), "operator@example.invalid"]
-    prompts = [*login, "switch", *inputs, *login, "result", *location]
+    lookup = "gateway-result" if family == "gateway" else "result"
+    prompts = [*login, family, *inputs, *login, lookup, *location]
     with (
         patch.object(CampusConsole, "service", return_value=service),
         patch("getpass.getpass", side_effect=[workers.GOOD_PASSWORD, ""] * 2),
@@ -252,8 +254,9 @@ def test_cli_switch(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: 
         output = capsys.readouterr().out
         assert "172.20.1.0/24" in output and "Production" in output and "Another client" in output
         if answer == "dry-run":
-            assert "Source prefixes: assigned switch template." in output
+            assert f"Source prefixes: assigned {family} template." in output
             assert "Prefix: 10.0.0.0/24 -> 172.20.1.0/24" in output
+        assert f"Create one unattached {family} template: lab-floor" in output
         assert ("Created and verified" if answer == "CONFIRM" else "Canceled") in output
         assert main() == 0
         assert ("Created and verified" if answer == "CONFIRM" else "No result exists") in capsys.readouterr().out

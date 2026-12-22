@@ -257,3 +257,15 @@ Use explicit `subnet` and `subnet6` values from the verified source switch netwo
 Reject empty, duplicate, overlapping, mixed-family, or excessive lists. Retain the 32-prefix limit.
 The client repeats the allocation and reverses the proposed body. Require the resulting source blocks to match the displayed list.
 Repeat source discovery before the single submission. A changed mapping or template invalidates the approval.
+
+### Standalone gateway template review
+
+The private review and result commands require `family` equal to `switch` or `gateway`.
+The decision still takes only a reference and an answer. Only the original worker can choose the submission endpoint.
+For `gateway`, require one direct `gatewaytemplate_id` and one matching derived record. Do not use `routertemplate_id`.
+Require explicit `standalone` type. Reject external service references, missing network or policy definitions, unresolved addresses, and unsupported settings.
+Read the destination gateway and switch assignments and their derived addresses. Protect explicit gateway router IDs as individual hosts.
+The last GET lists the target family. Require a complete page, a free name, and unchanged evidence.
+After `CONFIRM`, submit once. Check the new ID, owner, inventory, site assignments, and exact settings.
+The CLI uses `gateway` and `gateway-result`. The browser uses separate gateway review and result buttons.
+Never create a service, attach a device, or modify an existing template in this workflow.

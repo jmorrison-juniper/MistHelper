@@ -1,4 +1,4 @@
-"""Check a private switch review before the terminal or portal presents a decision."""
+"""Check a private template review before the terminal or portal presents a decision."""
 
 import json
 import logging
@@ -19,7 +19,7 @@ LOGGER = logging.getLogger(__name__)
 
 
 class ReviewFields:
-    """Validate the returned labels, exclusions, and translated switch settings."""
+    """Validate the returned labels, exclusions, and translated template settings."""
 
     @staticmethod
     def pair(value: object) -> tuple[str, str]:
@@ -50,21 +50,30 @@ class ReviewFields:
         return LabPreview.build(sources, inputs.pool, ",".join((inputs.protected, *value)), "")
 
     @staticmethod
-    def body(request: SwitchRequest, preview: LabPreview, text: object) -> str:
-        """Require each translated address to map back to a reviewed source block."""
-        if not isinstance(text, str):
-            raise ValueError("Missing template settings.")
+    def record(request: SwitchRequest, text: str) -> dict[str, object]:
+        """Bind the canonical destination settings to the original family and lab name."""
         record = json.loads(text)
         if not isinstance(record, dict) or record.get("name") != request.name:
             raise ValueError("Unexpected destination template.")
         if json.dumps(record, sort_keys=True, allow_nan=False) != text:
-            raise ValueError("The switch body is not canonical.")
-        document = json.dumps({"templates": {"network_templates": [record]}}, allow_nan=False)
+            raise ValueError("The template body is not canonical.")
+        if request.family == "gateway" and record.get("type") != "standalone":
+            raise ValueError("Expected a standalone gateway template.")
+        return record
+
+    @staticmethod
+    def body(request: SwitchRequest, preview: LabPreview, text: object) -> str:
+        """Require each translated address to map back to a reviewed source block."""
+        if not isinstance(text, str):
+            raise ValueError("Missing template settings.")
+        record = ReviewFields.record(request, text)
+        document = json.dumps({"templates": {request.collection: [record]}}, allow_nan=False)
         reverse = GatewayPairComposition(tuple((lab, source) for source, lab in preview.prefixes))
         original = reverse.preview(document)
         if request.allocation.sources == "auto":
-            template = json.loads(original)["templates"]["network_templates"][0]
-            if TemplateFields.switch_prefixes(template) != tuple(source for source, _ in preview.prefixes):
+            template = json.loads(original)["templates"][request.collection][0]
+            ranges = TemplateFields.prefixes(template, switch=request.family == "switch")
+            if ranges != tuple(source for source, _ in preview.prefixes):
                 raise ValueError("The automatic source list differs from the template.")
         return text
 
@@ -79,23 +88,23 @@ class SwitchDisplay:
     @classmethod
     def parse(cls, request: SwitchRequest, reply: object) -> SwitchDisplay:
         """Accept a complete, bounded reply for this exact request or return no private detail."""
-        LOGGER.info("Checking the private switch review.")
+        LOGGER.info("Checking the private %s review.", request.family)
         try:
             envelope = SwitchCommand.fields(reply, {"ok", "reference", "review", "warning"})
             CampusRows.bounded(envelope)
             if envelope["ok"] is not True or envelope["warning"] != SwitchReview.warning:
-                raise ValueError("The switch review is incomplete.")
+                raise ValueError("The template review is incomplete.")
             reference = Decision.parse("cancel", {"reference": envelope["reference"]}).reference
             data = SwitchCommand.fields(envelope["review"], {field.name for field in fields(SwitchReview)})
             if data["request"] != asdict(request):
-                raise ValueError("The switch scope changed.")
+                raise ValueError("The template scope changed.")
             review = cls._verified(request, data)
         except (ValueError, TypeError, RecursionError):
-            LOGGER.error("Rejected an inconsistent switch review.")
+            LOGGER.error("Rejected an inconsistent %s review.", request.family)
         else:
-            LOGGER.debug("Checked %d prefix pairs for the switch review.", len(review.prefixes))
+            LOGGER.debug("Checked %d prefix pairs for the template review.", len(review.prefixes))
             return cls(reference, review)
-        raise PreviewError("Cannot verify the switch review. Start a new review.")
+        raise PreviewError(f"Cannot verify the {request.family} review. Start a new review.")
 
     @staticmethod
     def _verified(request: SwitchRequest, data: dict[str, object]) -> SwitchReview:
@@ -121,18 +130,18 @@ class SwitchDisplay:
         review = self.review
         request = review.request
         source, target = request.source, request.destination
-        origin = "assigned switch template" if request.allocation.sources == "auto" else "manual"
+        origin = f"assigned {request.family} template" if request.allocation.sources == "auto" else "manual"
         return (
             f"MSP: {request.msp}",
             f"Source: {review.source[0]} ({source.org_id}) / {review.source[1]} ({source.site_id})",
             f"Destination: {review.destination[0]} ({target.org_id}) / {review.destination[1]} ({target.site_id})",
-            f"Source switch template: {review.source_template[1]} ({review.source_template[0]})",
-            f"Create one unattached switch template: {request.name}",
+            f"Source {request.family} template: {review.source_template[1]} ({review.source_template[0]})",
+            f"Create one unattached {request.family} template: {request.name}",
             "The source is read-only. No existing site, device, or template will change.",
             f"Source prefixes: {origin}.",
             f"Lab pool: {request.allocation.pool}",
             f"Operator protections: {request.allocation.protected}",
-            "The lab check covers organization networks, inherited switch networks, and site EVPN pools.",
+            "The lab check covers organization networks, switch and gateway template subnets, and site EVPN pools.",
             "The check excludes possible EVPN defaults. Protect management, transit, and other fabric routes.",
             f"Additional lab exclusions: {', '.join(review.exclusions) or 'none observed'}",
             *(f"Prefix: {original} -> {lab}" for original, lab in review.prefixes),

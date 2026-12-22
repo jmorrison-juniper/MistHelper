@@ -1,4 +1,4 @@
-"""Collect only the evidence needed to copy a single unattached switch template."""
+"""Collect the evidence needed to copy a single unattached template."""
 
 import json
 import logging
@@ -7,7 +7,9 @@ from dataclasses import dataclass, replace
 from ipaddress import ip_network
 
 from mistapi import APISession
+from mistapi.api.v1.orgs.gatewaytemplates import listOrgGatewayTemplates
 from mistapi.api.v1.orgs.networktemplates import listOrgNetworkTemplates
+from mistapi.api.v1.sites.gatewaytemplates import listSiteGatewayTemplatesDerived
 from mistapi.api.v1.sites.networktemplates import listSiteNetworkTemplatesDerived
 from mistapi.api.v1.sites.sites import getSiteInfo
 
@@ -18,6 +20,7 @@ from src.interfaces.campus_clone.discovery.site.site_ownership import VerifiedSi
 from src.interfaces.campus_clone.discovery.site.template_references import (
     SiteTemplateReference,
     SiteTemplateReferenceProjector,
+    SiteTemplateReferences,
 )
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import LabPreview
@@ -95,35 +98,38 @@ class Inventory:
     session: APISession
     grants: OperatorGrants
 
-    def site(self, msp: str, scope: SiteScope) -> tuple[tuple[str, str], SiteTemplateReference]:
+    def site(self, msp: str, scope: SiteScope) -> tuple[tuple[str, str], SiteTemplateReferences]:
         """Require both list membership and a matching site detail."""
         reads = ScopeReads(self.session, self.grants)
         organization = Record.name(dict(reads.organizations(msp).entries).get(scope.org_id))
         site = Record.name(dict(reads.sites(msp, scope.org_id).entries).get(scope.site_id))
-        LOGGER.info("Checking the site owner and switch template assignment.")
+        LOGGER.info("Checking the site owner and template assignments.")
         data = Record.detail(getSiteInfo(self.session, scope.site_id))
         refs = SiteTemplateReferenceProjector().project(data, scope.site_id, scope.org_id)
-        assigned = next(item for item in refs.references if item.field_name == "networktemplate_id")
-        LOGGER.debug("Checked the switch template assignment.")
-        return (organization, site), assigned
+        LOGGER.debug("Checked the site template assignments.")
+        return (organization, site), refs
 
     @staticmethod
-    def translate(original: dict[str, object], name: str, preview: LabPreview) -> str:
+    def translate(original: dict[str, object], request: SwitchRequest, preview: LabPreview) -> str:
         """Use the operator preview rules to build the exact body for one template."""
-        LOGGER.info("Translating the assigned switch template.")
-        translated = {**Record.settings(original), "name": name}
-        document = json.dumps({"templates": {"network_templates": [translated]}}, allow_nan=False)
-        result = json.loads(preview.with_routing(document).routing)["templates"]["network_templates"][0]
+        LOGGER.info("Translating the assigned %s template.", request.family)
+        translated = {**Record.settings(original), "name": request.name}
+        document = json.dumps({"templates": {request.collection: [translated]}}, allow_nan=False)
+        result = json.loads(preview.with_routing(document).routing)["templates"][request.collection][0]
         body = json.dumps(result, sort_keys=True, allow_nan=False)
-        LOGGER.debug("Translated one switch template.")
+        LOGGER.debug("Translated one %s template.", request.family)
         return body
 
     def targets(self, request: SwitchRequest) -> tuple[tuple[str, str], ...]:
         """Refuse partial pages instead of assuming a name on another page is free."""
         scope = request.destination
         self.grants.current(admin_msp=request.msp)
-        LOGGER.info("Checking destination switch template names and identifiers.")
-        response = listOrgNetworkTemplates(self.session, scope.org_id, limit=1000, page=1)
+        LOGGER.info("Checking destination %s template names and identifiers.", request.family)
+        response = (
+            listOrgNetworkTemplates(self.session, scope.org_id, limit=1000, page=1)
+            if request.family == "switch"
+            else listOrgGatewayTemplates(self.session, scope.org_id, limit=1000, page=1)
+        )
         identifiers = DerivedTemplateDiscovery.validate_response(response, scope.site_id, scope.org_id)
         if not DerivedTemplatePage.has_metadata(response.headers) or len(identifiers) > 1000:
             raise ValueError("The destination template list lacks complete page evidence.")
@@ -132,7 +138,7 @@ class Inventory:
         LOGGER.debug("Checked %d destination templates.", len(rows))
         return rows
 
-    def lab_evidence(self, request: SwitchRequest, assignment: SiteTemplateReference) -> LabEvidence:
+    def lab_evidence(self, request: SwitchRequest, assignment: SiteTemplateReferences) -> LabEvidence:
         """Require administrator access before each site topology request and after the final response."""
         scope = request.destination
         reads = ScopeReads(self.session, self.grants)
@@ -143,19 +149,20 @@ class Inventory:
             self.grants.current(admin_msp=request.msp)
             return site
 
-        def verify_assignment() -> SiteTemplateReference:
+        def verify_assignment(field: str) -> SiteTemplateReference:
             """Reject a changed assignment or a read-only grant before staging uses a lab record."""
             if self.site(request.msp, scope)[1] != assignment:
                 raise AccessDenied
             self.grants.current(admin_msp=request.msp)
-            return assignment
+            return next(item for item in assignment.references if item.field_name == field)
 
         networks = LabNetworks.read(self.session, self.grants, request)
-        templates = LabTemplates.read(self.session, scope, verify_assignment)
+        templates = LabTemplates.read(self.session, scope, lambda: verify_assignment("networktemplate_id"))
+        gateways = LabTemplates.read(self.session, scope, lambda: verify_assignment("gatewaytemplate_id"))
         fabric = SiteFabric.read(self.session, verify, require_paging=True)
-        prefixes = fabric.protected_prefixes().union(networks.exclusions, templates.prefixes)
+        prefixes = fabric.protected_prefixes().union(networks.exclusions, templates.prefixes, gateways.prefixes)
         exclusions = LabNetworks.exclusions_for(request.allocation, prefixes)
-        return LabEvidence(networks.evidence, templates.evidence, fabric.details, exclusions)
+        return LabEvidence(networks.evidence, templates.evidence, gateways.evidence, fabric.details, exclusions)
 
     def collect(self, request: SwitchRequest, require_free: Callable[[SwitchRequest], None]) -> Snapshot:
         """Repeat the same reads for operator review and for the final preflight."""
@@ -166,17 +173,17 @@ class Inventory:
             LabNetworks.preview(inputs)  # Reject invalid inputs before the first cloud request.
         source, template, original, projection = self._source(request)
         if inputs.sources == "auto":
-            prefixes = TemplateFields.switch_prefixes(Record.settings(original))
+            prefixes = TemplateFields.prefixes(Record.settings(original), switch=request.family == "switch")
             inputs = replace(inputs, sources=",".join(prefixes))
         destination, assignment = self.site(request.msp, request.destination)
         self.grants.current(admin_msp=request.msp)
         require_free(request)  # An ambiguous inventory must not hide an unresolved submission.
         lab = self.lab_evidence(request, assignment)
         preview = LabNetworks.preview(inputs, lab.exclusions)
-        body = self.translate(original, request.name, preview)
+        body = self.translate(original, request, preview)
         inventory = self.targets(request)
-        lab.require_membership(inventory)
-        TemplateNames.require_free("switch", (request.name,), [name for _, name in inventory])
+        lab.require_membership(request.family, inventory)
+        TemplateNames.require_free(request.family, (request.name,), [name for _, name in inventory])
         return Snapshot(
             SwitchReview(request, source, destination, template, preview.prefixes, body, lab.exclusions),
             json.dumps(original, sort_keys=True, allow_nan=False),
@@ -189,17 +196,25 @@ class Inventory:
     def _source(self, request: SwitchRequest) -> tuple[tuple[str, str], tuple[str, str], dict[str, object], str]:
         """Do not flatten unresolved inheritance or trust a stale assignment."""
         scope = request.source
-        source, reference = self.site(request.msp, scope)
-        identifier = reference.template_id
+        source, references = self.site(request.msp, scope)
+        switch = request.family == "switch"
+        field = "networktemplate_id" if switch else "gatewaytemplate_id"
+        identifier = next(item.template_id for item in references.references if item.field_name == field)
         if identifier is None:
-            raise ValueError("Select a site with a directly assigned switch template.")
-        LOGGER.info("Checking the derived switch template against the site assignment.")
-        response = listSiteNetworkTemplatesDerived(self.session, scope.site_id)
+            raise ValueError("Select a site with a directly assigned template.")
+        LOGGER.info("Checking the derived %s template against the site assignment.", request.family)
+        response = (
+            listSiteNetworkTemplatesDerived(self.session, scope.site_id)
+            if switch
+            else listSiteGatewayTemplatesDerived(self.session, scope.site_id)
+        )
         if DerivedTemplateDiscovery.validate_response(response, scope.site_id, scope.org_id) != (identifier,):
-            raise ValueError("The source has unresolved switch template dependencies.")
-        data = Record.template(self.session, scope, CampusRequest.identifier(identifier))
+            raise ValueError("The source has unresolved template dependencies.")
+        data = Record.template(self.session, scope, CampusRequest.identifier(identifier), switch=switch)
+        if not switch and data.get("type") != "standalone":
+            raise ValueError("Select a standalone gateway template.")
         projection = Record.check_derived(response.data[0], Record.settings(data))
-        if self.site(request.msp, scope)[1].template_id != identifier:
+        if self.site(request.msp, scope)[1] != references:
             raise AccessDenied
-        LOGGER.debug("Verified one derived switch template and its settings.")
+        LOGGER.debug("Verified one derived %s template and its settings.", request.family)
         return source, (identifier, Record.name(data.get("name"))), data, projection

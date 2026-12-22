@@ -545,8 +545,8 @@ class TestMenuText:
             (
                 "MistHelper.py",
                 310,
-                "803d7b73b12ec9db6f2f4a8aa318f185e226794ea6e16832a8968ab7c3b62c83",
-            ),  # Menu 310 now passes dry-run and marks the unattached template operation as destructive.
+                "924c62a7dcbb06900c27c93ae01a92d52cc8a66864c3ed65f654112ce723e5dd",
+            ),  # Menu 310 names both unattached template types and retains the destructive flag.
             (
                 "web_portal/menu_registry.py",
                 192,

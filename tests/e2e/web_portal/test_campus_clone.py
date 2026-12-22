@@ -390,7 +390,7 @@ def test_device_browser_selection(
         report = page.get_by_test_id("campus-device-report")
         for text in (staging.FLOOR, staging.OTHER, "gateway: requested 1, lab 0, shortage 1", "Routing, BGP, and BFD"):
             expect(report).to_contain_text(text)
-        expect(report).to_contain_text(f"Source gateway template: direct missing. Derived: {staging.OTHER}.")
+        expect(report).to_contain_text(f"Source gateway template: direct {staging.OTHER}. Derived: {staging.OTHER}.")
         expect(report).to_contain_text("Lab gateway template: direct missing. Derived: none.")
         expect(report).to_contain_text("Source routing reference: voice -> users")
         expect(report).to_contain_text("10.1.0.0/24 -> 172.20.2.0/24")
@@ -433,25 +433,28 @@ def test_switch_browser_review(
         expect(page.get_by_test_id("campus-switch-status")).to_contain_text("Canceled")
         expect(review).to_have_count(0)
         assert page.url == campus_server + PAGE
-        confirm_and_check_result(page)
+        confirm_and_check_result(page, "switch")
+        confirm_and_check_result(page, "gateway")
     finally:
         service.close(opened.token)
 
 
-def confirm_and_check_result(page: Page) -> None:
+def confirm_and_check_result(page: Page, family: str) -> None:
     """A fresh review can submit once after cancellation. The saved result needs no address inputs."""
     page.get_by_test_id("campus-switch-back").click()
     page.get_by_test_id("campus-switch-start").click()
-    select_switch_scope(page, automatic=True)
+    select_switch_scope(page, automatic=True, family=family)
     review = page.get_by_test_id("campus-switch-review")
-    expect(review).to_contain_text("Source prefixes: assigned switch template.")
+    expect(review).to_contain_text(f"Source prefixes: assigned {family} template.")
+    expect(review).to_contain_text(f"Create one unattached {family} template: lab-floor")
     expect(review).to_contain_text("Prefix: 10.0.0.0/24 -> 172.20.1.0/24")
     page.get_by_test_id("campus-switch-answer").fill("CONFIRM")
     page.get_by_test_id("campus-switch-apply").click()
     expect(page.get_by_test_id("campus-switch-status")).to_contain_text("Created and verified")
     page.get_by_test_id("campus-switch-back").click()
     page.get_by_test_id("campus-switch-start").click()
-    select_switch_scope(page, lookup=True)
+    select_switch_scope(page, lookup=True, family=family)
+    expect(page.get_by_test_id("campus-switch-status")).to_contain_text(f"Saved {family} template result for lab-floor")
     expect(page.get_by_test_id("campus-switch-status")).to_contain_text("Created and verified")
 
 
@@ -466,19 +469,19 @@ def select_sites(page: Page) -> None:
         page.get_by_test_id("campus-switch-" + key).select_option(fields[key])
 
 
-def select_switch_scope(page: Page, *, lookup: bool = False, automatic: bool = False) -> None:
+def select_switch_scope(page: Page, *, lookup: bool = False, automatic: bool = False, family: str = "switch") -> None:
     """Exercise only named choices and never submit a write body."""
     select_sites(page)
     fields = switch_fields()
     page.get_by_test_id("campus-switch-name").fill(fields["name"])
     if lookup:
-        page.get_by_test_id("campus-switch-result").click()
+        page.get_by_test_id(f"campus-{family}-result").click()
         return
     if automatic:
         fields["sources"] = "auto"
     for key in ("sources", "pool", "protected"):
         page.get_by_test_id("campus-switch-" + key).fill(fields[key])
-    page.get_by_test_id("campus-switch-prepare").click()
+    page.get_by_test_id(f"campus-{family}-prepare").click()
 
 
 def form_proofs(html: bytes) -> dict[str, str]:

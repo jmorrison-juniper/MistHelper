@@ -173,6 +173,12 @@ Derive the full source list from the assigned template on review and again befor
 Keep manual lists in operator order. Allocate automatic lists by decreasing block size, then by numeric address.
 Check the reversed template against the displayed automatic list. Do not infer prefixes for unmapped routing addresses.
 
+Extend the same review to one standalone gateway template. Bind the family before discovery.
+Use the gateway list, detail, derived list, and creation methods from the SDK. Never select a method from input text.
+Require one direct assignment and matching derived settings. Use the existing gateway planner for embedded LAN routing.
+Read both lab template families before each submission. Reject any unsupported destination settings rather than omit a possible management subnet.
+Keep switch reservation keys unchanged. Separate gateway reservations and results from switch records.
+
 Use the read-only `model` from `listSiteDevices` for the device comparison.
 The `device_ap`, `device_gateway`, and `device_switch` schemas define this field in the Mist OpenAPI document.
 Compare counts by type and exact model without extra SDK requests. Do not use the counts to assign devices.
