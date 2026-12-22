@@ -241,6 +241,15 @@ Only a verified creation changes the status to `created`. A definite rejection o
 An interruption leaves the name reserved. A new worker can inspect the status after it verifies the original operator and both sites.
 Other names remain available. The reservation does not cover a different data directory or an external Mist client.
 
+## Selected template review
+
+`DeviceChoices` holds the original device request, component keys, and optional pool.
+`AssignedTemplate` keeps the source ID, collection, validated settings, and explicit ranges.
+`SelectedPlan` binds both sites, the pool, the complete preview, and the ordered templates.
+The portal signs the choices, inventories, report, and plan for one login. This proof cannot authorize a submission.
+The CLI retains those values in memory. Both interfaces repeat the comparison before a separate administrator review.
+The worker must reproduce the ordered map, source identities, and translated settings. Only the destination name can differ.
+
 ## Action and Result
 
 `Action.scope` identifies the destination. `Action.dependencies` names prerequisite actions. `Action.kind` names a verified create-only operation. `Result.status` is planned, blocked, created, skipped, failed, or unknown. Unknown outcomes block dependent work.

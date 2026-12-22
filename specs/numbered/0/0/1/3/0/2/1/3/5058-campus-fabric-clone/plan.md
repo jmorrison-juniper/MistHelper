@@ -164,6 +164,12 @@ Use the same report for the terminal and portal. List unsupported selections ins
 When the operator supplies a pool and protections for both Fabric topology and Networks, request the checked site options.
 Use one topology for the selected switches and resolve its virtual switch references against the organization network records.
 Pass only the reachable networks and explicit EVPN options to the existing allocation and translation code.
+When the operator also requests a template family, verify the direct assignment against a single derived record.
+Validate supported settings before they leave the worker. Recheck the family, site, and identifier against the comparison evidence.
+Translate the selected templates with the reachable networks. Keep EVPN infrastructure ranges separate from network claims.
+After T064, offer a separate T065 review only for selected template families with a corresponding selected device type.
+Repeat the comparison before review. Compare each proposed template ID, name, translated body, and prefix map with the preview.
+If the comparison fails, cancel the pending review. Use the existing single-use approval only after all comparisons pass.
 Require complete page evidence, exclude lab network and site EVPN ranges, and never create an approval from this preview.
 Share both lab template readers with staging. Compare all assignment states across both families.
 Inject the current site and grant checks for each operation. A preview needs read access, not administrator access.

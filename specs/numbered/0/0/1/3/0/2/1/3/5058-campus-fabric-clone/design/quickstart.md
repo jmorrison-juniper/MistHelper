@@ -73,3 +73,11 @@ Verify that both templates use `172.20.1.0/24` and that the router ID is `172.20
 Cancel once. Start a new review and type `CONFIRM` only in the simulated environment.
 Check both results with `result` and `gateway-result`. Repeat the checks after a new login.
 Simulate a lost switch response. Verify that no gateway request follows and that the switch reservation remains.
+
+### Continue from a device comparison
+
+Use the simulated sites with `devices`. Select the switch and gateway. Select components `1,3,4,5`.
+Use the pool and protection from the paired review. Verify one shared user range and underlay `172.20.2.0/24`.
+Enter `lab-floor`. Verify that both templates keep the original allocation. Cancel the review.
+In Operations, change one template after the preview. Verify that the portal refuses the review without a submission.
+Repeat without a pool. Verify that the comparison shows identifiers without a creation button.

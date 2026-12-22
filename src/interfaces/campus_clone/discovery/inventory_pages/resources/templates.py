@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from src.interfaces.campus_clone.discovery.site.template_references import SiteTemplateReferenceProjector
 from src.interfaces.campus_clone.domain.selection import SiteScope
+from src.interfaces.campus_clone.planning.composition import AssignedTemplate
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows
 
@@ -96,6 +97,33 @@ class TemplateReport:
     """Hold all observed families in a stable order without granting write authority."""
 
     families: tuple[TemplateFamily, ...]
+
+    def assigned(self, reply: dict[str, object], site: SiteScope, family: str) -> AssignedTemplate:
+        """Require a single matching owner, direct assignment, and derived ID from the comparison."""
+        self._require_site(reply, site)
+        if family not in ("switch", "gateway"):
+            raise ValueError("Invalid template family.")
+        key = "network" if family == "switch" else "gateway"
+        collection = f"{key}_templates"
+        assignment = next(item for item in self.families if item.field == f"{key}template_id")
+        identifier = CampusRequest.identifier(reply["id"])
+        if reply["collection"] != collection or assignment.direct != identifier or assignment.derived != (identifier,):
+            raise ValueError("The source template assignment changed.")
+        return AssignedTemplate.checked(identifier, collection, CampusRows.bounded(reply)["settings"])
+
+    @staticmethod
+    def _require_site(reply: object, site: SiteScope) -> None:
+        """Refuse another site's settings or a claim of complete configuration."""
+        fields = {"ok", "complete", "org_id", "site_id", "id", "collection", "settings"}
+        if (
+            not isinstance(reply, dict)
+            or set(reply) != fields
+            or reply["ok"] is not True
+            or reply["complete"] is not False
+        ):
+            raise ValueError("Invalid template plan response.")
+        if reply["org_id"] != site.org_id or reply["site_id"] != site.site_id:
+            raise ValueError("Unexpected source template site.")
 
     @classmethod
     def parse(cls, reply: object) -> TemplateReport:

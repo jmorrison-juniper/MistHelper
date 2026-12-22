@@ -7,11 +7,25 @@ from dataclasses import asdict, dataclass
 from flask import current_app, request
 
 from src.interfaces.campus_clone.cli.requests.component_selection import ComponentSelectionCli
+from src.interfaces.campus_clone.cli.requests.review import SelectedPlan, SwitchDisplay
 from src.interfaces.campus_clone.cli.requests.switch import SwitchFlow
-from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import CampusScope, DeviceSurvey
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import (
+    CampusScope,
+    DeviceChoices,
+    DeviceSurvey,
+)
 from src.interfaces.campus_clone.domain.device_selection import DeviceRequest, DeviceSelectionError
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, PreviewError
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ReviewOffer:
+    """Keep the signed comparison distinct from a worker decision reference."""
+
+    choices: DeviceChoices
+    label: str
+    proof: str
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -21,6 +35,7 @@ class InventoryPage:
     survey: DeviceSurvey
     proof: str
     report: tuple[str, ...] = ()
+    offer: ReviewOffer | None = None
     categories = ComponentSelectionCli.CATEGORIES
 
 
@@ -39,26 +54,29 @@ class InventoryForm:
             if all(form.get(key) == "" for key in empty):
                 fixed.update(empty)
             groups.clear()
+        elif step == "selected_review":
+            fixed.update(("inventory_proof", "selection_proof", "name", "fabric_pool", "fabric_protected"))
         else:
             fixed.add("inventory_proof")
-            if "fabric_pool" in form or "fabric_protected" in form:
+            if {"fabric_pool", "fabric_protected"}.intersection(form):
                 fixed.update(("fabric_pool", "fabric_protected"))
         if request.files or set(form) - groups != fixed or any(len(form.getlist(key)) != 1 for key in fixed):
             raise ValueError("Invalid inventory form.")
 
     @staticmethod
-    def _proof(flow: SwitchFlow, survey: DeviceSurvey) -> str:
+    def _proof(flow: SwitchFlow, survey: DeviceSurvey, selection: dict[str, object] | None = None) -> str:
         """Bind both lists and sites to the login, not to browser-supplied inventory data."""
         secret = current_app.secret_key
         if not secret:
             raise RuntimeError("Missing portal signing context.")
         key = secret.encode() if isinstance(secret, str) else secret
-        evidence = json.dumps(asdict(survey), sort_keys=True).encode("ascii")
-        data = b"campus-inventory\0" + flow.token.encode() + b"\0" + evidence
+        evidence = json.dumps([asdict(survey), selection], sort_keys=True).encode("ascii")
+        domain = b"campus-selection\0" if selection is not None else b"campus-inventory\0"
+        data = domain + flow.token.encode() + b"\0" + evidence
         return hmac.digest(key, data, "sha256").hex()
 
     @classmethod
-    def submit(cls, flow: SwitchFlow, step: str) -> InventoryPage:
+    def submit(cls, flow: SwitchFlow, step: str) -> InventoryPage | SwitchDisplay:
         """Repeat both reads on submission and compare the proof before resolving any type."""
         form = request.form
         source = SiteScope(form["source_org"], form["source_site"])
@@ -70,11 +88,38 @@ class InventoryForm:
         supplied = form["inventory_proof"]
         if not supplied.isascii() or not hmac.compare_digest(supplied, proof):
             raise PreviewError("The sites or device inventories changed. Select both sites again.")
-        choices = DeviceRequest(source.site_id, tuple(form.getlist("device")), tuple(form.getlist("device_type")))
-        components = tuple(form.getlist("component"))
-        pool = FabricPool.optional(components, form.get("fabric_pool", ""), form.get("fabric_protected", ""))
+        choices = cls._choices(source)
         try:
-            report = flow.compare(survey, choices, components, pool)
+            report, plan = flow.compare(survey, choices)
         except DeviceSelectionError:
             raise PreviewError("Select listed source devices or types without duplicate choices.") from None
-        return InventoryPage(survey, proof, report)
+        page = InventoryPage(survey, proof, report)
+        if plan is None and step == "compare":
+            return page
+        return cls._review(flow, page, choices, plan)
+
+    @staticmethod
+    def _choices(source: SiteScope) -> DeviceChoices:
+        """Keep repeated checkbox values so the selector can reject duplicate choices."""
+        form = request.form
+        devices = DeviceRequest(source.site_id, tuple(form.getlist("device")), tuple(form.getlist("device_type")))
+        components = tuple(form.getlist("component"))
+        pool = FabricPool.optional(components, form.get("fabric_pool", ""), form.get("fabric_protected", ""))
+        return DeviceChoices(devices, components, pool)
+
+    @classmethod
+    def _review(
+        cls, flow: SwitchFlow, page: InventoryPage, choices: DeviceChoices, plan: SelectedPlan | None
+    ) -> InventoryPage | SwitchDisplay:
+        """Rebuild the exact signed proposal before requesting a fresh, single-use review."""
+        if plan is None:
+            raise PreviewError("No selected template is available for review. Repeat the comparison.")
+        evidence: dict[str, object] = {"choices": asdict(choices), "report": page.report, "plan": asdict(plan)}
+        proof = cls._proof(flow, page.survey, evidence)
+        if request.form["switch"] == "compare":
+            offer = ReviewOffer(choices, plan.label, proof)
+            return InventoryPage(page.survey, page.proof, page.report, offer)
+        supplied = request.form["selection_proof"]
+        if not supplied.isascii() or not hmac.compare_digest(supplied, proof):
+            raise PreviewError("The selection or comparison changed. Repeat the device comparison.")
+        return flow.selected_review(plan, request.form["name"])

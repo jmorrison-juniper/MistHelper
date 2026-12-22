@@ -302,6 +302,125 @@ def test_template_scope_failure_withholds_report(
     switch_cloud.session.mist_post.assert_not_called()
 
 
+def selected_fields(client: FlaskClient) -> dict[str, object]:
+    """Select both templates and source device types with the same protected pool."""
+    fields = {key: value for key, value in switch_fields().items() if key.endswith(("_org", "_site")) or key == "msp"}
+    fields.update(form_proofs(client.get(PAGE).data))
+    page = client.post(PAGE, data={**fields, "switch": "devices"})
+    proof = re.findall(rb'name="inventory_proof" value="([^"]+)"', page.data)[0].decode()
+    return {
+        **fields,
+        "inventory_proof": proof,
+        "switch": "compare",
+        "device": staging.FLOOR,
+        "device_type": "gateway",
+        "component": ["fabric_topology", "networks", "switch_templates", "gateway_templates"],
+        "fabric_pool": staging.POOL.pool,
+        "fabric_protected": staging.POOL.protected,
+    }
+
+
+@pytest.mark.parametrize("case", ["routing", "infrastructure", "overlap", "private", "missing"])
+def test_selected_routing_preview(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str
+) -> None:
+    """Translate embedded policies and peers only after the entire address plan passes."""
+    client, _ = operator_client
+    fields = selected_fields(client)
+    peer = {"neighbor_as": 64513, "import_policy": "edge"}
+    group = {"via": "lan", "type": "external", "local_as": 64512, "bfd_multiplier": 4, "networks": ["users"]}
+    switch_cloud.gateway["bgp_config"] = {"transit": {**group, "neighbors": {"10.0.0.3": peer}}}
+    term = {"matching": {"prefix": ["10.0.0.128/25"]}, "actions": {"accept": True}}
+    if case != "missing":
+        switch_cloud.gateway["routing_policies"] = {"edge": {"terms": [term]}}
+    if case == "private":
+        peer["password"] = "PRIVATE-MARKER"
+    if case in ("infrastructure", "overlap"):
+        prefix = "10.1.0.0/24" if case == "infrastructure" else "10.0.0.0/25"
+        switch_cloud.detail["networks"]["other"] = {"subnet": prefix, "vlan_id": 41}
+    response = client.post(PAGE, data=fields)
+    if case == "routing":
+        assert response.status_code == 200 and response.data.count(b"Prefix: 10.0.0.0/24") == 1
+        assert b"172.20.1.3" in response.data and b"172.20.1.128/25" in response.data
+        assert b"bfd_multiplier" in response.data and b"64513" in response.data
+    else:
+        assert response.status_code == 422 and b"campus-device-report" not in response.data
+    assert b"PRIVATE-MARKER" not in response.data and b"campus-switch-apply" not in response.data
+    switch_cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ["no_gateway", "spoke", "ids_only"])
+def test_comparison_without_review(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str
+) -> None:
+    """Never offer a partial pair or a review based only on identifiers."""
+    client, _ = operator_client
+    fields = selected_fields(client)
+    if case == "no_gateway":
+        del fields["device_type"]
+    elif case == "spoke":
+        switch_cloud.gateway["type"] = "spoke"
+    else:
+        fields.update(fabric_pool="", fabric_protected="")
+    page = client.post(PAGE, data=fields)
+    assert page.status_code == 200 and b"campus-device-report" in page.data
+    assert b"campus-selected-review" not in page.data and b"selection_proof" not in page.data
+    assert (f"/api/v1/orgs/{staging.PROD}/gatewaytemplates/{staging.OTHER}" in switch_cloud.paths) == (
+        case != "ids_only"
+    )
+    switch_cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ["pair", "choices", "devices", "pool", "settings", "proof", "mixed", "drift"])
+def test_review_selected_templates(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str
+) -> None:
+    """Bind the report to the exact choice and reject drift even during the new worker review."""
+    client, _ = operator_client
+    fields = selected_fields(client)
+    page = client.post(PAGE, data=fields)
+    assert page.status_code == 200 and b"campus-selected-review" in page.data
+    proof = re.findall(rb'name="selection_proof" value="([^"]+)"', page.data)[0].decode()
+    fields.update(switch="selected_review", name="lab-floor", selection_proof=proof)
+    if case == "choices":
+        fields["component"] = ["fabric_topology", "networks", "switch_templates"]
+    if case == "devices":
+        fields["device_type"] = ["switch", "gateway"]
+    if case == "pool":
+        fields["fabric_pool"] = "172.20.0.0/21"
+    if case == "settings":
+        switch_cloud.gateway["router_id"] = "10.0.0.4"
+    if case == "proof":
+        fields["selection_proof"] = fields["inventory_proof"]
+    if case == "mixed":
+        fields["answer"] = "CONFIRM"
+    if case == "drift":
+        change_during_review(switch_cloud)
+    response = client.post(PAGE, data=fields)
+    if case == "pair":
+        assert response.status_code == 200 and b"Create two unattached templates" in response.data
+        assert b"Prefix: 10.1.0.0/24 -&gt; 172.20.2.0/24" in response.data
+    else:
+        assert response.status_code == (400 if case == "mixed" else 422)
+        assert b"campus-switch-apply" not in response.data
+        if case == "drift":
+            assert b"The template or address map changed" in response.data
+    switch_cloud.session.mist_post.assert_not_called()
+
+
+def change_during_review(cloud: staging.Cloud) -> None:
+    """Change the gateway after the fresh comparison, before the administrator review."""
+    path = f"/api/v1/orgs/{staging.PROD}/gatewaytemplates/{staging.OTHER}"
+
+    def read(uri: str, query: dict[str, str] | None = None) -> object:
+        """The third detail GET occurs inside the review."""
+        if uri == path and cloud.paths.count(path) == 2:
+            cloud.gateway["router_id"] = "10.0.0.5"
+        return cloud.read(uri, query)
+
+    cloud.session.mist_get.side_effect = read
+
+
 def test_lab_fabric_failure_hides_both_reports(
     operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud
 ) -> None:
@@ -438,6 +557,9 @@ def test_device_browser_selection(
         expect(report).to_contain_text("10.1.0.0/24 -> 172.20.2.0/24")
         expect(report).to_contain_text("Distinct lab switch and gateway template prefixes checked: 0.")
         expect(report).to_contain_text('"gateway": "172.20.1.9"')
+        expect(report).to_contain_text('"router_id": "172.20.1.2"')
+        expect(report).to_contain_text('"gateway_templates"')
+        expect(report).not_to_contain_text('"network_templates"')
         expect(report).to_contain_text("Source unresolved network: transit")
         expect(report).to_contain_text("Lab organization networks: 0 supported, 0 blocked.")
         expect(report).to_contain_text("Settings unavailable in this comparison: Routing, BGP, and BFD")
@@ -448,6 +570,13 @@ def test_device_browser_selection(
         expect(report).not_to_contain_text("0200000000ab")
         expect(report).to_contain_text("These IDs do not establish inheritance order")
         expect(page.get_by_test_id("campus-switch-apply")).to_have_count(0)
+        page.get_by_test_id("campus-selected-name").fill("lab-edge")
+        page.get_by_test_id("campus-selected-review").click()
+        review = page.get_by_test_id("campus-switch-review")
+        expect(review).to_contain_text("Create one unattached gateway template: lab-edge")
+        expect(review).not_to_contain_text("Create one unattached switch template")
+        page.get_by_test_id("campus-switch-cancel").click()
+        expect(page.get_by_test_id("campus-switch-status")).to_contain_text("Canceled")
     finally:
         service.close(opened.token)
 

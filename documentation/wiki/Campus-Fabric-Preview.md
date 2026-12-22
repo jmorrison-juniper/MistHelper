@@ -6,7 +6,7 @@ The preview does not create a topology, assign a device, or authorize a change.
 1. In **Operations**, open the campus fabric page. Sign in with an MSP account.
 2. Select one MSP, the production organization and site, and a different lab organization and site.
 3. Read the device lists. Select source switches with assigned EVPN roles on one site topology.
-4. Select **Fabric topology** and **Networks**.
+4. Select **Fabric topology** and **Networks**. Optionally select **Switch templates** or **Gateway templates**, or both.
 5. For comparison only, leave both address fields empty.
 6. For a translation, enter one **Lab pool** and a comma-separated list of **Protected prefixes**.
 7. Select **Check both lists again and compare devices**.
@@ -22,6 +22,20 @@ The comparison identifies matching names, explicit VLANs, and overlapping IPv4 o
 The report lists routing references and unresolved names. It identifies unsupported records by ID without their settings.
 An organization network does not establish a site or device assignment.
 The report identifies unavailable settings separately from a device count of zero.
+
+## Continue to a template review
+
+With a pool, the preview includes the selected templates in the fabric address map.
+Each template needs one direct assignment and one matching derived record.
+The preview includes supported template routing policies, BGP peers, and BFD settings. It does not read device overrides.
+If the templates and reachable networks share a subnet, they share one lab range.
+An overlap with an EVPN infrastructure range stops the preview.
+
+Select a source device of each requested template type. For a gateway review, the assigned template must have type `standalone`.
+Enter a new `lab-` name below the comparison. Select the review button for the selected templates.
+The portal repeats the comparison and checks the settings and map again. If they change, repeat the selection.
+Review the exact settings before you type `CONFIRM`. To stop without a change, select **Cancel review**.
+This action creates only unattached templates. It does not create organization networks, attach devices, or deploy the topology.
 
 ## Address example
 

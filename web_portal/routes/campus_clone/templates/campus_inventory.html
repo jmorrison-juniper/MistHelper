@@ -1,5 +1,13 @@
 {% set inventory = switch.inventory %}
 {% set survey = inventory.survey %}
+{% if not inventory.report or inventory.offer %}
+<input type="hidden" name="inventory_proof" value="{{ inventory.proof }}">
+<input type="hidden" name="msp" value="{{ survey.scope.msp }}">
+{% for side, site in [("source", survey.scope.source), ("destination", survey.scope.destination)] %}
+<input type="hidden" name="{{ side }}_org" value="{{ site.org_id }}">
+<input type="hidden" name="{{ side }}_site" value="{{ site.site_id }}">
+{% endfor %}
+{% endif %}
 {% if inventory.report %}
 <section data-testid="campus-device-report" aria-labelledby="campus-device-title">
   <h2 id="campus-device-title" class="h4">Device comparison and requested components</h2>
@@ -8,13 +16,24 @@
   {% else %}<p class="text-break mb-1">{{ line }}</p>{% endif %}
   {% endfor %}
 </section>
+{% if inventory.offer %}
+{% set choices = inventory.offer.choices %}
+<input type="hidden" name="selection_proof" value="{{ inventory.offer.proof }}">
+<input type="hidden" name="fabric_pool" value="{{ choices.pool.pool }}">
+<input type="hidden" name="fabric_protected" value="{{ choices.pool.protected }}">
+{% for key, values in [("device", choices.request.device_ids), ("device_type", choices.request.device_types), ("component", choices.components)] %}
+{% for value in values %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+{% endfor %}
+<h2 class="h4 mt-3">Review only the unattached {{ inventory.offer.label }}</h2>
+<p>The review checks the comparison and address map again. It does not create devices, organization networks, or an EVPN topology.</p>
+<label class="form-label" for="campus-selected-name">New template name (start with lab-)</label>
+<input class="form-control mb-3" id="campus-selected-name" data-testid="campus-selected-name" name="name" required maxlength="63">
+<button class="btn btn-primary" type="submit" name="switch" value="selected_review"
+        data-testid="campus-selected-review">Review selected {{ inventory.offer.label }}</button>
+{% endif %}
 {% else %}
-<input type="hidden" name="inventory_proof" value="{{ inventory.proof }}">
-<input type="hidden" name="msp" value="{{ survey.scope.msp }}">
 <p>MSP: {{ survey.scope.msp }}</p>
 {% for side, site in [("source", survey.scope.source), ("destination", survey.scope.destination)] %}
-<input type="hidden" name="{{ side }}_org" value="{{ site.org_id }}">
-<input type="hidden" name="{{ side }}_site" value="{{ site.site_id }}">
 <p>{{ side|capitalize }} organization: {{ site.org_id }} / site: {{ site.site_id }}</p>
 {% endfor %}
 <p>Select source devices, device types, or both. The report counts each device once.</p>
@@ -46,6 +65,8 @@
 <fieldset class="mb-3">
   <legend class="h5">Optional EVPN address preview</legend>
   <p>Select Fabric topology, Networks, and switches from one source topology.
+    Select switch or gateway templates to translate their assigned settings with the same address map.
+    The preview includes supported routing settings in those templates, not device overrides.
     The preview checks lab switch and gateway template subnets and router IDs even without a template comparison.
     For comparison only, leave both fields empty.</p>
   <label for="campus-fabric-pool">Lab pool</label>
