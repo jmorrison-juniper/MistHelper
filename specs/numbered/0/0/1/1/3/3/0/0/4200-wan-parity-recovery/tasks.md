@@ -1,5 +1,7 @@
 # Tasks: WAN migration parity recovery
 
+> The open tasks in this file are deferred to follow-up issue #5460. The owner approved this deferral from PR #4208. Issue #4200 stays open. Do not mark a deferred task complete without its evidence.
+
 **Input**: [specification](spec.md), [plan](plan.md), and [contracts](design/contracts/parity.md).
 
 Tasks marked `[X]` have evidence in `analysis.md`. Open tasks remain gated or blocked by named evidence limits.

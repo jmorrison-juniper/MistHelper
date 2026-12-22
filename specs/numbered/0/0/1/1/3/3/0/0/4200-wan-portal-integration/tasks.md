@@ -1,5 +1,7 @@
 # Tasks: WAN Performance portal integration
 
+> The open implementation tasks in this file are deferred to follow-up issue #5461. The owner approved this deferral from PR #4208. The four pull request tasks T-LOCAL-GATES, T-PR, T-REMOTE-CI, and T-MERGE stay open with PR #4208. Do not mark a deferred task complete without its evidence.
+
 **Input**: Numeric record `specs/numbered/0/0/1/1/3/3/0/0/4200-wan-portal-integration/`.
 
 **Prerequisites**: `plan.md` (required), `spec.md` (required), `design/research.md`, `design/data-model.md`, `design/contracts/`.
