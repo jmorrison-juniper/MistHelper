@@ -130,6 +130,77 @@ def test_switch_profile_identity(case: str) -> None:
             AssignedTemplate.checked(cloud.FLOOR, "network_templates", template, [])
 
 
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"vrf_config": {"enabled": 1}},
+        {"vrf_config": {"enabled": True, "unknown": 1}},
+        {"vrf_instances": None},
+        {"vrf_instances": {"users": None}},
+        {"vrf_instances": {"users": {"networks": []}}},
+        {"vrf_instances": {"foreign": {"networks": ["users"]}}},
+        {"vrf_instances": {"users": {"networks": ["users", "unknown"]}}},
+        {"vrf_instances": {"users": {"networks": ["users", "users"]}}},
+        {"vrf_instances": {"users": {"networks": ["users"], "aggregate_routes": {}}}},
+        {"vrf_instances": {"users": {"networks": ["users"], "extra_routes6": {"::/0": {"via": "10.0.0.1"}}}}},
+    ],
+)
+def test_invalid_switch_instances(settings: dict[str, object]) -> None:
+    """Reject an incomplete routing boundary before the private worker returns a template."""
+    with pytest.raises(ValueError):
+        AssignedTemplate.checked(cloud.FLOOR, "network_templates", {**cloud.TRANSLATED, **settings}, [])
+
+
+@pytest.mark.parametrize(
+    "name,second",
+    [
+        ("red", {"networks": ["voice"]}),
+        ("BLUE", {"networks": ["users"]}),
+        ("red", {"networks": ["users"], "extra_routes": {}}),
+        ("{{vrf}}", {"networks": ["users"]}),
+    ],
+)
+def test_invalid_gateway_instance_membership(name: str, second: dict[str, object]) -> None:
+    """Reject cross-instance membership, ambiguous names, variables, and switch-only fields."""
+    instances = {"blue": {"networks": ["voice"]}, name: second}
+    networks = [{"name": "users", "subnet": "10.0.0.0/24"}, {"name": "voice", "vlan_id": 60}]
+    record = {"name": "edge", "networks": networks, "vrf_instances": instances}
+    with pytest.raises(ValueError):
+        AssignedTemplate.checked(cloud.FLOOR, "gateway_templates", record, [])
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_gateway_instance_membership(empty: bool) -> None:
+    """Keep ordered member lists and explicit false independent of later source edits."""
+    members = ["voice", "users"]
+    settings = {"enabled": False}
+    instances = {} if empty else {"blue": {"networks": members}}
+    networks = [{"name": "users", "subnet": "10.0.0.0/24"}, {"name": "voice", "vlan_id": 60}]
+    record = {"name": "edge", "networks": networks, "vrf_config": settings, "vrf_instances": instances}
+    planner = TemplatePlanner(str, lambda _: "192.0.2.0/24", NetworkDependencyComposition.require_all)
+    result = planner.preview({"gateway_templates": [record]})["gateway_templates"][0]
+    members.reverse()
+    settings["enabled"] = True
+    assert result["vrf_config"]["enabled"] is False
+    assert result["vrf_instances"] == ({} if empty else {"blue": {"networks": ["voice", "users"]}})
+
+
+@pytest.mark.parametrize("case", ["network", "maximum", "excess"])
+def test_switch_instance_membership_limit(case: str) -> None:
+    """Do not accept an ambiguous network or truncate an excess member list."""
+    networks = {f"lan-{index}": {"vlan_id": index + 1} for index in range(257 if case == "excess" else 256)}
+    networks["lan-0"]["subnet"] = "10.0.0.0/24"
+    if case == "network":
+        networks["LAN-1"] = networks.pop("lan-2")
+    instances = {name: {"networks": [name]} for name in networks}
+    record = {"name": "floor", "networks": networks, "vrf_instances": instances}
+    if case == "maximum":
+        assert AssignedTemplate.checked(cloud.FLOOR, "network_templates", record, []).record() == record
+    else:
+        with pytest.raises(ValueError):
+            AssignedTemplate.checked(cloud.FLOOR, "network_templates", record, [])
+
+
 def test_supplied_profile_snapshot() -> None:
     """A later change to the supplied trunk must not change the translated proposal."""
     trunk = {"mode": "trunk", "networks": ["users", "voice"]}

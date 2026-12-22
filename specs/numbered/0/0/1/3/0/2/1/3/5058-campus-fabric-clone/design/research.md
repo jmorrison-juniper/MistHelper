@@ -204,6 +204,14 @@ not prove how the server handles concurrent requests.
 
 An existing destination site or device may need a write to attach a fabric. Such a write conflicts with the requested prohibition on modifying existing resources. A safe create-only attachment must be proven before that path is enabled.
 
+## Template routing instances
+
+The Mist OpenAPI `network_template` and `gateway_template` schemas reference `vrf_config.enabled` as a Boolean.
+The `switch_vrf_instances` map uses network names. The `gateway_vrf_instances` map uses instance names.
+Both instance schemas support an ordered list of local networks.
+Only the switch schema supports `extra_routes` and `extra_routes6` in an instance. Each route requires one `via` for this workflow.
+Do not infer an aggregate, multicast setting, or EVPN loopback pool from these routes. Reject unsupported fields.
+
 ## Gateway interface evidence
 
 The local Mist OpenAPI schemas `gateway_template` and `device_gateway` both reference `gateway_ip_configs`.

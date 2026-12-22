@@ -116,12 +116,60 @@ def changed_profile(cloud: Cloud) -> Callable[..., SimpleNamespace]:
     return read
 
 
-@pytest.mark.parametrize("family", ["switch", "gateway"])
+@pytest.mark.parametrize("change", ["none", "source", "destination"])
+def test_template_routing_instance(tmp_path: Path, change: str) -> None:
+    """Keep the source, reviewed body, and independent detail response separate."""
+    cloud = Cloud(tmp_path)
+    routes = {"0.0.0.0/0": {"via": "10.0.0.9"}, "10.0.0.128/25": {"via": "10.0.0.7"}}
+    mapped = {"0.0.0.0/0": {"via": "172.20.1.9"}, "172.20.1.128/25": {"via": "172.20.1.7"}}
+    cloud.detail["vrf_instances"] = {"users": {"networks": ["users"], "extra_routes": routes}}
+    expected = {"users": {"networks": ["users"], "extra_routes": mapped}}
+    cloud.expected_switch = {**TRANSLATED, "vrf_instances": expected}
+    commands = SwitchCommands(cloud.staging)
+    display = SwitchDisplay.parse(REQUEST, exchange(commands, "review", **asdict(REQUEST)))
+    assert json.loads(display.review.body) == cloud.expected_switch
+    if change == "source":
+        routes["0.0.0.0/0"]["via"] = "10.0.0.8"
+    if change == "destination":
+        cloud.session.mist_get.side_effect = changed_instance(cloud)
+    result = commands.run(display.decision(display.reference, "CONFIRM"))
+    expected_status = {"none": "created", "source": "blocked", "destination": "unknown"}[change]
+    assert result == {"ok": True, "status": expected_status}
+    assert Cloud(tmp_path).staging.result(REQUEST) == expected_status
+    assert cloud.session.mist_post.call_count == int(change != "source")
+
+
+def changed_instance(cloud: Cloud) -> Callable[..., SimpleNamespace]:
+    """Simulate a missing routing instance only on the independent read."""
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Do not modify the submitted body or the stored collection."""
+        reply = cloud.read(uri, query)
+        if uri == f"{DESTINATION}/{NEW}":
+            reply.data = {**reply.data, "vrf_instances": {}}
+        return reply
+
+    return read
+
+
+def test_inherited_routing_instance(inherited: Cloud) -> None:
+    """Exclude a lab VRF route and default next hop even outside the assigned subnet."""
+    routes = {"0.0.0.0/0": {"via": "172.20.2.7"}, "172.20.2.128/25": {"via": "172.20.1.7"}}
+    inherited.target[0]["vrf_instances"] = {"transit": {"networks": ["transit"], "extra_routes": routes}}
+    review = inherited.staging.prepare(REQUEST)
+    assert {"172.20.2.7/32", "172.20.2.128/25", "172.20.1.7/32"} <= set(review.exclusions)
+    assert "172.20.3.0/24" in review.body
+    inherited.target[0]["vrf_config"] = {"enabled": False}
+    assert inherited.staging.apply(review, "CONFIRM") == "blocked"
+    inherited.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("family", ["switch", "gateway", "instance"])
 @pytest.mark.parametrize("ipv6", [False, True])
 def test_static_template_routes(tmp_path: Path, family: str, ipv6: bool) -> None:
     """Check the actual proposed and submitted route keys, including the default selector."""
     cloud = Cloud(tmp_path)
-    template = cloud.detail if family == "switch" else cloud.gateway
+    template = cloud.gateway if family == "gateway" else cloud.detail
     allocation = replace(POOL, sources="auto")
     field, default = "extra_routes", "0.0.0.0/0"
     source, target = ("10.0.0.128/25", "10.0.0.9"), ("172.20.1.128/25", "172.20.1.9")
@@ -131,18 +179,22 @@ def test_static_template_routes(tmp_path: Path, family: str, ipv6: bool) -> None
         source, target = ("2001:db8:1::80/121", "2001:db8:1::9"), ("fd00:0:0:1::80/121", "fd00:0:0:1::9")
         network = {"vlan_id": 40, "subnet6": "2001:db8:1::/64"}
         template.pop("router_id", None)
-        template["networks"] = {"users": network} if family == "switch" else [{"name": "users", **network}]
+        template["networks"] = [{"name": "users", **network}] if family == "gateway" else {"users": network}
     template[field] = {default: {"via": source[1]}, source[0]: {"via": source[1]}}
     expected = {default: {"via": target[1]}, target[0]: {"via": target[1]}}
     users = {"vlan_id": 40, "subnet6": "fd00:0:0:1::/64"} if ipv6 else {"vlan_id": 40, "subnet": "172.20.1.0/24"}
     cloud.expected_switch = {"name": "lab-floor", "networks": {"users": users}, field: expected}
-    request = replace(REQUEST, family=family, allocation=allocation)
+    if family == "instance":
+        template["vrf_instances"] = {"users": {"networks": ["users"], field: template.pop(field)}}
+        cloud.expected_switch.pop(field)
+        cloud.expected_switch["vrf_instances"] = {"users": {"networks": ["users"], field: expected}}
+    request = replace(REQUEST, family="gateway" if family == "gateway" else "switch", allocation=allocation)
     commands = SwitchCommands(cloud.staging)
     display = SwitchDisplay.parse(request, exchange(commands, "review", **asdict(request)))
     body = json.loads(display.review.body)
-    assert body[field] == expected
+    assert (body["vrf_instances"]["users"] if family == "instance" else body)[field] == expected
     assert commands.run(display.decision(display.reference, "CONFIRM")) == {"ok": True, "status": "created"}
-    cloud.session.mist_post.assert_called_once_with(uri=DESTINATION if family == "switch" else GATEWAYS, body=body)
+    cloud.session.mist_post.assert_called_once_with(uri=GATEWAYS if family == "gateway" else DESTINATION, body=body)
 
 
 @pytest.mark.parametrize("ipv6", [False, True])

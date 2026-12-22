@@ -11,6 +11,7 @@ from src.interfaces.campus_clone.domain.addressing.address_translation import Ad
 from src.interfaces.campus_clone.domain.addressing.secondary import SecondaryAddresses
 from src.interfaces.campus_clone.planning.composition.devices import DevicePairs
 from src.interfaces.campus_clone.planning.composition.names import TemplateNames
+from src.interfaces.campus_clone.planning.composition.networks import RoutingInstances
 from src.interfaces.campus_clone.planning.composition.services import ApplicationServices, NamedRecords
 from src.interfaces.campus_clone.planning.routing.gateway.planner import GatewayBgpPlanner
 from src.interfaces.campus_clone.planning.routing.gateway.policy import GatewayPolicyPlanner
@@ -197,18 +198,19 @@ class TemplateFields:
     """Limit each template to fields with a verified translation rule."""
 
     @staticmethod
-    def validate(record: Settings, switch: bool) -> tuple[GatewayInterface, ...]:
+    def validate(record: Settings, switch: bool) -> tuple[tuple[GatewayInterface, ...], RoutingInstances]:
         """Reject source identifiers, implicit defaults, and unsupported commands."""
         common = {"name", "bgp_config", "routing_policies", "networks", *StaticRoutes.FAMILIES}
         specific = {"port_usages"} if switch else {"type", "router_id", "service_policies", "ip_configs"}
-        allowed = common | specific
+        allowed = common | specific | {"vrf_config", "vrf_instances"}
         if set(record) - allowed or not any(record.get(field) for field in allowed - {"name", "type"}):
             raise ValueError("Unsupported or missing template fields.")
         if "type" in record and record["type"] not in ("spoke", "standalone"):
             raise ValueError("Unsupported gateway template type.")
         if "router_id" in record and not isinstance(record["router_id"], str):
             raise ValueError("Invalid gateway router ID.")
-        return GatewayInterface.read(record) if "ip_configs" in record else ()
+        interfaces = GatewayInterface.read(record) if "ip_configs" in record else ()
+        return interfaces, RoutingInstances.read(record, switch)
 
     @staticmethod
     def named(value: object) -> Settings:
@@ -296,11 +298,12 @@ class TemplatePlanner:
 
     def _template(self, record: Settings, switch: bool, services: set[str]) -> Settings:
         """Preserve missing fields and keep all network and policy checks local."""
-        interfaces = TemplateFields.validate(record, switch)
+        interfaces, instances = TemplateFields.validate(record, switch)
         rows = TemplateFields.networks(record, switch)
         sessions, policies = self.routing(record, switch)
         self.check_networks(FabricDocument({}, rows), sessions, policies)
         result = {**record, **StaticRoutes.read(record).translate(self.subnet, self.host)}
+        result.update(instances.translate(self.subnet, self.host))
         if "port_usages" in record:
             result["port_usages"] = deepcopy(record["port_usages"])  # Isolate ordered trunk lists from source edits.
         if "bgp_config" in record:

@@ -265,6 +265,11 @@ Keep only the referenced device network names and subnets in the routing evidenc
 Require the exact translated network name and subnet in the reachable fabric. Do not infer an inherited interface.
 Reject an invalid pair before the report. Repeat both projections before each selected template submission.
 
+For T083, keep VRF membership in a separate immutable network schema.
+Reuse the static route parser for switch instances. Exclude each lab route and next hop before allocation.
+Test ordered gateway membership, switch translation, malformed references, drift, and independent verification.
+Use the same review and creation paths in both interfaces. Do not add a device assignment.
+
 For T082, use the existing switch inventory page and verified EVPN membership for a selected interface report.
 Only Device configuration with a fabric address map requests the interface evidence.
 Validate selected device owners and networks in the worker. Return only the settings necessary for translation.

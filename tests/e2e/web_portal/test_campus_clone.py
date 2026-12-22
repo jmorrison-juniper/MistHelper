@@ -108,6 +108,31 @@ def test_refused_template_review(
     switch_cloud.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize("drift", [False, True])
+def test_gateway_routing_instance(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, drift: bool
+) -> None:
+    """Show the instance before confirmation and reject a changed enablement flag."""
+    client, _ = operator_client
+    switch_cloud.gateway["vrf_config"] = {"enabled": True}
+    switch_cloud.gateway["vrf_instances"] = {"blue-lan": {"networks": ["users"]}}
+    proofs = form_proofs(client.get(PAGE).data)
+    review = client.post(PAGE, data={**switch_fields(), **proofs, "switch": "gateway_review"})
+    assert review.status_code == 200 and b"blue-lan" in review.data and b"vrf_config" in review.data
+    fields = {
+        key: re.findall(rf'name="{key}" value="([^"]+)"'.encode(), review.data)[0].decode()
+        for key in ("reference", "review_proof")
+    }
+    if drift:
+        switch_cloud.gateway["vrf_config"]["enabled"] = False
+    reply = client.post(PAGE, data={**proofs, **fields, "switch": "apply", "answer": "CONFIRM"})
+    assert reply.status_code == 200 and (b"Created and verified" in reply.data) == (not drift)
+    assert switch_cloud.session.mist_post.call_count == int(not drift)
+    if not drift:
+        assert switch_cloud.gateways[-1]["vrf_instances"] == {"blue-lan": {"networks": ["users"]}}
+        assert switch_cloud.gateways[-1]["vrf_config"]["enabled"] is True
+
+
 @pytest.mark.parametrize("case", ["success", "cancel", "drift", "unknown", "incomplete"])
 def test_pair_decision(
     operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str, monkeypatch: pytest.MonkeyPatch
