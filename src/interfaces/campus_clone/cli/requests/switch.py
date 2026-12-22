@@ -474,7 +474,7 @@ class SwitchFlow:
                 raise PreviewError("Check the lab organization EVPN pools and MSP access.") from None
             if name == "management_prefixes":
                 raise PreviewError(
-                    "Check lab interface addresses, masks, static routes, owners, and MSP access."
+                    "Check lab interface addresses, masks, routes, VRFs, owners, and MSP access."
                 ) from None
             raise PreviewError("Check switch and gateway assignments, network settings, and MSP access.") from None
         LOGGER.debug("Checked %d distinct ranges for %s.", len(result.prefixes), name)

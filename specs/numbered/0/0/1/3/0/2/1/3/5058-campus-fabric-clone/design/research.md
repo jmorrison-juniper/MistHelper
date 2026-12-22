@@ -204,6 +204,13 @@ not prove how the server handles concurrent requests.
 
 An existing destination site or device may need a write to attach a fabric. Such a write conflicts with the requested prohibition on modifying existing resources. A safe create-only attachment must be proven before that path is enabled.
 
+## Switch aggregate routes
+
+The Mist `switch_vrf_instance` and `device_switch` schemas include `aggregate_routes` and `aggregate_routes6`.
+Neither the template root nor `gateway_vrf_instance` has these fields.
+The `aggregate_route` schema accepts only Boolean `discard` and nullable unsigned 32-bit `metric` and `preference`.
+The key is a destination prefix. A route does not prove ownership of the range.
+
 ## Destination organization EVPN scope
 
 The Mist SDK sends `for_site` only for a nonempty value. Pass the string `false`, not a Boolean.

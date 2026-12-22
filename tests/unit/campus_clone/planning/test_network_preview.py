@@ -18,6 +18,7 @@ from src.interfaces.campus_clone.planning.routing.network import (
     NetworkPreviewPlanner,
     StaticRoutes,
 )
+from src.interfaces.campus_clone.planning.routing.network_source import AggregateRoutes
 from src.interfaces.campus_clone.planning.routing.schema import NetworkDependencyResolver
 from tests.support.campus import cloud
 
@@ -141,7 +142,8 @@ def test_switch_profile_identity(case: str) -> None:
         {"vrf_instances": {"foreign": {"networks": ["users"]}}},
         {"vrf_instances": {"users": {"networks": ["users", "unknown"]}}},
         {"vrf_instances": {"users": {"networks": ["users", "users"]}}},
-        {"vrf_instances": {"users": {"networks": ["users"], "aggregate_routes": {}}}},
+        {"vrf_instances": {"users": {"networks": ["users"], "aggregate_routes": None}}},
+        {"aggregate_routes": {}},
         {"vrf_instances": {"users": {"networks": ["users"], "extra_routes6": {"::/0": {"via": "10.0.0.1"}}}}},
     ],
 )
@@ -152,11 +154,70 @@ def test_invalid_switch_instances(settings: dict[str, object]) -> None:
 
 
 @pytest.mark.parametrize(
+    "routes",
+    [
+        {"0.0.0.0/0": {}},
+        {"172.20.1.1/25": {}},
+        {"2001:db8::/64": {}},
+        {"172.20.1.0/25": None},
+        {"172.20.1.0/25": {"via": "172.20.1.1"}},
+        {"172.20.1.0/25": {"discard": 0}},
+        {"172.20.1.0/25": {"metric": True}},
+        {"172.20.1.0/25": {"metric": 1.0}},
+        {"172.20.1.0/25": {"preference": -1}},
+        {"172.20.1.0/25": {"metric": 4294967296}},
+    ],
+)
+def test_invalid_aggregate_routes(routes: object) -> None:
+    """Refuse ambiguous destinations and settings before the worker releases a projection."""
+    instances = {"users": {"networks": ["users"], "aggregate_routes": routes}}
+    with pytest.raises(ValueError):
+        AssignedTemplate.checked(cloud.FLOOR, "network_templates", {**cloud.TRANSLATED, "vrf_instances": instances}, [])
+
+
+def test_aggregate_route_snapshot() -> None:
+    """Preserve nullable attributes and an explicit empty family without sharing a response object."""
+    attributes = {"discard": True, "metric": 4294967295, "preference": None}
+    record = {"aggregate_routes": {"10.0.0.0/25": attributes}, "aggregate_routes6": {}}
+    routes = AggregateRoutes.read(record)
+    attributes.clear()
+    translated = routes.translate(lambda _: "172.20.1.0/25")
+    expected = {"discard": True, "metric": 4294967295, "preference": None}
+    assert translated == {"aggregate_routes": {"172.20.1.0/25": expected}, "aggregate_routes6": {}}
+
+
+def test_aggregate_route_collision() -> None:
+    """A translator must not collapse distinct aggregates into one lab route."""
+    routes = AggregateRoutes.read({"aggregate_routes": {"10.0.0.0/25": {}, "10.0.0.128/25": {}}})
+    with pytest.raises(ValueError, match="same lab destination"):
+        routes.translate(lambda _: "172.20.1.0/25")
+    with pytest.raises(ValueError, match="aggregate route destination"):
+        routes.translate(lambda _: "172.20.1.0/24")
+    with pytest.raises(ValueError, match="aggregate route map"):
+        AggregateRoutes.read({"aggregate_routes6": None})
+
+
+@pytest.mark.parametrize("size", [0, 256, 257])
+def test_aggregate_route_bound(size: int) -> None:
+    """Preserve an explicit empty table and every allowed route without truncation."""
+    routes = {f"10.0.{index // 256}.{index % 256}/32": {} for index in range(size)}
+    instances = {"users": {"networks": ["users"], "aggregate_routes": routes}}
+    template = {**cloud.TRANSLATED, "vrf_instances": instances}
+    if size <= 256:
+        plan = AssignedTemplate.checked(cloud.FLOOR, "network_templates", template, [])
+        assert plan.record()["vrf_instances"] == instances
+    else:
+        with pytest.raises(ValueError):
+            AssignedTemplate.checked(cloud.FLOOR, "network_templates", template, [])
+
+
+@pytest.mark.parametrize(
     "name,second",
     [
         ("red", {"networks": ["voice"]}),
         ("BLUE", {"networks": ["users"]}),
         ("red", {"networks": ["users"], "extra_routes": {}}),
+        ("red", {"networks": ["users"], "aggregate_routes6": {}}),
         ("{{vrf}}", {"networks": ["users"]}),
     ],
 )

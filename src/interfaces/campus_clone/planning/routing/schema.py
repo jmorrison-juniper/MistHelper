@@ -1,12 +1,45 @@
-"""Validate network reference names without assuming their dependencies exist."""
+"""Validate network references and route table shapes without assuming their dependencies exist."""
 
 import ipaddress
 import logging
 from collections import deque
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Literal, NoReturn
 
 LOGGER = logging.getLogger(__name__)
+
+
+class RouteTables:
+    """Validate the common map bounds before a route parser reads any attributes."""
+
+    @staticmethod
+    def present(
+        record: Mapping[str, object], families: Mapping[str, int], kind: Literal["static", "aggregate"]
+    ) -> Iterator[tuple[str, int, dict[str, object]]]:
+        """Keep empty tables separate from absent ones and never truncate an oversized map."""
+        for key, version in families.items():
+            if key not in record:
+                continue
+            routes = record[key]
+            if not isinstance(routes, dict) or len(routes) > 256:
+                raise ValueError(f"Check the {kind} route map and its size.")
+            yield key, version, routes
+
+    @staticmethod
+    def aggregate_attributes(options: object) -> tuple[tuple[str, int | None], ...]:
+        """Keep null metrics distinct from zero and reject Boolean values in integer fields."""
+        if not isinstance(options, dict) or set(options) - {"discard", "metric", "preference"}:
+            raise ValueError("Check the aggregate route attributes.")
+        if "discard" in options and not isinstance(options["discard"], bool):
+            raise ValueError("Check the aggregate route discard flag.")
+        for name in ("metric", "preference"):
+            value = options.get(name)
+            if value is None:
+                continue
+            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 4294967295:
+                raise ValueError("Check the aggregate route metric and preference.")
+        return tuple(sorted(options.items()))
 
 
 class NetworkReferenceNames:

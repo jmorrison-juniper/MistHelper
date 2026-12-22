@@ -15,6 +15,7 @@ from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.composition.names import TemplateNames
 from src.interfaces.campus_clone.planning.composition.services import NamedRecords
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields, StaticRoutes
+from src.interfaces.campus_clone.planning.routing.network_source import AggregateRoutes
 from src.interfaces.campus_clone.planning.routing.schema import NetworkDependencyResolver, NetworkReferenceNames
 
 LOGGER = logging.getLogger(__name__)
@@ -22,11 +23,33 @@ FIELDS = frozenset({"name", "vlan_id", "subnet", "gateway", "subnet6", "gateway6
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class InstanceRoutes:
+    """Keep the route families with their ordered membership across the review boundary."""
+
+    name: str
+    members: tuple[str, ...]
+    static: StaticRoutes
+    aggregates: AggregateRoutes
+
+    def exclusions(self) -> set[str]:
+        """Protect both kinds of destination and the static next hops."""
+        return self.static.exclusions() | self.aggregates.exclusions()
+
+    def translate(self, subnet: Callable[[str], str], host: Callable[[str], str]) -> dict[str, object]:
+        """Preserve membership and route attributes without copying mutable input."""
+        return {
+            "networks": list(self.members),
+            **self.static.translate(subnet, host),
+            **self.aggregates.translate(subnet),
+        }
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class RoutingInstances:
     """Keep each VRF's routes and ordered network references within one template."""
 
     enabled: bool | None
-    entries: tuple[tuple[str, tuple[str, ...], StaticRoutes], ...] | None
+    entries: tuple[InstanceRoutes, ...] | None
 
     @classmethod
     def read(cls, record: dict[str, object], switch: bool) -> RoutingInstances:
@@ -62,11 +85,9 @@ class RoutingInstances:
             raise ValueError("Remove ambiguous VRF or network names.")
 
     @staticmethod
-    def _members(
-        instances: dict[str, object], available: set[str], switch: bool
-    ) -> tuple[tuple[str, tuple[str, ...], StaticRoutes], ...]:
+    def _members(instances: dict[str, object], available: set[str], switch: bool) -> tuple[InstanceRoutes, ...]:
         """Consume a local network once so two instances cannot claim the same membership."""
-        allowed = {"networks", *StaticRoutes.FAMILIES} if switch else {"networks"}
+        allowed = {"networks", *StaticRoutes.FAMILIES, *AggregateRoutes.FAMILIES} if switch else {"networks"}
         entries = []
         for name, settings in instances.items():
             if not isinstance(settings, dict) or set(settings) - allowed:
@@ -75,12 +96,12 @@ class RoutingInstances:
             if not available.issuperset(members) or (switch and name not in members):
                 raise ValueError("Check each local VRF network assignment.")
             available.difference_update(members)
-            entries.append((name, members, StaticRoutes.read(settings)))
+            entries.append(InstanceRoutes(name, members, StaticRoutes.read(settings), AggregateRoutes.read(settings)))
         return tuple(entries)
 
     def exclusions(self) -> set[str]:
         """Protect lab route destinations and next hops, not the default selector."""
-        return {prefix for _, _, routes in self.entries or () for prefix in routes.exclusions()}
+        return {prefix for instance in self.entries or () for prefix in instance.exclusions()}
 
     def translate(self, subnet: Callable[[str], str], host: Callable[[str], str]) -> dict[str, object]:
         """Build fresh member lists and translate each instance with the reviewed map."""
@@ -89,10 +110,7 @@ class RoutingInstances:
             result["vrf_config"] = {"enabled": self.enabled}
         if self.entries is not None:
             LOGGER.info("Translating template routing instances.")
-            result["vrf_instances"] = {
-                name: {"networks": list(members), **routes.translate(subnet, host)}
-                for name, members, routes in self.entries
-            }
+            result["vrf_instances"] = {entry.name: entry.translate(subnet, host) for entry in self.entries}
             LOGGER.debug("Translated %d template routing instances.", len(self.entries))
         return result
 

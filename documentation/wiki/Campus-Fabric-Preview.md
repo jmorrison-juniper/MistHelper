@@ -166,6 +166,8 @@ The worker copies the profiles into the new template. It does not assign physica
 
 For virtual routing and forwarding (VRF), check the enablement flag and the ordered networks under each `vrf_instances` entry.
 For a switch instance, check the translated route destinations and next hops.
+For each aggregate route, verify the translated prefix, discard flag, metric, and preference.
+An aggregate cannot span separate address mappings. Lab switch aggregates also protect the address pool.
 For example, a default route keeps `0.0.0.0/0`. Its next hop changes from `10.0.0.9` to `172.20.1.9` in the address example.
 See the [routing instance limits](../cli-reference.md#campus-routing-instances).
 

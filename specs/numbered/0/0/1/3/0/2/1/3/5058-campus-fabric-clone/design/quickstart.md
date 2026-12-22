@@ -81,6 +81,11 @@ It rejects unknown fields and does not establish a safe destination or authorize
 7. Add another lab service named `TOOLS`. Verify `Lab service tools: ambiguous.`
 8. Remove `tools` from the simulated source organization. Verify that neither interface shows a partial plan.
 
+### Check a switch aggregate route
+
+Add `10.0.0.128/25` under `aggregate_routes` in the synthetic users VRF. Set `discard` to false and `metric` to null.
+Check for `172.20.1.128/25` with the same attributes. Change the preference after review. Verify that no submission occurs.
+
 ### Check organization EVPN pools
 
 Use a synthetic lab organization topology with `172.20.1.0/24` as its underlay. Leave the lab site topology list empty.

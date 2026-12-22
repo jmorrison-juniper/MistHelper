@@ -4,7 +4,7 @@ import logging  # Record each validation step for operators
 from collections.abc import Mapping  # Read each entry without trusting its exact type
 
 from src.interfaces.campus_clone.discovery.site.devices.rules.field_rules import FieldRules
-from src.interfaces.campus_clone.discovery.site.devices.rules.management import ManagementRanges
+from src.interfaces.campus_clone.discovery.site.devices.rules.management import DeviceRoutes, ManagementRanges
 from src.interfaces.campus_clone.discovery.site.devices.rules.paging import HeaderRules, expected_records_on_page
 from src.interfaces.campus_clone.discovery.site.devices.rules.status import ResponseStatusRules
 from src.interfaces.campus_clone.discovery.site.devices.schema.errors import SiteDeviceInventoryError
@@ -149,5 +149,5 @@ class ManagementIndex(ConfigurationPage):
         if not isinstance(entry, Mapping):
             raise SiteDeviceInventoryError("The management settings require a device record.")
         self.prefixes.update(ManagementRanges.collect(entry))
-        self.prefixes.update(StaticRoutes.read(entry).exclusions())
+        self.prefixes.update(DeviceRoutes.collect(entry))
         return record

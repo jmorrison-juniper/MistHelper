@@ -5,8 +5,43 @@ from collections.abc import Mapping
 from ipaddress import IPv4Network, IPv6Network
 
 from src.interfaces.campus_clone.domain.addressing.secondary import SecondaryAddresses
-from src.interfaces.campus_clone.planning.routing.network import NetworkFields
+from src.interfaces.campus_clone.planning.routing.network import NetworkFields, StaticRoutes
+from src.interfaces.campus_clone.planning.routing.network_source import AggregateRoutes
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
+
+
+class DeviceRoutes:
+    """Collect switch routes without requiring local copies of inherited network definitions."""
+
+    LOOPBACKS = {"evpn_auto_loopback_subnet": 4, "evpn_auto_loopback_subnet6": 6}
+
+    @classmethod
+    def collect(cls, device: Mapping[str, object]) -> set[str]:
+        """Keep nested routes distinct from device management settings."""
+        prefixes = StaticRoutes.read(device).exclusions()
+        if device.get("type") != "switch":
+            if AggregateRoutes.FAMILIES.keys() & device.keys():
+                raise ValueError("Aggregate route settings require a switch.")
+            return prefixes
+        prefixes.update(AggregateRoutes.read(device).exclusions())
+        instances = device.get("vrf_instances", {})
+        if not isinstance(instances, dict) or len(instances) > 256:
+            raise ValueError("Check the lab switch routing instances.")
+        for instance in instances.values():
+            prefixes.update(cls.instance(instance))
+        return prefixes
+
+    @classmethod
+    def instance(cls, settings: object) -> set[str]:
+        """Reserve explicit lab loopback ranges even when the source cannot copy those fields."""
+        allowed = {"networks", *StaticRoutes.FAMILIES, *AggregateRoutes.FAMILIES, *cls.LOOPBACKS}
+        if not isinstance(settings, dict) or set(settings) - allowed:
+            raise ValueError("Check the lab switch routing instance settings.")
+        prefixes = StaticRoutes.read(settings).exclusions() | AggregateRoutes.read(settings).exclusions()
+        for name, version in cls.LOOPBACKS.items():
+            if name in settings:
+                prefixes.add(str(NetworkFields.network(settings[name], version)))
+        return prefixes
 
 
 class ManagementRanges:

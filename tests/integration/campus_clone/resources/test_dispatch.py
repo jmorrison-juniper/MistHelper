@@ -51,6 +51,10 @@ if sys.argv[2:] == ["profiles"]:
     profiles = {"floor-link": {"mode": "trunk", "networks": ["users"]}}
     cloud.detail["port_usages"] = profiles
     cloud.expected_switch = {**cloud.expected_switch, "port_usages": profiles}
+    cloud.detail["vrf_instances"] = {"users": {"networks": ["users"], "aggregate_routes": {"10.0.0.128/25": {}}}}
+    cloud.expected_switch["vrf_instances"] = {
+        "users": {"networks": ["users"], "aggregate_routes": {"172.20.1.128/25": {}}}
+    }
     cloud.gateway["vrf_instances"] = {"lab-routing": {"networks": ["users"]}}
 if sys.argv[2:] == ["lost-switch"]:
     cloud.session.mist_post.side_effect = TimeoutError("private")
@@ -327,7 +331,7 @@ def test_cli_device_request(tmp_path: Path, capsys: pytest.CaptureFixture[str], 
         assert "Source site topologies: 1. Unmatched members: 1." in output
         assert "Source organization networks: 2 supported, 0 blocked." in output
         assert "Distinct lab switch and gateway template prefixes checked: 0." in output
-        assert "Lab device interface and static route prefixes checked: 0." in output
+        assert "Lab device interface, route, and VRF prefixes checked: 0." in output
         assert "Lab organization EVPN prefixes checked: 0." in output
         assert "Source routing reference: voice -> users" in output
         assert "Source unresolved network: transit" in output
@@ -399,6 +403,7 @@ def test_cli_selected_review(
     assert ("172.20.1.17" in output and '"evpn_anycast": true' in output) == (not dry_run)
     assert "10.0.0.17" not in output
     assert ('"lab-routing"' in output) == (not dry_run)
+    assert '"aggregate_routes": {"172.20.1.128/25": {}}' in output
     assert '"floor-link"' in output and '"networks": ["users"]' in output
     assert "Member 1: selected" in output and "Member 2: unmatched" in output
     assert "0200000000cc" not in output and "0200000000ab" not in output
