@@ -2,52 +2,36 @@
 
 **Input**: Numeric records from `specs/numbered/0/0/1/3/3/3/4/3/5473-data-folder-access/`.
 
-**Prerequisites**: plan.md (required), spec.md (required for user stories), design/research.md, design/data-model.md, design/contracts/share-data-group.md, design/quickstart.md, design/checklists/requirements.md
+**Prerequisites**: plan.md (required), spec.md (required), design/research.md, design/data-model.md, design/contracts/data-folder-sharing-block.md, design/quickstart.md, design/checklists/requirements.md
 
-**Tests**: Required. FR-013 in spec.md requires automated checks that fail on the previous startup behavior and pass on the repaired behavior. Write each test before the code that it checks, and run it to see the failure.
+**Status legend**:
 
-**Organization**: Tasks are grouped by user story. Priorities come from spec.md: US1 (P1), US2 (P2), US3 (P3).
+- `[X]` The task is done, and its delivered file is verified. The note names the file.
+- `[ ]` with **Superseded**: The task was replaced by a different design. The reason names the replacement. The task is not done as written.
+- `[ ]` without a note: The task is still open.
 
-## Format: `[ID] [P?] [Story] Description`
-
-- **[P]**: Can run in parallel (different files, no dependencies).
-- **[Story]**: The user story that the task serves (US1, US2, US3).
-- Each task names its file path.
-- Tick a task only after the delivered file is verified. Add an evidence note in this form: `(delivered: path/to/file)`.
+**Design change**: The first design put the sharing into a separate helper script that the image copied. The pinned output-defaults contract forbids any change to `Containerfile`, `Dockerfile`, and `misthelper-session.sh`. The final design uses a marked function block in `start.sh`, and a forced-command umask. See `design/research.md` sections 2, 4, and 10.
 
 ---
 
 ## Phase 1: Setup (Baseline)
 
-**Purpose**: Record the state of the affected checks before any edit.
-
-- [ ] T001 Record the baseline. Run `python -m pytest tests/unit/prod_readiness/operations/exporting/container/runtime tests/guardrails/test_container_account_identifiers.py tests/guardrails/test_container_build_trigger.py tests/contract/packaging/test_compose_rebuild_warning.py -q` before any edit. Keep the exact summary line for the pull request body.
-
-**Checkpoint**: The baseline summary line is recorded.
+- [ ] T001 Record the baseline before any edit. **Not done as written**: the first test runs happened after the first edits, so no pre-change baseline exists. The post-change slice in T029 replaces it.
 
 ---
 
-## Phase 2: Foundational (Blocking Prerequisites)
+## Phase 2: Foundational
 
-**Purpose**: The shared group, the helper skeleton, and the image input lists must exist before any story starts.
+- [ ] T002 Add the shared group line to `Containerfile`. **Superseded**: the startup creates the group at run time (`ensure_shared_group`). `Containerfile` is a pinned input (research section 10).
+- [ ] T003 Write the helper test skeleton. **Superseded**: the test module targets the block, `test_startup_data_folder_sharing.py`. Tests for the block were written after the block, and the earlier helper tests were red first. This order is a deviation from test-first, and it is recorded here.
+- [ ] T004 Create `container/scripts/share-data-group.sh`. **Superseded**: the logic is the marked block in `container/scripts/start.sh`. The name check, the no-op, the missing-folder refusal, and the redaction carry over.
+- [ ] T005 Add the helper to `scripts/compose.ps1` `$ImageInputPaths`. **Superseded**: no new image input exists. The file is reverted.
+- [ ] T006 Add the helper to `tests/contract/packaging/test_compose_rebuild_warning.py`. **Superseded**: no new image input exists. The file is reverted.
+- [ ] T007 Add the helper `COPY` and the chmod entry to `Containerfile`. **Superseded**: `Containerfile` is a pinned input (research section 10).
+- [ ] T008 Copy `Containerfile` over `Dockerfile`. **Superseded**: neither file changes.
+- [ ] T009 Run the foundational guards. The guards that apply to the final design run in T029.
 
-- [ ] T002 Add the shared group line to `Containerfile`, directly after `RUN groupadd -g 1000 misthelper && useradd -u 1000 -g 1000 -m -s /bin/bash misthelper`. The new line is `RUN groupadd -g 1500 misthelper-data && usermod -aG misthelper-data misthelper`. Add a comment above it that cites issue 5473 and explains the pinned identifier. Keep it after the 1000 line, because `tests/guardrails/test_container_account_identifiers.py` reads the first `groupadd -g` match. Constraint sources: `data-model.md` `Shared group.GID` (1500) and `Service account` (supplementary group `misthelper-data`).
-
-- [ ] T003 [P] Create `tests/unit/prod_readiness/operations/exporting/container/runtime/test_share_data_group_script.py`. Reuse the `bash_support` skip marker and the stub-PATH runner pattern from `tests/unit/prod_readiness/operations/exporting/container/runtime/test_write_session_env_script.py`. Write two tests first: `test_the_script_parses_under_bash` (runs `bash -n` on the helper) and `test_an_invalid_account_name_is_refused_without_echo` (an invalid SSH account name exits with status 2, records no stub call, and never prints the name). Run them. They must fail, because the helper does not exist yet.
-
-- [ ] T004 Create `container/scripts/share-data-group.sh`. Give it a header comment with the purpose, the usage, and the reason. Add `set -u`, then read four positional arguments: the SSH account, the service account, the shared group, and the data root. Check each name against `^[a-z_][a-z0-9_-]{0,31}$` with a bash `[[ =~ ]]` test. Check that the data root is an existing directory. On an invalid name, print `[DATA] ERROR: an account or group name is not valid. Nothing changed.` and exit with status 2. On a missing directory, print `[DATA] ERROR: the data folder is missing. Nothing changed.` and exit with status 1. Constraint sources: `data-model.md` `Configured SSH account.name` and the `Name rule` section. Give every executable line an inline comment. Depends on T003.
-
-- [ ] T005 [P] Add `container/scripts/share-data-group.sh` to the `$ImageInputPaths` list in `scripts/compose.ps1`, directly after `container/scripts/write-session-env.sh`.
-
-- [ ] T006 [P] Add `container/scripts/share-data-group.sh` to the `_IMAGE_INPUT_PATHS` tuple in `tests/contract/packaging/test_compose_rebuild_warning.py`, directly after `container/scripts/write-session-env.sh`.
-
-- [ ] T007 In `Containerfile`, add `COPY container/scripts/share-data-group.sh /usr/local/bin/share-data-group.sh` directly after the `COPY container/scripts/write-session-env.sh` line. Change the chmod line to `RUN chmod +x /start.sh /usr/local/bin/write-session-env.sh /usr/local/bin/share-data-group.sh`. Depends on T002 and T004.
-
-- [ ] T008 Copy `Containerfile` over `Dockerfile` with `Copy-Item Containerfile Dockerfile -Force`, as the header comment of both files requires. Confirm that the SHA-256 hashes match. Depends on T007.
-
-- [ ] T009 Run the foundational guards with `python -m pytest tests/guardrails/test_container_account_identifiers.py tests/guardrails/test_container_build_trigger.py tests/contract/packaging/test_compose_rebuild_warning.py -q`. Depends on T005, T006, and T008.
-
-**Checkpoint**: The image definition and the helper skeleton exist, and the guards pass.
+**Checkpoint**: The image definition is unchanged. The guard for the pinned build files passes.
 
 ---
 
@@ -55,53 +39,29 @@
 
 **Goal**: The container starts with a custom SSH account. The three services keep running. The SSH account and the service account both write the data folder.
 
-**Independent Test**: Run `python -m pytest tests/unit/prod_readiness/operations/exporting/container/runtime -q`. The membership, data-root, session-umask, and startup-guard tests pass. The container run in T031 confirms the behavior end to end.
+- [X] T010 Write the membership and data-root tests. (delivered: `tests/unit/prod_readiness/operations/exporting/container/runtime/test_startup_data_folder_sharing.py`, `test_each_step_runs_once_and_only_top_level_files_change_group` and `test_the_folder_gets_the_set_group_bit_and_files_get_group_write`). Red evidence: against the pre-change `start.sh`, 16 test cases of the two issue 5473 modules fail, 3 pass, and 2 POSIX-mode cases skip on Windows.
+- [X] T011 Implement the membership and data-root steps. (delivered: `container/scripts/start.sh`, functions `join_shared_group` and `share_data_root`). Constraint sources: `design/data-model.md` `Data root.Mode` (2775), `Data root.Owner` (service account), and `Shared group.GID` (1500).
+- [X] T012 Replace the old startup chown with the shared-group call. (delivered: `container/scripts/start.sh`, the call `share_data_folder /app/data /app/sessions` after the account step, and no `chown "$USERNAME" /app/data`). Constraint sources: `design/data-model.md` `Service account.Supplementary group` and `Configured SSH account.Supplementary group`.
+- [X] T013 Set `umask 0002` before the service launches. (delivered: `container/scripts/start.sh`, the `umask 0002` line before the web portal launch; the three `su misthelper -c` launch lines are unchanged)
+- [X] T014 Test the forced-command mask. (delivered: `test_startup_data_folder_sharing.py`, class `TestSessionUmask`)
+- [ ] T015 Add `umask 0002` to `container/scripts/misthelper-session.sh`. **Superseded**: the session script is a pinned input (research section 10). The session mask comes from the forced command in `apply_session_umask` (T014).
+- [X] T016 Update the startup guard. (delivered: `tests/unit/prod_readiness/operations/exporting/container/runtime/test_startup_no_recursive_chown.py`)
+- [X] T017 Add static order guards. (delivered: `test_startup_no_recursive_chown.py`, tests `test_the_startup_shares_the_data_root_after_the_account_exists`, `test_the_session_mask_is_applied_before_sshd_starts`, and `test_the_service_mask_is_applied_before_the_services_start`)
 
-### Tests for User Story 1 (write first)
-
-- [ ] T010 [US1] In `tests/unit/prod_readiness/operations/exporting/container/runtime/test_share_data_group_script.py`, add two tests that must fail before T011. `test_a_custom_account_joins_the_shared_group` checks that a stub `usermod` records `-aG misthelper-data <account>`. `test_the_data_root_gets_the_service_owner_and_the_set_group_bit` checks that a stub `chown` records `<service>:misthelper-data <root>`, and that a real `chmod` leaves the mode at 2775. Skip the mode assertion on Windows, and state the reason in the skip. Depends on T004.
-
-### Implementation for User Story 1
-
-- [ ] T011 [US1] In `container/scripts/share-data-group.sh`, implement the membership and data-root steps. Run `usermod -aG` for the SSH account and for the service account. Run `chown <service>:<group> <root>`. Run `chmod 2775 <root>`. Print a `[DATA] ...` line before and after each action. Constraint sources: `data-model.md` `Data root` (owner: service account, group: shared group, mode: 2775) and `Shared group.GID`. Depends on T010.
-
-- [ ] T012 [US1] In `container/scripts/start.sh`, add `DATA_GROUP="misthelper-data"` and `SHARE_DATA_SCRIPT="${MISTHELPER_SHARE_DATA_SCRIPT:-/usr/local/bin/share-data-group.sh}"` beside the account variables. In the `if ! id "$USERNAME"` block, keep `useradd` and `usermod -aG sudo`. Remove the `for session_path` loop and the `chown "$USERNAME" /app/data` line. After the block, run `"$SHARE_DATA_SCRIPT" "$USERNAME" misthelper "$DATA_GROUP" /app/data`, and send its report through `log_container_event`. Constraint source: `data-model.md` `Shared group` (name: `misthelper-data`). Depends on T011.
-
-- [ ] T013 [US1] In `container/scripts/start.sh`, add `umask 0002` directly before `# Start Gunicorn web portal in the background`. Add an inline comment that says the services create group-writable files. Keep the three `su misthelper -c` launch lines unchanged, because `tests/guardrails/test_metrics_gateway_container_contract.py` and `tests/contract/container/gunicorn_control_support.py` read them. Depends on T012.
-
-- [ ] T014 [P] [US1] In `tests/unit/prod_readiness/operations/exporting/container/runtime/test_misthelper_session_script.py`, add a test that runs the real session script with a stub MistHelper. The stub writes the result of `umask` to a file, and the test asserts `0002`. The test must fail before T015.
-
-- [ ] T015 [US1] In `container/scripts/misthelper-session.sh`, add `umask 0002` directly after `set -e`. Add an inline comment that says the session creates group-writable files for the service account. Depends on T014.
-
-- [ ] T016 [US1] Update `tests/unit/prod_readiness/operations/exporting/container/runtime/test_startup_no_recursive_chown.py` to the shared-group contract. Assert that `container/scripts/start.sh` no longer contains `chown "$USERNAME" /app/data`, that it calls `share-data-group.sh` with `/app/data`, and that `umask 0002` appears before the first `su misthelper` line. Keep the guard against a recursive walk of the data root. Depends on T013.
-
-- [ ] T017 [US1] In `tests/unit/prod_readiness/operations/exporting/container/runtime/test_share_data_group_script.py`, add two static guards. The first checks that `umask 0002` appears before the first `su misthelper` line in `container/scripts/start.sh`. The second checks that the `DATA_GROUP` value in `container/scripts/start.sh` equals the group name that `Containerfile` creates. Depends on T013 and T002.
-
-**Checkpoint**: US1 passes its tests. The startup calls the helper, and the session writes group-writable files.
+**Checkpoint**: US1 passes its tests. The startup runs the block, and the services and sessions write group-writable files.
 
 ---
 
 ## Phase 4: User Story 2 - Both accounts share the data folder without wider access (Priority: P2)
 
-**Goal**: Top-level data files get the shared group and group write. The per-host log folder and the session folder keep owner-only semantics. The helper makes no recursive change, sets no world-writable mode, and names each failed step.
+**Goal**: Top-level data files get the shared group and group write. The per-host log folder and the session folder keep owner-only semantics. The block makes no recursive change, sets no world-writable mode, and names each failed step.
 
-**Independent Test**: The top-level file, folder-owner, and failure-reporting tests pass. No test sees a recursive change or a `777` mode.
-
-### Tests for User Story 2 (write first)
-
-- [ ] T018 [US2] In `tests/unit/prod_readiness/operations/exporting/container/runtime/test_share_data_group_script.py`, add tests that must fail before T019. A regular file directly in the data root appears in a stub `chgrp` record with the shared group, and it gains group write under a real `chmod`. A file in a subfolder appears in no stub record. No stub call includes `-R`. No recorded `chmod` argument contains `777` or `o+w`. Depends on T011.
-
-### Implementation for User Story 2
-
-- [ ] T019 [US2] In `container/scripts/share-data-group.sh`, add the top-level file step. Run `find "$DATA_ROOT" -maxdepth 1 -type f -exec chgrp "$SHARED_GROUP" {} +`, then `find "$DATA_ROOT" -maxdepth 1 -type f -exec chmod g+rw {} +`. Do not follow symbolic links. Print a line before and after the step. Constraint source: `data-model.md` `Top-level data file` (group: shared group, group write: on, owner: unchanged). Depends on T018.
-
-- [ ] T020 [US2] In `tests/unit/prod_readiness/operations/exporting/container/runtime/test_share_data_group_script.py`, add tests that must fail before T021. An existing `per-host-logs` directory gets `chown <ssh-account> <dir>` with no `-R`. A missing `per-host-logs` directory is skipped with no failure. The session directory named by `MISTHELPER_SESSION_DIRECTORY` gets the same owner change. No output line contains the SSH account name. Depends on T019.
-
-- [ ] T021 [US2] In `container/scripts/share-data-group.sh`, add the per-host-logs and session-directory owner steps. Run `chown "$SSH_ACCOUNT" "$DATA_ROOT/per-host-logs"` and `chown "$SSH_ACCOUNT" "$SESSION_DIRECTORY"` only when each directory exists. Never pass `-R`. The session directory defaults to `/app/sessions`, and `MISTHELPER_SESSION_DIRECTORY` overrides it. Constraint sources: `data-model.md` `Per-host log folder` and `Session folder` (owner changes without recursion). Depends on T020.
-
-- [ ] T022 [US2] In `tests/unit/prod_readiness/operations/exporting/container/runtime/test_share_data_group_script.py`, add a test that must fail before T023. When a stub `usermod` fails, the helper exits with status 1, prints one `[DATA] WARNING` line that names the failed step, and still runs the remaining steps. Depends on T021.
-
-- [ ] T023 [US2] In `container/scripts/share-data-group.sh`, count the failed steps. Print a named `[DATA] WARNING` line for each failed step. Exit with status 1 when the count is above zero. In `container/scripts/start.sh`, keep logging the report, and add a `[DATA] WARNING` line that says the startup continues when the helper exits non-zero. Depends on T022.
+- [X] T018 Write the top-level file tests. (delivered: `test_startup_data_folder_sharing.py`, `test_each_step_runs_once_and_only_top_level_files_change_group` and `test_the_folder_gets_the_set_group_bit_and_files_get_group_write`)
+- [X] T019 Implement the top-level file step. (delivered: `container/scripts/start.sh`, function `share_top_level_files`, one `find -maxdepth 1 -type f` listing). Constraint source: `design/data-model.md` `Top-level data file.Group write` (on).
+- [X] T020 Write the owner-folder tests. (delivered: `test_startup_data_folder_sharing.py`, the `chown` assertions for `per-host-logs` and the session folder in `test_each_step_runs_once_and_only_top_level_files_change_group`)
+- [X] T021 Implement the owner steps. (delivered: `container/scripts/start.sh`, function `share_session_folders`, with no `-R` flag)
+- [X] T022 Write the failure test. (delivered: `test_startup_data_folder_sharing.py`, `test_a_failed_step_is_counted_and_never_names_the_account`)
+- [X] T023 Implement failure counting. (delivered: `container/scripts/start.sh`, `share_step` and the final `WARNING` line in `share_data_folder`)
 
 **Checkpoint**: US2 passes its tests.
 
@@ -109,17 +69,10 @@
 
 ## Phase 5: User Story 3 - The default account and existing data stay stable (Priority: P3)
 
-**Goal**: The default account changes nothing. A data folder that an earlier failed start left behind is repaired without data loss.
+**Goal**: The default account changes nothing. A data folder that an earlier failed start left behind is repaired, and its files keep their content.
 
-**Independent Test**: The default-account test records no stub call and exits with status 0. The repair test shows the owner, the group, and the mode corrected, and the existing content unchanged.
-
-### Tests for User Story 3 (write first)
-
-- [ ] T024 [US3] In `tests/unit/prod_readiness/operations/exporting/container/runtime/test_share_data_group_script.py`, add tests that must fail before T025. With the default account name `misthelper`, the helper exits with status 0, prints one line that says nothing changed, and records no stub call. With a data root that an earlier failed start left behind (owner set to another account, mode 755), a custom account run records `chown misthelper:misthelper-data <root>`, sets mode 2775, and leaves an existing file's content unchanged. Depends on T023.
-
-### Implementation for User Story 3
-
-- [ ] T025 [US3] In `container/scripts/share-data-group.sh`, place the early exit for an SSH account equal to the service account before any `usermod`, `chown`, `chmod`, `chgrp`, or `find` call. Confirm that a second run makes no observable change. Constraint sources: `data-model.md` `Startup states` (default account row) and `Invariants`. Depends on T024.
+- [X] T024 Write the default-account and repair tests. (delivered: `test_startup_data_folder_sharing.py`, `test_the_default_account_changes_nothing` and `test_an_earlier_failed_start_is_repaired_without_losing_content`)
+- [X] T025 Implement the early exit. (delivered: `container/scripts/start.sh`, function `data_sharing_applies`, which returns before any change). Constraint source: `design/data-model.md` `Configured SSH account.name` (name rule).
 
 **Checkpoint**: All three stories pass their tests.
 
@@ -127,23 +80,15 @@
 
 ## Phase 6: Polish & Cross-Cutting Concerns
 
-**Purpose**: Documentation, the changelog, the validation runs, cleanup, and the pull request.
-
-- [ ] T026 [P] Update `documentation/container-deployment.md`, section `## The data folder`. Add one paragraph. The paragraph names the shared group `misthelper-data` with GID 1500, says that the configured SSH account joins it, says that the service account keeps ownership of the data folder, and says that the default account needs no change. Write in Simplified Technical English. Do not add a `chown` command that names an identifier other than 1000:1000.
-
-- [ ] T027 [P] Update `documentation/SSH_GUIDE.md` near line 207, where the data-folder permission text appears. Add one sentence about a custom SSH account and the shared group.
-
-- [ ] T028 [P] Add `changelog.d/issue-5473-data-folder-access.md`. Use one `###` heading and one `- **Fixed**:` bullet that names issue #5473. Follow `changelog.d/README.md`.
-
-- [ ] T029 Run the focused tests and guards from `design/quickstart.md` sections 1 and 2. Keep the exact summary lines. Depends on T025 and T028.
-
-- [ ] T030 Run the local gates from `design/quickstart.md` section 3 for the changed files. The gates are `python -m py_compile MistHelper.py`, `ruff check`, `black --check`, the Containerfile and Dockerfile hash comparison, and the Simplified Technical English check of each changed Markdown file. Keep the exact results. Depends on T029.
-
-- [ ] T031 Run the container validation in `design/quickstart.md` section 4 through the compose group. Build the image from the working tree. Start the service in a new volume named `misthelper-tmp-issue5473-<slug>`. Supply the custom SSH account name from the environment, and never print it. Check every row of the table. Depends on T030.
-
-- [ ] T032 Remove the ephemeral container, volume, and network by exact name, as `design/quickstart.md` section 5 describes. Remove the reproduction container and volume named `misthelper-tmp-issue5473-repro`. Confirm that the listings are empty. Depends on T031.
-
-- [ ] T033 Stage an explicit file manifest. Commit with a Conventional Commit subject and the required Co-authored-by trailer. Rebase onto `origin/main`, and rerun the affected gates. Push the branch. Open a draft pull request for issue #5473. The pull request body names `Closes #5473`, the changed-file summary, the exact gate results, and the deployment and rollback notes. Add no Agent assessment block. Do not merge. Depends on T032.
+- [X] T026 Update `documentation/container-deployment.md`, section "Shared access for a custom SSH account". (delivered: `documentation/container-deployment.md`)
+- [X] T027 Update `documentation/SSH_GUIDE.md`, the custom SSH account paragraph. (delivered: `documentation/SSH_GUIDE.md`)
+- [X] T028 Add the changelog fragment. (delivered: `changelog.d/issue-5473-data-folder-access.md`, one `###` heading and one `Fixed` bullet)
+- [X] T029 Run the focused tests and the regression slice from `design/quickstart.md` sections 1 and 2. Keep the exact summary lines. (delivered: focused modules, 19 passed and 2 skipped on Windows; final regression slice, 292 passed and 8 skipped)
+- [X] T030 Run the local gates from `design/quickstart.md` section 3, and the Simplified Technical English check of each changed Markdown file. (delivered: `py_compile` on `MistHelper.py` exit 0; `ruff check` and `black --check` pass on the runtime test folder; `bash -n` on `start.sh` exit 0; the pinned build files are unchanged. The Simplified Technical English linter is not installed on this machine, so it did not run.)
+- [X] T031 Run the container validation in `design/quickstart.md` section 4 on a rebuilt image. (delivered: candidate `localhost/misthelper:issue5473-candidate2`, run through the compose group with an isolated override. The data-folder steps reported Done, no permission error appeared, and the gateway stopped at the credential stage. The sharing probe confirmed ownership and appends in both directions.) The first candidate predates the final design and is superseded.
+- [X] T032 Remove the ephemeral container, volume, and network by exact name, as `design/quickstart.md` section 5 describes. (delivered: resource diff against the pre-run snapshot is empty.)
+- [X] T033 Run the speckit analysis, and write `analysis.md`. (delivered: `analysis.md`)
+- [ ] T034 Stage an explicit file manifest. Commit with a Conventional Commit subject and the Co-authored-by trailer. Push the branch, and open a draft pull request for issue #5473. Do not merge.
 
 **Checkpoint**: Ready for review.
 
@@ -151,50 +96,6 @@
 
 ## Dependencies & Execution Order
 
-### Phase Dependencies
-
-- **Setup (Phase 1)**: No dependencies.
-- **Foundational (Phase 2)**: Depends on Setup. Blocks all user stories.
-- **User Stories (Phases 3-5)**: Depend on Foundational. Run in priority order. US2 extends the helper that US1 creates. US3 extends the helper that US2 extends.
-- **Polish (Phase 6)**: Depends on the user stories.
-
-### User Story Dependencies
-
-- **US1 (P1)**: Depends on Foundational only.
-- **US2 (P2)**: Depends on T011, the helper core from US1. Its tests check the helper that US1 creates.
-- **US3 (P3)**: Depends on T023, the failure reporting from US2.
-
-### Within Each User Story
-
-- Tests come first and must fail.
-- The helper change comes next.
-- The startup change comes after the helper change.
-
----
-
-## Parallel Examples
-
-- T005 and T006 run together. They edit different files.
-- T014 runs while T010 through T013 proceed. They edit different files.
-- T026, T027, and T028 run together after T025. They edit different files.
-
----
-
-## Implementation Strategy
-
-### MVP First (User Story 1)
-
-1. Complete Phase 1 and Phase 2.
-2. Complete Phase 3 (US1).
-3. Stop. Validate US1 with the runtime test folder and the container run in T031.
-
-### Incremental Delivery
-
-After US1, deliver US2 and then US3. Each story adds its tests first. Run the focused tests after each story.
-
----
-
-## Notes
-
-- A bash test skips when no bash can open a Windows path. Run those tests on Linux, or install Git for Windows, before you accept a pass.
-- Do not print the configured SSH account name in any output, log, report, issue, or pull request text.
+- Phases 1 and 2 are superseded. Their replacements are in phases 3 to 5.
+- US2 depends on the block from US1. US3 depends on the failure counting from US2.
+- Phase 6 depends on every story. T031 depends on T029 and T030. T034 depends on T031 and T032.

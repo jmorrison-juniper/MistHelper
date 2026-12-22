@@ -70,14 +70,14 @@ When the operator keeps the default account, the startup changes no owner, group
 - **FR-002**: The startup MUST NOT change the owner of the data folder to the configured SSH account.
 - **FR-003**: The service account MUST be able to create files and folders in the data folder.
 - **FR-004**: The configured SSH account MUST be able to create files and folders in the data folder and append to the shared log files.
-- **FR-005**: Each file that sits directly in the data folder MUST belong to the shared group and MUST be writable by that group. Each new file and folder in the data folder MUST inherit the shared group, so that both accounts keep access to it.
+- **FR-005**: Each file that sits directly in the data folder MUST belong to the shared group and MUST be writable by that group. Each new file and folder in the data folder MUST inherit the shared group, so that both accounts keep access to it. The portal access and error logs are the only exception. Only the service account writes them, so they keep the service account group.
 - **FR-006**: The fix MUST grant access through the shared group only. The fix MUST NOT grant write access to every user or to any other account.
 - **FR-007**: The startup MUST NOT walk the whole data folder recursively.
 - **FR-008**: The per-host log folder MUST stay with the configured SSH account and keep its owner-only policy.
 - **FR-009**: When the configured SSH account is the default account, the startup MUST NOT change any owner, group, or permission of the data folder.
 - **FR-010**: When a share step fails, the container log MUST name the failed step, and the container MUST continue to start.
 - **FR-011**: The share report MUST NOT print the configured SSH account name. The startup MUST check the name before any account or permission command uses it.
-- **FR-012**: The container image MUST create the shared group with a fixed numeric identifier and MUST add the service account to that group.
+- **FR-012**: The startup MUST create the shared group with a fixed numeric identifier, and MUST add the service account and the configured SSH account to that group. The change MUST NOT alter the pinned build files, because an existing guard pins their bytes.
 - **FR-013**: The automated checks for this fix MUST fail on the previous startup behavior and MUST pass on the repaired behavior.
 - **FR-014**: The operator guide MUST describe the shared group and state that the service account keeps ownership of the data folder.
 
@@ -108,3 +108,4 @@ When the operator keeps the default account, the startup changes no owner, group
 - A subfolder that an earlier start created keeps its owner and mode. A new subfolder inherits the shared group.
 - The default deployment needs no manual ownership command from the operator.
 - Cross-account sharing of per-host logs and of private firmware-policy folders is out of scope. Those folders keep their owner-only policies.
+- Startup lines that existed before this fix still print the configured account name. The sharing block never prints it. Issue #5494 records the owner decision about those older lines, and this fix does not change them.

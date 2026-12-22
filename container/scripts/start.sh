@@ -20,6 +20,142 @@ log_container_event() {
     { echo "$1" >> /app/data/ssh.log; } 2>/dev/null || true  # Keep a copy in the log file, and never stop the container on a log write error.
 }
 
+# BEGIN data folder sharing (issue #5473)
+# The service account runs the web portal, the capture portal, and the metrics
+# gateway, so it must write the data folder. A custom SSH account must write it too.
+# Both accounts join one shared group, and each one writes through the group bit.
+# The steps never widen a mode for other users, and they never walk the data folder.
+#
+# Warning: never add a recursive change to this block. A walk of a large data folder
+# cost minutes in issue #3138, and the container stayed unhealthy during that time.
+SERVICE_ACCOUNT="misthelper"  # The account that runs the services. The image always creates it.
+SHARED_GROUP="misthelper-shared"  # The group that both accounts join. Its name differs from the misthelper-data volume.
+SHARED_GROUP_ID=1500  # A fixed number, so each file keeps the same group after a rebuild.
+SHARE_NAME_PATTERN='^[a-z_][a-z0-9_-]{0,31}$'  # The name rule of useradd and groupadd on the base image.
+REDACTED_ACCOUNT_LABEL="<configured-account>"  # The text that replaces the account name in each tool message.
+SHARE_FAILURES=0  # Count each failed step, so the final line names the failure.
+
+# Run one step with a log line before and after it. A failed step is counted, and the
+# configured account name never reaches the log.
+share_step() {
+    local description="$1"  # The text that names the step for the operator.
+    shift  # Keep the rest of the arguments as the command to run.
+    local output  # Hold the text that the command printed, so the account name can be removed first.
+    log_container_event "[DATA] $description"  # Log the step before it runs, so a stall names the step.
+    if output="$("$@" 2>&1)"; then  # Run the command, and keep its text and its status.
+        log_container_event "[DATA] Done: $description"  # Log the result after the step succeeds.
+    else
+        log_container_event "[DATA] WARNING: could not complete: $description The startup continues."  # Name the failed step.
+        if [ -n "$output" ]; then  # Show the tool text only when the tool printed some.
+            log_container_event "[DATA] Tool reason: ${output//"$USERNAME"/"$REDACTED_ACCOUNT_LABEL"}"  # Replace the account name, so the log never shows it.
+        fi
+        SHARE_FAILURES=$((SHARE_FAILURES + 1))  # Count the failure for the final line.
+    fi
+}
+
+# Return 0 when the sharing applies. A refusal is logged here, and the caller stops.
+data_sharing_applies() {
+    local data_root="$1"  # The data folder that both accounts write.
+    if [ "$USERNAME" = "$SERVICE_ACCOUNT" ]; then  # One account already owns the folder, so nothing changes.
+        log_container_event "[DATA] The configured SSH account is the service account. Nothing changed."  # Explain the no-op without the name.
+        return 1  # Tell the caller that no sharing applies.
+    fi
+    if ! [[ "$USERNAME" =~ $SHARE_NAME_PATTERN ]]; then  # The account tools cannot use an unsafe name, so refuse it first.
+        log_container_event "[DATA] WARNING: the configured SSH account name is not valid. Nothing changed."  # Explain the refusal without the value.
+        return 1  # Tell the caller that the sharing did not run.
+    fi
+    if [ ! -d "$data_root" ]; then  # Every later step needs the folder to exist.
+        log_container_event "[DATA] WARNING: the data folder is missing. Nothing changed."  # Name the missing folder.
+        return 1  # Tell the caller that the sharing did not run.
+    fi
+    return 0  # The sharing applies to this account and folder.
+}
+
+# Create the shared group with its fixed number, unless this container already has it.
+ensure_shared_group() {
+    if getent group "$SHARED_GROUP" >/dev/null; then  # A restarted service keeps the group in the same container.
+        log_container_event "[DATA] The shared group already exists."  # Log the reuse before the joins.
+    else
+        share_step "Creating the shared group with a fixed number." groupadd --gid "$SHARED_GROUP_ID" "$SHARED_GROUP"  # Create the group once per container.
+    fi
+}
+
+# Add the configured SSH account and the service account to the shared group.
+join_shared_group() {
+    share_step "Joining the configured SSH account to the shared group." usermod -aG "$SHARED_GROUP" "$USERNAME"  # Keep the existing groups with -a.
+    share_step "Joining the service account to the shared group." usermod -aG "$SHARED_GROUP" "$SERVICE_ACCOUNT"  # Keep the existing groups with -a.
+}
+
+# Give the service account the data folder and the shared group, with the set-group bit.
+share_data_root() {
+    local data_root="$1"  # The data folder that both accounts write.
+    share_step "Setting the data folder owner and group." chown "$SERVICE_ACCOUNT:$SHARED_GROUP" "$data_root"  # The owner stays the service account.
+    share_step "Setting group write and the set-group bit on the data folder." chmod 2775 "$data_root"  # New entries inherit the shared group.
+}
+
+# Share each regular file that sits directly in the data folder. The find call does not
+# descend into subfolders, and the NUL separators keep each file name whole.
+share_top_level_files() {
+    local data_root="$1"  # The data folder whose top-level files both accounts write.
+    local -a top_level_files=()  # Hold each top-level file name.
+    mapfile -d '' top_level_files < <(find "$data_root" -maxdepth 1 -type f -print0)  # Collect the names, and leave the list empty when find fails.
+    if [ "${#top_level_files[@]}" -eq 0 ]; then  # Skip the steps when the folder holds no file yet.
+        log_container_event "[DATA] No top-level data file needs sharing."  # Log the empty case.
+        return 0  # Leave the function, because no file needs a change.
+    fi
+    share_step "Sharing the top-level data files with the shared group." chgrp "$SHARED_GROUP" "${top_level_files[@]}"  # One call names every file.
+    share_step "Giving the shared group write access to the top-level data files." chmod g+rw "${top_level_files[@]}"  # Add the group write bit, and keep the other bits.
+}
+
+# Give the configured account its own session folders. Each change names one folder.
+share_session_folders() {
+    local data_root="$1"  # The data folder that holds the per-host logs.
+    local session_directory="$2"  # The folder that each SSH connection uses.
+    if [ -d "$data_root/per-host-logs" ]; then  # Skip the folder when no run has created it yet.
+        share_step "Giving the per-host log folder to the configured SSH account." chown "$USERNAME" "$data_root/per-host-logs"  # Change the owner of this folder only.
+    fi
+    if [ -d "$session_directory" ]; then  # Skip the folder when it does not exist.
+        share_step "Giving the session folder to the configured SSH account." chown "$USERNAME" "$session_directory"  # Change the owner of this folder only.
+    fi
+}
+
+# Share the data folder through the shared group, and report the outcome once.
+share_data_folder() {
+    local data_root="$1"  # The data folder that both accounts write.
+    local session_directory="$2"  # The folder that each SSH connection uses.
+    if ! data_sharing_applies "$data_root"; then  # Stop when the sharing does not apply.
+        return 0  # Keep the startup going, because the refusal is already logged.
+    fi
+    SHARE_FAILURES=0  # Start the count for this startup.
+    log_container_event "[DATA] Sharing the data folder with the service account and the configured SSH account."  # Log the start before the first change.
+    ensure_shared_group  # Create the group, so both joins find it.
+    join_shared_group  # Let both accounts write through the group.
+    share_data_root "$data_root"  # Give the folder the group and the set-group bit.
+    share_top_level_files "$data_root"  # Share the files that already exist.
+    share_session_folders "$data_root" "$session_directory"  # Give the configured account its own folders.
+    if [ "$SHARE_FAILURES" -eq 0 ]; then  # Report success only when every step passed.
+        log_container_event "[DATA] The data folder sharing finished."  # Name the result for the operator.
+    else
+        log_container_event "[DATA] WARNING: $SHARE_FAILURES data folder step(s) failed. The startup continues, and a service may fail to write a file."  # Name the consequence for the operator.
+    fi
+}
+
+# Set the group-write mask for each SSH session. The login stack resets the mask, so the
+# forced session command sets it again. The wrapper is added once per container.
+apply_session_umask() {
+    local config_file="$1"  # The sshd drop-in that holds the forced session command.
+    if ! grep -q "^ForceCommand " "$config_file"; then  # Refuse to guess a command that the image did not write.
+        log_container_event "[SSH] WARNING: the forced session command is missing. Session files may not be group writable."  # Name the consequence for the operator.
+        return 0  # Keep the startup going, because the session still starts.
+    fi
+    if grep -q "^ForceCommand umask 0002 " "$config_file"; then  # A restarted container already holds the wrapper.
+        return 0  # Leave the existing wrapper in place.
+    fi
+    sed -i 's|^ForceCommand \(.*\)$|ForceCommand umask 0002 \&\& exec \1|' "$config_file"  # Keep the existing command after the mask.
+    log_container_event "[SSH] Each SSH session sets umask 0002, so its files are group writable."  # Log the change for the operator.
+}
+# END data folder sharing
+
 USERNAME="${MISTHELPER_SSH_USERNAME:-misthelper}"
 PASSWORD="${MISTHELPER_SSH_PASSWORD:-}"
 
@@ -121,32 +257,12 @@ if ! id "$USERNAME" >/dev/null 2>&1; then
     echo "[SSH] Creating user $USERNAME" >> /app/data/ssh.log
     useradd -m -s /bin/bash "$USERNAME" || true
     usermod -aG sudo "$USERNAME" || true
-    # Issue #3138: this step used "chown -R $USERNAME /app/data". That walked the
-    # whole bind mount, which held 14521 files across 19.9 GB on the reporting
-    # workstation, and the container answered no request for about 7 minutes.
-    # During that window "podman ps" reports unhealthy, so an operator cannot
-    # tell a slow start from a failed one.
-    #
-    # The session user writes the log files and its own session directory. It
-    # never writes the document corpus, so the ownership change now names the
-    # paths that a session touches.
-    #
-    # Warning: keep each "|| true" guard. A container that cannot set one owner
-    # must still start, because the portal then names the fault.
-    log_container_event "[SSH] Setting owner $USERNAME on the session paths."
-    for session_path in \
-        /app/data/script.log \
-        /app/data/ssh.log \
-        /app/data/per-host-logs \
-        /app/sessions
-    do
-        [ -e "$session_path" ] && chown -R "$USERNAME" "$session_path" 2>/dev/null || true
-    done
-    # The data root itself must be writable, so the user can create a new report.
-    # This changes one directory entry and never descends.
-    chown "$USERNAME" /app/data 2>/dev/null || true
-    log_container_event "[SSH] Session paths are owned by $USERNAME."
 fi
+
+# Share the data folder with the configured SSH account, after the account exists.
+# Giving the folder to the configured account alone stopped the metrics gateway,
+# because the services run as the service account (issue #5473).
+share_data_folder /app/data /app/sessions  # Give both accounts write access through the shared group.
 
 # Update password if provided (non-empty).
 if [ -n "$PASSWORD" ]; then
@@ -163,6 +279,7 @@ if [ -f /etc/ssh/sshd_config.d/misthelper.conf ]; then
     else
         echo "AllowUsers $USERNAME" >> /etc/ssh/sshd_config.d/misthelper.conf
     fi
+    apply_session_umask /etc/ssh/sshd_config.d/misthelper.conf  # Set the group-write mask for each SSH session (issue #5473).
 fi
 
 echo "[SSH] Starting MistHelper SSH Service on port 2200..." >> /app/data/ssh.log
@@ -212,6 +329,9 @@ PORTAL_THREADS="${PORTAL_THREADS:-24}"
 log_container_event "[PORTAL] Using $PORTAL_THREADS worker threads."  # Name the count, so a later outage has the value in the log.
 # Warning: each su -c string parses this value again, so keep the single quotes in its launch lines.
 ACCESS_LOG_FORMAT='%(h)s %(l)s %(u)s %(t)s "%(r)s" status=%(s)s bytes=%(b)s response_time_us=%(D)s refusal_code=%({X-MistHelper-Refusal-Code}o)s'  # Keep timing and refusal data in safe fixed fields.
+
+# Create group-writable files, so the configured SSH account can write what a service creates (issue #5473).
+umask 0002  # Give the group write permission to each new file and folder that a service creates.
 
 # Start Gunicorn web portal in the background
 # Warning: do not add a dash to `su`. A dash starts a login shell, which clears
