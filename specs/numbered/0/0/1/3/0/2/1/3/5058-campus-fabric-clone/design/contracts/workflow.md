@@ -308,6 +308,17 @@ Reject empty, duplicate, overlapping, mixed-family, or excessive lists. Retain t
 The client repeats the allocation and reverses the proposed body. Require the resulting source blocks to match the displayed list.
 Repeat source discovery before the single submission. A changed mapping or template invalidates the approval.
 
+### Template refusal
+
+The worker can return `{"ok":false,"reason":"source_switch_profiles"}` instead of a review or a selected source template.
+Only an exact Boolean failure with one known reason can select a local message.
+The source codes are `source_commands`, `source_matching`, `source_switch_profiles`, `source_switch_fields`, and `source_gateway_fields`.
+Only a creation review can return `destination_switch_name` or `destination_gateway_name`.
+Require the requested family. A pair permits both families. A selected comparison never proves a destination conflict.
+Identify the source template family, unsupported command or matching fields, invalid port profiles, or a destination name conflict.
+Do not return untrusted field names, settings, exception text, partial reviews, or approval references.
+An access failure or an invalid reply cannot establish a conflict. An apply reply never uses these messages.
+
 ### Switch port profiles
 
 Only a switch template can contain `port_usages`. Preserve an empty map separately from an absent map.

@@ -18,7 +18,7 @@ import requests
 from mistapi.__api_request import APIRequest
 
 from src.interfaces.campus_clone.cli.requests.review import SwitchDisplay
-from src.interfaces.campus_clone.cli.requests.switch import SavedTemplate, SwitchOutcome
+from src.interfaces.campus_clone.cli.requests.switch import SavedTemplate, SwitchFlow, SwitchOutcome
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import PreviewError
 from src.mist.access.auth.operator.worker.campus.staging import SwitchStaging
@@ -387,7 +387,8 @@ def test_gateway_preflight_refuses_unsafe_changes(case: str, tmp_path: Path) -> 
             }[case]
         )
     assert cloud.staging.apply(review, "CONFIRM") == "blocked"
-    with pytest.raises(ValueError, match="Check the MSP"):
+    message = "destination gateway template name is in use" if case == "conflict" else "Check the MSP"
+    with pytest.raises(ValueError, match=message):
         cloud.staging.prepare(request)
     cloud.session.mist_post.assert_not_called()
 
@@ -550,6 +551,64 @@ def test_invalid_request_never_reaches_the_cloud(case: str) -> None:
         replace(REQUEST, **changes[case])
 
 
+@pytest.mark.parametrize(
+    "case,reason",
+    [
+        ("commands", "source_commands"),
+        ("unknown", "source_gateway_fields"),
+        ("switch", "destination_switch_name"),
+        ("gateway", "destination_gateway_name"),
+        ("revoked", "switch_unavailable"),
+    ],
+)
+def test_refused_replacement(tmp_path: Path, case: str, reason: str, caplog: pytest.LogCaptureFixture) -> None:
+    """A diagnostic must disclose no source value and must invalidate the previous approval."""
+    cloud = Cloud(tmp_path)
+    commands = SwitchCommands(cloud.staging)
+    reference = exchange(commands, "review", **asdict(REQUEST))["reference"]
+    if case in ("commands", "revoked"):
+        cloud.detail["additional_config_cmds"] = ["private-marker"]
+    if case == "revoked":
+        cloud.grant["role"] = "read"
+    if case == "unknown":
+        cloud.gateway["private-marker"] = True
+    if case in ("switch", "gateway"):
+        target = cloud.target if case == "switch" else cloud.gateways
+        target.append({"name": "LAB-Floor", "id": FLOOR, "org_id": LAB})
+    assert exchange(commands, "pair_review", **asdict(REQUEST)) == {"ok": False, "reason": reason}
+    assert "private-marker" not in caplog.text
+    assert exchange(commands, "apply", reference=reference, answer="CONFIRM")["reason"] == "invalid_switch_review"
+    cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "case,reason",
+    [
+        ("ambiguous", "switch_unavailable"),
+        ("invalid-peer", "source_gateway_fields"),
+        ("revoked-peer", "switch_unavailable"),
+        ("nested", "source_switch_fields"),
+    ],
+)
+def test_automatic_pair_refusal(tmp_path: Path, case: str, reason: str) -> None:
+    """Do not turn ambiguous names into a conflict or inspect a peer before the administrator check."""
+    cloud = Cloud(tmp_path)
+    if case == "ambiguous":
+        cloud.target.extend(
+            [{"name": "other", "id": OTHER, "org_id": LAB}, {"name": "OTHER", "id": NEW, "org_id": LAB}]
+        )
+    elif case == "nested":
+        cloud.detail["networks"]["users"]["private-marker"] = True
+    else:
+        cloud.gateway["ip_configs"] = {"users": {"type": "dhcp"}}
+        if case == "revoked-peer":
+            cloud.grant["role"] = "read"
+    request = replace(REQUEST, allocation=replace(POOL, sources="auto"))
+    reply = exchange(SwitchCommands(cloud.staging), "pair_review", **asdict(request))
+    assert reply == {"ok": False, "reason": reason}
+    cloud.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("case", ["existing", "secret", "no-role", "ambiguous", "foreign", "incomplete"])
 def test_invalid_initial_review(case: str, tmp_path: Path) -> None:
     """Withhold the review if a name, role, assignment, page, or setting is unsafe."""
@@ -566,7 +625,8 @@ def test_invalid_initial_review(case: str, tmp_path: Path) -> None:
         cloud.detail["org_id"] = LAB
     else:
         cloud.target.append({"id": NEW, "org_id": LAB})
-    with pytest.raises(ValueError, match="Check the MSP grant") as failure:
+    messages = {"existing": "destination switch template name is in use", "secret": "source additional_config_cmds"}
+    with pytest.raises(ValueError, match=messages.get(case, "Check the MSP grant")) as failure:
         cloud.staging.prepare(REQUEST)
     assert failure.value.__context__ is None
     cloud.session.mist_post.assert_not_called()
@@ -616,7 +676,8 @@ def test_review_requires_complete_evidence(case: str, tmp_path: Path) -> None:
     cloud.session.mist_get.side_effect = read
     if case == "empty-template":
         cloud.detail["networks"] = {}
-    with pytest.raises(ValueError, match="Check the MSP grant"):
+    message = "source switch template" if case == "empty-template" else "Check the MSP grant"
+    with pytest.raises(ValueError, match=message):
         cloud.staging.prepare(REQUEST)
     cloud.session.mist_post.assert_not_called()
 
@@ -1164,6 +1225,29 @@ def test_reject_partial_review_envelope(field: str, value: object, tmp_path: Pat
     with pytest.raises(ValueError, match="Cannot verify the switch review"):
         SwitchDisplay.parse(REQUEST, reply)
     cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"ok": 0},
+        {"ok": 0, "reason": "switch_reserved"},
+        {"reason": ["source_commands"]},
+        {"reason": "private-marker"},
+        {"reason": "destination_gateway_name"},
+        {"extra": "private-marker"},
+    ],
+)
+def test_untrusted_refusal(fields: dict[str, object]) -> None:
+    """Never display a malformed diagnostic or treat a failed apply as a refused review."""
+    reply = {"ok": False, "reason": "source_commands", **fields}
+    service = Mock()
+    service.status.return_value = {"signed_in": True, "msp_operator": True}
+    service.run_campus.return_value = reply
+    with pytest.raises(PreviewError, match="Cannot verify the switch review") as error:
+        SwitchFlow(service, "session").inspect(REQUEST)
+    assert "private-marker" not in str(error.value)
+    assert SwitchOutcome.describe("apply", reply).text == SwitchOutcome.UNKNOWN
 
 
 def test_worker_review_and_recovery(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:

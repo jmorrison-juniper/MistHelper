@@ -108,6 +108,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T040 [US4] Persist the switch submission decision in the private worker under `src/mist/access/auth/operator/worker/campus/staging/`. Test interruption, restart, ownership, and independent names.
 - [X] T032 [US4] Display pending actions and separate results in `src/interfaces/campus_clone/` and `web_portal/`. Distinguish an interrupted request from a verified creation.
 - [X] T074 [US4] Display pending reads, review, confirmation, cancellation, and recovery in both interfaces. Prevent duplicate form submissions without changing the submitted decision.
+- [X] T081 [US4] Identify unsupported source settings and destination name conflicts in both interfaces. Test privacy, malformed replies, and replacement of an approval. (#5512)
 
 ## Phase 7: Documentation and validation
 

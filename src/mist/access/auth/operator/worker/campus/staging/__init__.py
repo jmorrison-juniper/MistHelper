@@ -16,7 +16,7 @@ from requests import RequestException, Session
 from src.mist.access.auth.operator.identity.errors import OperatorAuthenticationError
 from src.mist.access.auth.operator.identity.identity import OperatorIdentity
 from src.mist.access.auth.operator.worker.campus.grants import OperatorGrants
-from src.mist.access.auth.operator.worker.campus.schema import CampusRequest
+from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, TemplateRefusal
 from src.mist.access.auth.operator.worker.campus.staging.history import ReservedTemplate, SwitchHistory
 from src.mist.access.auth.operator.worker.campus.staging.inventory import Inventory
 from src.mist.access.auth.operator.worker.campus.staging.schema import (
@@ -118,10 +118,10 @@ class SwitchStaging:
                 source = self._inventory.source(request)
                 peer = self._inventory.source(replace(request, family="gateway")) if paired else None
                 reserve_check = self._history.require_free
-                first = self._inventory.collect(source, reserve_check, peer.prefixes() if peer else ())
+                first = self._inventory.collect(source, reserve_check, peer or ())
                 second = self._inventory.collect(peer, reserve_check, source.prefixes()) if peer else None
-        except ReservedTemplate:
-            LOGGER.error("A previous template submission requires inspection.")
+        except (ReservedTemplate, TemplateRefusal) as refusal:
+            LOGGER.error("The template review stopped with %s.", type(refusal).__name__)
             raise
         except READ_ERRORS + STORE_ERRORS as error:
             LOGGER.error("Template review failed with %s.", type(error).__name__)

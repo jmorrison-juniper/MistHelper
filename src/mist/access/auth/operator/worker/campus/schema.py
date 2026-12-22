@@ -14,6 +14,50 @@ class AccessDenied(ValueError):
     """Reject a changed operator, MSP grant, or resource owner."""
 
 
+class TemplateRefusal(ValueError):
+    """Limit private template diagnostics to known codes with local operator guidance."""
+
+    MESSAGES = {
+        "source_commands": "The worker cannot copy the source additional_config_cmds field.",
+        "source_matching": "The source switch_matching field is unsupported. The worker cannot copy switch rules.",
+        "source_switch_profiles": "Check source switch port_usages and VLANs. Use explicit access or trunk profiles.",
+        "source_switch_fields": "The source switch template has unsupported or invalid fields. Check its settings.",
+        "source_gateway_fields": "The source gateway template has unsupported or invalid fields. Check its settings.",
+        "destination_switch_name": "The destination switch template name is in use. Choose a unique lab name.",
+        "destination_gateway_name": "The destination gateway template name is in use. Choose a unique lab name.",
+    }
+
+    def __init__(self, reason: str) -> None:
+        """Do not place an arbitrary field name in a worker response."""
+        if reason not in self.MESSAGES:
+            raise ValueError("Invalid template refusal code.")
+        super().__init__(self.MESSAGES[reason])
+        self.reason = reason
+
+    def reply(self) -> dict[str, object]:
+        """Exclude the message, source settings, and approval reference from the wire."""
+        return {"ok": False, "reason": self.reason}
+
+    @staticmethod
+    def code(reply: object) -> str | None:
+        """Do not trust partial replies or numeric substitutes for a Boolean."""
+        if not isinstance(reply, dict) or reply.keys() != {"ok", "reason"} or reply["ok"] is not False:
+            return None
+        reason = reply["reason"]
+        return reason if isinstance(reason, str) else None
+
+    @classmethod
+    def guidance(cls, code: str | None, family: str, *, selected: bool = False) -> str | None:
+        """Reject a reason that the requested resource or operation cannot produce."""
+        if code is None or (selected and code.startswith("destination_")):
+            return None
+        if family == "switch" and code in {"source_gateway_fields", "destination_gateway_name"}:
+            return None
+        if family == "gateway" and code not in {"source_commands", "source_gateway_fields", "destination_gateway_name"}:
+            return None
+        return cls.MESSAGES.get(code)
+
+
 @dataclass(frozen=True, repr=False)
 class CampusRequest:
     """Represent only the identifiers needed for one read, never an arbitrary path."""

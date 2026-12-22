@@ -134,6 +134,12 @@ The address map includes explicit secondary subnets from both selected routers. 
 An unknown network, a different mask, or a dynamic template interface stops the review.
 The worker rejects unsupported settings. It does not copy a router template or create application services.
 
+If the portal reports `port_usages`, check the access or trunk mode and the local VLAN names.
+The worker cannot copy `switch_matching` rules or `additional_config_cmds`. It does not display private settings in an error.
+If the destination name is in use, select a new `lab-` name. For a pair, check both template collections.
+An incomplete inventory does not prove a name conflict. A failed replacement review cancels the previous approval.
+Start a new review. Do not change the production template to remove a warning.
+
 Warning: Another client can create a conflict after the last check. The review does not verify connectivity.
 Only `CONFIRM` permits creation of the displayed templates. No site or device assignment changes.
 The worker checks both requests before the first creation. It checks the gateway again before the second creation.

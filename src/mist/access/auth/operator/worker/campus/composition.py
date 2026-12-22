@@ -29,7 +29,7 @@ from src.interfaces.campus_clone.planning.composition.networks import NetworkObs
 from src.mist.access.auth.operator.identity.errors import OperatorAuthenticationError
 from src.mist.access.auth.operator.identity.identity import OperatorIdentity
 from src.mist.access.auth.operator.worker.campus.grants import OperatorGrants
-from src.mist.access.auth.operator.worker.campus.schema import AccessDenied, CampusRequest, CampusRows
+from src.mist.access.auth.operator.worker.campus.schema import AccessDenied, CampusRequest, CampusRows, TemplateRefusal
 from src.mist.access.auth.operator.worker.campus.templates import TemplateReads
 
 LOGGER = logging.getLogger(__name__)
@@ -186,6 +186,9 @@ class CampusReads:
         except (AccessDenied, OperatorAuthenticationError):
             LOGGER.error("Campus operator or selected scope no longer matches.")
             return {"ok": False, "reason": "campus_access_denied"}
+        except TemplateRefusal as refusal:
+            LOGGER.error("The selected template failed the %s check.", refusal.reason)
+            return refusal.reply()
         except (ValueError, OSError, RequestException) as error:
             LOGGER.error("Campus selection read failed with %s.", type(error).__name__)
             return {"ok": False, "reason": "campus_read_failed"}
