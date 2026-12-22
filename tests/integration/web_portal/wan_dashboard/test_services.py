@@ -313,12 +313,19 @@ class TestCacheOnlyReads:
     @pytest.mark.parametrize(
         ("worker_status", "worker_stale", "last_complete_matches", "schedule_is_future"),
         [
-            ("failed", True, True, True),
+            ("failed", False, True, True),
             ("complete", False, True, False),
-            ("running", True, True, True),
+            ("running", False, True, True),
+            ("complete", True, True, True),
             ("complete", False, False, True),
         ],
-        ids=["failed-future-schedule", "complete-overdue", "running", "mismatched-completion"],
+        ids=[
+            "failed-stale-false-future-schedule",
+            "complete-overdue",
+            "running-stale-false-future-schedule",
+            "complete-stale-true-future-schedule",
+            "mismatched-completion",
+        ],
     )
     def test_unconfirmed_worker_snapshot_stays_stale(
         self,
