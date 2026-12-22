@@ -360,6 +360,27 @@ host needs it.
 A message that reads `PermissionError: [Errno 13] Permission denied:
 '/app/data/script.log'` means the folder refused the write.
 
+### Shared access for a custom SSH account
+
+When `MISTHELPER_SSH_USERNAME` names an account other than `misthelper`, the
+startup creates the group `misthelper-shared` with GID 1500. It adds the service
+account `misthelper` and the custom account to that group. The services and the
+SSH sessions then write the data folder through the group.
+
+The startup sets these owners and modes:
+
+- The data folder keeps the service account as its owner. Its mode is 2775, so
+  each new entry inherits the shared group.
+- Each file that sits directly in the data folder joins the shared group, and it
+  gains group write. The startup does not walk subfolders.
+- The per-host log folder and the session folder belong to the custom account.
+
+The services and each SSH session use the mask `umask 0002`, so each new file is
+group writable. The SSH session takes its mask from its forced command.
+
+Do not change the owner of `data` to the SSH account, because the services then
+lose write access.
+
 ### Concurrent application logging
 
 MistHelper processes share `data/script.log` and its `data/script.log.lock` file.

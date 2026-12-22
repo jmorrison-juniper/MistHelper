@@ -1,58 +1,80 @@
 # Quickstart: Validate the Data Folder Access Repair
 
-This guide lists the checks that prove the repair. It follows `documentation/container-deployment.md` § "Test and debug containers" and `documentation/quality-gates.md` for the gates.
+This guide lists the checks that prove the repair. It follows `documentation/container-deployment.md` for the container procedure and `documentation/quality-gates.md` for the gates.
 
 ## 1. Focused tests
 
-Run the runtime test folder, which holds the helper tests and the updated startup guard.
-
 ```powershell
-python -m pytest tests/unit/prod_readiness/operations/exporting/container/runtime -q
+.\.venv\Scripts\python.exe -m pytest tests/unit/prod_readiness/operations/exporting/container/runtime/test_startup_data_folder_sharing.py tests/unit/prod_readiness/operations/exporting/container/runtime/test_startup_no_recursive_chown.py -q -p no:cacheprovider
 ```
 
-The bash tests skip when no bash can open a Windows path. Run them on Linux, or install Git for Windows, before you accept a pass.
+The bash tests skip when no bash can open a Windows path. The POSIX mode tests skip on Windows. Run them on Linux continuous integration, or install Git for Windows, before you accept a pass.
 
-## 2. Guard tests
+## 2. Targeted regression slice
 
 ```powershell
-python -m pytest tests/guardrails/test_container_account_identifiers.py tests/guardrails/test_container_build_trigger.py tests/guardrails/test_container_tls_verification.py tests/contract/packaging/test_compose_rebuild_warning.py -q
+.\.venv\Scripts\python.exe -m pytest tests/unit/container/output_defaults tests/contract/packaging tests/unit/prod_readiness/operations/exporting/container/runtime tests/unit/prod_readiness/operations/exporting/container/build_support -q -p no:cacheprovider --timeout 600
 ```
 
-These guards check the pinned identifiers, the build trigger paths, the environment variables of the image, and the compose image input list.
+The output-defaults directory pins the bytes of `Containerfile`, `Dockerfile`, and `misthelper-session.sh`. A change to one of those files fails that directory. See section 10 of `research.md`.
 
 ## 3. Local gates for the changed files
 
 ```powershell
-python -m py_compile MistHelper.py
-python -m ruff check tests/unit/prod_readiness/operations/exporting/container/runtime tests/contract/packaging/test_compose_rebuild_warning.py
-python -m black --check tests/unit/prod_readiness/operations/exporting/container/runtime tests/contract/packaging/test_compose_rebuild_warning.py
+.\.venv\Scripts\python.exe -m py_compile MistHelper.py
+.\.venv\Scripts\python.exe -m ruff check tests/unit/prod_readiness/operations/exporting/container/runtime
+.\.venv\Scripts\python.exe -m black --check tests/unit/prod_readiness/operations/exporting/container/runtime
+bash -n container/scripts/start.sh
 ```
 
-Compare the two build files byte for byte:
+Confirm that the pinned files did not change:
 
 ```powershell
-(Get-FileHash -Algorithm SHA256 Containerfile).Hash -eq (Get-FileHash -Algorithm SHA256 Dockerfile).Hash
+git diff --quiet -- Containerfile Dockerfile container/scripts/misthelper-session.sh compose.yml web_portal/routes/dashboard.py documentation/wiki/Data-Model.md
 ```
 
-The command must print `True`.
+The command must exit with status 0.
 
-## 4. Container run through the compose group
+## 4. Container run
 
-Build the image from the working tree. Use the procedure in `documentation/container-deployment.md` § "Build the image from your working tree".
+Build the image from the working tree, with the build argument that the candidate build used:
 
-Run the service with a new volume named for this issue, and without a network. The volume and the container use the name `misthelper-tmp-issue5473-<slug>`. Publish no port. Set a custom SSH account name in the environment file of the test run. Do not print the value.
+```powershell
+podman build --build-arg INSTALL_CORPORATE_CA=true -t localhost/misthelper:issue5473-<tag> -f Containerfile .
+```
 
-Check each result below.
+Start the image through the compose group. The constitution forbids a bare `podman run` for a test container. Use a project name, a container name, and a volume name that carry the issue number. Publish no port. Replace the live data bind mount, the live environment file, and the network with isolated values. Keep the isolation settings in a compose override file outside the repository. Keep the placeholder values in a separate environment file that holds no credential.
+
+```powershell
+.\scripts\compose.ps1 -p misthelper-tmp-issue5473-<slug> --env-file <placeholder env file> -f <override file> up -d --no-deps misthelper
+```
+
+Run the sharing probe in the same group:
+
+```powershell
+.\scripts\compose.ps1 -p misthelper-tmp-issue5473-<slug> --env-file <placeholder env file> -f <override file> run --rm --no-deps --user 0 --entrypoint sh misthelper -c "tr -d '\r' < /checks/<probe> | bash"
+```
+
+The provider in `scripts/compose.ps1` has these limits. They were found during the validation:
+
+- The `!reset` tag removes a list key. It does not replace the key with the new list.
+- The `!override` tag fails to parse.
+- A short-syntax bind mount with a Windows drive letter fails with `could not parse mount`. Use the long mount syntax for such a bind.
+- The provider has no `rm` subcommand. Remove a container by its exact name.
+
+Check each result below. Read the container log through a filter that removes the account name. Use the sharing probe in the same compose group for the volume listing.
 
 | Check | Expected result |
 | - | - |
-| Container state after 60 seconds | Running |
+| Data-folder steps | Every `[DATA]` step reports `Done`. The final line reports that the sharing finished. |
 | Container log | No line that contains `Permission denied` |
-| Data root owner and group | Service account and shared group |
-| Data root mode | 2775 |
-| Files created by the service account | Group `misthelper-data` and group write |
-| Write by the SSH account to `script.log` or `ssh.log` | Succeeds |
+| SSH session mask | The log holds the line `[SSH] Each SSH session sets umask 0002, so its files are group writable.` |
+| Metrics gateway | It starts. Without a token, it exits at the credential check, which is a configuration stage and not this defect. |
+| Data root owner, group, and mode | `1000:1500` and mode `2775` |
+| Files created by the services | `metrics_gateway.log` and `ssh.log` are `1000:1500` with mode `664` |
 | Default account run | No owner, group, or mode change in the data root |
+| Cross-account append | A line appended by the SSH account to a service-created file, and by the service account to an SSH-created file, succeeds |
+| Created resources | Only the isolated volume is created. No network changes. |
 
 ## 5. Cleanup
 

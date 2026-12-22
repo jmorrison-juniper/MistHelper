@@ -207,6 +207,10 @@ the common causes. To fix a permission error on a Linux host, run
 `podman unshare chown -R 1000:1000 data`. On Windows and on macOS the share is
 already writable, so no command is needed.
 
+A custom SSH account gets write access through the shared group `misthelper-shared`.
+The startup adds that account to the group, so the account needs no other command.
+The data folder keeps the service account as its owner.
+
 ## Advanced Usage
 
 ### Custom SSH Configuration
