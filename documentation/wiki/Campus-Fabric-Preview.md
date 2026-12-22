@@ -167,6 +167,12 @@ For a switch, check the native network, voice network, and ordered trunk list un
 Each network must belong to that template. A missing network or unsupported profile stops the review.
 The worker copies the profiles into the new template. It does not assign physical ports.
 
+For switch DHCP snooping, compare `enabled` and the ordered `networks` list under `dhcp_snooping`.
+The list must contain 1 to 256 distinct local network names. The worker requires `all_networks: false`.
+Check the optional ARP inspection and IP source guard flags. The worker preserves false values and does not add missing flags.
+The worker does not copy live DHCP bindings. A change to inherited lab controls stops creation.
+The worker cannot verify the VLAN and uplink for switch client isolation. It refuses that template rather than omit the control.
+
 For virtual routing and forwarding (VRF), check the enablement flag and the ordered networks under each `vrf_instances` entry.
 For a switch instance, check the translated route destinations and next hops.
 For each aggregate route, verify the translated prefix, discard flag, metric, and preference.

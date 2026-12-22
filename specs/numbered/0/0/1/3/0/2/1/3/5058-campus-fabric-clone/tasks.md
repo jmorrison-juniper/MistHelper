@@ -106,6 +106,8 @@ description: "Tasks for the campus fabric clone"
 - [X] T090 [US2] Check direct switch and gateway assignments across lab sites before and after each creation. Preserve uncertain results. (#5544)
 - [X] T091 [US1] Use typed device page callbacks and shared network checks. Preserve all device types and network dependency order. (#5500)
 - [X] T092 [US2] Check lab inheritance and protected addresses after the independent template read. Keep an unknown result if either changes. (#5545)
+- [X] T093 [US3] Preserve switch DHCP snooping for named local VLANs. Verify source and lab settings in both reviews and during creation. (#5546)
+- [X] T094 [US3] Refuse switch templates with unverified client isolation. Keep explicit false and absent settings distinct. (#5548)
 - [X] T029 [US3] Report supported reference-design deviations without changing the source design in `src/interfaces/campus_clone/planning/`. Compare the explicit local AS, group hold time, and BFD multiplier for two IPv4 eBGP groups. Report absent evidence separately.
 
 ## Phase 6: User Story 4 - Inspect progress and results

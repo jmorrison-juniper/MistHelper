@@ -265,6 +265,14 @@ Keep only the referenced device network names and subnets in the routing evidenc
 Require the exact translated network name and subnet in the reachable fabric. Do not infer an inherited interface.
 Reject an invalid pair before the report. Repeat both projections before each selected template submission.
 
+For T094, reject switch client isolation before the planner accepts a VLAN.
+Keep the separate organization network projection unchanged.
+
+For T093, check DHCP snooping against the same local VLAN index as switch port profiles.
+Require explicit scope and preserve the original flags and network order in a separate copy.
+Check inherited lab settings with the same rules. Include both sides in the existing checks before and after submission.
+Use the current CLI and portal review without a new operation or a port assignment.
+
 For T092, verify ownership and collection membership before the independent template read.
 Compare the lab evidence after that read. Keep the final site and administrator checks.
 Reuse the same reads. Do not repeat a submission or attempt a rollback.

@@ -138,7 +138,7 @@ def test_late_inheritance(operator_client: tuple[FlaskClient, Mock], switch_clou
     assert switch_cloud.session.mist_post.call_count == 1
 
 
-@pytest.mark.parametrize("case", ["profile", "matching", "conflict"])
+@pytest.mark.parametrize("case", ["profile", "matching", "conflict", "snooping"])
 def test_refused_template_review(
     operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str
 ) -> None:
@@ -147,6 +147,9 @@ def test_refused_template_review(
     if case == "profile":
         switch_cloud.detail["port_usages"] = {"private-marker": {"mode": "dynamic"}}
         expected = b"source switch port_usages"
+    elif case == "snooping":
+        switch_cloud.detail["dhcp_snooping"] = {"enabled": True, "all_networks": False, "networks": ["private-marker"]}
+        expected = b"dhcp_snooping"
     elif case == "matching":
         switch_cloud.detail["switch_matching"] = {"rules": ["private-marker"]}
         expected = b"source switch_matching"
@@ -799,6 +802,7 @@ def test_review_selected_templates(
         switch_cloud.gateway["ip_configs"] = {"users": interface}
     if case in ("pair", "profile"):
         switch_cloud.detail["port_usages"] = {"desk": {"mode": "access", "port_network": "users"}}
+        switch_cloud.detail["dhcp_snooping"] = {"enabled": True, "all_networks": False, "networks": ["users"]}
     fields = selected_fields(client)
     page = client.post(PAGE, data=fields)
     assert page.status_code == 200 and b"campus-selected-review" in page.data
@@ -829,6 +833,7 @@ def test_review_selected_templates(
         assert b"172.20.1.7" in response.data and b"10.0.0.7" not in response.data
         assert b"172.20.3.17/26" in response.data and b"10.2.0.17/26" not in response.data
         assert b"port_usages" in response.data and b"desk" in response.data
+        assert b"dhcp_snooping" in response.data and b"all_networks" in response.data
     else:
         assert response.status_code == (400 if case == "mixed" else 422)
         assert b"campus-switch-apply" not in response.data

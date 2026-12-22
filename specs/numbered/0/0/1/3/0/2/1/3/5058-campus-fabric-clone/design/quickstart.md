@@ -152,6 +152,15 @@ Request a pair named `lab-floor`. Verify that the message identifies the gateway
 Submit the original reference to the synthetic worker. Expect a stale review and no creation request.
 Repeat with two unrelated destination names that differ only in case. Do not expect a claim that `lab-floor` exists.
 
+### Check switch DHCP snooping
+
+1. In a test template with two local VLANs, set `dhcp_snooping` to `{"enabled":true,"all_networks":false,"networks":["voice","users"],"enable_ip_source_guard":false}`.
+2. Verify the list order and the false flag in the CLI and portal reviews.
+3. Replace `voice` with an unknown network. Verify that the worker refuses the review.
+4. With valid settings, change an inherited lab flag after review. Verify that the worker submits nothing.
+5. In a separate simulation, reverse the list only in the new template detail response.
+6. Verify one submission and an unknown result after restart.
+
 ### Check switch port profiles
 
 1. Use the synthetic switch template with `users` on VLAN 40 and `voice` on VLAN 60.

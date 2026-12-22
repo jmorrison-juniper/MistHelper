@@ -163,7 +163,7 @@ class GatewayInterface:
 
 
 class SwitchProfiles:
-    """Verify reusable port profiles against only the VLANs in this switch template."""
+    """Verify switch controls against only the VLANs in this switch template."""
 
     RESERVED = frozenset({"ap", "iot", "uplink", "default", "dynamic"})
     FLAGS = frozenset({"disabled", "poe_disabled", "stp_edge", "stp_no_root_port", "stp_p2p", "enable_qos"})
@@ -188,8 +188,24 @@ class SwitchProfiles:
         names = {TemplateNames.key(name) for name in networks}
         vlans = {network["vlan_id"] for network in networks.values()}
         if len(names) != len(rows) or len(vlans) != len(rows):
-            raise ValueError("The switch port profile networks are ambiguous.")
+            raise ValueError("The local switch networks are ambiguous.")
         return set(networks)
+
+    @classmethod
+    def snooping(cls, value: object, rows: list[Settings]) -> None:
+        """Never expand a named DHCP rule to all networks in the destination."""
+        LOGGER.info("Checking DHCP snooping on local switch networks.")
+        flags = {"enabled", "enable_arp_spoof_check", "enable_ip_source_guard"}
+        if not isinstance(value, dict) or value.get("all_networks") is not False:
+            raise ValueError("Supply an explicit list of DHCP snooping networks.")
+        if "enabled" not in value or value.keys() - flags - {"all_networks", "networks"}:
+            raise ValueError("Check the DHCP snooping fields.")
+        if any(not isinstance(value[key], bool) for key in flags.intersection(value)):
+            raise ValueError("Use Boolean DHCP snooping flags.")
+        names = NamedRecords.names(value.get("networks"))
+        if not cls.local_networks(rows).issuperset(names):
+            raise ValueError("A DHCP snooping network is missing.")
+        LOGGER.debug("Checked %d DHCP snooping networks.", len(names))
 
     @classmethod
     def _profile(cls, profile: object, networks: set[str]) -> None:
@@ -223,6 +239,14 @@ class SwitchProfiles:
 class TemplateFields:
     """Limit each template to fields with a verified translation rule."""
 
+    SWITCH_CONTROLS = frozenset({"port_usages", "dhcp_snooping"})
+
+    class SnoopingError(ValueError):
+        """Identify a DHCP scope failure without disclosing the network names."""
+
+    class IsolationError(ValueError):
+        """Reject a switch setting that requires independent uplink evidence."""
+
     @staticmethod
     def validate(
         record: Settings, switch: bool
@@ -230,7 +254,7 @@ class TemplateFields:
         """Reject source identifiers, implicit defaults, and unsupported commands."""
         common = {"name", "bgp_config", "routing_policies", "networks", *StaticRoutes.FAMILIES}
         gateway = {"type", "router_id", "service_policies", "ip_configs", *TemplateServers.OVERRIDES}
-        specific = {"port_usages"} if switch else gateway
+        specific = TemplateFields.SWITCH_CONTROLS if switch else gateway
         allowed = common | specific | {"vrf_config", "vrf_instances", *TemplateServers.LISTS}
         if set(record) - allowed or not any(record.get(field) for field in allowed - {"name", "type"}):
             raise ValueError("Unsupported or missing template fields.")
@@ -253,15 +277,29 @@ class TemplateFields:
         """Normalize only the switch map keys. A switch VLAN must be explicit."""
         if not switch:
             return tuple(NamedRecords.index(record.get("networks", [])).values())
-        allowed = {"vlan_id", "subnet", "gateway", "subnet6", "gateway6", "isolation"}
         rows: list[Settings] = []
         for name, fields in cls.named(record.get("networks", {})).items():
-            if not isinstance(fields, dict) or "vlan_id" not in fields or set(fields) - allowed:
-                raise ValueError("Invalid switch network fields.")
-            rows.append({"name": name, **fields})
+            rows.append(cls._switch_network(name, fields))
         if "port_usages" in record:
             SwitchProfiles.validate(cls.named(record["port_usages"]), rows)
+        if "dhcp_snooping" in record:
+            try:
+                SwitchProfiles.snooping(record["dhcp_snooping"], rows)
+            except ValueError:
+                LOGGER.error("The DHCP snooping settings or local VLAN references are invalid.")
+                raise cls.SnoopingError("Check the switch DHCP snooping settings.") from None
         return tuple(rows)
+
+    @classmethod
+    def _switch_network(cls, name: str, fields: object) -> Settings:
+        """Do not copy client isolation without a verified isolation VLAN and uplink."""
+        if not isinstance(fields, dict) or "vlan_id" not in fields:
+            raise ValueError("Invalid switch network fields.")
+        if fields.get("isolation", False) is not False or "isolation_vlan_id" in fields:
+            raise cls.IsolationError("The worker cannot verify the switch isolation VLAN and uplink.")
+        if fields.keys() - {"vlan_id", "subnet", "gateway", "subnet6", "gateway6", "isolation"}:
+            raise ValueError("Invalid switch network fields.")
+        return {"name": name, **fields}
 
     @classmethod
     def prefixes(cls, record: Settings, *, switch: bool) -> tuple[str, ...]:
@@ -353,8 +391,8 @@ class TemplatePlanner:
         result = {**record, **StaticRoutes.read(record).translate(self.subnet, self.host)}
         result.update(instances.translate(self.subnet, self.host))
         result.update(servers.translate(self.host))
-        if "port_usages" in record:
-            result["port_usages"] = deepcopy(record["port_usages"])  # Isolate ordered trunk lists from source edits.
+        for key in TemplateFields.SWITCH_CONTROLS.intersection(record):
+            result[key] = deepcopy(record[key])  # Keep ordered VLAN lists independent of the supplied template.
         if "bgp_config" in record:
             result["bgp_config"] = sessions
         if "routing_policies" in record:
