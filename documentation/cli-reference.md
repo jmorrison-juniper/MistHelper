@@ -45,6 +45,7 @@ network alone, and never with a production token.
 
 Run `python MistHelper.py --menu 310` from the repository root.
 This command uses a private MSP login instead of the shared account.
+If the MSP login times out, start a new login. No clone action starts before login succeeds.
 It ignores `--org`, `--site`, and `--device`. Neither test mode starts this preview.
 You can also select menu 310 in an existing session or run `python -m src.interfaces.campus_clone.cli`.
 For the browser procedure, see [Campus fabric lab tools](wiki/Campus-Fabric-Preview.md).
@@ -131,8 +132,14 @@ The worker requires one complete source service list of up to 1000 entries and a
 The preview does not include unrelated organization policies or services.
 The comparison checks the translated settings against the lab service list. It does not display lab settings.
 For each name, the CLI reports `matching`, `missing`, `different`, or `ambiguous`.
-If a template depends on these services, the CLI shows the preview without a creation prompt.
+The CLI cannot create a gateway template that depends on these services.
 The service list cannot verify group names or user tenants. See [the service comparison](wiki/Campus-Fabric-Preview.md).
+
+For a separate switch review, select a switch and a gateway with components `1,3,4,5,7`.
+The comparison must include both templates, a standalone gateway, and the complete service report.
+The switch review keeps the full address map. It excludes the gateway, services, and application policies.
+If the comparison changes before review, repeat the selection.
+Only `CONFIRM` creates the new unattached switch template. No device or EVPN topology changes.
 
 To finish after the preview, enter `-` at the name prompt.
 For a separate review, enter a new name that starts with `lab-`.

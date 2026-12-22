@@ -81,6 +81,15 @@ It rejects unknown fields and does not establish a safe destination or authorize
 7. Add another lab service named `TOOLS`. Verify `Lab service tools: ambiguous.`
 8. Remove `tools` from the simulated source organization. Verify that neither interface shows a partial plan.
 
+### Check the independent switch
+
+1. Restore the complete simulated service list.
+2. Select both device types and components `1,3,4,5,7` with the same pool.
+3. Verify the gateway restriction and the separate switch offer.
+4. Change one policy action before review. Verify that the earlier comparison no longer permits review.
+5. Repeat the comparison. Review the switch with `lab-floor` and enter `CONFIRM`.
+6. Verify one switch creation and no gateway or service submission.
+
 ### Check lab site assignments
 
 During the synthetic detail GET, add the new template to the derived list only.

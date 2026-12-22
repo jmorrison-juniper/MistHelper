@@ -353,6 +353,10 @@ For T078, project each site's reported EVPN uplinks, downlinks, and ESI-LAG link
 Keep the reported pod and EVPN ID. Distinguish selected switches, other members, and members without inventory matches.
 Do not infer reciprocal links, apply suggested links, or release a MAC address. Verify the member evidence before creation.
 An exact match does not resolve group or user ambiguity. Keep service-dependent templates read-only.
+For T098, offer a separate switch review when both templates and application policies pass comparison.
+Require both device types and a standalone gateway. Keep both original templates in the signed comparison.
+Use the same prefix map and the existing single switch command. State the gateway restriction before confirmation.
+Never reduce an existing paired approval or create a gateway from a service comparison.
 Refuse missing or unsupported options. Treat changes after submission as an unknown outcome.
 
 1. Verify SDK signatures, authentication, resource schemas, dependency closure, destination mutation semantics, and available atomic create protection.
@@ -376,5 +380,11 @@ Refuse missing or unsupported options. Treat changes after submission as an unkn
 
 The shared worker must not load the switch planner or the CSV export backends to authenticate an operator.
 Use the Python 3.15 `__lazy_modules__` declaration for the optional modules. Keep the existing login and command deadlines.
+For T099, defer the license history console and file writers until the first request that needs them.
+Check the loaded modules in a new worker process. Verify the console and each export format separately.
+Report a login timeout without the private worker response. Do not classify a timeout as a credential refusal.
+Use the same filtered discovery errors for the license history files and the export response.
+In synthetic workers only, prevent the HTTP library from binding an IPv6 socket before the network guard starts.
+Use a Python audit hook to detect a real bind. Keep the production network settings and deadlines unchanged.
 
 The existing broad menu and portal files are integration points, not a reason to expand their existing violations. Record any touched violation and its separate remediation action in the implementation change. No exception permits weakening the destination safety gates.

@@ -71,6 +71,9 @@ The gateway template has inline `service_policies`, not organization policy IDs.
 The `listOrgServices` response uses `ServicesArray`. Each element contains a `service` definition.
 For a preview, resolve exact service names against this list. Do not expand service groups or infer group membership.
 The schema also permits user tenants. Only explicit matches to local gateway networks enter the preview.
+An organization service match cannot establish whether a policy selects a group or an individual service.
+A switch with no service references can use the original address map without those gateway dependencies.
+Keep the gateway in the comparison proof. Require a separate switch decision instead of removing rules from a gateway.
 The service and tenant names alone do not prove the absence of a group or user with the same name.
 
 The `device_gateway` schema defines `router_id`, named `bgp_config` entries, and `routing_policies`.

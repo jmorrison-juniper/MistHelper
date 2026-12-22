@@ -350,6 +350,10 @@ The translated report never adds a device interface to a template.
 `SwitchProfiles` checks profile names and local VLAN references before serialization.
 The template body retains the original map and each ordered trunk list. No separate profile ID enters the plan.
 `SelectedPlan` binds both sites, the pool, the complete preview, the ordered templates, and `SourceEvidence`.
+For a separate switch offer, `SelectedPlan.blocked_gateway` retains the original gateway, assignment origin, and service definitions.
+The signed plan keeps the complete preview. Only the switch remains in `templates` for the new review.
+`SwitchDisplay.gateway_blocked` explains the exclusion. It does not authorize a write.
+The private worker receives the complete prefix allocation and the switch request, not the blocked gateway settings.
 `SourceEvidence` contains fingerprints of the device inventory, organization networks, and site EVPN projection.
 Optional `RouterEvidence` adds two gateway IDs and the fingerprint of their ordered routing projection.
 The worker compares canonical JSON with sorted object keys. It preserves list order and distinguishes numbers from Boolean values.

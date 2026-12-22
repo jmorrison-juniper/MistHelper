@@ -13,6 +13,7 @@ from src.interfaces.campus_clone.cli.__main__ import CampusConsole, main
 from src.interfaces.campus_clone.cli.requests.directory import PreviewDirectory
 from src.interfaces.campus_clone.planning.addressing.placement.preview import PreviewError
 from src.mist.access.auth.operator.sessions.operator_sessions import OpenedSession, OperatorSessionService
+from tests.support.campus import OFFLINE_HTTP
 from tests.unit.mist_access_auth_operator.sessions import test_operator_sessions as workers
 from web_portal.menu_registry import MENU_DESCRIPTIONS
 
@@ -127,8 +128,9 @@ def directory(operator: Mock) -> Mock:
     return operator
 
 
-def test_private_directory_child_process(tmp_path: Path) -> None:
+def test_private_directory_child_process(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Run a real isolated operator worker with synthetic HTTP and no network access."""
+    monkeypatch.setattr(workers, "CHILD_WORKER_SCRIPT", OFFLINE_HTTP + workers.CHILD_WORKER_SCRIPT)
     source, lab, first, second, user = (str(UUID(int=index)) for index in range(1, 6))
     routes = workers._operator_routes(user, workers.EMAIL_A, source, msp=True)
     routes["/api/v1/self"][1]["privileges"] = [{"scope": "msp", "msp_id": workers.MSP_ID, "role": "read"}]
@@ -272,11 +274,15 @@ def test_menu_refuses_existing_template(operator: Mock, capsys: pytest.CaptureFi
     operator.close_all.assert_called_once_with()
 
 
-def test_login_refusal(operator: Mock, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("reason", ["private-failure", "timeout"])
+def test_login_refusal(operator: Mock, capsys: pytest.CaptureFixture[str], reason: str) -> None:
     """Do not echo a worker failure or start a preview on a refused login."""
-    operator.open.return_value = OpenedSession(False, "private-failure")
+    operator.open.return_value = OpenedSession(False, reason)
     with patch("builtins.input", side_effect=["1", "operator@example.com"]):
         assert main() != 0
     operator.status.assert_not_called()
-    assert "private-" not in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "private-" not in output
+    assert ("MSP login timed out" in output) == (reason == "timeout")
+    assert ("Check the cloud, account, and verification code" in output) == (reason != "timeout")
     operator.close_all.assert_called_once_with()

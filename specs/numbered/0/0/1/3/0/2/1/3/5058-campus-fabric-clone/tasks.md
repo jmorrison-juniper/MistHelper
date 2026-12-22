@@ -32,6 +32,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T047 [US1] Compare both device lists through the selected MSP in `src/interfaces/campus_clone/discovery/inventory_pages/resources/selection.py`. Test device and component choices, stale evidence, and cancellation in the CLI and portal. Keep selection separate from creation.
 - [X] T048 [US1] Report direct and derived template references at both sites in `src/interfaces/campus_clone/discovery/inventory_pages/resources/templates.py`. Test unavailable evidence, invalid replies, and both interfaces. Keep template discovery read only.
 - [X] T050 [US1] Keep optional campus and export dependencies outside the private login deadline. Check cold startup, device cancellation, and licensing exports in separate processes.
+- [X] T099 [US1] Defer the license history console and writers during worker startup. Report login timeouts. Verify login and license exports without longer deadlines. (#5559, #5566)
 - [X] T051 [US1] Compare reported device models by type in the CLI and Operations. Bind model evidence to the refreshed survey. Test missing models, changed inventories, and same-type mismatches.
 - [X] T052 [US1] Resolve site EVPN roles for selected switches in the private worker. Compare both sites without exposing MAC addresses. Refuse ambiguous members and changed device evidence.
 - [X] T053 [US1] Protect reported lab site EVPN pools and documented defaults during switch template review. Repeat the checks before and after submission. Test both address families and changed evidence.
@@ -111,6 +112,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T095 [US3] Allocate IPv4 and IPv6 in one review. Verify both pools and protection lists through the CLI, portal, and worker. (#5550)
 - [X] T096 [US3] Translate gateway DHCP relay hosts and protect lab relay hosts. Verify the order, modes, dependencies, and independent read. (#5552)
 - [X] T097 [US1] Verify a single derived source template without a direct assignment. Bind the origin to selection, review, and creation. (#5555)
+- [X] T098 [US2] Offer a separate switch review after a complete comparison of both templates and application policies. Keep the dependent gateway blocked. (#5560)
 - [X] T029 [US3] Report supported reference-design deviations without changing the source design in `src/interfaces/campus_clone/planning/`. Compare the explicit local AS, group hold time, and BFD multiplier for two IPv4 eBGP groups. Report absent evidence separately.
 
 ## Phase 6: User Story 4 - Inspect progress and results

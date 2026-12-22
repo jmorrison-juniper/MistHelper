@@ -97,6 +97,15 @@ The worker compares each translated service with the lab service list. It does n
 The comparison cannot rule out service groups or user tenants with the same names.
 A template that requires services has no creation button, even if all service settings match.
 
+For a separate switch review, select a switch and a gateway.
+Select **Fabric topology**, **Networks**, **Switch templates**, **Gateway templates**, and **Application policies**.
+Supply the lab pool and protected prefixes. Verify the service comparison and the blocked gateway message.
+Only a complete comparison with a standalone gateway can offer this separate review.
+Enter a new `lab-` name. Select **Review selected switch template**.
+The portal repeats the comparison. If a policy or service changes, repeat the selection.
+Check the original address map. Type `CONFIRM` only to create the unattached switch template.
+Cancellation creates nothing. No gateway, service, application policy, device, or EVPN topology changes.
+
 Select a source device of each requested template type. For a gateway review, the assigned template must have type `standalone`.
 Enter a new `lab-` name below the comparison. Select the review button for the selected templates.
 The portal repeats the comparison and checks the settings and map again. If they change, repeat the selection.

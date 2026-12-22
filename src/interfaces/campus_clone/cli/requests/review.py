@@ -40,6 +40,18 @@ class SelectedPlan:
     preview: LabPreview
     templates: tuple[AssignedTemplate, ...]
     evidence: SourceEvidence
+    blocked_gateway: AssignedTemplate | None = None  # The original gateway stays in the signed comparison.
+
+    def independent_switch(self) -> SelectedPlan | None:
+        """Limit a new review to one independent switch, never an existing approval."""
+        if len(self.templates) != 2:
+            return None
+        switch, gateway = self.templates
+        if switch.collection != "network_templates" or switch.services:
+            return None
+        if gateway.collection != "gateway_templates" or not gateway.services:
+            return None
+        return replace(self, templates=(switch,), blocked_gateway=gateway)
 
     def supported(self, devices: tuple[Device, ...]) -> bool:
         """Never substitute another family or silently omit a selected template."""
@@ -164,6 +176,9 @@ class SwitchDisplay:
     reference: str
     review: SwitchReview
     gateway: SwitchReview | None = None
+    gateway_blocked: bool = False
+
+    BLOCKED_GATEWAY = "Gateway template blocked. The switch review excludes the gateway, services, and policies."
 
     @classmethod
     def parse(cls, request: SwitchRequest, reply: object, *, paired: bool = False) -> SwitchDisplay:
@@ -269,6 +284,8 @@ class SwitchDisplay:
     def lines(self) -> tuple[str, ...]:
         """Show the shared address map once before the final warning."""
         lines = self._scope_lines()
+        if self.gateway_blocked:
+            lines = (self.BLOCKED_GATEWAY, *lines)
         if self.gateway is None:
             return (*lines, self.review.warning)
         return (

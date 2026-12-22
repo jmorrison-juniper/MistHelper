@@ -47,7 +47,7 @@ class LabServices:
         """Distinguish configuration equality from effective policy behavior."""
         return (
             *(f"Lab service {name}: {status}." for name, status in self.results),
-            "Preview only. A match does not verify service groups or user tenants. No service or template will change.",
+            "Gateway preview only. A match does not verify service groups or user tenants.",
         )
 
 
