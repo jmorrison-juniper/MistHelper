@@ -265,6 +265,10 @@ Keep only the referenced device network names and subnets in the routing evidenc
 Require the exact translated network name and subnet in the reachable fabric. Do not infer an inherited interface.
 Reject an invalid pair before the report. Repeat both projections before each selected template submission.
 
+For T087, validate DNS and NTP lists in the shared template schema.
+Translate literal addresses with the existing host map. Preserve search suffixes and explicit gateway override flags.
+Reserve each inherited lab server as a host. Do not resolve names or add an SDK method.
+
 For T086, collect explicit switch VRF loopback ranges before address allocation.
 Keep them separate from shared endpoint claims. Check paired templates, selected fabric ranges, and manual previews.
 Reuse the EVPN translation rules and the independent reverse map. Do not add a device operation.

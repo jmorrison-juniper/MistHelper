@@ -26,7 +26,7 @@ from src.interfaces.campus_clone.discovery.site.template_references import (
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.composition import AssignedTemplate
 from src.interfaces.campus_clone.planning.composition.names import TemplateNameConflict, TemplateNames
-from src.interfaces.campus_clone.planning.composition.services import ServiceDependencies
+from src.interfaces.campus_clone.planning.composition.services import ServiceDependencies, TemplateServers
 from src.interfaces.campus_clone.planning.composition.templates import TemplateFields
 from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsError
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields, StaticRoutes
@@ -149,12 +149,12 @@ class LabTemplates:
         allowed = (
             {"name", "networks", "port_usages"} if switch else {"name", "networks", "type", "router_id", "ip_configs"}
         )
-        allowed.update(("vrf_config", "vrf_instances"))
+        allowed.update(("vrf_config", "vrf_instances", *TemplateServers.LISTS, *TemplateServers.OVERRIDES))
         if "name" not in settings or set(settings) - allowed - StaticRoutes.FAMILIES.keys():
             raise ValueError("The lab template has unsupported settings.")
-        _, instances = TemplateFields.validate(settings, switch)
+        _, instances, servers = TemplateFields.validate(settings, switch)
         Record.check_derived(derived, settings)
-        return settings, instances.exclusions() | StaticRoutes.read(settings).exclusions()
+        return settings, instances.exclusions() | StaticRoutes.read(settings).exclusions() | servers.exclusions()
 
     @staticmethod
     def records(

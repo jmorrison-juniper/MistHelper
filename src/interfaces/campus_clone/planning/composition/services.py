@@ -1,4 +1,4 @@
-"""Resolve only explicit application services and network tenants in a template preview."""
+"""Resolve explicit template servers, application services, and network tenants."""
 
 from __future__ import annotations
 
@@ -8,13 +8,84 @@ import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from ipaddress import IPv4Address, IPv6Address
 
 from src.interfaces.campus_clone.planning.composition.names import TemplateNames
 from src.interfaces.campus_clone.planning.routing.gateway.policy import GatewayPolicyPlanner, GatewayPolicySchema
 from src.interfaces.campus_clone.planning.routing.gateway.schema import TemplateReferenceError
+from src.interfaces.campus_clone.planning.routing.network import NetworkFields, NetworkPreviewPlanner
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
 
 LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class TemplateServers:
+    """Keep explicit server references separate from the subnets that define the allocation."""
+
+    SERVERS = ("dns_servers", "ntp_servers")
+    LISTS = (*SERVERS, "dns_suffix")
+    OVERRIDES = ("dnsOverride", "ntpOverride")
+    hosts: tuple[tuple[str, tuple[IPv4Address | IPv6Address, ...]], ...]
+    suffixes: tuple[str, ...] | None
+    overrides: tuple[tuple[str, bool], ...]
+
+    @staticmethod
+    def _items(value: object) -> tuple[str, ...]:
+        """Retain the order and distinguish an empty list from an absent field."""
+        if not isinstance(value, list) or len(value) > 256 or not all(isinstance(item, str) for item in value):
+            raise ValueError("Check the DNS or NTP list and its size.")
+        return tuple(value)
+
+    @staticmethod
+    def _suffix(value: str) -> str:
+        """Accept ASCII domain labels without interpreting addresses or template expressions as domains."""
+        labels = value.split(".")
+        label = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+        if len(value) > 253 or labels[-1].isdigit() or not all(re.fullmatch(label, part) for part in labels):
+            raise ValueError("Check the DNS search suffix.")
+        return value
+
+    @classmethod
+    def read(cls, record: dict[str, object]) -> TemplateServers:
+        """Validate supplied literals without a DNS lookup or an inherited default."""
+        hosts = []
+        for key in cls.SERVERS:
+            if key in record:
+                values = cls._items(record[key])
+                hosts.append((key, tuple(NetworkFields.address(item, 6 if ":" in item else 4) for item in values)))
+        suffixes = None
+        if "dns_suffix" in record:
+            suffixes = tuple(map(cls._suffix, cls._items(record["dns_suffix"])))
+        overrides = []
+        for key in cls.OVERRIDES:
+            if key in record:
+                flag = record[key]
+                if not isinstance(flag, bool):
+                    raise ValueError("Check the gateway DNS and NTP override flags.")
+                overrides.append((key, flag))
+        return cls(tuple(hosts), suffixes, tuple(overrides))
+
+    def exclusions(self) -> set[str]:
+        """Protect lab server addresses without assuming the size of the server network."""
+        return {f"{address}/{address.max_prefixlen}" for _, hosts in self.hosts for address in hosts}
+
+    def translate(self, host: Callable[[str], str]) -> dict[str, object]:
+        """Map every server through the reviewed prefixes and retain the search order."""
+        LOGGER.info("Translating explicit template DNS and NTP settings.")
+        result: dict[str, object] = dict(self.overrides)
+        if self.suffixes is not None:
+            result["dns_suffix"] = list(self.suffixes)
+        for key, addresses in self.hosts:
+            translated = []
+            for address in addresses:
+                value = NetworkPreviewPlanner.translate_value(host, str(address))
+                if NetworkFields.address(value, address.version) == address:
+                    raise ValueError("The server address did not change.")
+                translated.append(value)
+            result[key] = translated
+        LOGGER.debug("Translated %d template DNS and NTP fields.", len(result))
+        return result
 
 
 class NamedRecords:
