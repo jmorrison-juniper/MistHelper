@@ -72,3 +72,27 @@ def test_empty_lab_counts_the_union_only_once() -> None:
         DeviceSurvey(scope, devices, (Device(first, "switch", east),))
     with pytest.raises(PreviewError, match="no devices"):
         DeviceSurvey(scope, (), ())
+
+
+def test_model_counts_do_not_substitute_a_different_type_or_an_unknown_model() -> None:
+    """Do not count an unselected source, a different type, or missing evidence as an exact match."""
+    msp, prod, west, lab, east = (str(UUID(int=index)) for index in range(1, 6))
+    scope = CampusScope(msp, SiteScope(prod, west), SiteScope(lab, east))
+    source = (
+        Device("one", "switch", west, "EX4400"),
+        Device("two", "switch", west, "EX4400"),
+        Device("three", "switch", west),
+        Device("four", "gateway", west, "SRX345"),
+    )
+    targets = (
+        Device("five", "switch", east, "EX4400"),
+        Device("six", "gateway", east, "EX4400"),
+        Device("seven", "switch", east),
+        Device("eight", "switch", east, "ex4400"),
+    )
+    request = DeviceRequest(west, ("one",), ("switch",))
+    lines = DeviceSurvey(scope, source, targets).report(request, ("routing",), {"routing": "Routing"})
+    assert "switch model EX4400: requested 2, lab 1" in lines
+    assert "switch model ex4400: requested 0, lab 1" in lines
+    assert "switch model unavailable: requested 1, lab 1. No match inferred." in lines
+    assert not any("SRX345" in line or "gateway model" in line for line in lines)

@@ -19,7 +19,7 @@ from src.mist.access.auth.operator.sessions.operator_sessions import OperatorSes
 from src.mist.access.auth.operator.sessions.session_store import OperatorSessionStore
 from src.mist.access.auth.operator.worker.campus import CampusChannel
 from src.mist.access.auth.operator.worker.worker import OperatorWorker
-from src.mist.access.auth.operator.worker.worker_client import WorkerClient
+from src.mist.access.auth.operator.worker.worker_client import REPO_ROOT, WorkerClient
 from tests.integration.campus_clone.resources import test_switch_staging as staging
 from tests.unit.mist_access_auth_operator.sessions import test_operator_sessions as workers
 
@@ -66,7 +66,14 @@ optional = {'src.mist.access.auth.operator.worker.campus.staging', 'src.foundati
             'src.operations.exporting.export.data_exporter', 'web_portal.services.data_browser'}
 print('startup:', sorted(optional.intersection(sys.modules)))
 """
-    child = subprocess.run([sys.executable, "-c", script], check=True, capture_output=True, text=True, timeout=60)
+    child = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=REPO_ROOT,  # Match the worker launch when CI installs dependencies without the editable project.
+        check=True,
+        stdout=subprocess.PIPE,
+        text=True,
+        timeout=60,
+    )
     assert child.stdout.strip().splitlines()[-1] == "startup: []"
 
 
@@ -203,6 +210,9 @@ def test_cli_device_request(tmp_path: Path, capsys: pytest.CaptureFixture[str], 
     else:
         assert "gateway: requested 1, lab 0, shortage 1" in output
         assert "switch: requested 1, lab 1, shortage 0" in output
+        assert "switch model EX4400-48P: requested 1, lab 0" in output
+        assert "switch model EX4100-48P: requested 0, lab 1" in output
+        assert "gateway model unavailable: requested 1, lab 0. No match inferred." in output
         assert "Routing, BGP, and BFD" in output and staging.OTHER in output
         assert f"Source switch template: direct {staging.FLOOR}. Derived: {staging.FLOOR}." in output
         assert f"Lab site template: direct missing. Derived: {staging.NEW}." in output

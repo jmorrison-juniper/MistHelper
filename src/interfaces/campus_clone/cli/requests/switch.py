@@ -181,10 +181,10 @@ class SwitchFlow:
             raise PreviewError("The device list exceeds 200 entries. No partial selection is available.")
         devices = []
         for row in rows:
-            record = SwitchCommand.fields(row, {"id", "type"})
+            record = SwitchCommand.fields(row, {"id", "type", "model"})
             identifier = CampusRequest.identifier(record["id"])
             kind = FieldRules.require_device_type("device type", record["type"])
-            devices.append(Device(identifier, kind, site.site_id))
+            devices.append(Device(identifier, kind, site.site_id, FieldRules.optional_model(record["model"])))
         return tuple(devices)
 
     def sites(self, msp: str, source: str, destination: str) -> DirectoryPage:

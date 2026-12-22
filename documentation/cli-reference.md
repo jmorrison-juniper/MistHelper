@@ -59,6 +59,10 @@ For the browser procedure, see [Web Portal](wiki/Web-Portal.md#campus-fabric-add
 The worker reads all device types at both sites. Each list must fit the 200-device limit.
 The worker checks both lists again before the report. If either list changes, repeat the selection.
 The report counts each selected device once and shows shortages by type.
+Compare the model rows even if the type counts match. Each row uses the exact model code that Mist reports.
+For example, one lab EX4100-48P satisfies the switch count but does not match a selected EX4400-48P.
+`unavailable` means Mist omitted the model or returned null. The report does not count an unknown model as a match.
+If a device model changes during selection, read both inventories again.
 Lab counts do not prove availability, model compatibility, or connectivity.
 The report does not copy settings or authorize a change. The switch template procedure is separate.
 

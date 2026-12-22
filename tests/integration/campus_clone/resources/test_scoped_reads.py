@@ -68,7 +68,7 @@ class Responses:
         ("msps", {}, {"id": MSP, "name": None}),
         ("organizations", {"msp_id": MSP}, {"id": ORG, "name": "Lab"}),
         ("sites", {"msp_id": MSP, "org_id": ORG}, {"id": SITE, "name": "West"}),
-        ("devices", SCOPE, {"id": DEVICE, "type": "gateway"}),
+        ("devices", SCOPE, {"id": DEVICE, "type": "gateway", "model": None}),
     ],
 )
 def test_only_projected_rows_cross_the_boundary(
@@ -79,6 +79,15 @@ def test_only_projected_rows_cross_the_boundary(
     source = Responses()
     assert source.run(name, args) == {"ok": True, "rows": [row]}
     assert not any(text in caplog.text for text in (MSP, USER, ORG, SITE, IDENTITY.email, "private-marker"))
+
+
+@pytest.mark.parametrize("model", [True, 1, "EX4400\n", " EX4400", "private-marker<script>", "A" * 65])
+def test_malformed_device_model_withholds_the_page(model: object, caplog: pytest.LogCaptureFixture) -> None:
+    """Reject unsafe model labels without exposing other device fields."""
+    source = Responses()
+    source.devices[0].update(model=model)
+    assert source.run("devices", SCOPE) == {"ok": False, "reason": "campus_read_failed"}
+    assert "private-marker" not in caplog.text
 
 
 @pytest.mark.parametrize(

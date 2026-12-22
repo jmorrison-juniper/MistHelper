@@ -7,11 +7,12 @@ from src.interfaces.campus_clone.discovery.site.devices.schema.constants import 
 
 @dataclass(frozen=True)
 class DeviceRecord:
-    """One device that the response listed. Only identifiers and the type are kept."""
+    """Keep only the site, device ID, type, and reported model code."""
 
     device_id: str  # Unique identifier of the device
     site_id: str  # Site identifier that the device entry reported, equal to the requested site
     device_type: str  # Device type that the entry reported, such as ap, switch, or gateway
+    model: str | None  # A missing model cannot establish an exact match.
 
 
 @dataclass(frozen=True)

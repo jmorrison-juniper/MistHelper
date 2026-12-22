@@ -68,10 +68,11 @@ class DeviceSurvey:
             f"MSP: {self.scope.msp}",
             f"Source organization: {source.org_id} / site: {source.site_id}",
             f"Lab organization: {lab.org_id} / site: {lab.site_id}",
-            *(f"Selected: {item.identifier} ({item.device_type})" for item in selected),
+            *(f"Selected: {item.label}" for item in selected),
             *(f"Requested: {labels[key]}" for key in components),
             *self._counts(selected),
-            "These counts do not verify models, availability, or connectivity.",
+            *self._models(selected),
+            "The model counts do not verify roles, port capacity, availability, or connectivity.",
             "This report does not copy settings, assign devices, or authorize changes.",
         ]
         LOGGER.debug("Compared %d devices for %d requested components.", len(selected), len(components))
@@ -84,4 +85,16 @@ class DeviceSurvey:
         return tuple(
             f"{kind}: requested {count}, lab {lab[kind]}, shortage {max(0, count - lab[kind])}"
             for kind, count in sorted(requested.items())
+        )
+
+    def _models(self, selected: tuple[Device, ...]) -> tuple[str, ...]:
+        """Show alternate lab models only for requested types. Never pair devices by position."""
+        types = {device.device_type for device in selected}
+        requested = Counter((device.device_type, device.model) for device in selected)
+        lab = Counter((device.device_type, device.model) for device in self.lab if device.device_type in types)
+        keys = sorted(requested.keys() | lab.keys(), key=lambda pair: (pair[0], pair[1] or ""))
+        return tuple(
+            f"{kind} model {model or 'unavailable'}: requested {requested[kind, model]}, lab {lab[kind, model]}"
+            + (". No match inferred." if model is None else "")
+            for kind, model in keys
         )

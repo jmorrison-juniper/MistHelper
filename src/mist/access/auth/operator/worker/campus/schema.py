@@ -48,16 +48,15 @@ class CampusRequest:
 
 @dataclass(frozen=True, repr=False)
 class CampusRows:
-    """Hold only selectable names or device types, not raw configuration."""
+    """Hold only selectable MSP, organization, or site names."""
 
     entries: tuple[tuple[str, str | None], ...]
 
-    def reply(self, name: str) -> dict[str, object]:
+    def reply(self) -> dict[str, object]:
         """Reject excess data instead of presenting a partial selection."""
         if len(self.entries) > 2000:
             raise ValueError("Too many campus choices.")
-        label = "type" if name == "devices" else "name"
-        rows = [{"id": identifier, label: text} for identifier, text in self.entries]
+        rows = [{"id": identifier, "name": text} for identifier, text in self.entries]
         if any(text is not None and len(text) > 256 for _, text in self.entries):
             raise ValueError("Campus label too long.")
         return self.bounded({"ok": True, "rows": rows})

@@ -54,7 +54,7 @@ The operator worker does not yet dispatch these commands. They are available onl
 | `msps` | None | `id`, `name` |
 | `organizations` | `msp_id` | `id`, `name` |
 | `sites` | `msp_id`, `org_id` | `id`, `name` |
-| `devices` | `msp_id`, `org_id`, `site_id` | `id`, `type` |
+| `devices` | `msp_id`, `org_id`, `site_id` | `id`, `type`, `model` |
 | `templates` | `msp_id`, `org_id`, `site_id` | `field`, `state`, `id`, `derived_ids` |
 
 The template reply reports `complete=false`. It preserves `missing`, `null`, and `present` for each direct reference.
@@ -190,6 +190,11 @@ Bind the browser form to the original login, both sites, and both inventories.
 Repeat both reads before the report. Reject a changed inventory, duplicate ID, unknown choice, or incomplete reply.
 Report each selected ID, requested component, lab count by selected type, and shortage.
 Counts do not prove model compatibility, availability, or safe attachment. Do not accept confirmation or submit changes here.
+
+Keep the optional model code from the same device page as the ID and type. Reject an invalid model code.
+Represent a missing or null model as unavailable. Never count it as a match, even against another unavailable model.
+Compare the exact model and type together. Report the selected source count and the lab count for each model.
+Bind this evidence to the original site pair and reject a change before the report. Do not infer an EVPN role.
 
 ### Template references in the device report
 

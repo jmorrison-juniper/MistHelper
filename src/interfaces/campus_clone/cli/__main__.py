@@ -107,7 +107,7 @@ class CampusConsole:
         directory.require_access()
         print("MSP access verified. Use one IP family. Separate entries with commas. An empty answer cancels.")
         print("Enter sites for preview labels, switch for an unattached lab template, or result for a saved status.")
-        print("Enter devices for a read-only comparison of source and lab device counts by type.")
+        print("Enter devices to compare source and lab device counts by type and model without changes.")
         sources = cls.ask("Source prefixes (1 to 32), sites, devices, switch, or result: ")
         if sources in ("devices", "switch", "result"):
             SwitchConsole.run(directory, sources, dry_run=dry_run)

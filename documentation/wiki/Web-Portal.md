@@ -65,6 +65,9 @@ This does not verify a common MSP, read site settings, or authorize a change.
 5. Select **Check both lists again and compare devices**.
 
 The report shows requested components and device shortages by type. It cannot authorize a change.
+Compare the reported model codes for each selected type. An equal switch count can hide a different model.
+`unavailable` means Mist did not supply the model. The report does not infer a device pair or a fabric role.
+If a model changes before the comparison, read both device lists again.
 Select **Switch templates** or **Gateway templates** to compare direct and derived template IDs at both sites.
 The report identifies differences without changing either site. It does not determine inheritance order.
 See [the device comparison limits](../cli-reference.md#compare-devices).

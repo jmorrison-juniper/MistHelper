@@ -16,11 +16,18 @@ class DeviceSelectionError(ValueError):
 
 @dataclass(frozen=True)
 class Device:
-    """Identify a device, its type, and its reported site."""
+    """Keep each optional model code with its original device and site."""
 
     identifier: str
     device_type: str
     site_id: str
+    model: str | None = None
+
+    @property
+    def label(self) -> str:
+        """Show the reported model before the operator chooses a device."""
+        model = f" / {self.model}" if self.model else ""
+        return f"{self.identifier} ({self.device_type}{model})"
 
 
 @dataclass(frozen=True)

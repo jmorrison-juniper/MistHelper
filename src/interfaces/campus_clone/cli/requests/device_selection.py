@@ -59,7 +59,7 @@ class DeviceSelectionCli:
             return DeviceSelectionOutcome(SelectionStatus.FAILED, "No source devices were found.")
         self._console.show("The device list is not a proven consistent snapshot.")
         for index, device in enumerate(devices, start=1):
-            self._console.show(f"{index}. {device.identifier} ({device.device_type})")
+            self._console.show(f"{index}. {device.label}")
         for _ in range(5):
             outcome = self._attempt(site_id, devices)
             if outcome is not None:
@@ -88,7 +88,7 @@ class DeviceSelectionCli:
             return None
         LOGGER.debug("Validated a selection of %d devices", len(selected))
         for device in selected:
-            self._console.show(f"Selected: {device.identifier} ({device.device_type})")
+            self._console.show(f"Selected: {device.label}")
         return DeviceSelectionOutcome(
             SelectionStatus.SELECTED, "Device selection recorded.", tuple(device.identifier for device in selected)
         )

@@ -155,12 +155,16 @@ worker. Its result remains incomplete and does not authorize writes.
 
 ## Implementation Sequence
 
+Use the read-only `model` from `listSiteDevices` for the device comparison.
+The `device_ap`, `device_gateway`, and `device_switch` schemas define this field in the Mist OpenAPI document.
+Compare counts by type and exact model without extra SDK requests. Do not use the counts to assign devices.
+
 1. Verify SDK signatures, authentication, resource schemas, dependency closure, destination mutation semantics, and available atomic create protection.
 2. Define immutable selection, evidence, address mapping, plan, approval, action, and result schemas. Fail on missing evidence.
 3. Implement source-only discovery and destination inventory with bounded reads. Record the provenance and freshness of each observation.
 4. Implement deterministic address mapping and dependency analysis. Reject unknown address-bearing fields and unverified external routes.
 5. Implement a read-only plan and both review interfaces. Do not expose an apply control until the write gates pass.
-   Read device IDs and types at both sites through the selected MSP. Compare the requested counts with lab counts by type.
+   Read device IDs, types, and optional models at both sites through the selected MSP. Compare counts by type and model.
    Use the same device resolver and component choices in both interfaces. Repeat the reads before the report.
    For a template request, read both sites through the private `templates` command after the device check.
    Separate direct assignments from derived references. Do not infer settings or attachment safety from identifiers.

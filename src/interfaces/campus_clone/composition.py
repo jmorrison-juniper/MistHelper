@@ -108,7 +108,9 @@ class ReadOnlyDeviceSelection:
             LOGGER.error("The source device inventory could not be read")
             self._console.show("The source device inventory could not be read. No selection was accepted.")
             return SelectionOutcome(status=SelectionStatus.FAILED, reason="Source device inventory is unavailable.")
-        devices = tuple(Device(record.device_id, record.device_type, record.site_id) for record in inventory.devices)
+        devices = tuple(
+            Device(record.device_id, record.device_type, record.site_id, record.model) for record in inventory.devices
+        )
         outcome = DeviceSelectionCli(self._console, DeviceSelector().resolve).run(
             selection.source_site.scope_id, devices
         )
