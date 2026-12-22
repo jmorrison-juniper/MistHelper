@@ -265,6 +265,12 @@ Keep only the referenced device network names and subnets in the routing evidenc
 Require the exact translated network name and subnet in the reachable fabric. Do not infer an inherited interface.
 Reject an invalid pair before the report. Repeat both projections before each selected template submission.
 
+For T081, classify source template failures only after the worker verifies the source assignment again.
+Use the same fixed diagnostic codes in selected comparisons and administrator reviews.
+Report a destination name conflict only after a complete inventory. Never return a name or an arbitrary field.
+Keep failed access checks generic. A refused replacement review invalidates the previous decision.
+Do not use review diagnostics to interpret an uncertain submission.
+
 For T080, validate the complete switch `port_usages` map before the private worker returns settings.
 Use the same schema for supplied settings, selected comparisons, direct reviews, and reverse verification.
 Keep local VLAN names, trunk order, and explicit Boolean settings. Do not assign ports or create an external dependency.

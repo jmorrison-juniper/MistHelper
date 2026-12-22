@@ -200,6 +200,12 @@ The review does not verify a live session or permit a Mist write.
 
 ## Private template review
 
+`PendingReview` holds the single-use reference and its review for one login.
+The command lock protects both the reference and the private snapshot. A failed replacement removes both.
+`TemplateRefusal` carries one fixed reason code. It contains no settings, identifier, or prior approval.
+Only a verified intersection of the proposal and a valid inventory produces `TemplateNameConflict`.
+An invalid inventory does not prove that the proposed name is in use.
+
 `SwitchRequest` binds one MSP, two different organizations and sites, a new `lab-` name, and the operator's address inputs.
 The required `family` selects `switch` or `gateway` for both review and result lookup.
 The worker and client use `network_templates` for switch maps and `gateway_templates` for gateway lists.

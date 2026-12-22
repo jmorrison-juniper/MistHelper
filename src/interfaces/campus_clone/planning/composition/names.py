@@ -10,6 +10,10 @@ from src.interfaces.campus_clone.planning.routing.schema import NetworkReference
 LOGGER = logging.getLogger(__name__)
 
 
+class TemplateNameConflict(TemplateReferenceError):
+    """Identify an actual intersection, not a failure to verify the inventory."""
+
+
 class TemplateNames:
     """Apply the same collision rule to supplied names and the worker's fresh inventory."""
 
@@ -34,7 +38,7 @@ class TemplateNames:
         LOGGER.info("Checking the proposed %s template names.", family)
         if cls._keys(proposed).intersection(cls._keys(existing)):
             LOGGER.error("A destination %s template name conflicts with the proposal.", family)
-            raise TemplateReferenceError(f"The destination already has a {family} template name in this plan.")
+            raise TemplateNameConflict(f"The destination already has a {family} template name in this plan.")
         LOGGER.debug("Checked %d proposals against %d template names.", len(proposed), len(existing))
 
     @classmethod

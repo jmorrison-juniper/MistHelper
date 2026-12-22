@@ -188,6 +188,14 @@ If the map also assigns `10.2.0.0/26` to `172.20.2.0/26`, `10.2.0.17/26` becomes
 The worker rejects dynamic template interfaces, external service references, management settings, tunnels, and extra commands.
 For a manual comparison without device discovery, use the supplied preview for a gateway pair or application policies.
 
+If the review stops, use the message to identify the failed check.
+The worker cannot copy `additional_config_cmds` or `switch_matching`. It does not discard those fields to continue.
+For `port_usages`, check the profile mode and the local VLAN references. Do not change production settings for a lab copy.
+For other unsupported settings, the message identifies the template type without private field names or values.
+If the destination name is in use, choose a unique `lab-` name. A paired review needs that name free in both collections.
+If the worker cannot verify access or inventory, it does not claim that the name is in use.
+A failed replacement review cancels the previous approval. Start a new review before confirmation.
+
 Enter `auto` to read up to 32 explicit source subnets from the assigned template.
 The worker allocates larger blocks first. It does not infer a subnet from a gateway, peer, or policy.
 If routing needs a range outside the template subnets, supply the full source list manually.

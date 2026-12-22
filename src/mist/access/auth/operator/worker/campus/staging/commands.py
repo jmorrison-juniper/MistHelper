@@ -9,7 +9,7 @@ from typing import Any
 
 from src.interfaces.campus_clone.domain.plan.source import SourceEvidence
 from src.interfaces.campus_clone.domain.selection import SiteScope
-from src.mist.access.auth.operator.worker.campus.schema import CampusRows
+from src.mist.access.auth.operator.worker.campus.schema import CampusRows, TemplateRefusal
 from src.mist.access.auth.operator.worker.campus.staging import READ_ERRORS, STORE_ERRORS, SwitchStaging
 from src.mist.access.auth.operator.worker.campus.staging.history import ReservedTemplate
 from src.mist.access.auth.operator.worker.campus.staging.schema import (
@@ -98,56 +98,20 @@ class SwitchCommand:
         return PairRequest(request) if name == "pair_review" else request
 
 
-class SwitchCommands:
-    """Keep one single-use reference per worker, never a process-wide review table."""
+class PendingReview:
+    """Keep the reference and the worker snapshot together under the command lock."""
 
     def __init__(self, staging: SwitchStaging) -> None:
         """Bind the reference and the pending review to the same login lifetime."""
         self._staging = staging
         self._pending: tuple[str, SwitchReview | PairedReview] | None = None
-        self._lock = Lock()
-        self._closed = False
 
-    def close(self) -> None:
-        """Invalidate the reference and remove the private snapshot at logout."""
-        with self._lock:
-            self._closed = True
-            self._pending = None
-            self._staging.discard()
+    def discard(self) -> None:
+        """Invalidate both copies when the caller abandons a review."""
+        self._pending = None
+        self._staging.discard()
 
-    def run(self, message: object) -> dict[str, object]:
-        """Consume a pending decision before dispatch and return only fixed errors."""
-        with self._lock:
-            if self._closed:
-                return {"ok": False, "reason": "worker_closed"}
-            try:
-                command = SwitchCommand.parse(message)
-            except ValueError:
-                self._pending = None
-                self._staging.discard()
-                LOGGER.error("Rejected a malformed template command.")
-                return {"ok": False, "reason": "invalid_switch_request"}
-            try:
-                if isinstance(command, Decision):
-                    reply = self._decide(command)
-                elif isinstance(command, (SwitchRequest, PairRequest)):
-                    reply = self._prepare(command)
-                else:
-                    status = self._staging.result(command)
-                    reply = {"ok": True, "status": status}
-                    if status == "unknown":
-                        reply["observation"] = self._staging.observe(command)
-                return reply
-            except ReservedTemplate:
-                LOGGER.error("A prior template submission requires inspection.")
-                return {"ok": False, "reason": "switch_reserved"}
-            except READ_ERRORS + STORE_ERRORS as error:
-                self._pending = None
-                self._staging.discard()
-                LOGGER.error("The template command failed with %s.", type(error).__name__)
-                return {"ok": False, "reason": "switch_unavailable"}
-
-    def _prepare(self, command: SwitchRequest | PairRequest) -> dict[str, object]:
+    def prepare(self, command: SwitchRequest | PairRequest) -> dict[str, object]:
         """Publish a reference only when the entire translated review fits in one reply."""
         self._pending = None
         review: SwitchReview | PairedReview
@@ -163,7 +127,7 @@ class SwitchCommands:
         self._pending = reference, review
         return reply
 
-    def _decide(self, command: Decision) -> dict[str, object]:
+    def decide(self, command: Decision) -> dict[str, object]:
         """A stale form, a cancellation, or a wrong answer cannot authorize a later request."""
         pending, self._pending = self._pending, None
         if pending is None or not command.matches(pending[0]):
@@ -177,3 +141,59 @@ class SwitchCommands:
         if isinstance(pending[1], PairedReview):
             return {"ok": True, **self._staging.apply_pair(pending[1], command.answer)}
         return {"ok": True, "status": self._staging.apply(pending[1], command.answer)}
+
+
+class SwitchCommands:
+    """Serialize commands for one login and exclude diagnostics from submission results."""
+
+    def __init__(self, staging: SwitchStaging) -> None:
+        """Give each login its own approval state."""
+        self._staging = staging
+        self._review = PendingReview(staging)
+        self._lock = Lock()
+        self._closed = False
+
+    def close(self) -> None:
+        """Invalidate the reference and remove the private snapshot at logout."""
+        with self._lock:
+            self._closed = True
+            self._review.discard()
+
+    def run(self, message: object) -> dict[str, object]:
+        """Discard stale state on malformed commands and unverified results."""
+        with self._lock:
+            if self._closed:
+                return {"ok": False, "reason": "worker_closed"}
+            try:
+                command = SwitchCommand.parse(message)
+            except ValueError:
+                self._review.discard()
+                LOGGER.error("Rejected a malformed template command.")
+                return {"ok": False, "reason": "invalid_switch_request"}
+            try:
+                return self._dispatch(command)
+            except READ_ERRORS + STORE_ERRORS as error:
+                self._review.discard()
+                LOGGER.error("The template command failed with %s.", type(error).__name__)
+                return {"ok": False, "reason": "switch_unavailable"}
+
+    def _dispatch(self, command: SwitchScope | Decision | PairRequest) -> dict[str, object]:
+        """Only a new review can return a specific reason for refusal."""
+        if isinstance(command, Decision):
+            return self._review.decide(command)
+        if isinstance(command, (SwitchRequest, PairRequest)):
+            try:
+                return self._review.prepare(command)
+            except ReservedTemplate:
+                self._review.discard()
+                LOGGER.error("A prior template submission requires inspection.")
+                return {"ok": False, "reason": "switch_reserved"}
+            except TemplateRefusal as refusal:
+                self._review.discard()
+                LOGGER.error("The template review failed the %s check.", refusal.reason)
+                return refusal.reply()
+        status = self._staging.result(command)
+        reply: dict[str, object] = {"ok": True, "status": status}
+        if status == "unknown":
+            reply["observation"] = self._staging.observe(command)
+        return reply

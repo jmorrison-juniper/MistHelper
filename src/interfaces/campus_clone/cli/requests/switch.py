@@ -36,7 +36,7 @@ from src.interfaces.campus_clone.planning.addressing.placement.preview import Pr
 from src.interfaces.campus_clone.planning.composition import AssignedTemplate
 from src.interfaces.campus_clone.planning.composition.networks import NetworkReport
 from src.interfaces.campus_clone.planning.composition.services import ServiceMatches
-from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows
+from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows, TemplateRefusal
 from src.mist.access.auth.operator.worker.campus.staging.commands import Decision, SwitchCommand
 from src.mist.access.auth.operator.worker.campus.staging.schema import SwitchRequest, SwitchScope
 
@@ -381,6 +381,8 @@ class SwitchFlow:
         message: dict[str, object] = {"op": "campus", "name": f"{family}_plan", "args": args}
         CampusRequest.parse(message)
         reply = self._send(message)
+        if guidance := TemplateRefusal.guidance(TemplateRefusal.code(reply), family, selected=True):
+            raise PreviewError(guidance)
         try:
             return evidence.assigned(reply, site, family)
         except (ValueError, TypeError, RecursionError):
@@ -513,21 +515,31 @@ class SwitchFlow:
         reply = self._send({"op": "campus_switch", "name": operation, "args": asdict(scope)})
         if not isinstance(scope, SwitchRequest):
             return SavedTemplate.describe(scope, reply)
-        if reply == {"ok": False, "reason": "switch_reserved"}:
+        reason = TemplateRefusal.code(reply)
+        if guidance := TemplateRefusal.guidance(reason, "pair" if paired else scope.family):
+            raise PreviewError(guidance)
+        if reason == "switch_reserved":
             raise PreviewError("A previous submission reserves this name. Check the saved result and the lab.")
-        if scope.allocation.evidence is not None and reply == {"ok": False, "reason": "switch_unavailable"}:
+        if reason == "switch_unavailable":
+            self._unverified_review(scope, paired)
+        return SwitchDisplay.parse(scope, reply, paired=paired)
+
+    @staticmethod
+    def _unverified_review(scope: SwitchRequest, paired: bool) -> None:
+        """Keep access and incomplete evidence failures separate from verified conflicts."""
+        if scope.allocation.evidence is not None:
             raise PreviewError("Cannot verify the selected source or lab settings. Repeat the device comparison.")
-        if paired and reply == {"ok": False, "reason": "switch_unavailable"}:
+        if paired:
             raise PreviewError(
                 "Check both source assignments, the standalone gateway, and both lab names. "
                 "Check the combined source ranges for overlaps and the lab pool for space."
             )
-        if reply == {"ok": False, "reason": "switch_unavailable"} and scope.family == "gateway":
+        if scope.family == "gateway":
             raise PreviewError(
                 "Cannot verify the gateway review. Check the MSP grant, direct standalone assignment, and lab name. "
                 "Check the pool, subnets, and routing references. External services are preview only."
             )
-        return SwitchDisplay.parse(scope, reply, paired=paired)
+        raise PreviewError("Cannot verify the switch review. Start a new review.")
 
     def decide(self, reference: str, answer: str) -> str:
         """Only the worker can resolve the reference or use its original settings."""

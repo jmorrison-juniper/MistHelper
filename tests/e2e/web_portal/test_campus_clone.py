@@ -86,6 +86,28 @@ def decision_fields(client: FlaskClient, operation: str = "review") -> dict[str,
     return {**proofs, **fields, "switch": "apply", "answer": "CONFIRM"}
 
 
+@pytest.mark.parametrize("case", ["profile", "matching", "conflict"])
+def test_refused_template_review(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str
+) -> None:
+    """Show the failed check without an approval form or private configuration."""
+    client, _ = operator_client
+    if case == "profile":
+        switch_cloud.detail["port_usages"] = {"private-marker": {"mode": "dynamic"}}
+        expected = b"source switch port_usages"
+    elif case == "matching":
+        switch_cloud.detail["switch_matching"] = {"rules": ["private-marker"]}
+        expected = b"source switch_matching"
+    else:
+        switch_cloud.target.append({"name": "LAB-Floor", "id": staging.OTHER, "org_id": staging.LAB})
+        expected = b"destination switch template name"
+    fields = {**switch_fields(), **form_proofs(client.get(PAGE).data)}
+    reply = client.post(PAGE, data=fields)
+    assert reply.status_code == 422 and expected in reply.data
+    assert b"private-marker" not in reply.data and b"campus-switch-apply" not in reply.data
+    switch_cloud.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("case", ["success", "cancel", "drift", "unknown", "incomplete"])
 def test_pair_decision(
     operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str, monkeypatch: pytest.MonkeyPatch
@@ -529,6 +551,24 @@ def test_comparison_without_review(
     assert (f"/api/v1/orgs/{staging.PROD}/gatewaytemplates/{staging.OTHER}" in switch_cloud.paths) == (
         case != "ids_only"
     )
+    switch_cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ["unsupported", "foreign", "contradiction"])
+def test_selected_template_refusal(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str
+) -> None:
+    """A source diagnostic requires the correct owner and matching derived evidence."""
+    client, _ = operator_client
+    switch_cloud.detail["switch_matching"] = {"rules": ["private-marker"]}
+    if case == "foreign":
+        switch_cloud.detail["org_id"] = staging.LAB
+    if case == "contradiction":
+        switch_cloud.derived[0]["networks"] = {}
+    reply = client.post(PAGE, data=selected_fields(client))
+    assert reply.status_code == 422 and b"private-marker" not in reply.data
+    assert (b"source switch_matching" in reply.data) == (case == "unsupported")
+    assert b"campus-selected-review" not in reply.data and b"campus-switch-apply" not in reply.data
     switch_cloud.session.mist_post.assert_not_called()
 
 

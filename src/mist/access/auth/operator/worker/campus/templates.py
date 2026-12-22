@@ -25,14 +25,48 @@ from src.interfaces.campus_clone.discovery.site.template_references import (
 )
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.composition import AssignedTemplate
-from src.interfaces.campus_clone.planning.composition.names import TemplateNames
+from src.interfaces.campus_clone.planning.composition.names import TemplateNameConflict, TemplateNames
 from src.interfaces.campus_clone.planning.composition.services import ServiceDependencies
 from src.interfaces.campus_clone.planning.composition.templates import TemplateFields
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields, StaticRoutes
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
-from src.mist.access.auth.operator.worker.campus.schema import AccessDenied, CampusRequest, CampusRows
+from src.mist.access.auth.operator.worker.campus.schema import AccessDenied, CampusRequest, CampusRows, TemplateRefusal
 
 LOGGER = logging.getLogger(__name__)
+
+
+class TemplateChecks:
+    """Identify blocked settings or names only after the owner and assignment checks."""
+
+    @staticmethod
+    def source(settings: dict[str, object], switch: bool) -> None:
+        """Keep private keys and parser exceptions outside the public failure."""
+        if "additional_config_cmds" in settings:
+            raise TemplateRefusal("source_commands")
+        if switch and "switch_matching" in settings:
+            raise TemplateRefusal("source_matching")
+        reason = "source_switch_fields" if switch else "source_gateway_fields"
+        try:
+            TemplateFields.validate(settings, switch)
+            if switch and "port_usages" in settings:
+                reason = "source_switch_profiles"  # A profile requires valid local VLAN references.
+            TemplateFields.networks(settings, switch)
+        except ValueError:
+            LOGGER.error("The source template failed the %s check.", reason)
+        else:
+            return
+        raise TemplateRefusal(reason)
+
+    @staticmethod
+    def destination(family: str, name: str, inventory: tuple[tuple[str, str], ...]) -> None:
+        """Withhold the inventory and the original exception on a name conflict."""
+        try:
+            TemplateNames.require_free(family, (name,), [existing for _, existing in inventory])
+        except TemplateNameConflict:
+            LOGGER.error("The destination %s template name is in use.", family)
+        else:
+            return
+        raise TemplateRefusal(f"destination_{family}_name")
 
 
 class Record:
@@ -244,9 +278,10 @@ class TemplateReads:
         if services and self._settings(request, initial)[2] != projection:
             raise AccessDenied
         collection = "network_templates" if request.name == "switch_plan" else "gateway_templates"
-        plan = AssignedTemplate.checked(identifier, collection, settings, services)
         if self._references(*request.scope) != initial:
             raise AccessDenied
+        TemplateChecks.source(settings, request.name == "switch_plan")
+        plan = AssignedTemplate.checked(identifier, collection, settings, services)
         return request.site_report(
             {"id": identifier, "collection": plan.collection, "settings": plan.record(), "services": services}
         )

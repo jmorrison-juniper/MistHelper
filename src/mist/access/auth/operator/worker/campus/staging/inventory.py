@@ -39,7 +39,7 @@ from src.mist.access.auth.operator.worker.campus.staging.schema import (
     SwitchReview,
     SwitchScope,
 )
-from src.mist.access.auth.operator.worker.campus.templates import LabTemplates, Record
+from src.mist.access.auth.operator.worker.campus.templates import LabTemplates, Record, TemplateChecks
 
 LOGGER = logging.getLogger(__name__)
 
@@ -117,13 +117,17 @@ class SourceTemplate:
             return ()
         return TemplateFields.prefixes(Record.settings(self.original), switch=self.request.family == "switch")
 
-    def allocation(self, peer_prefixes: tuple[str, ...]) -> Allocation:
-        """Preserve the original request even when both templates contribute different subnets."""
+    def allocation(self, peer: SourceTemplate | tuple[str, ...]) -> tuple[Allocation, tuple[str, ...]]:
+        """Check both sources after authorization, before automatic allocation reads either prefix list."""
+        TemplateChecks.source(Record.settings(self.original), self.request.family == "switch")
+        if isinstance(peer, SourceTemplate):
+            TemplateChecks.source(Record.settings(peer.original), peer.request.family == "switch")
+            peer = peer.prefixes()
         inputs = self.request.allocation
         if inputs.sources != "auto":
-            return inputs
-        prefixes = TemplateSubnets.combine(self.prefixes(), peer_prefixes)
-        return replace(inputs, sources=",".join(prefixes))
+            return inputs, peer
+        prefixes = TemplateSubnets.combine(self.prefixes(), peer)
+        return replace(inputs, sources=",".join(prefixes)), peer
 
 
 @dataclass(frozen=True, repr=False)
@@ -219,20 +223,21 @@ class Inventory:
         )
 
     def collect(
-        self, source: SourceTemplate, require_free: Callable[[SwitchRequest], None], peer_prefixes: tuple[str, ...] = ()
+        self,
+        source: SourceTemplate,
+        require_free: Callable[[SwitchRequest], None],
+        peer: SourceTemplate | tuple[str, ...] = (),
     ) -> Snapshot:
         """Repeat the same reads for operator review and for the final preflight."""
         request = source.request
-        inputs = source.allocation(peer_prefixes)
-        destination, assignment = self.site(request.msp, request.destination)
-        self.grants.current(admin_msp=request.msp)
-        require_free(request)  # An ambiguous inventory must not hide an unresolved submission.
+        destination, assignment = self._review_target(request, require_free)
+        inputs, peer_prefixes = source.allocation(peer)
         lab = self.lab_evidence(request, assignment)
         preview = LabNetworks.preview(inputs, lab.exclusions)
         body = self.translate(source.original, request, preview)
         inventory = self.targets(request)
         lab.require_membership(request.family, inventory)
-        TemplateNames.require_free(request.family, (request.name,), [name for _, name in inventory])
+        TemplateChecks.destination(request.family, request.name, inventory)
         return Snapshot(
             SwitchReview(request, source.source, destination, source.template, preview.prefixes, body, lab.exclusions),
             json.dumps(source.original, sort_keys=True, allow_nan=False),
@@ -242,6 +247,15 @@ class Inventory:
             lab,
             peer_prefixes,
         )
+
+    def _review_target(
+        self, request: SwitchRequest, require_free: Callable[[SwitchRequest], None]
+    ) -> tuple[tuple[str, str], SiteTemplateReferences]:
+        """Check authority and prior submissions before releasing a source diagnostic."""
+        target = self.site(request.msp, request.destination)
+        self.grants.current(admin_msp=request.msp)
+        require_free(request)
+        return target
 
     def verify_comparison(self, request: SwitchRequest) -> None:
         """Repeat only fixed source reads before the final destination checks."""

@@ -37,6 +37,8 @@ from src.operations.execution.firmware_policy.recovery.backup import BackupAcces
 from src.mist.access.auth.operator.worker import worker
 folder = Path(sys.argv[1])
 cloud = CampusTransport()
+if sys.argv[2:] == ["invalid-profile"]:
+    cloud.detail["port_usages"] = {"private-marker": {"mode": "dynamic"}}
 if sys.argv[2:] == ["profiles"]:
     profiles = {"floor-link": {"mode": "trunk", "networks": ["users"]}}
     cloud.detail["port_usages"] = profiles
@@ -65,7 +67,7 @@ BackupAccess.windows_document = Mock(return_value={
     "current": owner, "owner": owner, "null_dacl": False, "rules": [{"sid": owner, "allowed": True, "rights": 1}]
 })
 def send(line):
-    corrupt = len(sys.argv) == 3 and sys.argv[2] != "profiles"
+    corrupt = len(sys.argv) == 3 and sys.argv[2] not in {"profiles", "invalid-profile"}
     if corrupt and cloud.session.mist_post.called and json.loads(line).get("status") == "created":
         line = sys.argv[2]
     print(line, file=out, flush=True)
@@ -329,6 +331,27 @@ def test_cli_device_request(tmp_path: Path, capsys: pytest.CaptureFixture[str], 
         assert "Lab site topologies: 0. Unmatched members: 0." in output
         assert "0200000000ab" not in output and "02:00:00:00:00:AB" not in output
     assert not (tmp_path / "operator_exports" / ".campus").exists()
+
+
+def test_cli_refused_profile(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Return a safe correction from a private selected comparison, not the profile name."""
+
+    def client(identifier: str, _email: str, directory: Path) -> WorkerClient:
+        """Run the production worker with a synthetic unsupported profile."""
+        command = [sys.executable, "-c", CHILD, str(directory), "invalid-profile"]
+        return WorkerClient(identifier, command=command, export_directory=directory)
+
+    service = OperatorSessionService(OperatorSessionStore(), client, tmp_path)
+    with (
+        patch.object(CampusConsole, "service", return_value=service),
+        patch("getpass.getpass", side_effect=[workers.GOOD_PASSWORD, ""]),
+        patch("builtins.input", side_effect=selected_prompts("1,3,5")),
+        patch.object(InputUtils, "_terminal_line") as terminal,
+    ):
+        assert main() == 1
+    output = capsys.readouterr().out
+    assert "source switch port_usages" in output and "private-marker" not in output
+    terminal.assert_not_called()
 
 
 def profile_client(identifier: str, _email: str, directory: Path) -> WorkerClient:

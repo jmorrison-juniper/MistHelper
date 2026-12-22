@@ -81,6 +81,15 @@ It rejects unknown fields and does not establish a safe destination or authorize
 7. Add another lab service named `TOOLS`. Verify `Lab service tools: ambiguous.`
 8. Remove `tools` from the simulated source organization. Verify that neither interface shows a partial plan.
 
+### Check a refused review
+
+Use a synthetic source switch with a dynamic port profile. Compare the switch template in both interfaces.
+Verify that each message identifies `port_usages` without the profile name. The portal must return HTTP 422 without an approval form.
+Start a valid review. Add a destination gateway template named `LAB-Floor` to the test inventory.
+Request a pair named `lab-floor`. Verify that the message identifies the gateway name conflict.
+Submit the original reference to the synthetic worker. Expect a stale review and no creation request.
+Repeat with two unrelated destination names that differ only in case. Do not expect a claim that `lab-floor` exists.
+
 ### Check switch port profiles
 
 1. Use the synthetic switch template with `users` on VLAN 40 and `voice` on VLAN 60.
