@@ -1102,3 +1102,27 @@ The quickstart command passed 408 tests with two existing pytest deprecation war
 The earlier focused run passed 159 tests before the ambiguity regression was added.
 Re-run focused tests and all applicable style, type, link, STE, and test-quality gates after the final edits.
 Do not treat these local results as hosted CI or source acceptance.
+
+### Exact-head readiness validation
+
+Head `6bc2f7335` is on branch `jmorrison-juniper-4200-migrate-mistwanperformance`, with `origin/main` at `2e2fd322e`.
+The worktree had no changes before these commands ran. These commands changed no tracked file.
+Candidate commits `07b7751fb9e6` and `d77a900f9ec4` are not ancestors of this head, so earlier candidate counts do not establish it.
+
+| Command | Result |
+| --- | --- |
+| `check-prerequisites.ps1 -Json -RequireSpec -RequireTasks -IncludeTasks` with `SPECIFY_FEATURE_DIRECTORY` set to this record | Exit 0. The feature resolved. The feature pointer hash is unchanged. |
+| `setup-plan.ps1 -Json` with the same explicit directory | Exit 0. The existing plan was kept. The plan hash is unchanged. |
+| `speckit-analyze` on spec, plan, tasks, constitution, and data model | Executed read-only. Findings were reported and no document changed during the analysis. |
+| `speckit-task-audit` on an isolated copy of this record | Examined 1 record, 1 task file, and 66 markers: 43 checked, 23 unchecked, 0 malformed. |
+| `markdown-link-check` on the four changed feature records | Examined 4 files and found 0 broken links. |
+| `ste-linter --config .ste-linter.toml --min-score 80 --quiet` on the same four files | Exit 0. |
+| `pytest tests/guardrails/test_process_folder_structure.py tests/guardrails/local_test_quality_loop/test_guidance.py::TestLiveGuides` | 12 passed. |
+| `ruff check src/interfaces/wan_performance tests/unit/wan_performance` | All checks passed. |
+| `black --check src/interfaces/wan_performance tests/unit/wan_performance` | 43 files unchanged. |
+| `git diff --check` | Exit 0. |
+| `pytest` on the seven quickstart paths, with `WAN_BACKGROUND_REFRESH=false` | 695 passed, 2 warnings. |
+
+The hosted exact-head CI and parent review remain open for the publication task.
+The owner acceptance task remains open.
+The source inventory, metric/history/SLE/refresh contract, and visual rights checklist items remain open.
