@@ -2116,6 +2116,42 @@ def test_lab_interface_drift_blocks_creation(tmp_path: Path, kind: str) -> None:
     cloud.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize("location", ["site", "device", "management"])
+def test_lab_server_preflight(tmp_path: Path, location: str) -> None:
+    """Protect the lab server before review and block a new host in the same subnet."""
+    cloud = Cloud(tmp_path)
+    hosts = ["172.20.1.53"]
+    if location == "site":
+        cloud.lab_settings["dns_servers"] = hosts
+    elif location == "device":
+        cloud.devices[EAST][0]["ntp_servers"] = hosts
+    else:
+        cloud.devices[EAST][0]["ip_config"] = {"dns": hosts}
+    review = cloud.staging.prepare(replace(REQUEST, family="gateway"))
+    assert review.prefixes == ((POOL.sources, "172.20.2.0/24"),)
+    assert review.exclusions == ("172.20.1.53/32",)
+    hosts[0] = "172.20.1.54"
+    assert cloud.staging.apply(review, "CONFIRM") == "blocked"
+    cloud.session.mist_post.assert_not_called()
+
+
+def test_lab_site_server_after_submission(tmp_path: Path) -> None:
+    """A site server change outside the pool also prevents a verified result."""
+    cloud = Cloud(tmp_path)
+    review = cloud.staging.prepare(REQUEST)
+
+    def create(uri: str, body: dict[str, object]) -> SimpleNamespace:
+        """Add a server between submission and verification."""
+        reply = cloud.create(uri, body)
+        cloud.lab_settings["ntp_servers"] = ["192.0.2.123"]
+        return reply
+
+    cloud.session.mist_post.side_effect = create
+    assert cloud.staging.apply(review, "CONFIRM") == "unknown"
+    assert Cloud(tmp_path).staging.result(REQUEST) == "unknown"
+    cloud.session.mist_post.assert_called_once_with(uri=DESTINATION, body=TRANSLATED)
+
+
 def test_lab_management_drift_blocks_creation(tmp_path: Path) -> None:
     """An unselected lab switch still owns its management subnet during a gateway review."""
     cloud = Cloud(tmp_path)

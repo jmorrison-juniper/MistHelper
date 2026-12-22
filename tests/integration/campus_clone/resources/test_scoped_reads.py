@@ -121,6 +121,52 @@ def test_lab_device_route_projection(
     lab.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "case", ["valid", "site", "org", "missing", "invalid", "proxy", "next", "403", "503", "revoked"]
+)
+def test_lab_site_servers(inherited_lab: cloud.CampusTransport, case: str, caplog: pytest.LogCaptureFixture) -> None:
+    """Never release a partial device set if the site settings or final access check fails."""
+    lab = inherited_lab
+    lab.devices[cloud.EAST][0]["ntp_servers"] = ["192.0.2.123"]
+    lab.lab_settings.update(dns_servers=["172.20.1.53"], ntp_servers=["fd00::123"], notes="PRIVATE-LAB")
+    args = {"msp_id": cloud.MSP, "org_id": cloud.LAB, "site_id": cloud.EAST}
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Change only the site settings response or the grant immediately after the read."""
+        result = lab.read(uri, query)
+        if uri.endswith("/setting"):
+            change_site_settings(result, lab, case)
+        return result
+
+    lab.session.mist_get.side_effect = read
+    with caplog.at_level(logging.DEBUG):
+        reply = CampusReads(lab.session, lab.identity).run(
+            {"op": "campus", "name": "management_prefixes", "args": args}
+        )
+    if case == "valid":
+        assert reply["prefixes"] == ["172.20.1.53/32", "192.0.2.123/32", "fd00::123/128"]
+    else:
+        assert reply["ok"] is False and "prefixes" not in reply
+    assert "PRIVATE-LAB" not in str(reply) and "PRIVATE-LAB" not in caplog.text
+    assert "172.20.1.53" not in caplog.text
+    lab.session.mist_post.assert_not_called()
+
+
+def change_site_settings(result: SimpleNamespace, lab: cloud.CampusTransport, case: str) -> None:
+    """Distinguish a failed read from an empty list or a change of owner."""
+    if case in ("site", "org"):
+        result.data[case + "_id"] = cloud.OTHER
+    if case == "missing":
+        del result.data["site_id"]
+    if case == "invalid":
+        result.data["ntp_servers"] = ["PRIVATE-LAB"]
+    if case == "revoked":
+        lab.grant["msp_id"] = cloud.OTHER
+    result.status_code = int(case) if case in ("403", "503") else 200
+    result.proxy_error = case == "proxy"
+    result.next = "next" if case == "next" else None
+
+
 @pytest.mark.parametrize("case", ["valid", "foreign", "revoked", "proxy", "paging", "malformed"])
 def test_lab_management_projection(
     inherited_lab: cloud.CampusTransport, case: str, caplog: pytest.LogCaptureFixture

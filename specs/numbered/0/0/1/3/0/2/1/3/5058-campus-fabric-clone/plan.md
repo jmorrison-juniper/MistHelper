@@ -265,6 +265,10 @@ Keep only the referenced device network names and subnets in the routing evidenc
 Require the exact translated network name and subnet in the reachable fabric. Do not infer an inherited interface.
 Reject an invalid pair before the report. Repeat both projections before each selected template submission.
 
+For T088, read the selected lab site settings in the private management inventory.
+Verify the owner and access before and after the read. Combine the site and device server addresses with the management ranges.
+Reuse the same evidence for comparison, review, final checks, and verification.
+
 For T087, validate DNS and NTP lists in the shared template schema.
 Translate literal addresses with the existing host map. Preserve search suffixes and explicit gateway override flags.
 Reserve each inherited lab server as a host. Do not resolve names or add an SDK method.

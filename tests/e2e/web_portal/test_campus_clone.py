@@ -451,6 +451,24 @@ def test_organization_fabric_moves_selected_map(
     switch_cloud.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize("server", ["172.20.1.53", "private-site.invalid"])
+def test_selected_site_servers(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, server: str
+) -> None:
+    """Use the site exclusion in the comparison or explain why no review is available."""
+    client, _ = operator_client
+    switch_cloud.lab_settings.update(dns_servers=[server], notes="PRIVATE-SITE")
+    response = client.post(PAGE, data=selected_fields(client))
+    assert b"PRIVATE-SITE" not in response.data and server.encode() not in response.data
+    if server == "172.20.1.53":
+        assert response.status_code == 200 and b"172.20.2.9" in response.data
+        assert b"Lab interface, route, VRF, DNS, and NTP prefixes checked: 1." in response.data
+    else:
+        assert response.status_code == 422 and b"DNS and NTP" in response.data
+        assert b"campus-selected-review" not in response.data
+    switch_cloud.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("interface", ["oob_ip_config", "other_ip_configs", "ip_configs"])
 def test_lab_management_moves_fabric_map(
     operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, interface: str
@@ -466,7 +484,7 @@ def test_lab_management_moves_fabric_map(
     fields = selected_fields(client)
     response = client.post(PAGE, data=fields)
     assert response.status_code == 200 and b"172.20.1.77" not in response.data
-    assert b"Lab device interface, route, and VRF prefixes checked: 1." in response.data
+    assert b"Lab interface, route, VRF, DNS, and NTP prefixes checked: 1." in response.data
     assert b"private-transit" not in response.data
     assert b"172.20.2.9" in response.data and b"172.20.3.0/24" in response.data
     proof = re.findall(rb'name="selection_proof" value="([^"]+)"', response.data)[0].decode()

@@ -282,6 +282,10 @@ Only a transition from `blocked` to `unknown` can reserve a name. A lookup never
 
 ## Template servers
 
+The management inventory adds site and device server hosts to its immutable set of exclusions.
+Order and duplicates do not change a protected set. Preserve the ordered values only for templates that the operator wants to copy.
+Keep unrelated site fields and device identifiers outside this evidence.
+
 `TemplateServers` stores immutable ordered values for each supplied list and each gateway override.
 Server addresses retain their family and offset. Search suffixes retain their spelling.
 The lab uses `/32` or `/128` host exclusions. A server reference does not establish the size of a source network.

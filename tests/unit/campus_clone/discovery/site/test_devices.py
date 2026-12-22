@@ -163,6 +163,29 @@ def test_management_requires_verified_interface(device: dict[str, object]) -> No
         ManagementRanges.collect(device)
 
 
+@pytest.mark.parametrize("kind", ["ap", "switch", "gateway"])
+def test_lab_device_servers(kind: str) -> None:
+    """Protect server hosts even outside the static interface network."""
+    device: dict[str, object] = {"type": kind, "ntp_servers": ["fd00::123", "fd00::123"]}
+    expected = {"fd00::123/128"}
+    if kind != "ap":
+        device["dns_servers"] = ["192.0.2.53"]
+        expected.add("192.0.2.53/32")
+    if kind != "gateway":
+        device["ip_config"] = {"ip": "198.51.100.1", "netmask": "24", "dns": ["192.0.2.54"]}
+        expected.update(("198.51.100.0/24", "192.0.2.54/32"))
+    assert ManagementRanges.collect(device) == expected
+
+
+@pytest.mark.parametrize(
+    "settings", [{"dns_servers": None}, {"ntp_servers": ["clock.invalid"]}, {"ip_config": {"dns": [1]}}]
+)
+def test_lab_device_server_refusal(settings: dict[str, object]) -> None:
+    """Do not discard invalid server evidence when other lists are valid."""
+    with pytest.raises(ValueError):
+        ManagementRanges.collect({"type": "switch", **settings})
+
+
 def test_lab_network_interfaces() -> None:
     """Protect dual-stack interfaces and all gateway secondary subnets, not only the primary host."""
     static = {"ip": "192.0.2.3", "netmask": "/24", "ip6": "fd00::2", "netmask6": "64"}

@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from ipaddress import IPv4Network, IPv6Network
 
 from src.interfaces.campus_clone.domain.addressing.secondary import SecondaryAddresses
+from src.interfaces.campus_clone.planning.composition.services import TemplateServers
 from src.interfaces.campus_clone.planning.evpn_options import VrfLoopbacks
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields, StaticRoutes
 from src.interfaces.campus_clone.planning.routing.network_source import AggregateRoutes
@@ -41,6 +42,23 @@ class DeviceRoutes:
         return prefixes
 
 
+class ServerRanges:
+    """Project only literal DNS and NTP hosts from private lab settings."""
+
+    @staticmethod
+    def collect(record: Mapping[str, object]) -> set[str]:
+        """Do not interpret unrelated site settings as template fields."""
+        servers = {key: record[key] for key in TemplateServers.SERVERS if key in record}
+        return TemplateServers.read(servers).exclusions()
+
+    @staticmethod
+    def interface(settings: Mapping[str, object]) -> set[str]:
+        """Reserve management DNS hosts even when they override the global list."""
+        if "dns" not in settings:
+            return set()
+        return TemplateServers.read({"dns_servers": settings["dns"]}).exclusions()
+
+
 class ManagementRanges:
     """Protect management and named network interfaces from reuse in the lab."""
 
@@ -48,7 +66,7 @@ class ManagementRanges:
     def collect(cls, device: Mapping[str, object]) -> set[str]:
         """Keep in-band, out-of-band, and second-node assignments separate."""
         kind = device.get("type")
-        prefixes = NamedInterfaces.collect(device)
+        prefixes = NamedInterfaces.collect(device) | ServerRanges.collect(device)
         for field in ("ip_config", "oob_ip_config"):
             if field not in device:
                 continue
@@ -111,7 +129,7 @@ class InterfaceRanges:
     @classmethod
     def collect(cls, settings: dict[str, object], *, ipv6: bool) -> set[str]:
         """Reject IPv6 evidence on an interface without a documented IPv6 field."""
-        prefixes = cls._family(settings, "")
+        prefixes = cls._family(settings, "") | ServerRanges.interface(settings)
         if ipv6:
             prefixes.update(cls._family(settings, "6"))
         elif settings.keys() & {"type6", "ip6", "netmask6", "gateway6"}:
