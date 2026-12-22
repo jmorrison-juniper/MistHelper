@@ -76,6 +76,8 @@ class CampusConsole:
         print("Checking the MSP account in a separate process.")
         opened = service.open(email, password, code or None, clouds[int(choice) - 1]["host"])
         if not opened.ok or not opened.token:
+            if opened.reason == "timeout":  # A late worker reply does not prove that the credentials failed.
+                raise PreviewError("The MSP login timed out. Start a new login. No clone action started.")
             raise PreviewError("Mist did not verify MSP access. Check the cloud, account, and verification code.")
         return opened.token
 

@@ -334,6 +334,13 @@ The reply binds the scope and exact ordered pairs to one status per service.
 `matching` requires identical settings. All other settings give `different`.
 The worker never returns lab settings. A missing or invalid observation cannot establish a match or permit a change.
 
+For an explicit application policy comparison with both templates, keep the complete signed comparison and address map.
+Require a selected switch and gateway, a standalone gateway template, and a complete service report.
+When only the gateway depends on services, offer a separate review for the independent switch.
+Repeat the comparison before review. Reject changes to either template, the service report, or the original choices.
+Display the blocked gateway before the switch decision. Require exact `CONFIRM` for the single switch action.
+Do not submit services, policies, or the gateway. Do not convert an existing paired review to a switch review.
+
 ### Automatic switch source prefixes
 
 Only `campus_switch` review accepts `auto` in `allocation.sources`. Keep the original request in the review.

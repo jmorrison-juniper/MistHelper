@@ -648,6 +648,74 @@ def test_lab_service_comparison(
     switch_cloud.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "case",
+    ["confirm", "cancel", "policy", "service", "origin", "lab", "proof", "device", "spoke", "missing", "routing"],
+)
+def test_independent_switch_review(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str
+) -> None:
+    """Never convert a blocked gateway into a paired approval or ignore changed policy evidence."""
+    client, _ = operator_client
+    switch_cloud.application_policy()
+    fields = selected_fields(client)
+    components = ["fabric_topology", "networks", "switch_templates", "gateway_templates", "application_policies"]
+    fields["component"] = [*components, "routing"] if case == "routing" else components
+    if case == "device":
+        del fields["device_type"]
+    if case == "spoke":
+        switch_cloud.gateway["type"] = "spoke"
+    if case == "missing":
+        switch_cloud.services.clear()
+    page = client.post(PAGE, data=fields)
+    switch_cloud.session.mist_post.assert_not_called()
+    if case in ("device", "spoke", "missing", "routing"):
+        assert page.status_code == (422 if case == "missing" else 200)
+        assert b"selection_proof" not in page.data and b"campus-selected-review" not in page.data
+        return
+    assert page.status_code == 200 and b"Review selected switch template" in page.data
+    assert b"Gateway template blocked" in page.data and b"No service or template will change." not in page.data
+    assert b"172.20.1.64/26" in page.data and page.data.index(b"deny") < page.data.index(b"allow")
+    fields.update(switch="selected_review", name="lab-floor")
+    fields["selection_proof"] = re.findall(rb'name="selection_proof" value="([^"]+)"', page.data)[0].decode()
+    check_independent_decision(client, switch_cloud, fields, case)
+
+
+def check_independent_decision(client: FlaskClient, cloud: staging.Cloud, fields: dict[str, object], case: str) -> None:
+    """Confirm the exact single body and prove the signed comparison still includes the gateway."""
+    if case == "policy":
+        cloud.gateway["service_policies"][0]["action"] = "allow"
+    if case == "service":
+        cloud.services[0]["apps"] = ["skype"]
+    if case == "origin":
+        cloud.source_site["gatewaytemplate_id"] = cloud.source_sites[0]["gatewaytemplate_id"] = None
+        cloud.source_gateways = [{**cloud.gateway, "site_id": staging.WEST}]
+    if case == "lab":
+        cloud.lab_services.append({**cloud.services[2], "org_id": staging.LAB, "addresses": ["172.20.1.64/26"]})
+    if case == "proof":
+        fields["selection_proof"] = "0" * 64
+    review = client.post(PAGE, data=fields)
+    cloud.session.mist_post.assert_not_called()
+    if case in ("policy", "service", "origin", "lab", "proof"):
+        assert review.status_code == 422 and b"campus-switch-apply" not in review.data
+        return
+    assert review.status_code == 200 and b"Gateway template blocked" in review.data
+    assert b"Create one unattached switch template: lab-floor" in review.data
+    assert b"service_policies" not in review.data and b"Create two unattached templates" not in review.data
+    decision = form_proofs(client.get(PAGE).data)
+    for key in ("reference", "review_proof"):
+        decision[key] = re.findall(rf'name="{key}" value="([^"]+)"'.encode(), review.data)[0].decode()
+    answer = "CONFIRM" if case == "confirm" else "confirm"
+    response = client.post(PAGE, data={**decision, "switch": "apply", "answer": answer})
+    assert response.status_code == 200 and cloud.gateways == []
+    if case == "confirm":
+        assert b"Created and verified one unattached template" in response.data
+        cloud.session.mist_post.assert_called_once_with(uri=staging.DESTINATION, body=staging.TRANSLATED)
+    else:
+        assert b"Canceled" in response.data
+        cloud.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("case", ["translated", "unmapped", "missing", "private", "tenant"])
 def test_selected_gateway_services(
     operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str

@@ -22,17 +22,16 @@ from src.mist.access.auth.operator.worker.campus import CampusChannel
 from src.mist.access.auth.operator.worker.worker import OperatorWorker
 from src.mist.access.auth.operator.worker.worker_client import REPO_ROOT, WorkerClient
 from tests.integration.campus_clone.resources import test_switch_staging as staging
+from tests.support.campus import OFFLINE_HTTP
 from tests.unit.mist_access_auth_operator.sessions import test_operator_sessions as workers
 
-CHILD = """
+CHILD = OFFLINE_HTTP + """
 import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 out, sys.stdout = sys.stdout, sys.stderr
-from tests.unit.mist_access_auth_operator.worker.fake_mist_http import install_network_block
-install_network_block()
 from tests.support.campus.cloud import EAST, LAB, OTHER, PROD, WEST, CampusTransport
 from src.mist.access.auth.operator.worker import worker
 folder = Path(sys.argv[1])
@@ -103,7 +102,7 @@ def commands():
             storage_ready = True
         yield line
 def send(line):
-    corrupt = len(sys.argv) == 3 and sys.argv[2] not in {"profiles", "invalid-profile"}
+    corrupt = len(sys.argv) == 3 and sys.argv[2] in {"", '{"ok":true,'}
     if corrupt and cloud.session.mist_post.called and json.loads(line).get("status") == "created":
         line = sys.argv[2]
     print(line, file=out, flush=True)
@@ -146,14 +145,37 @@ def test_cli_interrupted_pair(tmp_path: Path, capsys: pytest.CaptureFixture[str]
         terminal.assert_called_once()
 
 
+def test_offline_child_avoids_socket_probe(tmp_path: Path) -> None:
+    """Detect an actual socket bind before the synthetic HTTP transport takes control."""
+    probe = """
+import sys
+def observe(event, args):
+    if event == "socket.bind":
+        print(event, file=sys.__stdout__)
+sys.addaudithook(observe)
+"""
+    child = subprocess.run(
+        [sys.executable, "-c", probe + CHILD, str(tmp_path)],
+        cwd=REPO_ROOT,
+        input="",
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert child.returncode == 0
+    assert "socket.bind" not in child.stdout
+
+
 def test_generic_worker_defers_optional_work_until_requested() -> None:
-    """Keep switch planning and CSV export outside the private login deadline."""
+    """Keep planning, file writers, and the history console outside the private login deadline."""
     script = """
 import sys
 from src.mist.access.auth.operator.worker.worker import OperatorWorker
 worker = OperatorWorker(None)
 optional = {'src.mist.access.auth.operator.worker.campus.staging', 'src.foundation.support.utils.rate_limiting',
-            'src.operations.exporting.export.data_exporter', 'web_portal.services.data_browser'}
+            'src.operations.exporting.export.data_exporter', 'web_portal.services.data_browser',
+            'src.interfaces.portals.licensing_comparison.export.cli',
+            'src.interfaces.portals.licensing_comparison.export.history.writers'}
 print('startup:', sorted(optional.intersection(sys.modules)))
 """
     child = subprocess.run(
@@ -322,6 +344,34 @@ def test_cli_gateway_services(tmp_path: Path, capsys: pytest.CaptureFixture[str]
     assert "No service or template will change." in output
 
 
+@pytest.mark.parametrize("answer", ["CONFIRM", "confirm"])
+def test_cli_independent_switch(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: str) -> None:
+    """Retain the gateway report but require a separate decision for the switch alone."""
+
+    def client(identifier: str, _email: str, directory: Path) -> WorkerClient:
+        """Use the same private worker as the gateway service comparison."""
+        command = [sys.executable, "-c", CHILD, str(directory), "applications"]
+        return WorkerClient(identifier, command=command, export_directory=directory)
+
+    service = OperatorSessionService(OperatorSessionStore(), client, tmp_path)
+    prompts = selected_prompts("1,3,4,5,7", dual_stack=False)
+    with (
+        patch.object(CampusConsole, "service", return_value=service),
+        patch("getpass.getpass", side_effect=[workers.GOOD_PASSWORD, ""]),
+        patch("builtins.input", side_effect=prompts),
+        patch.object(InputUtils, "_terminal_line", return_value=answer) as terminal,
+    ):
+        assert main() == 0
+    output = capsys.readouterr().out
+    assert "Lab service tools: missing." in output and output.count("Gateway template blocked") == 2
+    assert "Review only the unattached switch template." in output
+    assert "Create one unattached switch template: lab-floor" in output
+    assert output.count("Prefix: 10.1.0.0/24 -> 172.20.2.0/24") == 2 and "Gateway: Created" not in output
+    expected = "Created and verified one unattached template" if answer == "CONFIRM" else "Canceled the review."
+    assert expected in output
+    terminal.assert_called_once()
+
+
 @pytest.mark.parametrize("choice", ["1,type:gateway", "q"])
 def test_cli_device_request(tmp_path: Path, capsys: pytest.CaptureFixture[str], choice: str) -> None:
     """Select one ID and one type through the real worker without a template name or approval."""
@@ -397,11 +447,13 @@ def profile_client(identifier: str, _email: str, directory: Path) -> WorkerClien
     return WorkerClient(identifier, command=command, export_directory=directory)
 
 
-def selected_prompts(components: str) -> list[str]:
+def selected_prompts(components: str, *, dual_stack: bool = True) -> list[str]:
     """Select a fabric and a lab pool without supplying the final decision."""
     clouds = [entry["host"] for entry in OperatorCloudCatalog.choices()]
     login = [str(clouds.index(workers.PINNED_CLOUD_HOST) + 1), "operator@example.invalid"]
     choices = ["devices", "1", "1", "2", "1", "1", "1,type:gateway", components]
+    if not dual_stack:
+        return [*login, *choices, staging.POOL.pool, staging.POOL.protected, "lab-floor"]
     return [*login, *choices, "172.20.0.0/21,fd00::/62", f"{staging.POOL.protected},fd00::/64", "lab-floor"]
 
 

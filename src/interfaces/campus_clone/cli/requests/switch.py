@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from abc import abstractmethod
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Protocol, runtime_checkable
 
 from src.interfaces.campus_clone.cli.requests.component_selection import ComponentSelectionCli
@@ -244,7 +244,8 @@ class SwitchFlow:
         counts = survey.report(selection, labels)
         scope = survey.scope
         templates, references = self._selected_templates(scope, components, choices.pool is not None)
-        counts = (*counts, *self._unavailable(selection, labels, templates))
+        unavailable = self._unavailable(selection, labels, templates)
+        counts = (*counts, *unavailable)
         networks = None
         if "networks" in components:
             networks, observations = self._networks(scope)
@@ -252,6 +253,8 @@ class SwitchFlow:
         if "fabric_topology" not in components:
             return (*counts, *references), None
         fabric, plan = self._fabric_plan(survey, selection, networks, templates)
+        if plan is not None:
+            fabric, plan = self._review_scope(plan, selection, fabric, complete=not unavailable)
         return (*counts, *fabric, *references), plan
 
     def _fabric_plan(
@@ -261,7 +264,7 @@ class SwitchFlow:
         networks: tuple[NetworkReport, NetworkReport] | None,
         templates: tuple[AssignedTemplate, ...],
     ) -> tuple[tuple[str, ...], SelectedPlan | None]:
-        """Offer only the complete selected template set from one verified topology."""
+        """Use one verified topology for the full comparison and any separate review."""
         selected = selection.selected
         pool = selection.choices.pool
         production = self._fabric(survey, "Source", pool is not None, selection.interface_switches)
@@ -296,8 +299,6 @@ class SwitchFlow:
             lines = (*lines, *DeviceRouting.lines(routers, preview))
         if not settings.templates:
             return lines, None
-        if any(item.services for item in settings.templates):
-            return (*lines, *self._service_lines(survey.scope, preview.routing)), None
         evidence = SourceEvidence(
             survey.source_fingerprint(),
             networks[0].fingerprint,
@@ -305,11 +306,26 @@ class SwitchFlow:
             pair,
             selection.interface_switches,
         )
-        plan = SelectedPlan(survey.scope, pool, preview, settings.templates, evidence)
-        if not plan.supported(selection.selected):
+        return lines, SelectedPlan(survey.scope, pool, preview, settings.templates, evidence)
+
+    def _review_scope(
+        self, plan: SelectedPlan, selection: SelectedDevices, lines: tuple[str, ...], *, complete: bool
+    ) -> tuple[tuple[str, ...], SelectedPlan | None]:
+        """Require the full comparison before offering an independent switch decision."""
+        supported = plan.supported(selection.selected)
+        if not any(item.services for item in plan.templates):
+            if supported:
+                return lines, plan
             reason = "For review, select matching source device types and a standalone gateway if applicable."
             return (*lines, reason), None
-        return lines, plan
+        report = self._service_lines(plan.scope, plan.preview.routing)
+        switch = None
+        if complete and supported and "application_policies" in selection.choices.components:
+            switch = plan.independent_switch()
+        if switch is None:
+            return (*lines, *report, "No service or template will change."), None
+        LOGGER.info("Offering a separate switch review. The gateway service dependencies remain unresolved.")
+        return (*lines, *report, SwitchDisplay.BLOCKED_GATEWAY), switch
 
     def _router_plan(
         self, scope: CampusScope, selection: SelectedDevices
@@ -357,7 +373,7 @@ class SwitchFlow:
             LOGGER.error("The template review differs from the selected fabric preview.")
             self.decide(result.reference, "")
             raise PreviewError("The template or address map changed. Repeat the device comparison.")
-        return result
+        return replace(result, gateway_blocked=plan.blocked_gateway is not None)
 
     def _selected_templates(
         self, scope: CampusScope, components: tuple[str, ...], planning: bool
