@@ -495,6 +495,17 @@ def network_reply() -> dict[str, object]:
     }
 
 
+def test_inventory_dependencies_include_disconnected_cycles() -> None:
+    """A complete report must include isolated components in the original order."""
+    records = (("guest", ("missing",)), ("voice", ("servers",)), ("servers", ("voice",)))
+    preview = NetworkDependencyResolver.resolve_all(records)
+    assert preview.networks == ("guest", "voice", "servers")
+    assert preview.edges == (("guest", "missing"), ("voice", "servers"), ("servers", "voice"))
+    assert preview.missing == ("missing",)
+    with pytest.raises(ValueError, match="Invalid network dependency input"):
+        NetworkDependencyResolver.resolve_all((*records, records[0]))
+
+
 def test_network_comparison_distinguishes_families_and_missing_vlans() -> None:
     """Report an IPv6 conflict and an unsupported ID without claiming site use or a VLAN match."""
     scope = SiteScope(cloud.PROD, cloud.WEST)

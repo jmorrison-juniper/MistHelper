@@ -226,7 +226,7 @@ class NetworkReport:
     def lines(self, side: str) -> tuple[str, ...]:
         """Report every observed link, including cycles and missing dependencies."""
         entries = tuple((row.name, tuple(json.loads(row.settings).get("routed_for_networks", []))) for row in self.rows)
-        graph = NetworkDependencyResolver.resolve(tuple(row.name for row in self.rows), entries)
+        graph = NetworkDependencyResolver.resolve_all(entries)
         return (
             f"{side} organization networks: {len(self.rows)} supported, {len(self.blocked)} blocked.",
             *(f"{side} blocked network {key}: unsupported or invalid settings." for key in self.blocked),

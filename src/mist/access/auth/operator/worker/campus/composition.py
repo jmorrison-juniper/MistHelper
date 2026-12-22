@@ -15,6 +15,7 @@ from src.interfaces.campus_clone.discovery.inventory_pages.composition import Ne
 from src.interfaces.campus_clone.discovery.msp_orgs.composition import MspOrgDiscoveryComposition
 from src.interfaces.campus_clone.discovery.site.devices.behavior.inventory import (
     DeviceListFunction,
+    DeviceQuery,
     SiteDeviceInventory,
 )
 from src.interfaces.campus_clone.discovery.site.devices.behavior.page_validator import (
@@ -100,21 +101,14 @@ class ScopeReads:
         """Require the original site and the correct permission before each page."""
         msp, organization, site = scope
 
-        def page_read(
-            mist_session: APISession,
-            site_id: str,
-            *,
-            limit: int | None = None,
-            page: int | None = None,
-            **filters: str | None,
-        ) -> object:
+        def page_read(mist_session: APISession, site_id: str, query: DeviceQuery) -> object:
             """A caller-supplied site UUID alone cannot establish ownership."""
-            if mist_session is not self._session or site_id != site or filters != {"type": "all"}:
+            if mist_session is not self._session or site_id != site or query["type"] != "all":
                 raise AccessDenied
             self.verify_site(msp, organization, site)
             if admin:
                 self._grants.current(admin_msp=msp)
-            return listSiteDevices(mist_session, site_id, type="all", limit=limit, page=page)
+            return listSiteDevices(mist_session, site_id, type="all", limit=query["limit"], page=query["page"])
 
         return page_read
 
@@ -129,7 +123,7 @@ class ScopeReads:
                 self._grants.current(admin_msp=msp)
 
         index = ManagementIndex(organization)
-        reader = SiteDeviceInventory(self._device_reader(scope, admin=admin), index)
+        reader = SiteDeviceInventory(self._device_reader(scope, admin=admin), index.validate_page)
         reader.discover(self._session, site, DeviceInventoryBounds())
         authorize()
         LOGGER.info("Checking the lab site DNS and NTP addresses.")
@@ -146,7 +140,7 @@ class ScopeReads:
         scope, identifiers = request.scope[:3], request.scope[3:]
         msp, organization, site = scope
         index = RouterIndex(organization, identifiers)
-        reader = SiteDeviceInventory(self._device_reader(scope, admin=False), index)
+        reader = SiteDeviceInventory(self._device_reader(scope, admin=False), index.validate_page)
         reader.discover(self._session, site, DeviceInventoryBounds())
         self.verify_site(msp, organization, site)
         rows = [index.rows.get(identifier) for identifier in identifiers]
@@ -169,7 +163,7 @@ class ScopeReads:
         page_read = self._device_reader(request.scope, admin=False)
         if request.name in {"fabric", "fabric_plan", "fabric_interfaces"}:
             return self._fabric(request, page_read)
-        reader = SiteDeviceInventory(page_read, ConfigurationPage(organization))
+        reader = SiteDeviceInventory(page_read, ConfigurationPage(organization).validate_page)
         result = reader.discover(self._session, site, DeviceInventoryBounds())
         rows = [
             {"id": item.device_id.lower(), "type": item.device_type, "model": item.model} for item in result.devices
@@ -180,7 +174,8 @@ class ScopeReads:
         """Use one device inventory for selected addresses, models, and EVPN membership."""
         msp, organization, site = request.scope
         index = SwitchIndex(organization, request.switches)
-        result = SiteDeviceInventory(page_read, index).discover(self._session, site, DeviceInventoryBounds())
+        reader = SiteDeviceInventory(page_read, index.validate_page)
+        result = reader.discover(self._session, site, DeviceInventoryBounds())
         planning = request.name != "fabric"
         fabric = SiteFabric.read(
             self._session, lambda: self.verify_site(msp, organization, site), require_paging=planning

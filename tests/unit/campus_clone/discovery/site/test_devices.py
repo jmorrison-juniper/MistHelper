@@ -8,6 +8,7 @@ import pytest
 import requests
 from requests.structures import CaseInsensitiveDict
 
+from src.interfaces.campus_clone.discovery.site.devices.behavior.inventory import DeviceQuery
 from src.interfaces.campus_clone.discovery.site.devices.rules.management import ManagementRanges
 from src.interfaces.campus_clone.discovery.site.devices.schema.errors import SiteDeviceInventoryError
 from src.interfaces.campus_clone.discovery.site.devices.schema.inputs import DeviceInventoryBounds
@@ -66,17 +67,10 @@ class ScriptedDeviceList:
         self.pages = pages  # Scripted response or exception for each page number
         self.calls: list[dict[str, Any]] = []  # Every call with its arguments
 
-    def __call__(
-        self,
-        mist_session: object,
-        site_id: str,
-        type: str | None = None,
-        limit: int | None = None,
-        page: int | None = None,
-    ) -> object:
+    def __call__(self, mist_session: object, site_id: str, query: DeviceQuery) -> object:
         """Record the call, then return or raise the scripted outcome for the requested page."""
-        self.calls.append({"site_id": site_id, "type": type, "limit": limit, "page": page})  # Keep arguments
-        outcome = self.pages[page]  # Look up the scripted outcome for the requested page
+        self.calls.append({"site_id": site_id, **query})
+        outcome = self.pages[query["page"]]
         if isinstance(outcome, Exception):  # Simulate a transport failure
             raise outcome
         return outcome
