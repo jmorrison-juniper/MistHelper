@@ -163,6 +163,65 @@ def test_management_requires_verified_interface(device: dict[str, object]) -> No
         ManagementRanges.collect(device)
 
 
+def test_lab_network_interfaces() -> None:
+    """Protect dual-stack interfaces and all gateway secondary subnets, not only the primary host."""
+    static = {"ip": "192.0.2.3", "netmask": "/24", "ip6": "fd00::2", "netmask6": "64"}
+    switch = {"type": "switch", "other_ip_configs": {"users": {**static, "evpn_anycast": True}}}
+    gateway = {**static, "secondary_ips": ["198.51.100.1/26", "203.0.113.7/24"]}
+    assert ManagementRanges.collect(switch) == {"192.0.2.0/24", "fd00::/64"}
+    assert ManagementRanges.collect({"type": "gateway", "ip_configs": {"users": gateway}}) == {
+        "192.0.2.0/24",
+        "fd00::/64",
+        "198.51.100.0/26",
+        "203.0.113.0/24",
+    }
+
+
+@pytest.mark.parametrize(
+    "device",
+    [
+        {"type": "ap", "ip_configs": {}},
+        {"type": "gateway", "other_ip_configs": {}},
+        {"type": "switch", "ip_configs": {}},
+        {"type": "switch", "other_ip_configs": {"users": {"type": "static", "ip": "192.0.2.1"}}},
+        {"type": "switch", "other_ip_configs": {"users": {"secondary_ips": []}}},
+        {"type": "switch", "other_ip_configs": {"users": {"evpn_anycast": 1}}},
+        {"type": "switch", "other_ip_configs": {"": {}}},
+        {"type": "gateway", "ip_configs": []},
+        {"type": "gateway", "ip_configs": {"users": None}},
+        {"type": "gateway", "ip_configs": {"users": {"ip6": "fd00::1", "netmask6": "129"}}},
+        {"type": "gateway", "ip_configs": {"users": {"unknown": "private"}}},
+    ],
+)
+def test_invalid_lab_interface(device: dict[str, object]) -> None:
+    """Do not discard an unresolved network, an unsupported field, or a misplaced assignment."""
+    with pytest.raises(ValueError):
+        ManagementRanges.collect(device)
+
+
+@pytest.mark.parametrize("secondary", [None, "192.0.2.1/24", [3], ["192.0.2.1"], ["fd00::1/64"], ["192.0.2.1/33"]])
+def test_invalid_secondary_addresses(secondary: object) -> None:
+    """A malformed secondary address must stop the complete allocation."""
+    with pytest.raises(ValueError):
+        ManagementRanges.collect({"type": "gateway", "ip_configs": {"lan": {"secondary_ips": secondary}}})
+
+
+def test_lab_interface_bounds() -> None:
+    """Do not truncate the final interface or secondary subnet to fit the limit."""
+    entries = {f"lan-{number}": {"type": "dhcp", "type6": "autoconf"} for number in range(256)}
+    device = {"type": "gateway", "ip_configs": entries}
+    assert ManagementRanges.collect(device) == set()
+    entries["overflow"] = {"ip": "192.0.2.1", "netmask": "24"}
+    with pytest.raises(ValueError, match="interface map"):
+        ManagementRanges.collect(device)
+    secondary = [f"192.0.2.{number}/24" for number in range(256)]
+    gateway = {"type": "gateway", "ip_configs": {"lan": {"secondary_ips": secondary}}}
+    assert ManagementRanges.collect(gateway) == {"192.0.2.0/24"}
+    secondary.append("198.51.100.1/24")
+    with pytest.raises(ValueError, match="secondary gateway addresses"):
+        ManagementRanges.collect(gateway)
+
+
 def test_management_dual_stack_and_second_node() -> None:
     """Keep explicit ranges for both address families and both gateway nodes."""
     ap = {"ip": "192.0.2.17", "netmask": "255.255.255.128", "ip6": "fd00::1", "netmask6": "/64"}

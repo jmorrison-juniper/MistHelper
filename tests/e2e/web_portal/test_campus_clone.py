@@ -329,20 +329,23 @@ def selected_fields(client: FlaskClient) -> dict[str, object]:
     }
 
 
+@pytest.mark.parametrize("interface", ["oob_ip_config", "other_ip_configs", "ip_configs"])
 def test_lab_management_moves_fabric_map(
-    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, interface: str
 ) -> None:
-    """Reserve the entire configured management range without displaying the private host."""
+    """Reserve the entire configured interface range without displaying the private host."""
     client, _ = operator_client
-    switch_cloud.devices[staging.EAST][0]["oob_ip_config"] = {
-        "type": "static",
-        "ip": "172.20.1.77",
-        "netmask": "255.255.255.0",
-    }
+    device = switch_cloud.devices[staging.EAST][0]
+    settings = {"type": "static", "ip": "172.20.1.77", "netmask": "255.255.255.0"}
+    if interface == "ip_configs":
+        device.update(type="gateway", ip_configs={"private-transit": {"secondary_ips": ["172.20.1.77/24"]}})
+    else:
+        device[interface] = settings if interface == "oob_ip_config" else {"private-transit": settings}
     fields = selected_fields(client)
     response = client.post(PAGE, data=fields)
     assert response.status_code == 200 and b"172.20.1.77" not in response.data
-    assert b"Lab device management and static route prefixes checked: 1." in response.data
+    assert b"Lab device interface and static route prefixes checked: 1." in response.data
+    assert b"private-transit" not in response.data
     assert b"172.20.2.9" in response.data and b"172.20.3.0/24" in response.data
     proof = re.findall(rb'name="selection_proof" value="([^"]+)"', response.data)[0].decode()
     fields.update(switch="selected_review", name="lab-floor", selection_proof=proof)
