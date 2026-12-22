@@ -394,6 +394,16 @@ Identify the source template family, unsupported command or matching fields, inv
 Do not return untrusted field names, settings, exception text, partial reviews, or approval references.
 An access failure or an invalid reply cannot establish a conflict. An apply reply never uses these messages.
 
+### Switch DHCP snooping
+
+Reject a switch network with `isolation` other than false or absent. Reject `isolation_vlan_id` until the planner can verify the uplink.
+
+Only a switch template can contain `dhcp_snooping`. Require Boolean `enabled` and literal `all_networks: false`.
+Require 1 to 256 distinct names in `networks`. Each name must match one local network and one distinct VLAN.
+Preserve the list order. Preserve each optional Boolean `enable_arp_spoof_check` and `enable_ip_source_guard` without adding defaults.
+Reject unknown fields, ambiguous names, and unresolved references, even when `enabled` is false.
+Do not assign ports or copy DHCP bindings.
+
 ### Switch port profiles
 
 Only a switch template can contain `port_usages`. Preserve an empty map separately from an absent map.

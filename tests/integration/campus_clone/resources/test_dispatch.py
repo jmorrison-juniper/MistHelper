@@ -52,6 +52,9 @@ if sys.argv[2:] == ["profiles"]:
     profiles = {"floor-link": {"mode": "trunk", "networks": ["users"]}}
     cloud.detail["port_usages"] = profiles
     cloud.expected_switch = {**cloud.expected_switch, "port_usages": profiles}
+    controls = {"enabled": True, "all_networks": False, "networks": ["users"], "enable_ip_source_guard": False}
+    cloud.detail["dhcp_snooping"] = controls
+    cloud.expected_switch["dhcp_snooping"] = controls
     cloud.detail["vrf_instances"] = {"users": {"networks": ["users"], "aggregate_routes": {"10.0.0.128/25": {}}}}
     cloud.expected_switch["vrf_instances"] = {
         "users": {"networks": ["users"], "aggregate_routes": {"172.20.1.128/25": {}}}
@@ -415,6 +418,7 @@ def test_cli_selected_review(
     assert ('"lab-routing"' in output) == (not dry_run)
     assert '"aggregate_routes": {"172.20.1.128/25": {}}' in output
     assert '"floor-link"' in output and '"networks": ["users"]' in output
+    assert '"dhcp_snooping"' in output and '"enable_ip_source_guard": false' in output
     assert "Member 1: selected" in output and "Member 2: unmatched" in output
     assert "0200000000cc" not in output and "0200000000ab" not in output
     assert "Create one unattached switch template: lab-floor" in output

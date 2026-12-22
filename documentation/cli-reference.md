@@ -195,6 +195,12 @@ Do not use `ap`, `iot`, `uplink`, `default`, or `dynamic` as profile names.
 One dynamic profile, authentication setting, topology ID, or unsupported field blocks the entire template.
 A changed source or inherited lab profile stops creation. The worker does not assign ports.
 
+For `dhcp_snooping`, check the `enabled` flag and the network order in the switch review.
+The worker requires `all_networks: false` and 1 to 256 distinct local network names.
+It preserves `enable_arp_spoof_check` and `enable_ip_source_guard` only when present. It does not copy DHCP bindings.
+The worker refuses switch client isolation because it cannot verify the extra VLAN and the lab uplink.
+Do not disable a production control to obtain a lab copy.
+
 For a gateway, Mist must report `standalone`. A router template does not qualify.
 The gateway review translates network lists, gateways, the router ID, LAN BGP peers, and supported routing policy prefixes.
 It preserves AS numbers, BFD settings, and policy order.

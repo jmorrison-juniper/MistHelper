@@ -204,6 +204,19 @@ not prove how the server handles concurrent requests.
 
 An existing destination site or device may need a write to attach a fabric. Such a write conflicts with the requested prohibition on modifying existing resources. A safe create-only attachment must be proven before that path is enabled.
 
+## Switch client isolation
+
+The Mist `switch_network.isolation` description requires a unique `isolation_vlan_id`, a Juniper uplink device, and `inter_switch_link`.
+The switch template does not prove the lab uplink or the link configuration. The worker must not copy an enabled flag alone.
+
+## Switch DHCP snooping
+
+The Mist OpenAPI schema `network_template.dhcp_snooping` refers to `dhcp_snooping`.
+It permits four Boolean fields and a list of network names. It excludes additional fields.
+The schema `dhcp_snooping_networks` limits the list to `all_networks` set to false.
+An all-network rule could include unrelated lab networks. The planner requires an explicit list instead.
+The template does not contain the live DHCP binding table.
+
 ## Direct use across lab sites
 
 The same `listOrgSites` schema applies to the lab. A new template ID alone does not prove that the template remains unattached.

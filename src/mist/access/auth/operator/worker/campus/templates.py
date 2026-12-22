@@ -47,6 +47,14 @@ class TemplateChecks:
         if switch and "switch_matching" in settings:
             raise TemplateRefusal("source_matching")
 
+    @staticmethod
+    def _dependencies(settings: dict[str, object], switch: bool) -> None:
+        """Check VRF loopback pools with local VLANs only when the switch declares routing instances."""
+        if switch and "vrf_instances" in settings:
+            TemplateFields.prefixes(settings, switch=True)
+        else:
+            TemplateFields.networks(settings, switch)
+
     @classmethod
     def source(cls, settings: dict[str, object], switch: bool) -> None:
         """Keep private keys and parser exceptions outside the public failure."""
@@ -56,10 +64,12 @@ class TemplateChecks:
             TemplateFields.validate(settings, switch)
             if switch and "port_usages" in settings:
                 reason = "source_switch_profiles"  # A profile requires valid local VLAN references.
-            if switch and "vrf_instances" in settings:
-                TemplateFields.prefixes(settings, switch=True)
-            else:
-                TemplateFields.networks(settings, switch)
+            cls._dependencies(settings, switch)
+        except TemplateFields.SnoopingError:
+            reason = "source_switch_snooping"
+        except TemplateFields.IsolationError:
+            LOGGER.error("The source switch isolation check failed.")
+            reason = "source_switch_isolation"
         except EvpnOptionsError:
             LOGGER.error("The source switch VRF loopback check failed.")
             reason = "source_switch_loopbacks"
@@ -146,9 +156,8 @@ class LabTemplates:
     ) -> tuple[dict[str, object], set[str]]:
         """Accept only network settings whose address use the lab planner can verify."""
         settings = Record.settings(detail)
-        allowed = (
-            {"name", "networks", "port_usages"} if switch else {"name", "networks", "type", "router_id", "ip_configs"}
-        )
+        specific = TemplateFields.SWITCH_CONTROLS if switch else {"type", "router_id", "ip_configs"}
+        allowed = {"name", "networks", *specific}
         allowed.update(("vrf_config", "vrf_instances", *TemplateServers.LISTS, *TemplateServers.OVERRIDES))
         if "name" not in settings or set(settings) - allowed - StaticRoutes.FAMILIES.keys():
             raise ValueError("The lab template has unsupported settings.")

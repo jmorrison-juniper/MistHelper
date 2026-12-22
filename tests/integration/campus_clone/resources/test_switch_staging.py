@@ -279,6 +279,34 @@ def test_late_lab_change(tmp_path: Path, template: tuple[str, str, dict], change
 
 
 @pytest.mark.parametrize("change", ["none", "source", "destination"])
+def test_snooping_verification(tmp_path: Path, change: str) -> None:
+    """A changed switch control blocks submission or prevents verified success after submission."""
+    cloud = Cloud(tmp_path)
+    controls = {"enabled": True, "all_networks": False, "networks": ["voice", "users"], "enable_arp_spoof_check": True}
+    cloud.detail["networks"]["voice"] = {"vlan_id": 60}
+    cloud.detail["dhcp_snooping"] = controls
+    networks = {**TRANSLATED["networks"], "voice": {"vlan_id": 60}}
+    cloud.expected_switch = {**TRANSLATED, "networks": networks, "dhcp_snooping": controls}
+    review = cloud.staging.prepare(REQUEST)
+    assert json.loads(review.body) == cloud.expected_switch
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Return different network order only for the independent read."""
+        reply = cloud.read(uri, query)
+        if change == "destination" and uri == f"{DESTINATION}/{NEW}":
+            reply.data = json.loads(json.dumps(reply.data))
+            reply.data["dhcp_snooping"]["networks"].reverse()
+        return reply
+
+    cloud.session.mist_get.side_effect = read
+    if change == "source":
+        controls["enable_arp_spoof_check"] = False
+    expected = {"none": "created", "source": "blocked", "destination": "unknown"}[change]
+    assert cloud.staging.apply(review, "CONFIRM") == Cloud(tmp_path).staging.result(REQUEST) == expected
+    assert cloud.session.mist_post.call_count == (0 if change == "source" else 1)
+
+
+@pytest.mark.parametrize("change", ["none", "source", "destination"])
 def test_switch_port_profiles(tmp_path: Path, change: str) -> None:
     """Verify ordered VLAN references through the independent destination read."""
     cloud = Cloud(tmp_path)
@@ -1051,6 +1079,7 @@ def test_refused_replacement(tmp_path: Path, case: str, reason: str, caplog: pyt
         ("invalid-peer", "source_gateway_fields"),
         ("revoked-peer", "switch_unavailable"),
         ("nested", "source_switch_fields"),
+        ("isolation", "source_switch_isolation"),
     ],
 )
 def test_automatic_pair_refusal(tmp_path: Path, case: str, reason: str) -> None:
@@ -1062,6 +1091,8 @@ def test_automatic_pair_refusal(tmp_path: Path, case: str, reason: str) -> None:
         )
     elif case == "nested":
         cloud.detail["networks"]["users"]["private-marker"] = True
+    elif case == "isolation":
+        cloud.detail["networks"]["users"]["isolation"] = True
     else:
         cloud.gateway["ip_configs"] = {"users": {"type": "dhcp"}}
         if case == "revoked-peer":
@@ -1975,6 +2006,17 @@ def inherited(tmp_path: Path) -> Cloud:
     cloud.lab_derived.append({"id": OTHER, "org_id": LAB})
     cloud.target.append({"id": OTHER, "org_id": LAB, "name": "private", "networks": networks})
     return cloud
+
+
+def test_inherited_snooping_change(inherited: Cloud) -> None:
+    """Detect a lab control change even when it does not change the protected subnet."""
+    controls = {"enabled": False, "all_networks": False, "networks": ["transit"]}
+    inherited.target[0]["dhcp_snooping"] = controls
+    review = inherited.staging.prepare(REQUEST)
+    assert "transit" not in json.dumps(asdict(review))
+    controls["enabled"] = True
+    assert inherited.staging.apply(review, "CONFIRM") == "blocked"
+    inherited.session.mist_post.assert_not_called()
 
 
 def test_inherited_port_profile_change(inherited: Cloud) -> None:

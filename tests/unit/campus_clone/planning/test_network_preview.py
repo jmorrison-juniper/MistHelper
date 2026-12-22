@@ -351,6 +351,82 @@ def test_switch_instance_membership_limit(case: str) -> None:
             AssignedTemplate.checked(cloud.FLOOR, "network_templates", record, [])
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"enabled": 1},
+        {"enabled": None},
+        {"all_networks": 0},
+        {"all_networks": True},
+        {"enable_ip_source_guard": "false"},
+        {"enable_arp_spoof_check": 0},
+        {"unknown": False},
+        {"networks": []},
+        {"networks": "users"},
+        {"networks": ["users", "users"]},
+        {"networks": ["Users"]},
+        {"networks": ["{{vlan}}"]},
+        {"networks": ["users", "missing"]},
+    ],
+)
+def test_invalid_snooping(change: dict[str, object]) -> None:
+    """Keep disabled settings subject to the same scope and type checks."""
+    controls = {"enabled": False, "all_networks": False, "networks": ["users"], **change}
+    with pytest.raises(ValueError):
+        AssignedTemplate.checked(cloud.FLOOR, "network_templates", {**cloud.TRANSLATED, "dhcp_snooping": controls}, [])
+
+
+@pytest.mark.parametrize("case", ["enabled", "all_networks", "networks", "null", "vlan", "name", "gateway"])
+def test_snooping_scope(case: str) -> None:
+    """Do not infer local scope from missing flags, duplicate VLANs, or the wrong template family."""
+    template = deepcopy(cloud.TRANSLATED)
+    controls = {"enabled": True, "all_networks": False, "networks": ["users"]}
+    controls.pop(case, None)
+    if case in ("name", "vlan"):
+        template["networks"]["USERS" if case == "name" else "voice"] = {"vlan_id": 41 if case == "name" else 40}
+    if case == "gateway":
+        template = {"name": "edge", "networks": [{"name": "users", "subnet": "10.0.0.0/24"}]}
+    template["dhcp_snooping"] = None if case == "null" else controls
+    with pytest.raises(ValueError):
+        AssignedTemplate.checked(
+            cloud.FLOOR, "gateway_templates" if case == "gateway" else "network_templates", template, []
+        )
+
+
+@pytest.mark.parametrize(
+    "settings", [{"isolation": True}, {"isolation": True, "isolation_vlan_id": "3070"}, {"isolation": 0}]
+)
+def test_switch_isolation_requires_verified_uplink(settings: dict[str, object]) -> None:
+    """An isolation flag cannot establish the extra VLAN and uplink dependencies."""
+    template = deepcopy(cloud.TRANSLATED)
+    template["networks"]["users"].update(settings)
+    with pytest.raises(ValueError):
+        AssignedTemplate.checked(cloud.FLOOR, "network_templates", template, [])
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_snooping_snapshot(enabled: bool) -> None:
+    """The proposal must retain ordered membership and distinguish false from an absent flag."""
+    template = deepcopy(cloud.TRANSLATED)
+    template["networks"]["voice"] = {"vlan_id": 60, "isolation": False}
+    controls = {
+        "enabled": enabled,
+        "all_networks": False,
+        "networks": ["voice", "users"],
+        "enable_ip_source_guard": False,
+    }
+    template["dhcp_snooping"] = controls
+    expected = deepcopy(controls)
+    planner = TemplatePlanner(str, lambda _: "192.0.2.0/24", NetworkDependencyComposition.require_all)
+    result = planner.preview({"network_templates": [template]})["network_templates"][0]
+    controls["networks"].reverse()
+    controls["enabled"] = not enabled
+    assert result["dhcp_snooping"] == expected
+    assert result["networks"]["voice"]["isolation"] is False
+    assert "isolation" not in result["networks"]["users"]
+    assert result["networks"]["users"]["subnet"] == "192.0.2.0/24"
+
+
 def test_supplied_profile_snapshot() -> None:
     """A later change to the supplied trunk must not change the translated proposal."""
     trunk = {"mode": "trunk", "networks": ["users", "voice"]}
