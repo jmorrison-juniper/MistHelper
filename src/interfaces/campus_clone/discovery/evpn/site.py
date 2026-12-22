@@ -14,6 +14,7 @@ from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsSchema
 
 from .factory import SiteTopologyReads
 from .schemas.checks.mac import MacRules
+from .schemas.records.dependencies import MemberLinks
 from .schemas.records.topology import EvpnTopologyDetail
 
 LOGGER = logging.getLogger(__name__)
@@ -48,6 +49,13 @@ class SwitchIndex(ConfigurationPage):
     def match(self, roles: dict[str, tuple[str, str]]) -> dict[str, tuple[str, str]]:
         """Remove each matched member so the worker can count the unmatched members."""
         return {device: roles.pop(mac) for mac, device in self._identifiers.items() if mac in roles}
+
+    def dependencies(self, details: tuple[EvpnTopologyDetail, ...]) -> dict[str, list[dict[str, object]]]:
+        """Replace private switch addresses before the plan leaves this worker."""
+        LOGGER.info("Resolving reported EVPN member links.")
+        groups = {item.topology_id.lower(): MemberLinks.project(item.switches, self._identifiers) for item in details}
+        LOGGER.debug("Resolved link evidence for %d topologies.", len(groups))
+        return groups
 
 
 @dataclass(frozen=True, slots=True, repr=False)

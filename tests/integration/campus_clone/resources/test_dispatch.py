@@ -346,6 +346,8 @@ def test_cli_selected_review(
     assert output.count("Prefix: 10.1.0.0/24 -> 172.20.2.0/24") == 2
     assert "Before each creation, the worker checks source devices, networks, and EVPN again." in output
     assert "Source prefixes: selected fabric comparison." in output
+    assert "Member 1: selected" in output and "Member 2: unmatched" in output
+    assert "0200000000cc" not in output and "0200000000ab" not in output
     assert "Create one unattached switch template: lab-floor" in output
     if dry_run:
         terminal.assert_not_called()

@@ -91,6 +91,12 @@ See [the address example and limits](wiki/Campus-Fabric-Preview.md#address-examp
 To include both assigned templates in the address preview, select source switches and gateways. Enter `1,3,4,5`.
 Component `3` selects switch templates. Component `4` selects gateway templates.
 The preview uses one map for EVPN, reachable networks, and the selected templates.
+It numbers the members of the selected topology in response order. Each number applies only to that topology.
+Check the pod, EVPN ID, uplinks, downlinks, and ESI-LAG links for each member.
+`not selected` identifies another inventory switch. `unmatched` means the worker cannot identify the member in the site inventory.
+`none` means an empty link list. `unavailable` means Mist did not report a list.
+The worker ignores suggested links. It rejects a repeated peer in one list, a self link, or a peer outside the topology.
+If the reported links or pod change after review, start a new comparison.
 The preview translates supported template routing policies and LAN BGP peers. It preserves BFD settings.
 Without a pool, the template comparison shows template IDs only.
 

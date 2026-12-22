@@ -52,7 +52,7 @@ It rejects unknown fields and does not establish a safe destination or authorize
 ### Check a source change after review
 
 1. Use the synthetic worker to review both templates from the device comparison.
-2. Change a source EVPN role after review. Verify that confirmation results in no submission.
+2. Change a source EVPN role, pod, or downlink after review. Verify that confirmation results in no submission.
 3. Repeat with a change to one source network or one selected routing policy.
 4. Change the role only after the first simulated creation. Verify that the worker keeps the switch and blocks the gateway.
 5. Repeat without changes. Verify that both templates remain unattached after creation.

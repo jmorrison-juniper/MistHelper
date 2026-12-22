@@ -249,7 +249,12 @@ For each selection without an inventory reader, identify the unavailable setting
 
 The optional `fabric_plan` command has the same scope as `fabric`. Require paging evidence for both sites.
 Add an `options` object keyed by each listed topology ID. Reject missing, unsupported, or foreign options.
-Return only the validated EVPN options, not switch addresses or raw topology records.
+Add `dependencies` with the same topology keys. Never return switch addresses or raw topology records.
+For each member, return `device`, `role`, `pod`, `evpn_id`, and `peers`. Use null for an unmatched device.
+Use three peer lists in this order: uplinks, downlinks, ESI-LAG. Preserve null and empty lists separately.
+Use one-based member numbers within the same topology. Reject self links, repeated peers in a list, and unresolved peers.
+Verify the device IDs, roles, topology assignments, and unmatched count against the separate role inventory.
+Include the projection in the source fingerprint. Do not treat the report as proof of physical connections.
 For both network reports, include explicit network gateways to preserve host offsets.
 The operator supplies one lab pool and a nonempty protected list. Require Fabric topology and Networks together.
 Each selected switch must have one known role on the same topology. Require at least one selected switch.

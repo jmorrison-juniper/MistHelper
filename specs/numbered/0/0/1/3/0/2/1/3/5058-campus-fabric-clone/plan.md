@@ -257,6 +257,10 @@ For T077, read each selected gateway's explicit `ip_configs` separately from its
 Keep only the referenced device network names and subnets in the routing evidence.
 Require the exact translated network name and subnet in the reachable fabric. Do not infer an inherited interface.
 Reject an invalid pair before the report. Repeat both projections before each selected template submission.
+
+For T078, project each site's reported EVPN uplinks, downlinks, and ESI-LAG links to topology-local member numbers.
+Keep the reported pod and EVPN ID. Distinguish selected switches, other members, and members without inventory matches.
+Do not infer reciprocal links, apply suggested links, or release a MAC address. Verify the member evidence before creation.
 An exact match does not resolve group or user ambiguity. Keep service-dependent templates read-only.
 Refuse missing or unsupported options. Treat changes after submission as an unknown outcome.
 

@@ -407,6 +407,24 @@ def test_selected_gateway_services(
     switch_cloud.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize("peer", ["0200000000cc", "0200000000ab", "0200000000dd"])
+def test_fabric_dependencies(operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, peer: str) -> None:
+    """Show a reported dependency without disclosing addresses or accepting an invalid peer."""
+    client, _ = operator_client
+    switch_cloud.members[0].update(pod=2, evpn_id=7, downlinks=[peer], esilaglinks=[])
+    switch_cloud.members[1].update(uplinks=["0200000000ab"])
+    response = client.post(PAGE, data=selected_fields(client))
+    if peer == "0200000000cc":
+        assert response.status_code == 200
+        assert b"Member 1: selected" in response.data and b"pod 2, EVPN ID 7" in response.data
+        assert b"uplinks unavailable, downlinks 2, ESI-LAG none" in response.data
+        assert b"Member 2: unmatched" in response.data and b"uplinks 1" in response.data
+    else:
+        assert response.status_code == 422 and b"campus-selected-review" not in response.data
+    assert b"0200000000" not in response.data and b"02:00:00:00" not in response.data
+    switch_cloud.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("case", ["valid", "unmapped", "duplicate", "missing", "private", "network", "wrong-subnet"])
 def test_discovered_gateway_pair(
     operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str
@@ -576,6 +594,8 @@ def test_review_selected_templates(
         "router-bfd",
         "router-route",
         "router-interface",
+        "link",
+        "pod",
         "removed",
         "revoked",
         "expired",
@@ -672,6 +692,10 @@ def change_source(cloud: staging.Cloud, case: str) -> None:
         cloud.source_networks[0]["gateway"] = "10.0.0.23"
     if case == "role":
         cloud.members[0]["role"] = "access"
+    if case == "link":
+        cloud.members[0]["downlinks"] = ["0200000000cc"]
+    if case == "pod":
+        cloud.members[1]["pod"] = 2
     if case == "underlay":
         cloud.options["underlay"]["as_base"] = 64514
     if case == "policy":

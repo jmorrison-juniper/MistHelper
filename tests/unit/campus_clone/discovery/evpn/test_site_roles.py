@@ -74,9 +74,55 @@ def evidence() -> dict[str, object]:
     }
 
 
+def dependencies() -> dict[str, list[dict[str, object]]]:
+    """Use the same membership as the role evidence, with one directional report."""
+    return {
+        FABRIC: [
+            {"device": FIRST, "role": "core", "pod": 1, "evpn_id": 7, "peers": [None, [2], []]},
+            {"device": SECOND, "role": "none", "pod": None, "evpn_id": None, "peers": [None, None, None]},
+        ]
+    }
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"device": THIRD},
+        {"device": None},
+        {"device": 1},
+        {"role": "border"},
+        {"pod": 256},
+        {"evpn_id": False},
+        {"peers": []},
+        {"peers": [None, [True], None]},
+        {"peers": [[1], [], None]},
+        {"peers": [[3], [], []]},
+        {"peers": [None, [2, 2], None]},
+        {"mac": "private"},
+    ],
+)
+def test_conflicting_link_evidence(change: dict[str, object]) -> None:
+    """Reject inconsistent links even when the separate role inventory is valid."""
+    members = dependencies()
+    members[FABRIC][0].update(change)
+    reply = dict(evidence(), options={FABRIC: {}}, dependencies=members)
+    with pytest.raises(ValueError):
+        FabricReport.parse(reply, SITE, DEVICES, planning=True)
+
+
+@pytest.mark.parametrize("groups", [None, {}, {FABRIC: None}, {FABRIC: []}, {SECOND: []}])
+def test_incomplete_dependencies(groups: object) -> None:
+    """The plan must include every topology and each matched member."""
+    reply = dict(evidence(), options={FABRIC: {}}, dependencies=groups)
+    with pytest.raises(ValueError):
+        FabricReport.parse(reply, SITE, DEVICES, planning=True)
+
+
 def test_inherited_ipv6_intersection_excludes_the_whole_allocation() -> None:
     """A smaller existing switch prefix makes the enclosing lab block unavailable."""
-    reply = dict(evidence(), options={FABRIC: {"auto_loopback_subnet6": "2001:db8:1::/64"}})
+    reply = dict(
+        evidence(), options={FABRIC: {"auto_loopback_subnet6": "2001:db8:1::/64"}}, dependencies=dependencies()
+    )
     source = FabricReport.parse(reply, SITE, DEVICES, planning=True)
     lab = replace(source, options=())
     pair = FabricSettings(source, lab, frozenset({"fd00:0:0:1::/80", "172.20.0.0/16"}))
@@ -85,6 +131,7 @@ def test_inherited_ipv6_intersection_excludes_the_whole_allocation() -> None:
     assert ("2001:db8:1::/64", "fd00:0:0:2::/64") in preview.prefixes
     assert "Prefix: 2001:db8:1::/64 -> fd00:0:0:2::/64" in lines
     assert "Distinct lab switch and gateway template prefixes checked: 2." in lines
+    assert any(f"Member 2: not selected {SECOND}" in line and "uplinks unavailable" in line for line in lines)
 
 
 def test_role_counts_ignore_unknown_and_none() -> None:
@@ -132,7 +179,7 @@ def test_reject_changed_switch(change: dict[str, str]) -> None:
 @pytest.mark.parametrize("options", [None, {}, {FIRST: {}}, {FABRIC: {"private": True}}])
 def test_planning_requires_matching_validated_options(options: object) -> None:
     """Reject incomplete or unrelated settings without weakening the role-only contract."""
-    reply = dict(evidence(), options=options)
+    reply = dict(evidence(), options=options, dependencies=dependencies())
     with pytest.raises(ValueError):
         FabricReport.parse(reply, SITE, DEVICES, planning=True)
     with pytest.raises(ValueError, match="Invalid fabric evidence"):
@@ -142,7 +189,7 @@ def test_planning_requires_matching_validated_options(options: object) -> None:
 @pytest.mark.parametrize("selected", [(), DEVICES[1:2], DEVICES[2:], DEVICES])
 def test_unverified_selection_has_no_address_plan(selected: tuple[Device, ...]) -> None:
     """Do not infer membership from another switch in the same selection."""
-    reply = dict(evidence(), options={FABRIC: {}})
+    reply = dict(evidence(), options={FABRIC: {}}, dependencies=dependencies())
     source = FabricReport.parse(reply, SITE, DEVICES, planning=True)
     with pytest.raises(PreviewError, match="verified site EVPN roles"):
         FabricSettings(source, source, frozenset()).selected_topology(selected)
@@ -150,7 +197,10 @@ def test_unverified_selection_has_no_address_plan(selected: tuple[Device, ...]) 
 
 def test_two_assigned_fabrics_cannot_share_a_pool() -> None:
     """A switch in a different topology does not inherit the first switch's address domain."""
-    reply = dict(evidence(), topologies=[FABRIC, SECOND], options={FABRIC: {}, SECOND: {}})
+    members = dependencies()
+    members[SECOND] = [dict(members[FABRIC].pop(), role="border")]
+    members[FABRIC][0]["peers"] = [None, [], None]
+    reply = dict(evidence(), topologies=[FABRIC, SECOND], options={FABRIC: {}, SECOND: {}}, dependencies=members)
     rows = reply["rows"]
     assert isinstance(rows, list)
     rows[1].update(topology_id=SECOND, role="border")
@@ -165,7 +215,7 @@ def test_two_assigned_fabrics_cannot_share_a_pool() -> None:
 @pytest.mark.parametrize("side", ["source", "lab"])
 def test_empty_body_and_malformed_json_stop_topology_preview(body: bytes, side: str) -> None:
     """A damaged source or lab snapshot must not expose a parser error or imply a free pool."""
-    reply = dict(evidence(), options={FABRIC: {"auto_loopback_subnet": "10.0.0.0/24"}})
+    reply = dict(evidence(), options={FABRIC: {"auto_loopback_subnet": "10.0.0.0/24"}}, dependencies=dependencies())
     valid = FabricReport.parse(reply, SITE, DEVICES, planning=True)
     damaged = replace(valid, options=((FABRIC, body),))
     sides = (damaged, valid) if side == "source" else (valid, damaged)

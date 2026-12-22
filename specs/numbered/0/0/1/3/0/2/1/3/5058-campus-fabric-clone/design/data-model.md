@@ -85,6 +85,9 @@ device model or resolve network references. It rejects duplicate network names a
 fields. The preview remains incomplete and cannot authorize a destination write.
 
 The topology detail reader projects supported EVPN options into immutable JSON bytes.
+`MemberLinks` holds the inventory ID or null, the role, the optional pod and EVPN ID, and three ordered peer lists.
+`FabricDependencies` binds each member list to one topology. Numbers refer to positions in that list, not persistent switch IDs.
+The projection identifies relationships, not the physical identity of an unmatched member.
 The projection reports `absent`, `unsupported`, or `available`.
 An absent field is not an empty configuration. Unsupported fields are not copied.
 The projection does not prove that the topology or its dependencies are complete.

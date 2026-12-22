@@ -156,6 +156,7 @@ class ScopeReads:
             reply = fabric.project(result, index)
             if planning:
                 reply["options"] = fabric.options()
+                reply["dependencies"] = index.dependencies(fabric.details)
             return CampusRows.bounded(reply)
         reader = SiteDeviceInventory(page_read, ConfigurationPage(organization))
         result = reader.discover(self._session, site, DeviceInventoryBounds())

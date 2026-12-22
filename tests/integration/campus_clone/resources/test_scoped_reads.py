@@ -554,6 +554,30 @@ def test_incomplete_or_revoked_fabric_read(stage: str, damage: str) -> None:
     assert source.paths[-1] == ("/api/v1/self" if damage == "revoked" else target)
 
 
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_private_fabric_links(caplog: pytest.LogCaptureFixture, duplicate: bool) -> None:
+    """Accept only reported local peers and never release raw or suggested addresses."""
+    caplog.set_level(logging.DEBUG)
+    source = cloud.CampusTransport()
+    source.members.append({"mac": "0200000000dd", "role": "distribution"})
+    peers = ["0200000000cc", "02:00:00:00:00:CC" if duplicate else "0200000000dd"]
+    source.members[0].update(esilaglinks=peers, suggested_uplinks=["0200000000dd"])
+    scope = {"msp_id": cloud.MSP, "org_id": cloud.PROD, "site_id": cloud.WEST}
+    reply = CampusReads(source.session, source.identity).run({"op": "campus", "name": "fabric_plan", "args": scope})
+    if duplicate:
+        assert reply == {"ok": False, "reason": "campus_read_failed"}
+    else:
+        assert reply["dependencies"][cloud.OTHER][0] == {
+            "device": cloud.FLOOR,
+            "role": "border",
+            "pod": None,
+            "evpn_id": None,
+            "peers": [None, None, [2, 3]],
+        }
+    assert not any(address in str(reply) + caplog.text for address in ("0200000000", "02:00:00:00"))
+    source.session.mist_post.assert_not_called()
+
+
 def test_private_switch_matches_use_only_reported_addresses(caplog: pytest.LogCaptureFixture) -> None:
     """The normalized address never leaves the worker, including on a successful read."""
     caplog.set_level(logging.DEBUG)

@@ -92,6 +92,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T075 [US3] Exclude configured lab switch and gateway network interfaces and secondary gateway addresses. Reject incomplete evidence before creation.
 - [X] T076 [US3] Translate explicit static gateway template interfaces with their named networks. Check secondary addresses, reverse verification, source changes, and independent destination read-back.
 - [X] T077 [US3] Translate explicit static interfaces on two selected gateways. Require matching device and fabric networks. Include the interface evidence in the final source check.
+- [X] T078 [US3] Show the selected EVPN topology, pods, member dependencies, and reported links without MAC addresses. Reject unresolved links and detect changes before each selected creation.
 - [X] T029 [US3] Report supported reference-design deviations without changing the source design in `src/interfaces/campus_clone/planning/`. Compare the explicit local AS, group hold time, and BFD multiplier for two IPv4 eBGP groups. Report absent evidence separately.
 
 ## Phase 6: User Story 4 - Inspect progress and results
