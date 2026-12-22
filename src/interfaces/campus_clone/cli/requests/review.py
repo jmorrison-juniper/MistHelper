@@ -8,7 +8,7 @@ from ipaddress import ip_network
 from src.foundation.support.utils.input_utils import InputUtils
 from src.interfaces.campus_clone.planning.addressing.placement.preview import LabPreview, PreviewError
 from src.interfaces.campus_clone.planning.composition import GatewayPairComposition
-from src.interfaces.campus_clone.planning.composition.templates import TemplateFields
+from src.interfaces.campus_clone.planning.composition.templates import TemplateFields, TemplateSubnets
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows
@@ -62,20 +62,26 @@ class ReviewFields:
         return record
 
     @staticmethod
-    def body(request: SwitchRequest, preview: LabPreview, text: object) -> str:
+    def body(review: SwitchReview) -> tuple[str, ...]:
         """Require each translated address to map back to a reviewed source block."""
-        if not isinstance(text, str):
-            raise ValueError("Missing template settings.")
+        request, text = review.request, review.body
         record = ReviewFields.record(request, text)
         document = json.dumps({"templates": {request.collection: [record]}}, allow_nan=False)
-        reverse = GatewayPairComposition(tuple((lab, source) for source, lab in preview.prefixes))
+        reverse = GatewayPairComposition(tuple((lab, source) for source, lab in review.prefixes))
         original = reverse.preview(document)
         if request.allocation.sources == "auto":
             template = json.loads(original)["templates"][request.collection][0]
-            ranges = TemplateFields.prefixes(template, switch=request.family == "switch")
-            if ranges != tuple(source for source, _ in preview.prefixes):
-                raise ValueError("The automatic source list differs from the template.")
-        return text
+            return TemplateFields.prefixes(template, switch=request.family == "switch")
+        return ()
+
+    @classmethod
+    def verify_bodies(cls, first: SwitchReview, second: SwitchReview | None) -> None:
+        """Reconstruct every automatic source claim from the translated bodies, not the supplied map."""
+        if second is not None:
+            PairedReview(first, second)
+        sources = TemplateSubnets.combine(cls.body(first), cls.body(second) if second else ())
+        if first.request.allocation.sources == "auto" and sources != tuple(prefix for prefix, _ in first.prefixes):
+            raise ValueError("The automatic source list differs from the reviewed templates.")
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -102,8 +108,7 @@ class SwitchDisplay:
                 raise ValueError("The review size changed.")
             review = cls._verified(request, envelope["review"])
             gateway = cls._verified(replace(request, family="gateway"), envelope["gateway"]) if paired else None
-            if gateway is not None:
-                PairedReview(review, gateway)
+            ReviewFields.verify_bodies(review, gateway)
         except (ValueError, TypeError, RecursionError):
             LOGGER.error("Rejected an inconsistent %s review.", request.family)
         else:
@@ -123,23 +128,27 @@ class SwitchDisplay:
         preview = ReviewFields.allocation(request, exclusions, data["prefixes"])
         if not isinstance(exclusions, list) or data["prefixes"] != [list(pair) for pair in preview.prefixes]:
             raise ValueError("The lab allocation changed.")
+        body = data["body"]
+        if not isinstance(body, str):
+            raise ValueError("Missing template settings.")
         return SwitchReview(
             request,
             ReviewFields.pair(data["source"]),
             ReviewFields.pair(data["destination"]),
             template,
             preview.prefixes,
-            ReviewFields.body(request, preview, data["body"]),
+            body,
             tuple(exclusions),
         )
 
-    def lines(self) -> tuple[str, ...]:
+    def _scope_lines(self) -> tuple[str, ...]:
         """Show both owners and each proposed body before the single decision."""
         review = self.review
         request = review.request
         source, target = request.source, request.destination
-        origin = f"assigned {request.family} template" if request.allocation.sources == "auto" else "manual"
-        lines = (
+        assigned = "assigned switch and gateway templates" if self.gateway else f"assigned {request.family} template"
+        origin = assigned if request.allocation.sources == "auto" else "manual"
+        return (
             f"MSP: {request.msp}",
             f"Source: {review.source[0]} ({source.org_id}) / {review.source[1]} ({source.site_id})",
             f"Destination: {review.destination[0]} ({target.org_id}) / {review.destination[1]} ({target.site_id})",
@@ -156,13 +165,17 @@ class SwitchDisplay:
             "Exact settings:",
             review.body,
         )
+
+    def lines(self) -> tuple[str, ...]:
+        """Show the shared address map once before the final warning."""
+        lines = self._scope_lines()
         if self.gateway is None:
-            return (*lines, review.warning)
+            return (*lines, self.review.warning)
         identifier, name = self.gateway.source_template
         return (
             *lines,
             f"Source gateway template: {name} ({identifier})",
-            f"Create one unattached gateway template: {request.name}",
+            f"Create one unattached gateway template: {self.gateway.request.name}",
             "Use the same prefix map. Check the switch first. Skip the gateway after a failed check or unknown result.",
             "Exact gateway settings:",
             self.gateway.body,

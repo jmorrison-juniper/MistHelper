@@ -110,7 +110,9 @@ The standalone module also accepts `--dry-run`. A dry run discards the review wi
 8. To create the reviewed templates without assignments, type `CONFIRM` at the terminal. Any other answer cancels the review.
 
 For `pair`, the two templates use the same new name in separate lists. They share one address map.
-If the templates have different subnets, enter their combined source list instead of `auto`. Enter each subnet once.
+Enter `auto` to combine the explicit subnets from both templates. The map includes each shared subnet once.
+The worker rejects partial overlaps and duplicate subnets within one template.
+For manual allocation, enter each source subnet once.
 For example, enter `10.0.0.0/24,10.1.0.0/24` if only the switch uses the second subnet.
 The worker checks both templates before the first submission. It checks the gateway again before the second submission.
 If Mist rejects the switch request, the independent gateway request can still proceed.

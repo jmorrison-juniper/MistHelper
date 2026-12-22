@@ -58,7 +58,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T060 [US2] Use the same lab switch and gateway evidence for the site EVPN preview and template review. Test router ID overlap, loss of access, and changed assignments.
 - [X] T061 [US2] Bind a switch and a standalone gateway to one address plan and one confirmation in the private worker. Test drift, rejection, uncertainty, and independent history.
 - [X] T062 [US2] Show both bodies and separate results in the CLI and portal. Test exact confirmation, cancellation, dry run, recovery, and incomplete replies.
-- [ ] T063 [US2] Combine explicit subnets from both assigned templates in automatic mode. Check shared ranges, overlaps, omissions, stale evidence, and independent client verification.
+- [X] T063 [US2] Combine explicit subnets from both assigned templates in automatic mode. Check shared ranges, overlaps, omissions, stale evidence, and independent client verification.
 - [X] T039 [US2] Connect the private switch review to both interfaces through the original operator worker. Test both interfaces with isolated child processes.
 - [X] T044 [US2] Protect destination switch template subnets in `src/mist/access/auth/operator/worker/campus/staging/inventory.py`. Test direct and inherited templates, changed evidence, and incomplete reads in `tests/integration/campus_clone/resources/test_switch_staging.py`.
 - [X] T049 [US2] Refuse contradictory derived source settings in `src/mist/access/auth/operator/worker/campus/staging/inventory.py` before review and submission. Test partial and changed settings.

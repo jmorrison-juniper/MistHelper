@@ -276,6 +276,7 @@ The CLI uses `gateway` and `gateway-result`. The browser uses separate gateway r
 The worker returns both checked bodies with one `pair-` reference. Both clients validate each body and the shared map.
 `apply` and `cancel` accept the same decision fields as a single review. The worker never accepts a replacement list.
 `apply` returns a status for each family. A missing or inconsistent reply requires inspection of both results.
-`auto` requires identical explicit subnet lists. For different subnets, supply the complete combined source list.
+`auto` combines explicit subnets from both templates. It shares exact matches across templates only.
+Reject duplicate claims within a template and partial overlaps. Verify the combined list from both reversed bodies.
 An unknown switch result stops the pair. A definite rejection permits the independently verified gateway.
 Never create a service, attach a device, or modify an existing template in this workflow.

@@ -126,3 +126,4 @@ class Snapshot:
     inventory: tuple[tuple[str, str], ...]
     assignment: SiteTemplateReferences
     lab: LabEvidence
+    peer_prefixes: tuple[str, ...]

@@ -260,7 +260,8 @@ def test_cli_switch(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: 
             if answer == "CONFIRM":
                 assert "Switch: Created and verified" in output and "Gateway: Created and verified" in output
         if answer == "dry-run":
-            assert f"Source prefixes: assigned {'switch' if family == 'pair' else family} template." in output
+            origin = "switch and gateway templates" if family == "pair" else f"{family} template"
+            assert f"Source prefixes: assigned {origin}." in output
             assert "Prefix: 10.0.0.0/24 -> 172.20.1.0/24" in output
         assert ("Created and verified" if answer == "CONFIRM" else "Canceled") in output
         assert main() == 0

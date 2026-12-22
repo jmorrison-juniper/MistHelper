@@ -493,7 +493,8 @@ def confirm_and_check_result(page: Page, family: str) -> None:
     select_switch_scope(page, automatic=True, family=family)
     review = page.get_by_test_id("campus-switch-review")
     families = ("switch", "gateway") if family == "pair" else (family,)
-    expect(review).to_contain_text(f"Source prefixes: assigned {families[0]} template.")
+    origin = "switch and gateway templates" if family == "pair" else f"{family} template"
+    expect(review).to_contain_text(f"Source prefixes: assigned {origin}.")
     for kind in families:
         expect(review).to_contain_text(f"Create one unattached {kind} template: lab-floor")
     expect(review).to_contain_text("Prefix: 10.0.0.0/24 -> 172.20.1.0/24")

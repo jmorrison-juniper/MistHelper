@@ -181,6 +181,8 @@ Read both lab template families before each submission. Reject any unsupported d
 Keep switch reservation keys unchanged. Separate gateway reservations and results from switch records.
 
 For a paired review, use one name in two independent collections. Use one deadline and the same prefix map.
+Combine explicit ranges from both templates in automatic mode. Reject duplicate ranges within a template.
+Keep each template's source claims for preflight. Verify the combined map against both reversed bodies in the client.
 Require both assignments and both name checks before approval. Repeat both checks before the first submission.
 After a verified switch creation or a definite rejection, recheck the independent gateway before its submission.
 If the first result is uncertain or a check fails, skip the gateway. Never remove a successful template.

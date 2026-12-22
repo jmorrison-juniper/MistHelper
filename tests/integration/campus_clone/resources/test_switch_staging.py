@@ -701,15 +701,18 @@ def pair_response(cloud: Cloud, case: str) -> Callable[[str, dict[str, object]],
     return respond
 
 
-def test_pair_requires_one_allocation(tmp_path: Path) -> None:
-    """Different automatic lists need a complete manual map, not two independent first-fit plans."""
+@pytest.mark.parametrize("sources", ["auto", "10.0.0.0/24,10.1.0.0/24"])
+def test_pair_requires_one_allocation(tmp_path: Path, sources: str) -> None:
+    """Share an exact subnet once and keep the additional switch network in both address maps."""
     cloud = Cloud(tmp_path)
     cloud.detail["networks"]["voice"] = {"vlan_id": 50, "subnet": "10.1.0.0/24"}
     commands = SwitchCommands(cloud.staging)
-    request = replace(REQUEST, allocation=replace(POOL, sources="auto"))
-    assert exchange(commands, "pair_review", **asdict(request)) == {"ok": False, "reason": "switch_unavailable"}
-    manual = replace(REQUEST, allocation=replace(POOL, sources="10.0.0.0/24,10.1.0.0/24"))
-    reply = exchange(commands, "pair_review", **asdict(manual))
+    request = replace(REQUEST, allocation=replace(POOL, sources=sources))
+    reply = exchange(commands, "pair_review", **asdict(request))
+    assert reply["ok"] is True
+    display = SwitchDisplay.parse(request, reply, paired=True)
+    assert display.gateway is not None and json.loads(display.gateway.body) == EDGE_BODY
+    assert json.loads(display.review.body)["networks"]["voice"]["subnet"] == "172.20.2.0/24"
     assert (
         reply["review"]["prefixes"]
         == reply["gateway"]["prefixes"]
@@ -718,6 +721,53 @@ def test_pair_requires_one_allocation(tmp_path: Path) -> None:
             ["10.1.0.0/24", "172.20.2.0/24"],
         ]
     )
+    cloud.session.mist_post.assert_not_called()
+
+
+def test_automatic_pair_gateway_only_subnet(tmp_path: Path) -> None:
+    """The other family's extra prefix must survive a complete preflight and both submissions."""
+    cloud = Cloud(tmp_path)
+    cloud.gateway["networks"].append({"name": "extra", "subnet": "10.1.0.0/25", "gateway": "10.1.0.9"})
+    request = replace(REQUEST, allocation=replace(POOL, sources="auto"))
+    commands = SwitchCommands(cloud.staging)
+    reply = exchange(commands, "pair_review", **asdict(request))
+    assert reply["ok"] is True
+    display = SwitchDisplay.parse(request, reply, paired=True)
+    assert display.gateway is not None
+    assert json.loads(display.gateway.body)["networks"][1]["gateway"] == "172.20.2.9"
+    result = exchange(commands, "apply", reference=display.reference, answer="CONFIRM")
+    assert result == {"ok": True, "switch": "created", "gateway": "created"}
+    assert [call.kwargs["uri"] for call in cloud.session.mist_post.call_args_list] == [DESTINATION, GATEWAYS]
+
+
+@pytest.mark.parametrize("extra", ["10.0.0.0/24", "10.0.0.128/25", "10.1.0.0/22"])
+def test_automatic_pair_rejects_ambiguous_or_exhausted_map(tmp_path: Path, extra: str) -> None:
+    """Do not hide a duplicate within one family, a partial overlap, or an exhausted pool."""
+    cloud = Cloud(tmp_path)
+    cloud.gateway["networks"].append({"name": "other", "subnet": extra})
+    request = replace(REQUEST, allocation=replace(POOL, sources="auto"))
+    reply = exchange(SwitchCommands(cloud.staging), "pair_review", **asdict(request))
+    assert reply == {"ok": False, "reason": "switch_unavailable"}
+    cloud.session.mist_post.assert_not_called()
+
+
+def test_automatic_pair_rechecks_both_sources(tmp_path: Path) -> None:
+    """Reject a plausible map with a missing claim and a source change after review."""
+    cloud = Cloud(tmp_path)
+    cloud.gateway["networks"].append({"name": "larger", "subnet": "10.1.0.0/23"})
+    request = replace(REQUEST, allocation=replace(POOL, sources="auto"))
+    commands = SwitchCommands(cloud.staging)
+    reply = exchange(commands, "pair_review", **asdict(request))
+    review = SwitchDisplay.parse(request, reply, paired=True)
+    assert review.review.prefixes == (("10.1.0.0/23", "172.20.2.0/23"), ("10.0.0.0/24", "172.20.1.0/24"))
+    body = json.loads(reply["gateway"]["body"])
+    body["networks"].pop()
+    reply["gateway"]["body"] = json.dumps(body, sort_keys=True)
+    with pytest.raises(ValueError, match="Cannot verify"):
+        SwitchDisplay.parse(request, reply, paired=True)
+    cloud.gateway["networks"].pop()
+    result = exchange(commands, "apply", reference=review.reference, answer="CONFIRM")
+    assert result == {"ok": True, "switch": "blocked", "gateway": "skipped"}
     cloud.session.mist_post.assert_not_called()
 
 

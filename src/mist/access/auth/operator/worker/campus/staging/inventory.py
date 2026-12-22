@@ -24,7 +24,7 @@ from src.interfaces.campus_clone.discovery.site.template_references import (
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import LabPreview
 from src.interfaces.campus_clone.planning.composition.names import TemplateNames
-from src.interfaces.campus_clone.planning.composition.templates import TemplateFields
+from src.interfaces.campus_clone.planning.composition.templates import TemplateFields, TemplateSubnets
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields
 from src.mist.access.auth.operator.worker.campus.composition import ScopeReads
 from src.mist.access.auth.operator.worker.campus.grants import OperatorGrants
@@ -88,6 +88,39 @@ class LabNetworks:
         """Keep the operator exclusions and refuse a combined list above the planner bound."""
         protected = ",".join((allocation.protected, *exclusions))
         return LabPreview.build(allocation.sources, allocation.pool, protected, "")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class SourceTemplate:
+    """Keep one verified assignment and its settings together during the two inventory reads."""
+
+    request: SwitchRequest
+    source: tuple[str, str]
+    template: tuple[str, str]
+    original: dict[str, object]
+    projection: str
+
+    @staticmethod
+    def validate_inputs(inputs: Allocation) -> None:
+        """Reject invalid manual ranges and lab protections before any cloud request."""
+        if inputs.sources == "auto":
+            LabPreview.pool_inputs(inputs.pool, inputs.protected)
+        else:
+            LabNetworks.preview(inputs)
+
+    def prefixes(self) -> tuple[str, ...]:
+        """Only automatic allocation reads subnet claims from the source settings."""
+        if self.request.allocation.sources != "auto":
+            return ()
+        return TemplateFields.prefixes(Record.settings(self.original), switch=self.request.family == "switch")
+
+    def allocation(self, peer_prefixes: tuple[str, ...]) -> Allocation:
+        """Preserve the original request even when both templates contribute different subnets."""
+        inputs = self.request.allocation
+        if inputs.sources != "auto":
+            return inputs
+        prefixes = TemplateSubnets.combine(self.prefixes(), peer_prefixes)
+        return replace(inputs, sources=",".join(prefixes))
 
 
 @dataclass(frozen=True, repr=False)
@@ -161,37 +194,34 @@ class Inventory:
         exclusions = LabNetworks.exclusions_for(request.allocation, prefixes)
         return LabEvidence(networks.evidence, templates.evidence, gateways.evidence, fabric.details, exclusions)
 
-    def collect(self, request: SwitchRequest, require_free: Callable[[SwitchRequest], None]) -> Snapshot:
+    def collect(
+        self, source: SourceTemplate, require_free: Callable[[SwitchRequest], None], peer_prefixes: tuple[str, ...] = ()
+    ) -> Snapshot:
         """Repeat the same reads for operator review and for the final preflight."""
-        inputs = request.allocation
-        if inputs.sources == "auto":
-            LabPreview.pool_inputs(inputs.pool, inputs.protected)
-        else:
-            LabNetworks.preview(inputs)  # Reject invalid inputs before the first cloud request.
-        source, template, original, projection = self._source(request)
-        if inputs.sources == "auto":
-            prefixes = TemplateFields.prefixes(Record.settings(original), switch=request.family == "switch")
-            inputs = replace(inputs, sources=",".join(prefixes))
+        request = source.request
+        inputs = source.allocation(peer_prefixes)
         destination, assignment = self.site(request.msp, request.destination)
         self.grants.current(admin_msp=request.msp)
         require_free(request)  # An ambiguous inventory must not hide an unresolved submission.
         lab = self.lab_evidence(request, assignment)
         preview = LabNetworks.preview(inputs, lab.exclusions)
-        body = self.translate(original, request, preview)
+        body = self.translate(source.original, request, preview)
         inventory = self.targets(request)
         lab.require_membership(request.family, inventory)
         TemplateNames.require_free(request.family, (request.name,), [name for _, name in inventory])
         return Snapshot(
-            SwitchReview(request, source, destination, template, preview.prefixes, body, lab.exclusions),
-            json.dumps(original, sort_keys=True, allow_nan=False),
-            projection,
+            SwitchReview(request, source.source, destination, source.template, preview.prefixes, body, lab.exclusions),
+            json.dumps(source.original, sort_keys=True, allow_nan=False),
+            source.projection,
             inventory,
             assignment,
             lab,
+            peer_prefixes,
         )
 
-    def _source(self, request: SwitchRequest) -> tuple[tuple[str, str], tuple[str, str], dict[str, object], str]:
+    def source(self, request: SwitchRequest) -> SourceTemplate:
         """Do not flatten unresolved inheritance or trust a stale assignment."""
+        SourceTemplate.validate_inputs(request.allocation)
         scope = request.source
         source, references = self.site(request.msp, scope)
         switch = request.family == "switch"
@@ -214,4 +244,4 @@ class Inventory:
         if self.site(request.msp, scope)[1] != references:
             raise AccessDenied
         LOGGER.debug("Verified one derived %s template and its settings.", request.family)
-        return source, (identifier, Record.name(data.get("name"))), data, projection
+        return SourceTemplate(request, source, (identifier, Record.name(data.get("name"))), data, projection)
