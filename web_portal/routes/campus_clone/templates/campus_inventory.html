@@ -3,7 +3,10 @@
 {% if inventory.report %}
 <section data-testid="campus-device-report" aria-labelledby="campus-device-title">
   <h2 id="campus-device-title" class="h4">Device comparison and requested components</h2>
-  {% for line in inventory.report %}<p class="text-break mb-1">{{ line }}</p>{% endfor %}
+  {% for line in inventory.report %}
+  {% if line.startswith('{') %}<pre class="text-break">{{ line }}</pre>
+  {% else %}<p class="text-break mb-1">{{ line }}</p>{% endif %}
+  {% endfor %}
 </section>
 {% else %}
 <input type="hidden" name="inventory_proof" value="{{ inventory.proof }}">
@@ -38,7 +41,19 @@
 </fieldset>
 <p>Choose at least one component. Select switch or gateway templates to read template IDs at both sites.
   Select Fabric topology to compare the site EVPN roles of selected switches with lab roles.
+  Select Networks to compare organization networks and routing references. This does not establish site use.
   This report does not copy settings or change Mist.</p>
+<fieldset class="mb-3">
+  <legend class="h5">Optional EVPN address preview</legend>
+  <p>Select Fabric topology, Networks, and switches from one source topology.
+    For comparison only, leave both fields empty.</p>
+  <label for="campus-fabric-pool">Lab pool</label>
+  <input id="campus-fabric-pool" data-testid="campus-fabric-pool" name="fabric_pool" class="form-control"
+         maxlength="8192" placeholder="172.20.0.0/22">
+  <label for="campus-fabric-protected">Protected prefixes, including management, transit, and inherited routes</label>
+  <input id="campus-fabric-protected" data-testid="campus-fabric-protected" name="fabric_protected" class="form-control"
+         maxlength="8192" placeholder="172.20.0.0/24">
+</fieldset>
 <button class="btn btn-primary" type="submit" name="switch" value="compare"
         data-testid="campus-compare">Check both lists again and compare devices</button>
 {% endif %}

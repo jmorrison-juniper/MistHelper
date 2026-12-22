@@ -7,16 +7,18 @@ from abc import abstractmethod
 from dataclasses import asdict, dataclass
 from typing import Protocol, runtime_checkable
 
+from src.interfaces.campus_clone.cli.requests.component_selection import ComponentSelectionCli
 from src.interfaces.campus_clone.cli.requests.directory import Choices, DirectoryPage
 from src.interfaces.campus_clone.cli.requests.review import SwitchDisplay
 from src.interfaces.campus_clone.cli.validation import ChoiceValidator
-from src.interfaces.campus_clone.discovery.inventory_pages.resources.fabric import FabricReport
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.fabric import FabricReport, FabricSettings
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import CampusScope, DeviceSurvey
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.templates import TemplateReport
 from src.interfaces.campus_clone.discovery.site.devices.rules.field_rules import FieldRules
 from src.interfaces.campus_clone.domain.device_selection import Device, DeviceRequest, DeviceSelector
 from src.interfaces.campus_clone.domain.selection import SiteScope
-from src.interfaces.campus_clone.planning.addressing.placement.preview import PreviewError
+from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, PreviewError
+from src.interfaces.campus_clone.planning.composition.networks import NetworkReport
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows
 from src.mist.access.auth.operator.worker.campus.staging.commands import SwitchCommand
 from src.mist.access.auth.operator.worker.campus.staging.schema import SwitchRequest, SwitchScope
@@ -152,34 +154,71 @@ class SwitchFlow:
         return DeviceSurvey(scope, source, lab)
 
     def compare(
-        self, survey: DeviceSurvey, request: DeviceRequest, components: tuple[str, ...], labels: dict[str, str]
+        self, survey: DeviceSurvey, request: DeviceRequest, components: tuple[str, ...], pool: FabricPool | None
     ) -> tuple[str, ...]:
         """Validate the choices before requesting any additional private observations."""
+        labels = dict(ComponentSelectionCli.CATEGORIES)
         counts = survey.report(request, components, labels)
         scope = survey.scope
+        counts = (*counts, *self._unavailable(components, labels))
+        networks = None
+        if "networks" in components:
+            networks, observations = self._networks(scope)
+            counts = (*counts, *observations)
         if "fabric_topology" in components:
             selected = DeviceSelector().resolve(request, survey.source)
-            production = self._fabric(scope.msp, scope.source, survey.source, "Source")
-            destination = self._fabric(scope.msp, scope.destination, survey.lab, "Lab")
+            production = self._fabric(survey, "Source", pool is not None)
+            destination = self._fabric(survey, "Lab", pool is not None)
             counts = (*counts, *production.compare(destination, selected))
+            if pool and networks:
+                counts = (*counts, *FabricSettings(production, destination).preview(selected, networks, pool))
         if not {"switch_templates", "gateway_templates"}.intersection(components):
             return counts
         source = self._templates(scope.msp, scope.source, "Source")
         lab = self._templates(scope.msp, scope.destination, "Lab")
         return (*counts, *source, *lab, "These IDs do not establish inheritance order or complete settings.")
 
-    def _fabric(self, msp: str, site: SiteScope, devices: tuple[Device, ...], side: str) -> FabricReport:
+    @staticmethod
+    def _unavailable(components: tuple[str, ...], labels: dict[str, str]) -> tuple[str, ...]:
+        """Do not treat a requested component label as a verified inventory."""
+        supported = {"fabric_topology", "switch_templates", "gateway_templates", "networks"}
+        return tuple(
+            f"Settings unavailable in this comparison: {labels[key]}" for key in components if key not in supported
+        )
+
+    def _networks(self, scope: CampusScope) -> tuple[tuple[NetworkReport, NetworkReport], tuple[str, ...]]:
+        """Require both inventories and their routing references before showing either one."""
+        reports = []
+        try:
+            for site in (scope.source, scope.destination):
+                args = {"msp_id": scope.msp, "org_id": site.org_id, "site_id": site.site_id}
+                message: dict[str, object] = {"op": "campus", "name": "networks", "args": args}
+                CampusRequest.parse(message)
+                reply = CampusRows.bounded(self._send(message))
+                reports.append(NetworkReport.parse(reply, site))
+            return (reports[0], reports[1]), reports[0].compare(reports[1])
+        except (ValueError, TypeError, RecursionError):
+            LOGGER.error("Cannot verify both organization network inventories.")
+            raise PreviewError(
+                "Network comparison unavailable. Check access, page counts, and network names."
+            ) from None
+
+    def _fabric(self, survey: DeviceSurvey, side: str, planning: bool) -> FabricReport:
         """Do not display partial or stale fabric observations."""
-        scope = {"msp_id": msp, "org_id": site.org_id, "site_id": site.site_id}
-        message: dict[str, object] = {"op": "campus", "name": "fabric", "args": scope}
+        site = survey.scope.source if side == "Source" else survey.scope.destination
+        devices = survey.source if side == "Source" else survey.lab
+        scope = {"msp_id": survey.scope.msp, "org_id": site.org_id, "site_id": site.site_id}
+        message: dict[str, object] = {"op": "campus", "name": "fabric_plan" if planning else "fabric", "args": scope}
         CampusRequest.parse(message)
         reply = self._send(message)
         LOGGER.info("Checking the %s site EVPN membership.", side)
         try:
-            report = FabricReport.parse(reply, site.site_id, devices)
+            report = FabricReport.parse(reply, site.site_id, devices, planning)
         except (ValueError, TypeError, RecursionError):
             LOGGER.error("Cannot verify the %s site EVPN evidence.", side)
-            raise PreviewError(f"{side} EVPN roles are unavailable. Check access and read both lists again.") from None
+            raise PreviewError(
+                f"{side} EVPN roles are unavailable. Check access, topology options, and paging."
+            ) from None
         LOGGER.debug("Checked %d %s site topologies.", report.count, side)
         return report
 

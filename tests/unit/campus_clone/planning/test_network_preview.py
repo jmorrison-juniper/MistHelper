@@ -1,13 +1,96 @@
 """Verify that network previews preserve address relationships without authorizing writes."""
 
+import json
 from copy import deepcopy
 
 import pytest
 
 from src.interfaces.campus_clone.domain.addressing.address_translation import AddressTranslation
+from src.interfaces.campus_clone.domain.selection import SiteScope
+from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, PreviewError
 from src.interfaces.campus_clone.planning.composition import NetworkDependencyComposition
+from src.interfaces.campus_clone.planning.composition.networks import NetworkReport
 from src.interfaces.campus_clone.planning.routing.network import NetworkPreviewError, NetworkPreviewPlanner
 from src.interfaces.campus_clone.planning.routing.schema import NetworkDependencyResolver
+from tests.support.campus import cloud
+
+
+def network_reply() -> dict[str, object]:
+    """Return only the fields that may cross the private worker boundary."""
+    return {
+        "ok": True,
+        "complete": False,
+        "org_id": cloud.PROD,
+        "site_id": cloud.WEST,
+        "rows": [{"id": cloud.FLOOR, "name": "users", "subnet6": "2001:db8:1::/64"}],
+        "blocked": [cloud.OTHER],
+    }
+
+
+def test_network_comparison_distinguishes_families_and_missing_vlans() -> None:
+    """Report an IPv6 conflict and an unsupported ID without claiming site use or a VLAN match."""
+    scope = SiteScope(cloud.PROD, cloud.WEST)
+    source = NetworkReport.parse(network_reply(), scope)
+    lab = {"id": cloud.NEW, "name": "Users", "subnet": "10.0.0.0/8", "subnet6": "2001:db8::/32"}
+    reply = dict(network_reply(), org_id=cloud.LAB, site_id=cloud.EAST, rows=[lab], blocked=[])
+    lines = source.compare(NetworkReport.parse(reply, SiteScope(cloud.LAB, cloud.EAST)))
+    assert "Source network users conflicts with the lab: name, IPv6." in lines
+    assert f"Source blocked network {cloud.OTHER}: unsupported or invalid settings." in lines
+    assert "users" not in repr(source)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"site_id": cloud.EAST},
+        {"org_id": cloud.LAB},
+        {"complete": 0},
+        {"ok": 1},
+        {"blocked": [cloud.FLOOR]},
+        {"rows": [{"id": cloud.NEW, "name": "guest", "gateway": "10.0.0.1"}]},
+        {"rows": [{"id": cloud.NEW, "name": "guest"}, {"id": cloud.FLOOR, "name": "GUEST"}]},
+        {"rows": [{"name": "voice"}]},
+        {"blocked": ["invalid"]},
+        {"private": "unexpected"},
+    ],
+)
+def test_network_report_rejects_changed_evidence(change: dict[str, object]) -> None:
+    """Do not show a partial or mismatched worker reply."""
+    with pytest.raises(ValueError):
+        NetworkReport.parse(network_reply() | change, SiteScope(cloud.PROD, cloud.WEST))
+
+
+def test_discovered_ipv6_exclusions_and_transitive_routes() -> None:
+    """Reserve a lab network, a topology range, and operator protection before translating a cyclic pair."""
+    first = {"id": cloud.NEW, "name": "edge", "routed_for_networks": ["users"]}
+    second = {
+        "id": cloud.FLOOR,
+        "name": "users",
+        "subnet6": "2001:db8:1::/64",
+        "gateway6": "2001:db8:1::9",
+        "routed_for_networks": ["edge"],
+    }
+    source = NetworkReport.parse(
+        dict(network_reply(), rows=[first, second], blocked=[]), SiteScope(cloud.PROD, cloud.WEST)
+    )
+    lab = {"id": cloud.NEW, "name": "lab", "subnet6": "fd00:0:0:1::/64"}
+    reply = dict(network_reply(), org_id=cloud.LAB, site_id=cloud.EAST, rows=[lab], blocked=[])
+    target = NetworkReport.parse(reply, SiteScope(cloud.LAB, cloud.EAST))
+    settings = {"vs_instances": {"blue": {"networks": ["edge"]}}}
+    pool = FabricPool("fd00::/62", "fd00::/64")
+    result = pool.translate(settings, (source, target), {"fd00:0:0:2::/64", "192.0.2.0/24"})
+    assert result.prefixes == (("2001:db8:1::/64", "fd00:0:0:3::/64"),)
+    records = json.loads(result.routing)["fabric"]["networks"]
+    assert [item["name"] for item in records] == ["edge", "users"]
+    assert records[1]["gateway6"] == "fd00:0:0:3::9" and records[1]["routed_for_networks"] == ["edge"]
+
+
+@pytest.mark.parametrize("component", ["fabric_topology", "networks"])
+def test_comparison_alone_does_not_authorize_a_pool(component: str) -> None:
+    """Optional fields must not silently enable a different inventory read."""
+    assert FabricPool.optional((component,), "", "") is None
+    with pytest.raises(PreviewError, match="Fabric topology and Networks"):
+        FabricPool.optional((component,), "172.20.0.0/22", "172.20.0.0/24")
 
 
 def test_dependency_preview_traverses_references_without_authorizing_writes() -> None:

@@ -217,3 +217,28 @@ Show empty derived lists separately from unavailable router evidence.
 Report direct identifiers absent from the derived list without changing either list.
 Reject the report if either reply fails validation. Do not treat these observations as a complete configuration or inheritance order.
 Other component selections do not request template evidence.
+
+### Organization network comparison
+
+Only the `networks` selection requests both organization inventories.
+The `networks` GET command requires `msp_id`, `org_id`, and `site_id`.
+Check the site before each page and after the last page. Reject a proxy error or inconsistent pagination.
+Return `ok`, `complete` (false), `org_id`, `site_id`, supported `rows`, and `blocked` IDs.
+Limit a report to 200 records and 60,000 ASCII bytes per organization. Do not truncate either inventory.
+Each row includes the ID, name, and any explicit VLAN, IPv4 and IPv6 prefixes, and `routed_for_networks`.
+Reject foreign scopes, repeated IDs, and ambiguous names. Do not return unsupported settings or credentials.
+List exact routing references and unresolved names. Compare normalized names, VLANs, and overlapping prefixes before translation.
+An organization network does not prove a site assignment. A comparison never permits a write.
+For each selection without an inventory reader, identify the unavailable settings.
+
+### Discovered address preview
+
+The optional `fabric_plan` command has the same scope as `fabric`. Require paging evidence for both sites.
+Add an `options` object keyed by each listed topology ID. Reject missing, unsupported, or foreign options.
+Return only the validated EVPN options, not switch addresses or raw topology records.
+For both network reports, include explicit network gateways to preserve host offsets.
+The operator supplies one lab pool and a nonempty protected list. Require Fabric topology and Networks together.
+Each selected switch must have one known role on the same topology. Require at least one selected switch.
+Reject blocked inventory records, unresolved reachable references, duplicate source ranges, and mixed address families.
+Retain explicit routing references. Do not copy unrelated organization networks. Do not infer site use from a name alone.
+Show the translated address fields, not an executable plan. The session gains no approval or reservation.

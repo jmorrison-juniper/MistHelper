@@ -146,14 +146,25 @@ The gateway value class no longer defines its own name validation methods.
 The `planning/routing/network_source.py` module projects a supported organization network record into
 preview fields. It receives the field validator from the caller and rejects unsupported fields.
 The projection does not prove inventory completeness or authorize writes.
-The `discovery/inventory_pages/network.py` module reads bounded organization network pages through
+The `discovery/inventory_pages/resources/network.py` module reads bounded organization network pages through
 injected read and projection functions. It reports records that the projector cannot support.
 It rejects missing or inconsistent pagination evidence and never follows a server-supplied URL.
 The `discovery/inventory_pages/composition.py` module connects the reader to the Mist SDK
-`listOrgNetworks` GET and the network projector. The composition is not connected to the operator
-worker. Its result remains incomplete and does not authorize writes.
+`listOrgNetworks` GET and the network projector. The operator worker checks access before each page.
+The result remains incomplete and does not authorize writes.
 
 ## Implementation Sequence
+
+For a network comparison, reuse the bounded organization reader and the network dependency resolver.
+Require current site ownership before each network page and after the last page.
+Send only validated identifiers, names, VLANs, prefixes, gateways, and routing references to the comparison.
+Do not infer a site assignment or a device dependency from an organization network.
+Use the same report for the terminal and portal. List unsupported selections instead of implying a successful copy.
+
+When the operator supplies a pool and protections for both Fabric topology and Networks, request the checked site options.
+Use one topology for the selected switches and resolve its virtual switch references against the organization network records.
+Pass only the reachable networks and explicit EVPN options to the existing allocation and translation code.
+Require complete page evidence, exclude lab network and site EVPN ranges, and never create an approval from this preview.
 
 Use the read-only `model` from `listSiteDevices` for the device comparison.
 The `device_ap`, `device_gateway`, and `device_switch` schemas define this field in the Mist OpenAPI document.

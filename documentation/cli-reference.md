@@ -72,6 +72,20 @@ Neither value counts as an assigned role. Unmatched members are topology entries
 If either read fails or the switch list changes, repeat the comparison. The report does not assign devices.
 The report does not copy settings or authorize a change. The switch template procedure is separate.
 
+Select **Networks** (component `5`) to compare both organization inventories before translation.
+The worker verifies the MSP and site before each page and after the last page.
+Each organization can have up to two pages of 100 networks. A failed read prevents both reports.
+The report compares normalized names, explicit VLANs, and overlapping IPv4 and IPv6 prefixes.
+It lists exact routing references, unresolved names, and the IDs of unsupported records.
+An organization network does not prove site use. A missing conflict does not prove that a resource is free.
+The report identifies selected components that lack a settings reader.
+
+For an address preview, select switches from one site topology. Enter `1,5` for **Fabric topology** and **Networks**.
+At the lab pool prompt, enter `-` for comparison only. Otherwise, enter one lab pool and the protected prefixes.
+Include management, transit, inherited, and organization-wide fabric routes. Use commas between protected prefixes.
+The preview follows explicit virtual switch references and routing references. It does not translate unrelated organization networks.
+See [the address example and limits](wiki/Campus-Fabric-Preview.md#address-example).
+
 If you select switch or gateway templates, the report shows four template families at both sites.
 It lists direct and derived IDs separately for gateway, switch, router, and site templates.
 `missing` means the site response omitted the field. `null` means Mist returned an explicit null.

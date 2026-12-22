@@ -195,7 +195,7 @@ def test_cli_device_request(tmp_path: Path, capsys: pytest.CaptureFixture[str], 
     service = OperatorSessionService(OperatorSessionStore(), private_client, tmp_path)
     clouds = [entry["host"] for entry in OperatorCloudCatalog.choices()]
     login = [str(clouds.index(workers.PINNED_CLOUD_HOST) + 1), "operator@example.invalid"]
-    prompts = [*login, "devices", "1", "1", "2", "1", "1", choice, "1,3,6"]
+    prompts = [*login, "devices", "1", "1", "2", "1", "1", choice, "1,3,5,6", "172.20.0.0/22", "172.20.0.0/24"]
     with (
         patch.object(CampusConsole, "service", return_value=service),
         patch("getpass.getpass", side_effect=[workers.GOOD_PASSWORD, ""]),
@@ -219,6 +219,13 @@ def test_cli_device_request(tmp_path: Path, capsys: pytest.CaptureFixture[str], 
         assert "Lab router template: direct missing. Derived: unavailable." in output
         assert f"Source switch {staging.FLOOR}: role border, topology {staging.OTHER}." in output
         assert "Source site topologies: 1. Unmatched members: 1." in output
+        assert "Source organization networks: 2 supported, 0 blocked." in output
+        assert "Source routing reference: voice -> users" in output
+        assert "Source unresolved network: transit" in output
+        assert "10.0.0.0/24 -> 172.20.1.0/24" in output and "10.1.0.0/24 -> 172.20.2.0/24" in output
+        assert '"gateway": "172.20.1.9"' in output and '"as_base": 64512' in output
+        assert '"name": "voice"' not in output
+        assert "Settings unavailable in this comparison: Routing, BGP, and BFD" in output
         assert "Lab site topologies: 0. Unmatched members: 0." in output
         assert "0200000000ab" not in output and "02:00:00:00:00:AB" not in output
     assert not (tmp_path / "operator_exports" / ".campus").exists()

@@ -83,11 +83,18 @@ class SiteFabric:
     def protected_prefixes(self) -> set[str]:
         """Protect reported pools and possible defaults without changing the source settings."""
         prefixes: set[str] = set()
+        for options in self.options().values():
+            prefixes.update(EvpnOptionsSchema.protected_prefixes(options))
+        return prefixes
+
+    def options(self) -> dict[str, dict[str, object]]:
+        """Exclude raw responses and private member addresses from an address preview."""
+        result = {}
         for detail in self.details:
             if detail.options.status != "available" or detail.options.configuration is None:
-                raise ValueError("Cannot verify the destination EVPN address pools.")
-            prefixes.update(EvpnOptionsSchema.protected_prefixes(json.loads(detail.options.configuration)))
-        return prefixes
+                raise ValueError("Cannot verify the site EVPN address pools.")
+            result[detail.topology_id.lower()] = json.loads(detail.options.configuration)
+        return result
 
     def project(self, inventory: DeviceInventoryResult, index: SwitchIndex) -> dict[str, object]:
         """Match exact normalized addresses only. A missing address cannot establish a role."""

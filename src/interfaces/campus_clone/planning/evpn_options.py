@@ -53,6 +53,12 @@ class EvpnOptionsSchema:
     def protected_prefixes(options: dict[str, object]) -> set[str]:
         """Reserve both documented underlay defaults. A missing family flag does not prove either range is free."""
         prefixes = {"172.16.192.0/24", "fd33:ab00:2::/64", "172.16.254.0/23", "10.255.240.0/20", "fd31:5700::/64"}
+        return prefixes.union(EvpnOptionsSchema.explicit_prefixes(options))
+
+    @staticmethod
+    def explicit_prefixes(options: dict[str, object]) -> tuple[str, ...]:
+        """Preserve repeated source claims so the allocator can reject ambiguous mappings."""
+        prefixes = []
         underlay = options.get("underlay", {})
         if not isinstance(underlay, dict):
             raise EvpnOptionsError("Invalid underlay address settings.")
@@ -60,8 +66,8 @@ class EvpnOptionsSchema:
             for key, value in fields.items():
                 kind = EvpnOptionsSchema.FIELDS[scope][key]
                 if kind in ("network", "ipv4", "ipv6"):
-                    prefixes.add(str(EvpnOptionsSchema.network(value, kind)))
-        return prefixes
+                    prefixes.append(str(EvpnOptionsSchema.network(value, kind)))
+        return tuple(prefixes)
 
     @staticmethod
     def network(value: object, kind: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network:

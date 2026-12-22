@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from mistapi import APISession
 from mistapi.api.v1.orgs import networks as network_api
 
@@ -18,11 +20,17 @@ class NetworkInventoryComposition:
         """Store the caller's authenticated session for network reads."""
         self._session = session
 
-    def discovery(self) -> NetworkInventory:
+    def discovery(self, authorize: Callable[[str], None] | None = None) -> NetworkInventory:
         """Connect the SDK GET, source projector, and paging validator."""
-        projector = NetworkSourceProjector(NetworkFields.validate)
-        return NetworkInventory(self._read_page, projector.project, HeaderRules.read_metadata)
 
-    def _read_page(self, org_id: str, page_size: int, page: int) -> object:
-        """Read one organization network page with explicit page parameters."""
-        return network_api.listOrgNetworks(self._session, org_id, limit=page_size, page=page)
+        def read_page(org_id: str, page_size: int, page: int) -> object:
+            """Repeat the caller's scope check before each GET, including later pages."""
+            if authorize is not None:
+                authorize(org_id)
+            response = network_api.listOrgNetworks(self._session, org_id, limit=page_size, page=page)
+            if getattr(response, "proxy_error", None) is not False:
+                raise ValueError("Cannot verify the network response.")
+            return response
+
+        projector = NetworkSourceProjector(NetworkFields.validate)
+        return NetworkInventory(read_page, projector.project, HeaderRules.read_metadata)
