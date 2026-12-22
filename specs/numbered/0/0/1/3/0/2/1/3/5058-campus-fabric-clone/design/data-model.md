@@ -265,7 +265,11 @@ Only a transition from `blocked` to `unknown` can reserve a name. A lookup never
 
 `DeviceChoices` holds the original device request, component keys, and optional pool.
 `AssignedTemplate` keeps the source ID, collection, validated settings, and explicit ranges.
-`SelectedPlan` binds both sites, the pool, the complete preview, and the ordered templates.
+`SelectedPlan` binds both sites, the pool, the complete preview, the ordered templates, and `SourceEvidence`.
+`SourceEvidence` contains fingerprints of the device inventory, organization networks, and site EVPN projection.
+Optional `RouterEvidence` adds two gateway IDs and the fingerprint of their ordered routing projection.
+The worker compares canonical JSON with sorted object keys. It preserves list order and distinguishes numbers from Boolean values.
+The comparison cannot establish live connectivity or authorize creation. The worker does not save these fingerprints in history.
 The portal signs the choices, inventories, report, and plan for one login. This proof cannot authorize a submission.
 The CLI retains those values in memory. Both interfaces repeat the comparison before a separate administrator review.
 The worker must reproduce the ordered map, source identities, and translated settings. Only the destination name can differ.

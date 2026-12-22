@@ -22,6 +22,7 @@ from src.interfaces.campus_clone.discovery.site.template_references import (
     SiteTemplateReferenceProjector,
     SiteTemplateReferences,
 )
+from src.interfaces.campus_clone.domain.plan.source import SourceEvidence
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import LabPreview
 from src.interfaces.campus_clone.planning.composition.names import TemplateNames
@@ -241,6 +242,29 @@ class Inventory:
             lab,
             peer_prefixes,
         )
+
+    def verify_comparison(self, request: SwitchRequest) -> None:
+        """Repeat only fixed source reads before the final destination checks."""
+        evidence = request.allocation.evidence
+        if evidence is None:
+            return
+        scope = (request.msp, request.source.org_id, request.source.site_id)
+        reads = ScopeReads(self.session, self.grants)
+        LOGGER.info("Checking source devices, networks, EVPN, and selected routing before template creation.")
+        checks = (
+            ("devices", evidence.devices, reads.devices),
+            ("networks", evidence.networks, reads.networks),
+            ("fabric_plan", evidence.fabric_plan, reads.devices),
+        )
+        for name, expected, read in checks:
+            if SourceEvidence.fingerprint(read(CampusRequest(name, scope))) != expected:
+                raise ValueError("The source comparison changed.")
+        pair = evidence.router_plan
+        if pair is not None:
+            routers = CampusRequest("router_plan", (*scope, pair.first, pair.second))
+            if SourceEvidence.fingerprint(reads.routers(routers)) != pair.fingerprint:
+                raise ValueError("The selected source routing changed.")
+        LOGGER.debug("Checked %d source projections.", len(checks) + int(pair is not None))
 
     def source(self, request: SwitchRequest) -> SourceTemplate:
         """Do not flatten unresolved inheritance or trust a stale assignment."""

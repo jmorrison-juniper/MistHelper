@@ -16,10 +16,13 @@ from src.interfaces.campus_clone.discovery.site.devices.behavior.inventory impor
     DeviceListFunction,
     SiteDeviceInventory,
 )
-from src.interfaces.campus_clone.discovery.site.devices.behavior.page_validator import ManagementIndex, RouterIndex
+from src.interfaces.campus_clone.discovery.site.devices.behavior.page_validator import (
+    ConfigurationPage,
+    ManagementIndex,
+    RouterIndex,
+)
 from src.interfaces.campus_clone.discovery.site.devices.schema.inputs import DeviceInventoryBounds
 from src.interfaces.campus_clone.discovery.site.devices.schema.routers import RouterPair
-from src.interfaces.campus_clone.discovery.site.devices.wiring import build_site_device_inventory
 from src.interfaces.campus_clone.discovery.site.site_list.composition import SiteDiscoveryComposition
 from src.interfaces.campus_clone.discovery.site.site_ownership import SiteOwnershipVerifier, VerifiedSite
 from src.interfaces.campus_clone.planning.composition.networks import NetworkObservation
@@ -144,7 +147,7 @@ class ScopeReads:
         msp, organization, site = request.scope
         page_read = self._device_reader(request.scope, admin=False)
         if request.name in {"fabric", "fabric_plan"}:
-            index = SwitchIndex()
+            index = SwitchIndex(organization)
             result = SiteDeviceInventory(page_read, index).discover(self._session, site, DeviceInventoryBounds())
             planning = request.name == "fabric_plan"
             fabric = SiteFabric.read(
@@ -154,7 +157,8 @@ class ScopeReads:
             if planning:
                 reply["options"] = fabric.options()
             return CampusRows.bounded(reply)
-        result = build_site_device_inventory(page_read).discover(self._session, site, DeviceInventoryBounds())
+        reader = SiteDeviceInventory(page_read, ConfigurationPage(organization))
+        result = reader.discover(self._session, site, DeviceInventoryBounds())
         rows = [
             {"id": item.device_id.lower(), "type": item.device_type, "model": item.model} for item in result.devices
         ]

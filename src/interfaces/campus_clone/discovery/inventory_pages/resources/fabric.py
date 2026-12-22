@@ -11,6 +11,7 @@ from src.interfaces.campus_clone.discovery.evpn.schemas.checks.switch import Swi
 from src.interfaces.campus_clone.discovery.evpn.schemas.foundation.limits import MAX_SWITCHES
 from src.interfaces.campus_clone.discovery.site.devices.schema.routers import RouterPair
 from src.interfaces.campus_clone.domain.device_selection import Device
+from src.interfaces.campus_clone.domain.plan.source import SourceEvidence
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.addressing.placement.advisory import WanComparison
 from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, LabPreview, PreviewError
@@ -97,6 +98,7 @@ class FabricReport:
     unmatched: int
     switches: tuple[SwitchRole, ...]
     options: tuple[tuple[str, bytes], ...]
+    fingerprint: str
 
     @classmethod
     def parse(
@@ -111,7 +113,8 @@ class FabricReport:
         ids = cls._topologies(reply["topologies"])
         switches = tuple(SwitchRole.parse(row, item, ids) for row, item in zip(rows, expected, strict=True))
         options = FabricSettings.parse(reply["options"], ids) if planning else ()
-        return cls(len(ids), cls._unmatched(reply["unmatched"], len(ids), switches), switches, options)
+        unmatched = cls._unmatched(reply["unmatched"], len(ids), switches)
+        return cls(len(ids), unmatched, switches, options, SourceEvidence.fingerprint(reply))
 
     @staticmethod
     def _scope(reply: dict[str, object], site: str, planning: bool) -> None:

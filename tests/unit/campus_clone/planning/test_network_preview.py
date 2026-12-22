@@ -100,7 +100,7 @@ def test_empty_body_and_malformed_json_stop_network_report(body: bytes) -> None:
     scope = SiteScope(cloud.PROD, cloud.WEST)
     source = NetworkReport.parse(dict(network_reply(), blocked=[]), scope)
     damaged = replace(source, rows=(replace(source.rows[0], settings=body),))
-    lab = NetworkReport((), ())
+    lab = NetworkReport((), (), "0" * 64)
     with pytest.raises(json.JSONDecodeError) as error:
         damaged.compare(lab)
     assert error.value.pos == len(body)

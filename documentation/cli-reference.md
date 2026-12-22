@@ -116,6 +116,9 @@ The service list cannot verify group names or user tenants. See [the service com
 To finish after the preview, enter `-` at the name prompt.
 For a separate review, enter a new name that starts with `lab-`.
 The CLI repeats the comparison and checks the proposed templates against the address map.
+Before each creation from this comparison, the worker checks source devices, networks, and EVPN again.
+If the comparison includes gateway routing, the worker also checks the two routing reports.
+If a check fails after the first creation, the first template remains in the lab. Check both saved results.
 If the comparison changes, repeat the selection. If you use `--dry-run`, the CLI cancels after the review.
 Only `CONFIRM` after the review permits creation. The worker creates only the reviewed unattached templates.
 

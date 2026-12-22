@@ -80,7 +80,7 @@ def test_inherited_ipv6_intersection_excludes_the_whole_allocation() -> None:
     source = FabricReport.parse(reply, SITE, DEVICES, planning=True)
     lab = replace(source, options=())
     pair = FabricSettings(source, lab, frozenset({"fd00:0:0:1::/80", "172.20.0.0/16"}))
-    empty = NetworkReport((), ())
+    empty = NetworkReport((), (), "0" * 64)
     preview, lines = pair.preview(DEVICES[:1], (empty, empty), FabricPool("fd00::/62", "fd00::/64"))
     assert ("2001:db8:1::/64", "fd00:0:0:2::/64") in preview.prefixes
     assert "Prefix: 2001:db8:1::/64 -> fd00:0:0:2::/64" in lines
@@ -170,7 +170,7 @@ def test_empty_body_and_malformed_json_stop_topology_preview(body: bytes, side: 
     damaged = replace(valid, options=((FABRIC, body),))
     sides = (damaged, valid) if side == "source" else (valid, damaged)
     pair = FabricSettings(*sides, frozenset())
-    empty = NetworkReport((), ())
+    empty = NetworkReport((), (), "0" * 64)
     with pytest.raises(PreviewError, match="EVPN settings") as failure:
         pair.preview(DEVICES[:1], (empty, empty), FabricPool("172.20.0.0/22", "172.20.0.0/24"))
     assert not isinstance(failure.value.__context__, json.JSONDecodeError)

@@ -114,6 +114,7 @@ class SwitchStaging:
         LOGGER.info("Checking the source %s template and the lab inventory.", request.family)
         try:
             with SettingsRequestGuard(self._inventory.session):
+                self._inventory.verify_comparison(request)
                 source = self._inventory.source(request)
                 peer = self._inventory.source(replace(request, family="gateway")) if paired else None
                 reserve_check = self._history.require_free
@@ -187,6 +188,9 @@ class SwitchStaging:
         try:
             with SettingsRequestGuard(self._inventory.session, write=True):
                 transport = self._transport()
+                if request.allocation.evidence is not None and monotonic() >= self._deadline:
+                    raise ValueError("The review expired before the source check.")
+                self._inventory.verify_comparison(request)
                 if companion is not None:
                     self._recheck(companion)
                 self._recheck(pending)
@@ -197,7 +201,7 @@ class SwitchStaging:
             return "blocked"
 
     def _recheck(self, pending: Snapshot) -> None:
-        """Check the original deadline on both sides of the final inventory refresh."""
+        """Check the original deadline on both sides of each template refresh."""
         if monotonic() >= self._deadline:
             raise ValueError("The review expired.")
         source = self._inventory.source(pending.review.request)
