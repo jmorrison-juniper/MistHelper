@@ -97,6 +97,10 @@ Without a pool, the template comparison shows template IDs only.
 To compare device routing, select one or more switches on one topology and exactly two gateways.
 Enter `1,5,6,8` and supply the lab pool and protected prefixes.
 The CLI checks explicit router IDs, named LAN sessions, BFD settings, and routing policies on both gateways.
+The report translates each gateway's explicit static `ip_configs` separately.
+The device must define the same network name and subnet as the reachable fabric.
+If the device omits an interface, the report does not infer it from a template.
+If a selected interface changes after review, the worker blocks the next template submission.
 The same policy name can have different terms on the two gateways. Each router keeps its own terms.
 The preview uses the fabric map for peers and policy prefixes. It does not merge template and device settings.
 Missing local policies, unknown network references, and addresses outside the map stop the routing preview.
@@ -157,7 +161,12 @@ The source site must have one direct template of the selected type that agrees w
 For a gateway, Mist must report `standalone`. A router template does not qualify.
 The gateway review translates network lists, gateways, the router ID, LAN BGP peers, and supported routing policy prefixes.
 It preserves AS numbers, BFD settings, and policy order.
-The worker rejects external service references, interface settings, management settings, tunnels, and extra commands.
+The worker translates static gateway `ip_configs` only when each name matches one network in that template.
+Supply `type`, `ip`, and `netmask` for IPv4 or `type6`, `ip6`, and `netmask6` for IPv6.
+The type must be `static`. The address must belong to that network, and the mask must match its prefix length.
+Each optional `secondary_ips` entry must use the same IPv4 subnet and prefix length. The worker keeps the list order.
+For example, `10.0.0.7` and `10.0.0.8/24` become `172.20.1.7` and `172.20.1.8/24` when the map assigns `172.20.1.0/24`.
+The worker rejects dynamic template interfaces, external service references, management settings, tunnels, and extra commands.
 For a manual comparison without device discovery, use the supplied preview for a gateway pair or application policies.
 
 Enter `auto` to read up to 32 explicit source subnets from the assigned template.

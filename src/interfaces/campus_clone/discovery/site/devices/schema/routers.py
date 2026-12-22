@@ -3,13 +3,39 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from src.interfaces.campus_clone.discovery.site.devices.rules.field_rules import FieldRules
+from src.interfaces.campus_clone.planning.composition.templates import GatewayInterface
 from src.interfaces.campus_clone.planning.routing.gateway.policy import GatewayPolicySchema
 from src.interfaces.campus_clone.planning.routing.gateway.schema import GatewayBgpSchema, GatewayDocument
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields, StaticRoutes
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
+
+
+class RouterInterfaces:
+    """Limit an explicit interface report to the network evidence its addresses require."""
+
+    @staticmethod
+    def project(entry: Mapping[str, object]) -> dict[str, object]:
+        """Omit unrelated networks and never return an unvalidated interface setting."""
+        if "ip_configs" not in entry:
+            return {}
+        settings = {"ip_configs": entry["ip_configs"], "networks": entry.get("networks", [])}
+        interfaces = GatewayInterface.read(settings)
+        networks = [
+            {"name": item.name, "subnet" if item.prefix.version == 4 else "subnet6": str(item.prefix)}
+            for item in sorted(interfaces, key=lambda item: item.name)
+        ]
+        return {"ip_configs": entry["ip_configs"], "networks": networks}
+
+    @classmethod
+    def check(cls, row: dict[str, object]) -> None:
+        """Require the same minimal evidence after the worker serializes the report."""
+        fields = {key: row[key] for key in ("ip_configs", "networks") if key in row}
+        if fields != cls.project(row):
+            raise ValueError("Unexpected gateway interface evidence.")
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -33,8 +59,10 @@ class RouterPair:
     def _check(row: object, identifier: str) -> None:
         """Reject unsupported fields, including BGP secrets, before serialization."""
         fields = {"id", "model", "router_id", "bgp_config", "routing_policies"}
-        if not isinstance(row, dict) or set(row).difference(StaticRoutes.FAMILIES) != fields or row["id"] != identifier:
+        optional = {*StaticRoutes.FAMILIES, "ip_configs", "networks"}
+        if not isinstance(row, dict) or set(row).difference(optional) != fields or row["id"] != identifier:
             raise ValueError("Unexpected gateway routing fields.")
+        RouterInterfaces.check(row)
         StaticRoutes.read(row)
         FieldRules.optional_model(row["model"])
         NetworkFields.address(row["router_id"], 4)

@@ -21,7 +21,7 @@ from src.interfaces.campus_clone.planning.addressing.placement.core import (
 )
 from src.interfaces.campus_clone.planning.addressing.validation import PlanningInputBuilder
 from src.interfaces.campus_clone.planning.composition.services import NamedRecords, ServiceDependencies
-from src.interfaces.campus_clone.planning.composition.templates import TemplateFields, TemplatePlanner
+from src.interfaces.campus_clone.planning.composition.templates import GatewayInterface, TemplateFields, TemplatePlanner
 from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsPlanner, EvpnOptionsSchema
 from src.interfaces.campus_clone.planning.mapping import AddressMappingPlanner
 from src.interfaces.campus_clone.planning.routing.gateway.planner import GatewayBgpPlanner
@@ -162,6 +162,7 @@ class GatewayPairComposition:
                 {
                     "id": router["id"],
                     "router_id": self.translate_host(str(router["router_id"])),
+                    **self._interfaces(router, fabric),
                     **StaticRoutes.read(router).translate(self._subnet, self.translate_host),
                     "bgp_config": sessions,
                     "routing_policies": policies,
@@ -169,6 +170,20 @@ class GatewayPairComposition:
             )
         LOGGER.debug("Translated %d gateway configurations.", len(results))
         return results
+
+    def _interfaces(self, router: dict[str, object], fabric: FabricDocument) -> dict[str, object]:
+        """Match the device subnet to the translated fabric, not just the network name."""
+        if "ip_configs" not in router:
+            return {}
+        targets = NamedRecords.index(list(fabric.networks))
+        translated = {}
+        for interface in GatewayInterface.read(router):
+            target = targets.get(interface.name, {})
+            field = "subnet" if interface.prefix.version == 4 else "subnet6"
+            if target.get(field) != self._subnet(str(interface.prefix)):
+                raise ValueError("The gateway interface does not match the selected fabric.")
+            translated[interface.name] = interface.translate(target)
+        return {"ip_configs": translated}
 
     def _fabric(self, fabric: FabricDocument) -> dict[str, object]:
         """Reuse the peer mappings for the underlay, loopbacks, subnets, and network gateways."""

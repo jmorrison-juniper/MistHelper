@@ -105,6 +105,55 @@ def test_static_template_routes(tmp_path: Path, family: str, ipv6: bool) -> None
     cloud.session.mist_post.assert_called_once_with(uri=DESTINATION if family == "switch" else GATEWAYS, body=body)
 
 
+@pytest.mark.parametrize("ipv6", [False, True])
+def test_gateway_template_interfaces(tmp_path: Path, ipv6: bool) -> None:
+    """Verify the reviewed and submitted interface, not only the subnet that contains it."""
+    cloud = Cloud(tmp_path)
+    allocation = replace(POOL, sources="auto")
+    source = {"type": "static", "ip": "10.0.0.7", "netmask": "255.255.255.0", "secondary_ips": ["10.0.0.8/24"]}
+    expected = {**source, "ip": "172.20.1.7", "secondary_ips": ["172.20.1.8/24"]}
+    if ipv6:
+        cloud.gateway.pop("router_id")
+        cloud.gateway["networks"] = [{"name": "users", "subnet6": "2001:db8:1::/64"}]
+        allocation = Allocation("auto", "fd00::/62", "fd00::/64")
+        source = {"type6": "static", "ip6": "2001:db8:1::7", "netmask6": "/64"}
+        expected = {**source, "ip6": "fd00:0:0:1::7"}
+    cloud.gateway["ip_configs"] = {"users": source}
+    request = replace(REQUEST, family="gateway", allocation=allocation)
+    commands = SwitchCommands(cloud.staging)
+    display = SwitchDisplay.parse(request, exchange(commands, "review", **asdict(request)))
+    body = json.loads(display.review.body)
+    assert body["ip_configs"] == {"users": expected}
+    assert commands.run(display.decision(display.reference, "CONFIRM")) == {"ok": True, "status": "created"}
+    cloud.session.mist_post.assert_called_once_with(uri=GATEWAYS, body=body)
+    assert cloud.gateway["ip_configs"] == {"users": source}
+
+
+@pytest.mark.parametrize("after", [False, True])
+def test_gateway_interface_evidence(tmp_path: Path, after: bool) -> None:
+    """A changed address inside the same subnet blocks submission or leaves an uncertain result."""
+    cloud = Cloud(tmp_path)
+    settings = {"type": "static", "ip": "10.0.0.7", "netmask": "24", "secondary_ips": []}
+    cloud.gateway["ip_configs"] = {"users": settings}
+    request = replace(REQUEST, family="gateway")
+    review = cloud.staging.prepare(request)
+    assert json.loads(review.body)["ip_configs"]["users"]["secondary_ips"] == []
+
+    def create(uri: str, body: dict[str, object]) -> SimpleNamespace:
+        """Let the detail GET return a different interface from the approved one."""
+        reply = cloud.create(uri, body)
+        cloud.gateways[-1]["ip_configs"] = {"users": {**settings, "ip": "172.20.1.8"}}
+        return reply
+
+    cloud.session.mist_post.side_effect = create
+    if not after:
+        settings["ip"] = "10.0.0.8"
+    expected = "unknown" if after else "blocked"
+    assert cloud.staging.apply(review, "CONFIRM") == expected
+    assert cloud.session.mist_post.call_count == int(after)
+    assert Cloud(tmp_path).staging.result(request) == expected
+
+
 @pytest.mark.parametrize("location", ["device", "gateway", "switch"])
 def test_lab_static_route_exclusions(tmp_path: Path, location: str) -> None:
     """Protect both the next hop and destination and block a route change after review."""
@@ -169,6 +218,7 @@ def test_lab_gateway_protection(family: str, change: str, tmp_path: Path) -> Non
     cloud.lab_gateways.append({"id": FLOOR, "org_id": LAB})
     networks = [{"name": "transit", "subnet": "172.20.2.128/25"}]
     detail = {"id": FLOOR, "org_id": LAB, "name": "edge", "router_id": "172.20.1.9", "networks": networks}
+    detail["ip_configs"] = {"transit": {"type": "static", "ip": "172.20.2.129", "netmask": "/25"}}
     cloud.gateways.append(detail)
     request = replace(REQUEST, family=family)
     review = cloud.staging.prepare(request)

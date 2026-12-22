@@ -41,8 +41,17 @@ if sys.argv[2:] == ["lost-switch"]:
     cloud.session.mist_post.side_effect = TimeoutError("private")
 if sys.argv[2:] == ["applications"]:
     cloud.application_policy()
+    cloud.gateway["ip_configs"] = {"users": {"type": "static", "ip": "10.0.0.7", "netmask": "/24"}}
 if sys.argv[2:] == ["routers"]:
     cloud.dual_routers()
+    for index in (1, 2):
+        cloud.devices[WEST][index]["networks"] = [{"name": "users", "subnet": "10.0.0.0/24"}]
+        cloud.devices[WEST][index]["ip_configs"] = {
+            "users": {
+                "type": "static", "ip": f"10.0.0.6{index}", "netmask": "/24",
+                "secondary_ips": [f"10.0.0.7{index}/24"]
+            }
+        }
     cloud.devices[EAST][0]["other_ip_configs"] = {"private-transit": {"ip": "172.20.1.77", "netmask": "/24"}}
     cloud.devices[WEST][2]["extra_routes"] = {"10.0.0.64/26": {"via": "10.0.0.17"}}
 cloud.session.get_cloud.return_value = "api.mist.com"
@@ -258,8 +267,11 @@ def test_cli_gateway_services(tmp_path: Path, capsys: pytest.CaptureFixture[str]
         assert '"accept": true' in output and '"accept": false' in output
         assert "172.20.2.3: BFD multiplier 4 differs from 3." in output
         assert "172.20.2.64/26" in output and "172.20.2.17" in output
+        assert "172.20.2.61" in output and "172.20.2.62" in output
+        assert "172.20.2.71/24" in output and "172.20.2.72/24" in output and "10.0.0.71" not in output
         return
     assert "Application services: 3." in output
+    assert '"ip": "172.20.1.7"' in output and '"ip": "10.0.0.7"' not in output
     assert output.index('"action": "deny"') < output.index('"action": "allow"')
     assert "172.20.1.64/26" in output and "10.0.0.64/26" not in output
     assert "Lab service tools: missing." in output and "PRIVATE-MARKER" not in output

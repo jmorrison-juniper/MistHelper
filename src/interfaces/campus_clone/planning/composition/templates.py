@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from ipaddress import IPv4Network, IPv6Network, ip_network
 
+from src.interfaces.campus_clone.domain.addressing.address_translation import AddressTranslation
 from src.interfaces.campus_clone.planning.composition.devices import DevicePairs
 from src.interfaces.campus_clone.planning.composition.names import TemplateNames
 from src.interfaces.campus_clone.planning.composition.services import ApplicationServices, NamedRecords
@@ -44,20 +45,109 @@ class TemplateSubnets:
         return result
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class GatewayInterface:
+    """Bind a static gateway address to its own local network, not any available source range."""
+
+    name: str
+    prefix: IPv4Network | IPv6Network
+    address: str
+    mask: str
+    secondary: tuple[str, ...] | None
+
+    @classmethod
+    def read(cls, record: Settings) -> tuple[GatewayInterface, ...]:
+        """Reject missing references and names that Mist could resolve to two networks."""
+        entries = record["ip_configs"]
+        networks = NamedRecords.index(record.get("networks", []))
+        if not isinstance(entries, dict) or not entries.keys() <= networks.keys():
+            raise ValueError("Check the gateway interface network names.")
+        if len({TemplateNames.key(name) for name in networks}) != len(networks):
+            raise ValueError("The gateway interface network names are ambiguous.")
+        return tuple(cls._parse(name, value, networks[name]) for name, value in entries.items())
+
+    @classmethod
+    def _parse(cls, name: str, value: object, network: Settings) -> GatewayInterface:
+        """Require one explicit static family with the same mask as the named network."""
+        if not isinstance(value, dict):
+            raise ValueError("Check the gateway interface settings.")
+        suffix = "6" if "ip6" in value else ""
+        fields = {"type" + suffix, "ip" + suffix, "netmask" + suffix}
+        if not suffix and "secondary_ips" in value:
+            fields.add("secondary_ips")
+        if set(value) != fields or value["type" + suffix] != "static":
+            raise ValueError("Use one explicit static gateway interface family.")
+        version = 6 if suffix else 4
+        prefix = NetworkFields.network(network.get("subnet" + suffix), version)
+        address = NetworkFields.address(value["ip" + suffix], version)
+        mask = cls._mask(value["netmask" + suffix], prefix)
+        if address not in prefix:
+            raise ValueError("The gateway interface does not match its network.")
+        secondary = cls._secondary(value, prefix, str(address))
+        return cls(name, prefix, str(address), mask, secondary)
+
+    @staticmethod
+    def _mask(mask: object, prefix: IPv4Network | IPv6Network) -> str:
+        """Retain only a mask that identifies exactly the assigned network."""
+        masks = {str(prefix.prefixlen), f"/{prefix.prefixlen}"}
+        if prefix.version == 4:
+            masks.add(str(prefix.netmask))
+        if not isinstance(mask, str) or mask not in masks:
+            raise ValueError("The interface mask differs from its network.")
+        return mask
+
+    @staticmethod
+    def _secondary(value: Settings, prefix: IPv4Network | IPv6Network, primary: str) -> tuple[str, ...] | None:
+        """Preserve order and distinguish an omitted list from an empty list."""
+        if "secondary_ips" not in value:
+            return None
+        entries = value["secondary_ips"]
+        if not isinstance(entries, list) or len(entries) > 256:
+            raise ValueError("Check the secondary gateway address list.")
+        hosts: list[str] = []
+        for entry in entries:
+            if not isinstance(entry, str):
+                raise ValueError("Check the secondary gateway address.")
+            host, _, length = entry.partition("/")
+            if length != str(prefix.prefixlen) or NetworkFields.address(host, 4) not in prefix:
+                raise ValueError("The secondary gateway address does not match its network.")
+            if host == primary or host in hosts:
+                raise ValueError("A gateway interface address occurs twice.")
+            hosts.append(host)
+        return tuple(hosts)
+
+    def translate(self, network: Settings) -> Settings:
+        """Preserve offsets using the validated translated network of this interface."""
+        suffix = "6" if self.prefix.version == 6 else ""
+        target = NetworkFields.network(network.get("subnet" + suffix), self.prefix.version)
+        if network.get("name") != self.name or self.prefix.overlaps(target):
+            raise ValueError("Check the translated gateway interface network.")
+        translate = AddressTranslation(str(self.prefix), str(target)).translate_address
+        result: Settings = {
+            "type" + suffix: "static",
+            "ip" + suffix: translate(self.address),
+            "netmask" + suffix: self.mask,
+        }
+        if self.secondary is not None:
+            result["secondary_ips"] = [f"{translate(host)}/{target.prefixlen}" for host in self.secondary]
+        return result
+
+
 class TemplateFields:
     """Limit each template to fields with a verified translation rule."""
 
     @staticmethod
-    def validate(record: Settings, switch: bool) -> None:
+    def validate(record: Settings, switch: bool) -> tuple[GatewayInterface, ...]:
         """Reject source identifiers, implicit defaults, and unsupported commands."""
         common = {"name", "bgp_config", "routing_policies", "networks", *StaticRoutes.FAMILIES}
-        allowed = common if switch else common | {"type", "router_id", "service_policies"}
+        allowed = common if switch else common | {"type", "router_id", "service_policies", "ip_configs"}
         if set(record) - allowed or not any(record.get(field) for field in allowed - {"name", "type"}):
             raise ValueError("Unsupported or missing template fields.")
         if "type" in record and record["type"] not in ("spoke", "standalone"):
             raise ValueError("Unsupported gateway template type.")
         if "router_id" in record and not isinstance(record["router_id"], str):
             raise ValueError("Invalid gateway router ID.")
+        return GatewayInterface.read(record) if "ip_configs" in record else ()
 
     @staticmethod
     def named(value: object) -> Settings:
@@ -140,7 +230,7 @@ class TemplatePlanner:
 
     def _template(self, record: Settings, switch: bool, services: set[str]) -> Settings:
         """Preserve missing fields and keep all network and policy checks local."""
-        TemplateFields.validate(record, switch)
+        interfaces = TemplateFields.validate(record, switch)
         rows = TemplateFields.networks(record, switch)
         sessions, policies = self.routing(record, switch)
         self.check_networks(FabricDocument({}, rows), sessions, policies)
@@ -153,17 +243,30 @@ class TemplatePlanner:
         if isinstance(router, str):
             result["router_id"] = self.host(router)
         networks = [NetworkPreviewPlanner().preview(row, self.subnet, self.host).network for row in rows]
-        if "service_policies" in record:
-            names = {str(row["name"]) for row in networks}
-            result["service_policies"] = ApplicationServices.policies(record["service_policies"], services, names)
-        if "networks" in record:
-            result["networks"] = self._switch_networks(networks) if switch else networks
+        self._network_settings(result, networks, switch, interfaces, services)
         return result
 
     @staticmethod
-    def _switch_networks(networks: list[Settings]) -> NamedSettings:
-        """Restore the Mist switch map without changing the translated records."""
-        return {str(row["name"]): {key: value for key, value in row.items() if key != "name"} for row in networks}
+    def _network_settings(
+        result: Settings,
+        networks: list[Settings],
+        switch: bool,
+        interfaces: tuple[GatewayInterface, ...],
+        services: set[str],
+    ) -> None:
+        """Resolve address and service references only against this template's translated networks."""
+        if "ip_configs" in result:
+            targets = NamedRecords.index(networks)
+            result["ip_configs"] = {item.name: item.translate(targets[item.name]) for item in interfaces}
+        if "service_policies" in result:
+            names = {str(row["name"]) for row in networks}
+            result["service_policies"] = ApplicationServices.policies(result["service_policies"], services, names)
+        if "networks" in result:
+            result["networks"] = networks
+            if switch:
+                result["networks"] = {
+                    str(row["name"]): {key: value for key, value in row.items() if key != "name"} for row in networks
+                }
 
     def routing(self, record: Settings, switch: bool) -> tuple[NamedSettings, NamedSettings]:
         """Validate policy names on both the BGP sessions and their individual neighbors."""

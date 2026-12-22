@@ -53,6 +53,7 @@ class DeviceRouting:
         routing = GatewayPairComposition(preview.prefixes).device_routes(pair.rows(), fabric)
         return (
             "Device routing: two source gateways. The report shows explicit LAN BGP, BFD, policies, and static routes.",
+            "Static interfaces require matching device and fabric subnets. The report omits inherited addresses.",
             "The preview does not combine inherited settings or verify ports, other routes, or live peers.",
             "No device will change.",
             json.dumps(routing, indent=2, ensure_ascii=True, allow_nan=False),
