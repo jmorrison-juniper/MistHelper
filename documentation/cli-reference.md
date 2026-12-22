@@ -254,6 +254,14 @@ The worker preserves the order, spelling of search domains, and explicit empty l
 Gateway templates also retain the Boolean `dnsOverride` and `ntpOverride` settings. The worker does not add omitted settings.
 
 Use literal IPv4 or IPv6 server addresses. Each server needs a source range in the address map.
+
+For gateway DHCP relay, check `dhcpd_config.enabled` and each local network name.
+Use literal names without wildcard characters. Do not use `enabled` as a network name.
+Specify `type` for IPv4 and `type6` for IPv6. Use `relay` for at least one family and `none` for an unused family.
+Each relay family needs a matching local subnet and 1 to 32 distinct server addresses.
+Use `servers` for IPv4 and `serversv6` for IPv6. Only IPv4 relay supports `server_id_override`.
+The worker preserves server order and excludes lab gateway relay hosts, even when DHCP is disabled.
+Local DHCP servers, fixed bindings, and custom options prevent review.
 For example, `10.0.0.53` becomes `172.20.1.53` when `10.0.0.0/24` maps to `172.20.1.0/24`.
 With `auto`, a server outside the selected ranges prevents review. The worker does not guess a network from one host.
 Each list accepts up to 256 entries. Unresolved variables, server names, and invalid search domains prevent review.

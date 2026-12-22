@@ -10,6 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from ipaddress import IPv4Address, IPv6Address
 
+from src.interfaces.campus_clone.domain.addressing.relay import GatewayRelays
 from src.interfaces.campus_clone.planning.composition.names import TemplateNames
 from src.interfaces.campus_clone.planning.routing.gateway.policy import GatewayPolicyPlanner, GatewayPolicySchema
 from src.interfaces.campus_clone.planning.routing.gateway.schema import TemplateReferenceError
@@ -23,12 +24,42 @@ LOGGER = logging.getLogger(__name__)
 class TemplateServers:
     """Keep explicit server references separate from the subnets that define the allocation."""
 
+    class RelayError(ValueError):
+        """Identify an invalid relay without returning private network or server names."""
+
     SERVERS = ("dns_servers", "ntp_servers")
     LISTS = (*SERVERS, "dns_suffix")
     OVERRIDES = ("dnsOverride", "ntpOverride")
     hosts: tuple[tuple[str, tuple[IPv4Address | IPv6Address, ...]], ...]
     suffixes: tuple[str, ...] | None
     overrides: tuple[tuple[str, bool], ...]
+    relays: GatewayRelays | None
+
+    @staticmethod
+    def relay_settings(raw: object) -> GatewayRelays:
+        """Reject selectors and aliases of the global flag before resolving any local network."""
+        relays = GatewayRelays.read(raw, NetworkFields.address, NetworkReferenceNames.network_labels)
+        keys = {TemplateNames.key(item.name) for item in relays.entries}
+        if len(keys) != len(relays.entries) or "enabled" in keys or any(set("*?[]") & set(key) for key in keys):
+            raise ValueError("Use distinct literal DHCP relay network names.")
+        return relays
+
+    @staticmethod
+    def _relays(record: dict[str, object]) -> GatewayRelays | None:
+        """Require each relay family on an exact, unambiguous local network."""
+        if "dhcpd_config" not in record:
+            return None
+        relays = TemplateServers.relay_settings(record["dhcpd_config"])
+        networks = NamedRecords.index(record.get("networks", []))
+        if len({TemplateNames.key(name) for name in networks}) != len(networks):
+            raise ValueError("The DHCP relay network names are ambiguous.")
+        for item in relays.entries:
+            local = networks.get(item.name, {})
+            if item.ipv4:
+                NetworkFields.network(local.get("subnet"), 4)
+            if item.ipv6:
+                NetworkFields.network(local.get("subnet6"), 6)
+        return relays
 
     @staticmethod
     def _items(value: object) -> tuple[str, ...]:
@@ -64,27 +95,39 @@ class TemplateServers:
                 if not isinstance(flag, bool):
                     raise ValueError("Check the gateway DNS and NTP override flags.")
                 overrides.append((key, flag))
-        return cls(tuple(hosts), suffixes, tuple(overrides))
+        try:
+            relays = cls._relays(record)
+        except ValueError:
+            LOGGER.error("The gateway DHCP relay or its local network is invalid.")
+            raise cls.RelayError("Check the gateway DHCP relay settings.") from None
+        return cls(tuple(hosts), suffixes, tuple(overrides), relays)
 
     def exclusions(self) -> set[str]:
         """Protect lab server addresses without assuming the size of the server network."""
-        return {f"{address}/{address.max_prefixlen}" for _, hosts in self.hosts for address in hosts}
+        prefixes = {f"{address}/{address.max_prefixlen}" for _, hosts in self.hosts for address in hosts}
+        if self.relays is not None:
+            prefixes.update(self.relays.exclusions())
+        return prefixes
 
     def translate(self, host: Callable[[str], str]) -> dict[str, object]:
         """Map every server through the reviewed prefixes and retain the search order."""
-        LOGGER.info("Translating explicit template DNS and NTP settings.")
+
+        def mapped(address: IPv4Address | IPv6Address) -> str:
+            """Reject a missing translation or a change of IP family."""
+            value = NetworkPreviewPlanner.translate_value(host, str(address))
+            if NetworkFields.address(value, address.version) == address:
+                raise ValueError("The server address did not change.")
+            return value
+
+        LOGGER.info("Translating explicit template DNS, NTP, and DHCP relay settings.")
         result: dict[str, object] = dict(self.overrides)
+        if self.relays is not None:
+            result["dhcpd_config"] = self.relays.translate(mapped)
         if self.suffixes is not None:
             result["dns_suffix"] = list(self.suffixes)
         for key, addresses in self.hosts:
-            translated = []
-            for address in addresses:
-                value = NetworkPreviewPlanner.translate_value(host, str(address))
-                if NetworkFields.address(value, address.version) == address:
-                    raise ValueError("The server address did not change.")
-                translated.append(value)
-            result[key] = translated
-        LOGGER.debug("Translated %d template DNS and NTP fields.", len(result))
+            result[key] = list(map(mapped, addresses))
+        LOGGER.debug("Translated %d template server fields.", len(result))
         return result
 
 

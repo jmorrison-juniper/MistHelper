@@ -157,6 +157,16 @@ def test_management_requires_verified_interface(device: dict[str, object]) -> No
         ManagementRanges.collect(device)
 
 
+def test_gateway_relay_hosts() -> None:
+    """Protect exact upstream hosts without inferring a local lease pool or a device subnet."""
+    relay = {"type": "relay", "type6": "relay", "servers": ["192.0.2.67"], "serversv6": ["fd00::7"]}
+    device = {"type": "gateway", "dhcpd_config": {"enabled": False, "users": relay}}
+    assert ManagementRanges.collect(device) == {"192.0.2.67/32", "fd00::7/128"}
+    relay["serversv6"] = ["fd00::7%eth0"]
+    with pytest.raises(ValueError):
+        ManagementRanges.collect(device)
+
+
 @pytest.mark.parametrize("kind", ["ap", "switch", "gateway"])
 def test_lab_device_servers(kind: str) -> None:
     """Protect server hosts even outside the static interface network."""

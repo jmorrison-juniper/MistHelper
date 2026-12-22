@@ -253,7 +253,7 @@ class TemplateFields:
     ) -> tuple[tuple[GatewayInterface, ...], RoutingInstances, TemplateServers]:
         """Reject source identifiers, implicit defaults, and unsupported commands."""
         common = {"name", "bgp_config", "routing_policies", "networks", *StaticRoutes.FAMILIES}
-        gateway = {"type", "router_id", "service_policies", "ip_configs", *TemplateServers.OVERRIDES}
+        gateway = {"type", "router_id", "service_policies", "ip_configs", "dhcpd_config", *TemplateServers.OVERRIDES}
         specific = TemplateFields.SWITCH_CONTROLS if switch else gateway
         allowed = common | specific | {"vrf_config", "vrf_instances", *TemplateServers.LISTS}
         if set(record) - allowed or not any(record.get(field) for field in allowed - {"name", "type"}):

@@ -475,7 +475,8 @@ class SwitchFlow:
             if name == "management_prefixes":
                 raise PreviewError(
                     "Check lab interface addresses, masks, routes, VRFs, owners, and MSP access. "
-                    "Check the site and device DNS and NTP lists for IP addresses instead of names."
+                    "Check the site and device DNS and NTP lists for IP addresses instead of names. "
+                    "Check gateway DHCP relay modes and server addresses."
                 ) from None
             raise PreviewError("Check switch and gateway assignments, network settings, and MSP access.") from None
         LOGGER.debug("Checked %d distinct ranges for %s.", len(result.prefixes), name)

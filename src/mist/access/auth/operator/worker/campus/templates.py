@@ -65,6 +65,8 @@ class TemplateChecks:
             if switch and "port_usages" in settings:
                 reason = "source_switch_profiles"  # A profile requires valid local VLAN references.
             cls._dependencies(settings, switch)
+        except TemplateServers.RelayError:
+            reason = "source_gateway_relay"
         except TemplateFields.SnoopingError:
             reason = "source_switch_snooping"
         except TemplateFields.IsolationError:
@@ -156,7 +158,7 @@ class LabTemplates:
     ) -> tuple[dict[str, object], set[str]]:
         """Accept only network settings whose address use the lab planner can verify."""
         settings = Record.settings(detail)
-        specific = TemplateFields.SWITCH_CONTROLS if switch else {"type", "router_id", "ip_configs"}
+        specific = TemplateFields.SWITCH_CONTROLS if switch else {"type", "router_id", "ip_configs", "dhcpd_config"}
         allowed = {"name", "networks", *specific}
         allowed.update(("vrf_config", "vrf_instances", *TemplateServers.LISTS, *TemplateServers.OVERRIDES))
         if "name" not in settings or set(settings) - allowed - StaticRoutes.FAMILIES.keys():

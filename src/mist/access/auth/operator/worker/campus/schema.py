@@ -27,6 +27,7 @@ class TemplateRefusal(ValueError):
         "source_switch_loopbacks": "Check switch VRF loopback pools for source overlaps and invalid address ranges.",
         "source_switch_fields": "The source switch template has unsupported or invalid fields. Check its settings.",
         "source_gateway_fields": "The source gateway template has unsupported or invalid fields. Check its settings.",
+        "source_gateway_relay": "Check dhcpd_config. Specify relay modes, local networks, and server IP addresses.",
         "destination_switch_name": "The destination switch template name is in use. Choose a unique lab name.",
         "destination_gateway_name": "The destination gateway template name is in use. Choose a unique lab name.",
     }
@@ -55,9 +56,10 @@ class TemplateRefusal(ValueError):
         """Reject a reason that the requested resource or operation cannot produce."""
         if code is None or (selected and code.startswith("destination_")):
             return None
-        if family == "switch" and code in {"source_gateway_fields", "destination_gateway_name"}:
+        gateway = {"source_gateway_fields", "source_gateway_relay", "destination_gateway_name"}
+        if family == "switch" and code in gateway:
             return None
-        if family == "gateway" and code not in {"source_commands", "source_gateway_fields", "destination_gateway_name"}:
+        if family == "gateway" and code not in gateway | {"source_commands"}:
             return None
         return cls.MESSAGES.get(code)
 

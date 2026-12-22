@@ -204,6 +204,14 @@ not prove how the server handles concurrent requests.
 
 An existing destination site or device may need a write to attach a fabric. Such a write conflicts with the requested prohibition on modifying existing resources. A safe create-only attachment must be proven before that path is enabled.
 
+## Gateway DHCP relay
+
+The local OpenAPI schemas `gateway_template` and `device_gateway` reference `dhcpd_config`.
+The `dhcpd_config_property` fields are `servers` and `serversv6`. The latter references the schema `dhcpd_config_servers6`.
+The default IPv4 mode is `local`. The default IPv6 mode is `none`.
+Require explicit modes to avoid an unintended local server. Option 54 applies only to IPv4.
+Switch DHCP uses a different schema.
+
 ## Dual-stack allocation
 
 `BatchRules` requires one pool and one protected inventory for each batch.
