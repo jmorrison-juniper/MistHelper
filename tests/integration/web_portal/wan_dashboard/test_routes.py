@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -43,10 +45,6 @@ class FakeDashboardService:
         """Return one successful synthetic gateway result."""
         self.legacy_reads.append("gateway_ports")  # Record a forbidden route-level collector call.
         return {"status": "ok", "data": [{"gateway_id": gateway_id}], "notice": None}  # Echo local input.
-
-    def get_cached_gateway_ports(self, gateway_id: str) -> dict[str, object]:
-        """Return an explicit unavailable cached detail result."""
-        return {"status": "unavailable", "data": [], "notice": "No cached gateway detail."}  # Avoid a live read.
 
     def get_traffic(self, gateway_id: str, port_id: str, time_range: str) -> dict[str, object]:
         """Return one successful synthetic traffic response."""
@@ -247,19 +245,52 @@ class TestOverviewRoutes:
         assert service.legacy_reads == []  # Prove no route reached a collector method.
 
     def test_unknown_gateway_is_not_authorized(self) -> None:
-        """A service access failure does not disclose gateway data."""
-        service = FakeDashboardService()  # Build a local service stub.
-        service.get_cached_gateway_ports = lambda _gateway_id: {  # Model an unauthorized cached gateway.
-            "status": "forbidden",
-            "data": [],
-            "notice": "Gateway is not in the active organization.",
-        }
+        """A gateway outside the cached overview does not disclose gateway data."""
+        service = FakeDashboardService()  # The cached overview holds only gateway gw-a.
         client, _app = build_client(service)  # Register the production routes.
 
         response = client.get("/wan-dashboard/api/gateways/not-in-org/ports")  # Request a foreign identifier.
 
         assert response.status_code == 404  # Do not confirm a foreign gateway exists.
         assert response.get_json()["status"] == "forbidden"  # Preserve the access result.
+        assert service.overview_filters == {"gateway_id": "not-in-org"}  # Read only the exact cached gateway.
+        assert service.legacy_reads == []  # Prove the route did not enter the Mist collector path.
+
+    def test_cached_gateway_ports_return_partial_snapshot_rows(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The Details route returns limited rows from the cached overview without a Mist read."""
+        collected_at = datetime.now(UTC).replace(microsecond=0).isoformat()  # Keep the snapshot inside its age limit.
+        cached = {
+            "schema_version": 1,
+            "org_id": "org-local",
+            "data_source": "live",
+            "collected_at": collected_at,
+            "data": [
+                {
+                    "device_id": "gw-a",
+                    "site_id": "site-a",
+                    "site_name": "Test Site",
+                    "name": "Gateway A",
+                    "mac": "020000000001",
+                    "ports": [{"port_id": "ge-0/0/0", "port_mac": "020000000101", "mac": "020000000001", "up": False}],
+                }
+            ],
+        }  # Mirror one worker snapshot row with one raw bulk WAN port.
+        service = WanDashboardService(None, "org-local", cache=SimpleNamespace(get=lambda _key: cached))
+        blocked = MagicMock(side_effect=AssertionError("The route must not call Mist."))  # Fail on any SDK read.
+        monkeypatch.setattr(service, "_read_all", blocked)  # Block paginated organization reads.
+        monkeypatch.setattr(service, "_read_one", blocked)  # Block per-device reads.
+        client, app = build_client(FakeDashboardService())  # Register the production routes.
+        app.config["WAN_DASHBOARD_SERVICE"] = service  # Replace the stub with the real cache reader.
+
+        response = client.get("/wan-dashboard/api/gateways/gw-a/ports")  # Open the gateway Details view.
+        payload = response.get_json()  # Read the route envelope.
+
+        assert response.status_code == 200  # Partial snapshot detail is usable data, not HTTP 503.
+        assert (payload["status"], payload["collected_at"]) == ("partial", collected_at)  # Keep the snapshot time.
+        assert payload["data"]["ports"][0]["mac"] == "020000000101"  # Show the interface MAC, not the gateway MAC.
+        assert payload["data"]["ports"][0]["enabled"] is None  # Do not derive enablement from link status.
+        assert payload["data"]["peers_by_port"] is None  # Report peer paths as unavailable.
+        assert blocked.call_count == 0  # Prove that the route made no Mist request.
 
     def test_invalid_time_range_is_rejected_before_service_call(self) -> None:
         """Unsupported traffic ranges receive an input error."""

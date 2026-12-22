@@ -12,7 +12,10 @@
         activeTrafficRange: "7d",
         activeInsightRange: "24h",
         peersByPort: {},
+        peersAvailable: false, // A missing peer map means unavailable data, not zero paths.
         overviewReady: false, // A pending or failed read cannot supply gateway counts.
+        overviewCollectedAt: NaN, // Keep the displayed rows separate from the worker's latest snapshot.
+        lastCompleteAt: NaN, // A missing worker time cannot establish a newer snapshot.
     };
 
     const elements = {
@@ -91,6 +94,8 @@
             elements.refreshPhase.textContent = result.current_phase || "Idle"; // Show the current bulk read.
             elements.refreshPages.textContent = pageSummary || "None"; // Show only validated page counts.
             elements.refreshTime.textContent = displayTimestamp(result.last_complete_at); // Show the latest full snapshot.
+            state.lastCompleteAt = Date.parse(result.last_complete_at);
+            updateDetailWarnings(); // A status poll does not replace the open port rows.
             const disabledNotice = status === "disabled" // A missing snapshot alone does not prove the collector is disabled.
                 ? "The WAN collector is disabled. A browser reload does not collect data from Mist. " +
                   "The dashboard requires a complete cached snapshot."
@@ -167,6 +172,7 @@
     }
 
     function formatBytes(value) {
+        if (value === null || value === undefined || value === "") return "Unavailable"; // Number() turns a missing counter into zero.
         const bytes = Number(value);
         if (!Number.isFinite(bytes) || bytes < 0) return "Unavailable";
         if (bytes === 0) return "0 B";
@@ -238,6 +244,7 @@
                 throw new Error("Gateway data is unavailable."); // Do not count an incomplete response as an empty snapshot.
             }
             state.gateways = result.data;
+            state.overviewCollectedAt = Date.parse(result.collected_at);
             state.overviewReady = true; // A complete snapshot can have zero gateways.
             populateSites();
             renderGateways();
@@ -315,9 +322,10 @@
         row.append(trafficCell(gateway, port, "rx_bytes", "receive"));
         row.append(trafficCell(gateway, port, "tx_bytes", "transmit"));
         const actions = node("td", undefined, "wan-actions-cell");
-        const peerCount = (state.peersByPort[port.port_id] || []).length;
-        const peersButton = portAction("peers", `Peer paths (${peerCount})`, gateway, port);
-        peersButton.disabled = peerCount === 0;
+        const peers = state.peersByPort[port.port_id] || []; // Read paths only from an available peer map.
+        const peerLabel = state.peersAvailable ? `Peer paths (${peers.length})` : "Peer paths unavailable"; // Do not show zero for missing data.
+        const peersButton = portAction("peers", peerLabel, gateway, port);
+        peersButton.disabled = !state.peersAvailable || peers.length === 0; // Open the dialog only for real paths.
         actions.append(
             portAction("traffic", "Traffic", gateway, port),
             portAction("insights", "Insights", gateway, port),
@@ -325,6 +333,43 @@
         );
         row.append(actions);
         return row;
+    }
+
+    function updateDetailWarnings() {
+        for (const warning of elements.rows.querySelectorAll(".wan-details-row [data-collected-at]")) {
+            const collected = Date.parse(warning.dataset.collectedAt);
+            let message = "";
+            if (!Number.isFinite(collected)) {
+                message = "The collection time for these port details is unavailable.";
+            } else if (collected < state.lastCompleteAt || collected < state.overviewCollectedAt) {
+                message = "These port details are stale. Reload the page to read the latest cached snapshot.";
+            } else if (collected > state.lastCompleteAt || collected > state.overviewCollectedAt) {
+                message = "The snapshot times differ. Reload the page to compare the same snapshot.";
+            }
+            if (warning.textContent !== message) warning.textContent = message; // Avoid repeated announcements on each poll.
+            warning.hidden = !message;
+        }
+    }
+
+    function detailsHeader(result) {
+        const header = document.createDocumentFragment(); // Group the heading and its scope lines.
+        header.append(node("h3", "WAN port details")); // Keep the existing section title.
+        if (result.notice) {
+            const notice = node("p", result.notice, "wan-muted"); // Show the data scope beside the table.
+            notice.dataset.testid = "wan-port-details-notice"; // Give browser tests a stable target.
+            header.append(notice);
+        }
+        if (result.collected_at) {
+            const collected = node("p", `Snapshot collected ${displayTimestamp(result.collected_at)}.`, "wan-muted"); // Show the snapshot age.
+            collected.dataset.testid = "wan-port-details-collected"; // Give browser tests a stable target.
+            header.append(collected);
+        }
+        const warning = node("p", undefined, "wan-status");
+        warning.dataset.state = "stale";
+        warning.dataset.collectedAt = result.collected_at || ""; // Compare each panel's original time, not the local display text.
+        warning.setAttribute("role", "status");
+        header.append(warning);
+        return header;
     }
 
     async function expandGateway(row) {
@@ -346,12 +391,17 @@
         row.classList.add("is-expanded");
         try {
             const result = await requestJson(`/wan-dashboard/api/gateways/${encodeURIComponent(gateway.device_id)}/ports`);
+            if (result.data_source !== undefined && result.data_source !== "live") { // Reject any explicit non-live source marker.
+                throw new Error("Synthetic data cannot appear as live dashboard data."); // Keep synthetic rows out of live views.
+            }
             detailCellElement.replaceChildren();
             if (result.notice) setStatus(result.notice, result.status);
             const data = result.data || {};
             const ports = Array.isArray(data.ports) ? data.ports : [];
-            state.peersByPort = data.peers_by_port || {};
-            detailCellElement.append(node("h3", "WAN port details"));
+            state.peersAvailable = data.peers_by_port !== null && typeof data.peers_by_port === "object"; // Null means unavailable.
+            state.peersByPort = state.peersAvailable ? data.peers_by_port : {}; // Keep no stale paths from another gateway.
+            detailCellElement.append(detailsHeader(result));
+            updateDetailWarnings(); // The worker can publish a new snapshot between the overview and Details reads.
             if (ports.length) detailCellElement.append(portTable(gateway, ports));
             else detailCellElement.append(node("p", "No WAN port data is available.", "wan-muted"));
         } catch (error) {

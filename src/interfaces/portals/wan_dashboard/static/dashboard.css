@@ -1,3 +1,7 @@
+.portal-main:has(> .wan-dashboard) {
+    max-width: none; /* Use the desktop width for port columns instead of the portal text limit. */
+}
+
 /* The magenta accent keeps the source dashboard identity inside the portal theme. */
 .wan-dashboard {
     --wan-accent: #e20074;
@@ -117,6 +121,10 @@
     min-width: 15rem;
 }
 
+.wan-panel .table-responsive {
+    position: relative; /* Keep the hidden Details heading inside the table's scroll area. */
+}
+
 .wan-table {
     margin: 0;
     vertical-align: middle;
@@ -154,9 +162,9 @@
     background: var(--bs-secondary-bg);
 }
 
-.wan-details-row td {
+.wan-details-row > td {
     background: var(--bs-secondary-bg);
-    padding: 1rem;
+    padding: 1rem 0.5rem;
 }
 
 .wan-details-grid {
@@ -177,12 +185,20 @@
 }
 
 .wan-port-table {
+    font-size: 0.875rem;
     min-width: 78rem;
     vertical-align: middle;
 }
 
-.wan-port-table th {
+.wan-port-table th,
+.wan-port-table td {
+    padding-inline: 0.1875rem;
     white-space: nowrap;
+}
+
+.wan-port-table .btn {
+    --bs-btn-padding-x: 0.25rem;
+    font-size: inherit; /* Keep the counter links at the cell size on systems with wider fonts. */
 }
 
 .wan-traffic-value {
