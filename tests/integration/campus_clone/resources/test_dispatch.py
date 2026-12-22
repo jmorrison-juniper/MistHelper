@@ -247,7 +247,8 @@ def test_cli_gateway_services(tmp_path: Path, capsys: pytest.CaptureFixture[str]
     assert status == 0 and "Application services: 3." in output
     assert output.index('"action": "deny"') < output.index('"action": "allow"')
     assert "172.20.1.64/26" in output and "10.0.0.64/26" not in output
-    assert "Lab services are not verified." in output and "PRIVATE-MARKER" not in output
+    assert "Lab service tools: missing." in output and "PRIVATE-MARKER" not in output
+    assert "No service or template will change." in output
 
 
 @pytest.mark.parametrize("choice", ["1,type:gateway", "q"])

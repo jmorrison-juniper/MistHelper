@@ -272,6 +272,13 @@ Require exactly the referenced services on both sides of the private channel. Ve
 Keep application and category names unchanged. Translate custom subnets only within the existing source map.
 Reject unresolved groups, implicit actions, and unsupported fields. Never submit a dependent template from this preview.
 
+`service_check` accepts a lab scope and `matches`, an ordered list of one to 256 unique name and SHA-256 pairs.
+Use canonical sorted JSON for each translated service. Reject normalized duplicate names, invalid fingerprints, and excess data before the first GET.
+The reply binds the scope and exact ordered pairs to one status per service.
+`missing` means no normalized name exists. `ambiguous` means a spelling difference or multiple matches.
+`matching` requires identical settings. All other settings give `different`.
+The worker never returns lab settings. A missing or invalid observation cannot establish a match or permit a change.
+
 ### Automatic switch source prefixes
 
 Only `campus_switch` review accepts `auto` in `allocation.sources`. Keep the original request in the review.

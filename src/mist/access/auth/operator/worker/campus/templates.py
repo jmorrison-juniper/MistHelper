@@ -25,6 +25,7 @@ from src.interfaces.campus_clone.discovery.site.template_references import (
 )
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.composition import AssignedTemplate
+from src.interfaces.campus_clone.planning.composition.names import TemplateNames
 from src.interfaces.campus_clone.planning.composition.services import ServiceDependencies
 from src.interfaces.campus_clone.planning.composition.templates import TemplateFields
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields
@@ -204,13 +205,33 @@ class TemplateReads:
             return self.read(request).reply()
         if request.name == "template_prefixes":
             return self.template_prefixes(request)
-        if request.name not in ("switch_plan", "gateway_plan"):
+        if request.name not in ("switch_plan", "gateway_plan", "service_check"):
             raise AccessDenied
         try:
+            if request.name == "service_check":
+                return self._compare_services(request)
             return self._assigned(request)
         except (TypeError, RecursionError):
             LOGGER.error("Invalid nested template settings.")
         raise ValueError("Cannot project the assigned template.")
+
+    def _compare_services(self, request: CampusRequest) -> dict[str, object]:
+        """Return only the proposed matches and the observations for the authorized lab."""
+        matches = request.matches
+        if matches is None:
+            raise ValueError("Missing proposed services.")
+        initial = self._references(*request.scope)
+        _, organization, site = request.scope
+        names = tuple(name for name, _ in matches.pairs)
+        inventory = NetworkInventoryComposition(self.session)
+        index = inventory.service_index(SiteScope(organization, site), names)
+        if self._references(*request.scope) != initial:
+            raise AccessDenied
+        results = []
+        for pair in matches.pairs:
+            records = [Record.settings(row) for row in index[TemplateNames.key(pair[0])]]
+            results.append([*pair, matches.status(pair, records)])
+        return request.site_report({"results": results})
 
     def _assigned(self, request: CampusRequest) -> dict[str, object]:
         """Reject inherited ambiguity and changed assignments before returning a fixed projection."""

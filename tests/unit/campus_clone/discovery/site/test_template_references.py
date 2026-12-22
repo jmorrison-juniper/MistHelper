@@ -6,7 +6,11 @@ from typing import cast
 
 import pytest
 
-from src.interfaces.campus_clone.discovery.inventory_pages.resources.templates import SitePrefixes, TemplateReport
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.templates import (
+    LabServices,
+    SitePrefixes,
+    TemplateReport,
+)
 from src.interfaces.campus_clone.discovery.site.template_references import (
     SiteTemplateReferenceError,
     SiteTemplateReferenceProjector,
@@ -17,6 +21,29 @@ SITE = "11111111-2222-4333-8444-555555555555"
 ORG = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 GATEWAY = "11111111-2222-4333-8444-666666666666"
 ROUTER = "11111111-2222-4333-8444-777777777777"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"ok": 1},
+        {"complete": True},
+        {"org_id": SITE},
+        {"site_id": ORG},
+        {"extra": "private"},
+        {"results": []},
+        {"results": [["office", "0" * 64, "matching"]]},
+        {"results": [["tools", "1" * 64, "matching"]]},
+        {"results": [["tools", "0" * 64, "created"]]},
+        {"results": [["tools", "0" * 64, "matching", "private"]]},
+    ],
+)
+def test_lab_service_result_must_match_the_proposal(change: dict[str, object]) -> None:
+    """Reject a changed lab, translated service, or write status."""
+    expected = [["tools", "0" * 64]]
+    reply = {"ok": True, "complete": False, "org_id": ORG, "site_id": SITE, "results": [[*expected[0], "matching"]]}
+    with pytest.raises(ValueError):
+        LabServices.parse({**reply, **change}, SiteScope(ORG, SITE), expected)
 
 
 @pytest.mark.parametrize(

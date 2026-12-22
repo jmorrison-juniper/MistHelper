@@ -43,6 +43,7 @@ class CampusTransport:
         self.gateways: list[dict[str, object]] = []
         self.lab_gateways: list[dict[str, object]] = []
         self.services: list[dict[str, object]] = []
+        self.lab_services: list[dict[str, object]] = []
         self.networks: list[dict[str, object]] = []
         self.source_networks: list[dict[str, object]] = [
             {
@@ -134,6 +135,7 @@ class CampusTransport:
             **{f"{GATEWAYS}/{row['id']}": row for row in self.gateways},
             f"/api/v1/orgs/{PROD}/networks": self.source_networks,
             f"/api/v1/orgs/{PROD}/services": self.services,
+            f"/api/v1/orgs/{LAB}/services": self.lab_services,
             LAB_NETWORKS: self.networks,
             **{f"{DESTINATION}/{row['id']}": row for row in self.target},
         }

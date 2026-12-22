@@ -15,6 +15,43 @@ LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class LabServices:
+    """Accept observations for the original lab and the exact translated definitions only."""
+
+    results: tuple[tuple[str, str], ...]
+
+    @classmethod
+    def parse(cls, reply: object, site: SiteScope, matches: list[list[str]]) -> LabServices:
+        """Refuse reordered or partial results and extra fields that could disclose lab data."""
+        if not isinstance(reply, dict) or set(reply) != {"ok", "complete", "org_id", "site_id", "results"}:
+            raise ValueError("Invalid lab service fields.")
+        if reply["ok"] is not True or reply["complete"] is not False:
+            raise ValueError("Invalid lab service status.")
+        if (reply["org_id"], reply["site_id"]) != (site.org_id, site.site_id):
+            raise ValueError("Unexpected lab service owner.")
+        results = CampusRows.bounded(reply)["results"]
+        if not isinstance(results, list) or not matches or len(results) != len(matches):
+            raise ValueError("Incomplete lab service results.")
+        return cls(tuple(cls._result(pair, row) for pair, row in zip(matches, results, strict=True)))
+
+    @staticmethod
+    def _result(pair: list[str], row: object) -> tuple[str, str]:
+        """Bind one status to its service name and translated settings."""
+        if not isinstance(row, list) or len(row) != 3 or row[:2] != pair:
+            raise ValueError("The proposed service matches changed.")
+        if row[2] not in ("missing", "ambiguous", "different", "matching"):
+            raise ValueError("Invalid lab service status.")
+        return pair[0], row[2]
+
+    def lines(self) -> tuple[str, ...]:
+        """Distinguish configuration equality from effective policy behavior."""
+        return (
+            *(f"Lab service {name}: {status}." for name, status in self.results),
+            "Preview only. A match does not verify service groups or user tenants. No service or template will change.",
+        )
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class SitePrefixes:
     """Accept only a successful prefix report for the requested lab."""
 
