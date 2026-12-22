@@ -180,6 +180,92 @@ def test_switch_aggregate_routes(tmp_path: Path, ipv6: bool, change: str) -> Non
     assert cloud.session.mist_post.call_count == int(change != "source")
 
 
+@pytest.mark.parametrize("change", ["none", "source", "destination"])
+def test_vrf_loopback_ipv6(tmp_path: Path, change: str) -> None:
+    """Keep IPv6 loopback infrastructure separate and detect a change on either side of submission."""
+    cloud = Cloud(tmp_path)
+    field = "evpn_auto_loopback_subnet6"
+    instance = {"networks": ["users"], field: "2001:db8:2::/64"}
+    cloud.detail["networks"] = {"users": {"vlan_id": 40, "subnet6": "2001:db8:1::/64"}}
+    cloud.detail["vrf_instances"] = {"users": instance}
+    cloud.expected_switch = {
+        "name": "lab-floor",
+        "networks": {"users": {"vlan_id": 40, "subnet6": "fd00:0:0:1::/64"}},
+        "vrf_instances": {"users": {"networks": ["users"], field: "fd00:0:0:2::/64"}},
+    }
+    request = replace(REQUEST, allocation=Allocation("auto", "fd00::/62", "fd00::/64"))
+    review = cloud.staging.prepare(request)
+    assert json.loads(review.body) == cloud.expected_switch
+    if change == "source":
+        instance[field] = "2001:db8:3::/64"
+    if change == "destination":
+        cloud.session.mist_get.side_effect = changed_instance(cloud)
+    status = {"none": "created", "source": "blocked", "destination": "unknown"}[change]
+    assert cloud.staging.apply(review, "CONFIRM") == status
+    assert cloud.session.mist_post.call_count == int(change != "source")
+
+
+@pytest.mark.parametrize("sources", ["auto", "10.0.0.0/24,10.2.0.0/24"])
+@pytest.mark.parametrize("other", [None, "10.2.0.0/24", "10.2.0.128/25"])
+def test_pair_loopback_isolation(tmp_path: Path, sources: str, other: str | None) -> None:
+    """A peer may share the users network but cannot claim any part of its VRF pool."""
+    cloud = Cloud(tmp_path)
+    field = "evpn_auto_loopback_subnet"
+    cloud.detail["vrf_instances"] = {"users": {"networks": ["users"], field: "10.2.0.0/24"}}
+    if other:
+        cloud.gateway["networks"].append({"name": "transit", "subnet": other})
+    request = replace(REQUEST, allocation=replace(POOL, sources=sources))
+    commands = SwitchCommands(cloud.staging)
+    reply = exchange(commands, "pair_review", **asdict(request))
+    if other:
+        assert reply["ok"] is False and "reference" not in reply
+        cloud.session.mist_post.assert_not_called()
+        return
+    display = SwitchDisplay.parse(request, reply, paired=True)
+    target = {"users": {"networks": ["users"], field: "172.20.2.0/24"}}
+    cloud.expected_switch = {**TRANSLATED, "vrf_instances": target}
+    assert json.loads(display.review.body) == cloud.expected_switch
+    result = exchange(commands, "apply", reference=display.reference, answer="CONFIRM")
+    assert result == {"ok": True, "switch": "created", "gateway": "created"}
+
+
+@pytest.mark.parametrize("sources", ["auto", "10.0.0.0/24,10.2.0.0/24"])
+def test_review_rejects_reused_loopback(tmp_path: Path, sources: str) -> None:
+    """Reject a changed gateway even if both individual bodies match the approved address map."""
+    cloud = Cloud(tmp_path)
+    instance = {"networks": ["users"], "evpn_auto_loopback_subnet": "10.2.0.0/24"}
+    cloud.detail["vrf_instances"] = {"users": instance}
+    request = replace(REQUEST, allocation=replace(POOL, sources=sources))
+    reply = exchange(SwitchCommands(cloud.staging), "pair_review", **asdict(request))
+    gateway = json.loads(reply["gateway"]["body"])
+    gateway["networks"].append({"name": "transit", "subnet": "172.20.2.0/24"})
+    reply["gateway"]["body"] = json.dumps(gateway, sort_keys=True)
+    with pytest.raises(PreviewError, match="Cannot verify the switch review"):
+        SwitchDisplay.parse(request, reply, paired=True)
+    cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("pool", ["10.0.0.0/24", "10.0.0.128/25", "10.2.0.1/24"])
+def test_private_loopback_refusal(tmp_path: Path, pool: str) -> None:
+    """Identify a source conflict without returning any part of the private template."""
+    cloud = Cloud(tmp_path)
+    cloud.detail["vrf_instances"] = {"users": {"networks": ["users"], "evpn_auto_loopback_subnet": pool}}
+    reply = exchange(SwitchCommands(cloud.staging), "review", **asdict(REQUEST))
+    assert reply == {"ok": False, "reason": "source_switch_loopbacks"}
+    cloud.session.mist_post.assert_not_called()
+
+
+def test_inherited_loopback_exclusion(inherited: Cloud) -> None:
+    """An inherited loopback pool protects the lab even when it covers only part of a candidate."""
+    instance = {"networks": ["transit"], "evpn_auto_loopback_subnet": "172.20.2.0/26"}
+    inherited.target[0]["vrf_instances"] = {"transit": instance}
+    review = inherited.staging.prepare(REQUEST)
+    assert review.prefixes == ((POOL.sources, "172.20.3.0/24"),)
+    instance["evpn_auto_loopback_subnet"] = "172.20.2.64/26"
+    assert inherited.staging.apply(review, "CONFIRM") == "blocked"
+    inherited.session.mist_post.assert_not_called()
+
+
 def test_unmapped_aggregate_blocks_automatic_review(tmp_path: Path) -> None:
     """Do not allocate a larger range just to make a covering route fit."""
     cloud = Cloud(tmp_path)

@@ -389,6 +389,30 @@ def selected_fields(client: FlaskClient) -> dict[str, object]:
     }
 
 
+@pytest.mark.parametrize("pool", ["10.2.0.0/26", "10.1.0.0/24", "10.0.0.128/25"])
+def test_selected_vrf_loopback(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, pool: str
+) -> None:
+    """Prevent infrastructure reuse before a selected template can enter approval."""
+    client, _ = operator_client
+    switch_cloud.detail["vrf_instances"] = {"users": {"networks": ["users"], "evpn_auto_loopback_subnet": pool}}
+    fields = selected_fields(client)
+    response = client.post(PAGE, data=fields)
+    if pool == "10.2.0.0/26":
+        assert response.status_code == 200 and b"172.20.3.0/26" in response.data
+        proof = re.findall(rb'name="selection_proof" value="([^"]+)"', response.data)[0].decode()
+        fields.update(switch="selected_review", name="lab-floor", selection_proof=proof)
+        review = client.post(PAGE, data=fields)
+        assert review.status_code == 200 and b"172.20.3.0/26" in review.data
+        assert b"evpn_auto_loopback_subnet" in review.data and b"campus-switch-apply" in review.data
+    else:
+        assert response.status_code == 422 and b"source overlaps" in response.data
+        if pool == "10.0.0.128/25":
+            assert b"VRF loopback pools" in response.data and pool.encode() not in response.data
+        assert b"campus-selected-review" not in response.data and b"campus-switch-apply" not in response.data
+    switch_cloud.session.mist_post.assert_not_called()
+
+
 def test_organization_fabric_moves_selected_map(
     operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud
 ) -> None:

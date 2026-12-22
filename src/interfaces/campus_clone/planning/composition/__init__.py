@@ -146,7 +146,7 @@ class GatewayPairComposition:
             result["fabric"] = self._fabric(document.fabric)
         if document.templates is not None:
             planner = TemplatePlanner(self.translate_host, self._subnet, NetworkDependencyComposition.require_all)
-            result["templates"] = planner.preview(document.templates)
+            result["templates"] = planner.preview(document.templates, document.fabric)
         LOGGER.debug("Translated %d LAN gateways and %d routing policies.", len(gateways), len(policies))
         return json.dumps(result, indent=2, ensure_ascii=True, allow_nan=False)
 

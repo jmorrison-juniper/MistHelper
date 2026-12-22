@@ -168,6 +168,10 @@ For virtual routing and forwarding (VRF), check the enablement flag and the orde
 For a switch instance, check the translated route destinations and next hops.
 For each aggregate route, verify the translated prefix, discard flag, metric, and preference.
 An aggregate cannot span separate address mappings. Lab switch aggregates also protect the address pool.
+Check each explicit switch VRF loopback pool against the address map.
+For example, a source pool of `10.2.0.0/26` needs a separate `/26` range in the lab.
+If a loopback pool overlaps a network or another pool, the worker stops the review.
+The worker reserves inherited lab pools and does not assign a loopback address to a device.
 For example, a default route keeps `0.0.0.0/0`. Its next hop changes from `10.0.0.9` to `172.20.1.9` in the address example.
 See the [routing instance limits](../cli-reference.md#campus-routing-instances).
 

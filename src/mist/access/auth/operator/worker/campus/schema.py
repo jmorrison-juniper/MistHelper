@@ -22,6 +22,7 @@ class TemplateRefusal(ValueError):
         "source_commands": "The worker cannot copy the source additional_config_cmds field.",
         "source_matching": "The source switch_matching field is unsupported. The worker cannot copy switch rules.",
         "source_switch_profiles": "Check source switch port_usages and VLANs. Use explicit access or trunk profiles.",
+        "source_switch_loopbacks": "Check switch VRF loopback pools for source overlaps and invalid address ranges.",
         "source_switch_fields": "The source switch template has unsupported or invalid fields. Check its settings.",
         "source_gateway_fields": "The source gateway template has unsupported or invalid fields. Check its settings.",
         "destination_switch_name": "The destination switch template name is in use. Choose a unique lab name.",

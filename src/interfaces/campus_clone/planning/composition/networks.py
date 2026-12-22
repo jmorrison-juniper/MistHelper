@@ -14,6 +14,7 @@ from src.interfaces.campus_clone.domain.plan.source import SourceEvidence
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.composition.names import TemplateNames
 from src.interfaces.campus_clone.planning.composition.services import NamedRecords
+from src.interfaces.campus_clone.planning.evpn_options import VrfLoopbacks
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields, StaticRoutes
 from src.interfaces.campus_clone.planning.routing.network_source import AggregateRoutes
 from src.interfaces.campus_clone.planning.routing.schema import NetworkDependencyResolver, NetworkReferenceNames
@@ -30,6 +31,7 @@ class InstanceRoutes:
     members: tuple[str, ...]
     static: StaticRoutes
     aggregates: AggregateRoutes
+    loopbacks: VrfLoopbacks
 
     def exclusions(self) -> set[str]:
         """Protect both kinds of destination and the static next hops."""
@@ -41,6 +43,7 @@ class InstanceRoutes:
             "networks": list(self.members),
             **self.static.translate(subnet, host),
             **self.aggregates.translate(subnet),
+            **self.loopbacks.translate(subnet),
         }
 
 
@@ -87,7 +90,9 @@ class RoutingInstances:
     @staticmethod
     def _members(instances: dict[str, object], available: set[str], switch: bool) -> tuple[InstanceRoutes, ...]:
         """Consume a local network once so two instances cannot claim the same membership."""
-        allowed = {"networks", *StaticRoutes.FAMILIES, *AggregateRoutes.FAMILIES} if switch else {"networks"}
+        allowed = {"networks"}
+        if switch:
+            allowed.update((*StaticRoutes.FAMILIES, *AggregateRoutes.FAMILIES, *VrfLoopbacks.FIELDS))
         entries = []
         for name, settings in instances.items():
             if not isinstance(settings, dict) or set(settings) - allowed:
@@ -96,7 +101,9 @@ class RoutingInstances:
             if not available.issuperset(members) or (switch and name not in members):
                 raise ValueError("Check each local VRF network assignment.")
             available.difference_update(members)
-            entries.append(InstanceRoutes(name, members, StaticRoutes.read(settings), AggregateRoutes.read(settings)))
+            static = StaticRoutes.read(settings)
+            aggregates = AggregateRoutes.read(settings)
+            entries.append(InstanceRoutes(name, members, static, aggregates, VrfLoopbacks.read(settings)))
         return tuple(entries)
 
     def exclusions(self) -> set[str]:

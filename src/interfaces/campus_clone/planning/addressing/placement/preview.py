@@ -161,6 +161,8 @@ class FabricPool:
         infrastructure = tuple(EvpnOptionsSchema.explicit_prefixes(options))
         addresses = tuple(str(row[key]) for row in records for key in ("subnet", "subnet6") if key in row)
         try:
+            switches = (item.record() for item in templates if item.collection == "network_templates")
+            TemplateSubnets.loopbacks(switches, (*addresses, *secondary, *infrastructure))
             endpoints = TemplateSubnets.combine(addresses, secondary, *(template.prefixes for template in templates))
         except ValueError:
             raise PreviewError("Check the selected networks and templates for source overlaps.") from None

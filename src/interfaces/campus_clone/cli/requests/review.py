@@ -11,7 +11,7 @@ from src.interfaces.campus_clone.domain.device_selection import Device
 from src.interfaces.campus_clone.domain.plan.source import SourceEvidence
 from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, LabPreview, PreviewError
 from src.interfaces.campus_clone.planning.composition import AssignedTemplate, GatewayPairComposition
-from src.interfaces.campus_clone.planning.composition.templates import TemplateFields, TemplateSubnets
+from src.interfaces.campus_clone.planning.composition.templates import TemplateFields, TemplatePlanner, TemplateSubnets
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows
@@ -141,6 +141,12 @@ class ReviewFields:
         """Reconstruct every automatic source claim from the translated bodies, not the supplied map."""
         if second is not None:
             PairedReview(first, second)
+            TemplatePlanner.check_scope(
+                {
+                    first.request.collection: [cls.record(first.request, first.body)],
+                    second.request.collection: [cls.record(second.request, second.body)],
+                }
+            )
         sources = TemplateSubnets.combine(cls.body(first), cls.body(second) if second else ())
         if first.request.allocation.sources == "auto" and sources != tuple(prefix for prefix, _ in first.prefixes):
             raise ValueError("The automatic source list differs from the reviewed templates.")

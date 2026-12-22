@@ -81,6 +81,12 @@ It rejects unknown fields and does not establish a safe destination or authorize
 7. Add another lab service named `TOOLS`. Verify `Lab service tools: ambiguous.`
 8. Remove `tools` from the simulated source organization. Verify that neither interface shows a partial plan.
 
+### Check a switch loopback pool
+
+Set `evpn_auto_loopback_subnet` to `10.2.0.0/26` in the synthetic users instance.
+With the users network and underlay, check for a separate loopback allocation at `172.20.3.0/26`.
+Repeat with the users subnet as the loopback pool. Verify that the worker refuses review.
+
 ### Check a switch aggregate route
 
 Add `10.0.0.128/25` under `aggregate_routes` in the synthetic users VRF. Set `discard` to false and `metric` to null.

@@ -204,6 +204,12 @@ not prove how the server handles concurrent requests.
 
 An existing destination site or device may need a write to attach a fabric. Such a write conflicts with the requested prohibition on modifying existing resources. A safe create-only attachment must be proven before that path is enabled.
 
+## Switch VRF loopback pools
+
+Mist defines `evpn_auto_loopback_subnet` and `evpn_auto_loopback_subnet6` in `switch_vrf_instance`.
+These IPv4 and IPv6 strings define address pools. They do not name a host or a route.
+The schema gives no default pool for an omitted field. Do not insert a topology default into an instance.
+
 ## Switch aggregate routes
 
 The Mist `switch_vrf_instance` and `device_switch` schemas include `aggregate_routes` and `aggregate_routes6`.
