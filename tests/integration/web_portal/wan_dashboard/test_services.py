@@ -276,6 +276,90 @@ class TestCacheAndRateLimits:
 class TestCacheOnlyReads:
     """Prove portal read methods use only complete cached snapshots."""
 
+    @pytest.mark.parametrize(
+        ("rows", "expected_status"),
+        [([{"device_id": "gw-a", "site_id": "site-a"}], "ok"), ([], "empty")],
+        ids=["nonempty", "empty"],
+    )
+    def test_matching_completed_worker_snapshot_is_current(
+        self,
+        service: tuple[WanDashboardService, FakeCache],
+        rows: list[dict[str, str]],
+        expected_status: str,
+    ) -> None:
+        """A completed scheduled worker snapshot does not show a stale warning."""
+        dashboard_service, cache = service  # Use the isolated service and shared-cache fake.
+        collected_at = datetime.now(UTC)  # Use one exact collection instant for both records.
+        envelope = self._envelope(collected_at)  # Build the complete worker snapshot.
+        envelope["data"] = rows  # Cover complete snapshots with and without matching gateway rows.
+        status_key = "wan-dashboard:v1:worker:status:org-local"  # Match the worker's organization status key.
+        cache.values["wan-dashboard:v1:overview:org-local:last-success"] = envelope  # Seed its published snapshot.
+        cache.values[status_key] = {  # Model the atomic complete state written with that snapshot.
+            "status": "complete",  # Prove all four bulk reads completed.
+            "stale": False,  # Mark the worker result as current.
+            "last_complete_at": collected_at.isoformat(),  # Match the snapshot collection time exactly.
+            "next_scheduled_at": (collected_at + timedelta(minutes=5)).isoformat(),  # Keep refresh due in the future.
+        }  # Keep the status fixture limited to fields used by current-state validation.
+
+        result = dashboard_service.get_cached_overview()  # Read the published snapshot without calling Mist.
+
+        assert result["status"] == expected_status  # A matching complete snapshot keeps its valid row state.
+        assert result["stale"] is False  # The current snapshot does not show stale state.
+        assert result["notice"] is None  # The current snapshot has no cached-data warning.
+        assert result["data_source"] == "live"  # Retain the source classification.
+        assert result["data"] == rows  # Preserve all complete rows, including an empty result.
+        assert result["collected_at"] == collected_at.isoformat()  # Preserve the verified collection time.
+
+    @pytest.mark.parametrize(
+        ("worker_status", "worker_stale", "last_complete_matches", "schedule_is_future"),
+        [
+            ("failed", False, True, True),
+            ("complete", False, True, False),
+            ("running", False, True, True),
+            ("complete", True, True, True),
+            ("complete", False, False, True),
+        ],
+        ids=[
+            "failed-stale-false-future-schedule",
+            "complete-overdue",
+            "running-stale-false-future-schedule",
+            "complete-stale-true-future-schedule",
+            "mismatched-completion",
+        ],
+    )
+    def test_unconfirmed_worker_snapshot_stays_stale(
+        self,
+        service: tuple[WanDashboardService, FakeCache],
+        worker_status: str,
+        worker_stale: bool,
+        last_complete_matches: bool,
+        schedule_is_future: bool,
+    ) -> None:
+        """Failed, active, mismatched, or overdue worker state keeps the snapshot stale."""
+        dashboard_service, cache = service  # Use the isolated service and shared-cache fake.
+        collected_at = datetime.now(UTC) - timedelta(minutes=10)  # Keep the snapshot inside its retention limit.
+        cache.values["wan-dashboard:v1:overview:org-local:last-success"] = self._envelope(collected_at)
+        status_key = "wan-dashboard:v1:worker:status:org-local"  # Match the worker's organization status key.
+        next_refresh = (
+            datetime.now(UTC) + timedelta(minutes=5) if schedule_is_future else collected_at + timedelta(minutes=5)
+        )  # Place the next schedule before or after the current time.
+        last_complete_at = (
+            collected_at if last_complete_matches else collected_at - timedelta(seconds=1)
+        )  # Match or mismatch the retained snapshot deliberately.
+        cache.values[status_key] = {  # Model the worker state that cannot prove the retained snapshot current.
+            "status": worker_status,  # Cover complete, failed, and active refresh states.
+            "stale": worker_stale,  # Preserve each worker state's stale marker.
+            "last_complete_at": last_complete_at.isoformat(),  # Match or mismatch the retained snapshot deliberately.
+            "next_scheduled_at": next_refresh.isoformat(),  # Cover a future or overdue refresh deadline.
+        }  # Keep the status fixture bounded to current-state fields.
+
+        result = dashboard_service.get_cached_overview()  # Read the retained snapshot through the service.
+
+        assert result["status"] == "stale"  # An unconfirmed snapshot remains visibly stale.
+        assert result["stale"] is True  # Preserve the stale state in the response.
+        assert result["notice"] == "Showing the last complete cached data."  # Retain the stale notice during refresh.
+        assert result["data"] == [{"device_id": "gw-a", "site_id": "site-a"}]  # Keep complete retained rows available.
+
     def test_cached_overview_filters_without_calling_any_approved_sdk_read(
         self, monkeypatch: pytest.MonkeyPatch, service: tuple[WanDashboardService, FakeCache]
     ) -> None:
@@ -324,14 +408,20 @@ class TestCacheOnlyReads:
         self, service: tuple[WanDashboardService, FakeCache]
     ) -> None:
         """A recent complete process-local snapshot remains visible as stale during Redis loss."""
-        dashboard_service, _cache = service  # Use a cache adapter that returns no shared value.
-        key = "wan-dashboard:v1:overview:org-local"  # Match the organization overview cache key.
-        dashboard_service._last_success[key] = [{"device_id": "gw-a", "site_id": "site-a"}]
-        dashboard_service._last_success_at[key] = datetime.now(UTC) - timedelta(seconds=300)
+        dashboard_service, cache = service  # Use a cache adapter that returns no shared snapshot.
+        collected_at = datetime.now(UTC) - timedelta(seconds=300)  # Keep the local snapshot recent.
+        dashboard_service.remember_worker_snapshot(self._envelope(collected_at))  # Seed a complete local fallback.
+        cache.values["wan-dashboard:v1:worker:status:org-local"] = {  # Keep current shared status beside a cache miss.
+            "status": "complete",  # Model a completed worker run.
+            "stale": False,  # Model its current status.
+            "last_complete_at": collected_at.isoformat(),  # Match the local snapshot collection time.
+            "next_scheduled_at": (datetime.now(UTC) + timedelta(minutes=5)).isoformat(),  # Keep its schedule current.
+        }  # A shared status cannot validate a process-local snapshot.
 
         result = dashboard_service.get_cached_overview()
 
         assert result["status"] == "stale"  # Redis absence cannot make local data current.
+        assert result["notice"] == "Showing the last complete cached data."  # Keep the stale notice on local fallback.
         assert result["data"] == [{"device_id": "gw-a", "site_id": "site-a"}]
 
     def test_malformed_overview_snapshot_is_unavailable_not_partial(

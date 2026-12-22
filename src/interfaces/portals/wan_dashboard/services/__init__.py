@@ -573,7 +573,7 @@ class WanDashboardService:
         """Return an existing complete overview without making a Mist request."""
         key = self.CACHE_PREFIX + "overview:" + self._org_id  # Keep reads under the established organization key.
         logger.info("wan dashboard cached overview read started")  # Record the cache action without operator data.
-        result = self._cached_result(key)  # Read only the existing snapshot and local stale fallback.
+        result, shared_snapshot = self._cached_result(key)  # Read the shared snapshot or local stale fallback.
         if result["status"] not in {"ok", "stale", "empty"}:  # Missing or malformed data stays unavailable.
             return result  # Do not collect data from a dashboard request.
         rows, collected_at = self._cached_snapshot_rows(result["data"])  # Accept the current snapshot and legacy rows.
@@ -587,12 +587,47 @@ class WanDashboardService:
         result["data_source"] = "live"  # Keep legacy live cache rows distinct from the static synthetic example.
         if collected_at is not None:  # Worker snapshots carry a verified UTC collection timestamp.
             result["collected_at"] = collected_at  # Let the page show snapshot age without changing row shape.
-        if result["status"] == "ok":  # A legacy cache entry has no trustworthy collection timestamp.
+            self._apply_worker_snapshot_state(
+                result, rows, collected_at, shared_snapshot
+            )  # Apply verified worker state.
+        if result["status"] == "ok" and collected_at is None:  # Legacy rows have no verified collection time.
             result["status"] = "stale"  # Never label a timestamp-free snapshot as current.
             result["stale"] = True  # Keep the state explicit for the dashboard.
             result["notice"] = "Showing cached data without a verified collection time."
         logger.debug("wan dashboard cached overview read completed with %s rows", len(rows))  # Report only a count.
         return result  # Return only cached complete rows.
+
+    def _apply_worker_snapshot_state(
+        self, result: dict[str, Any], rows: list[dict[str, Any]], collected_at: str, shared_snapshot: bool
+    ) -> None:
+        """Mark a shared snapshot current only when matching worker status proves it."""
+        if not shared_snapshot or not self._worker_snapshot_is_current(
+            collected_at
+        ):  # Require shared, current evidence.
+            return  # Local fallback or incomplete worker state must remain stale.
+        result["status"] = "ok" if rows else "empty"  # Preserve valid empty results after filtering.
+        result["stale"] = False  # Hide the stale warning for the current complete snapshot.
+        result["notice"] = None  # Remove the cached-data notice from the current response.
+
+    def _worker_snapshot_is_current(self, collected_at: str) -> bool:
+        """Confirm that the matching completed worker snapshot remains on schedule."""
+        status_key = self.CACHE_PREFIX + "worker:status:" + self._org_id  # Read status under the active organization.
+        logger.info("wan dashboard worker status read started")  # Record the status lookup without scope details.
+        state = self._cache.get(status_key)  # Read the shared state published with the worker snapshot.
+        if not isinstance(state, dict):  # Missing status cannot prove that cached data is current.
+            logger.debug("wan dashboard worker status read completed without state")  # Record the unavailable proof.
+            return False  # Keep the snapshot stale when worker state is absent or malformed.
+        next_scheduled_at = state.get("next_scheduled_at")  # Read the next collection deadline.
+        current = (
+            state.get("status") == "complete"  # Require a successful complete worker run.
+            and state.get("stale") is False  # Reject an explicit stale worker state.
+            and state.get("last_complete_at") == collected_at  # Match status to this exact snapshot.
+            and isinstance(next_scheduled_at, str)  # Require a valid next-run timestamp.
+            and self._valid_utc_timestamp(next_scheduled_at)  # Reject timezone-naive or invalid schedule values.
+            and datetime.now(UTC) < datetime.fromisoformat(next_scheduled_at)  # Require a future refresh deadline.
+        )  # Require every completion and schedule check to pass.
+        logger.debug("wan dashboard worker status completed: %s", "current" if current else "stale")  # Record state.
+        return current  # Only a matching in-schedule worker snapshot is current.
 
     def get_cached_gateway_ports(self, gateway_id: str) -> dict[str, Any]:
         """Report unavailable detail because the approved bulk snapshot has no port detail cache."""
@@ -1273,10 +1308,11 @@ class WanDashboardService:
             return None  # Report unavailable after the fixed maximum snapshot age.
         return copy.deepcopy(self._last_success.get(key))  # Return an isolated copy of the complete snapshot.
 
-    def _cached_result(self, key: str) -> dict[str, Any]:
-        """Return only a valid cached list or object, with stale state for legacy entries."""
+    def _cached_result(self, key: str) -> tuple[dict[str, Any], bool]:
+        """Return a cached result and whether its value came from shared Redis."""
         logger.info("wan dashboard cached value read started")  # Record each data access without key values.
         cached = self._cache.get(key + ":last-success")  # Use the existing complete-snapshot key.
+        shared_snapshot = cached is not None  # Only a shared value can prove that the worker state is current.
         if cached is None:  # Redis may be absent or may not hold this record.
             with self._stale_guard:  # Protect process-local snapshots during concurrent requests.
                 cached = self._local_snapshot(key)  # Use only an unexpired complete value from this process.
@@ -1285,11 +1321,11 @@ class WanDashboardService:
         else:  # A scalar or missing value cannot represent a complete snapshot.
             result = self._result("unavailable", [], "No complete cached snapshot is available.")
         logger.debug("wan dashboard cached value read completed with %s", result["status"])  # Report only state.
-        return result  # Keep the cache result explicit for every route.
+        return result, shared_snapshot  # Preserve source evidence for the overview freshness check.
 
     def _cached_detail(self, key: str, label: str, expected_type: type[Any]) -> dict[str, Any]:
         """Return cached detail when present or a safe unavailable response."""
-        result = self._cached_result(key)  # Read the existing cache without invoking the Mist SDK.
+        result, _shared_snapshot = self._cached_result(key)  # Read the existing cache without invoking Mist.
         if result["status"] != "unavailable" and isinstance(result["data"], expected_type):
             return result  # Do not replace available history with a new request.
         if result["status"] != "unavailable":  # Reject cached data that cannot form a complete detail view.
