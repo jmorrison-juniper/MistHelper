@@ -1,7 +1,7 @@
 """Compose independent switch and gateway template previews with one lab allocation."""
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from ipaddress import IPv4Network, IPv6Network, ip_network
 
@@ -18,6 +18,30 @@ from src.interfaces.campus_clone.planning.routing.switch_bgp import SwitchBgpPla
 LOGGER = logging.getLogger(__name__)
 type Settings = dict[str, object]
 type NamedSettings = dict[str, Settings]
+
+
+class TemplateSubnets:
+    """Build a deterministic address list without hiding duplicate claims in one template."""
+
+    @staticmethod
+    def ordered(ranges: Iterable[IPv4Network | IPv6Network]) -> tuple[str, ...]:
+        """Place larger blocks first so a small allocation cannot divide a usable range."""
+        ordered = sorted(ranges, key=lambda block: (block.prefixlen, int(block.network_address)))
+        return tuple(map(str, ordered))
+
+    @staticmethod
+    def combine(*groups: tuple[str, ...]) -> tuple[str, ...]:
+        """Share exact matches across templates. Leave partial overlaps for the allocation check."""
+        LOGGER.info("Checking the source ranges from %d templates.", len(groups))
+        ranges: set[IPv4Network | IPv6Network] = set()
+        for group in groups:
+            blocks = set(map(ip_network, group))
+            if len(blocks) != len(group):
+                raise ValueError("A template claims the same subnet twice.")
+            ranges.update(blocks)
+        result = TemplateSubnets.ordered(ranges)
+        LOGGER.debug("Checked %d distinct template ranges.", len(result))
+        return result
 
 
 class TemplateFields:
@@ -63,9 +87,8 @@ class TemplateFields:
         for item in cls.networks(record, switch):
             network = NetworkFields.validate(item)
             prefixes.extend(ip_network(str(network[key])) for key in ("subnet", "subnet6") if key in network)
-        prefixes.sort(key=lambda block: (block.prefixlen, int(block.network_address)))
         LOGGER.debug("Checked %d explicit template subnets.", len(prefixes))
-        return tuple(map(str, prefixes))
+        return TemplateSubnets.ordered(prefixes)
 
     @staticmethod
     def switch_terms(policy: Settings) -> None:

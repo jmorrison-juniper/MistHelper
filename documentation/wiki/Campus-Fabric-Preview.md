@@ -61,7 +61,8 @@ Supply the lab pool and protected routes. Check the new mappings before confirma
 Select **Review switch template** or **Review gateway template**.
 To use one address map for both templates, select **Review both templates**.
 Both templates use the same new name in separate lists.
-If the subnet lists differ, enter all source prefixes once instead of `auto`.
+Enter `auto` to combine both subnet lists. Each shared subnet receives one lab range.
+The review rejects partial overlaps and duplicate subnets within one template.
 Check both source identifiers and both sets of exact settings before approval.
 Each review uses its own allocation. Do not assume that its addresses match the topology preview.
 The worker excludes known lab switch and gateway subnets, gateway router IDs, organization networks, and site EVPN pools.

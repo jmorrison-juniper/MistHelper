@@ -210,6 +210,8 @@ The pending review does not survive a restart. The review never authorizes a sit
 
 `PairedReview` binds two `SwitchReview` records with identical scopes, labels, lab names, exclusions, and prefix pairs.
 The second request changes only the family. The worker requires equal lab evidence and assignment states across the two snapshots.
+`Snapshot.peer_prefixes` stores the other template's explicit automatic ranges. Manual reviews use an empty tuple.
+The worker checks both originals before the first submission. Each preflight uses the same reviewed ranges from the other template.
 One reference consumes both snapshots. The pair has one deadline and separate durable results for each submission.
 An unattempted action has no new submission record. A skipped gateway does not replace a previous result.
 

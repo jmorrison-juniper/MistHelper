@@ -320,7 +320,7 @@ class SwitchFlow:
         if paired and reply == {"ok": False, "reason": "switch_unavailable"}:
             raise PreviewError(
                 "Check both source assignments, the standalone gateway, and both lab names. "
-                "If the explicit subnets differ, enter the complete source list instead of auto."
+                "Check the combined source ranges for overlaps and the lab pool for space."
             )
         if reply == {"ok": False, "reason": "switch_unavailable"} and scope.family == "gateway":
             raise PreviewError(

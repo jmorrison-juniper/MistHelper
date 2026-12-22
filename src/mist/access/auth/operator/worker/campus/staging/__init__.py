@@ -65,7 +65,7 @@ class SwitchStaging:
         """Invalidate the previous review even when the replacement request fails."""
         with self._lock:
             self._start(request)
-            self._pending = self._collect(request)
+            self._pending, _ = self._collect(request)
             return self._pending.review
 
     def prepare_pair(self, request: SwitchRequest) -> PairedReview:
@@ -74,9 +74,8 @@ class SwitchStaging:
             self._start(request)
             if request.family != "switch":
                 raise ValueError("Start the pair with a switch template.")
-            first = self._collect(request)
-            second = self._collect(replace(request, family="gateway"))
-            if first.assignment != second.assignment or first.lab != second.lab:
+            first, second = self._collect(request, paired=True)
+            if second is None or first.assignment != second.assignment or first.lab != second.lab:
                 raise ValueError("The lab changed during the review.")
             pair = PairedReview(first.review, second.review)
             self._pending, self._gateway = first, second
@@ -89,12 +88,16 @@ class SwitchStaging:
             raise ValueError("Supply a template request.")
         self._deadline = monotonic() + 300
 
-    def _collect(self, request: SwitchRequest) -> Snapshot:
+    def _collect(self, request: SwitchRequest, *, paired: bool = False) -> tuple[Snapshot, Snapshot | None]:
         """Do not retain a partial inventory after an expired or failed read."""
         LOGGER.info("Checking the source %s template and the lab inventory.", request.family)
         try:
             with SettingsRequestGuard(self._inventory.session):
-                snapshot = self._inventory.collect(request, self._history.require_free)
+                source = self._inventory.source(request)
+                peer = self._inventory.source(replace(request, family="gateway")) if paired else None
+                reserve_check = self._history.require_free
+                first = self._inventory.collect(source, reserve_check, peer.prefixes() if peer else ())
+                second = self._inventory.collect(peer, reserve_check, source.prefixes()) if peer else None
         except ReservedTemplate:
             LOGGER.error("A previous template submission requires inspection.")
             raise
@@ -102,8 +105,8 @@ class SwitchStaging:
             LOGGER.error("Template review failed with %s.", type(error).__name__)
         else:
             if monotonic() < self._deadline:
-                LOGGER.debug("Prepared one unattached %s template for review.", request.family)
-                return snapshot
+                LOGGER.debug("Prepared %d unattached templates for review.", 2 if second else 1)
+                return first, second
         raise ValueError("Check the MSP grant, site assignments, template fields, address pool, and lab name.")
 
     def apply(self, review: SwitchReview, answer: object) -> str:
@@ -160,7 +163,8 @@ class SwitchStaging:
         """Check the original deadline on both sides of the final inventory refresh."""
         if monotonic() >= self._deadline:
             raise ValueError("The review expired.")
-        current = self._inventory.collect(pending.review.request, self._history.require_free)
+        source = self._inventory.source(pending.review.request)
+        current = self._inventory.collect(source, self._history.require_free, pending.peer_prefixes)
         if current != pending or monotonic() >= self._deadline:
             raise ValueError("The review expired or the inventory changed.")
 
