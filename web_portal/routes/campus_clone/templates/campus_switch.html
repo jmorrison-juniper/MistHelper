@@ -47,19 +47,21 @@
   <p>This read-only report needs only the two sites. Leave the template and address fields empty.</p>
   <button class="btn btn-outline-primary mb-3" type="submit" name="switch" value="devices"
           formnovalidate data-testid="campus-devices">Read both device lists</button>
-  <h2 class="h5">Review an unattached switch template or check a result</h2>
+  <h2 class="h5">Review an unattached switch or standalone gateway template</h2>
   <label class="form-label" for="campus-switch-name">New template name (lab- followed by a letter or number, then letters, numbers, hyphens, or underscores)</label>
   <input class="form-control mb-3" id="campus-switch-name" data-testid="campus-switch-name" name="name" required maxlength="63">
   <p>For a saved result, leave the address fields empty. Use the same account, sites, and template name.</p>
   <p>For a review, supply all three fields. Use one address family and separate prefixes with commas.</p>
-  <p>In Source prefixes, enter <code>auto</code> to use the explicit subnets from the assigned switch template.
+  <p>In Source prefixes, enter <code>auto</code> to use the explicit subnets from the assigned template.
     If a peer or policy needs another range, enter the full source list instead.</p>
   {% for key, label in [("sources", "Source prefixes"), ("pool", "Lab pool"), ("protected", "Protected lab prefixes, including management and transit routes")] %}
   <label class="form-label" for="campus-switch-{{ key }}">{{ label }}</label>
   <input class="form-control mb-3" id="campus-switch-{{ key }}" data-testid="campus-switch-{{ key }}" name="{{ key }}" maxlength="8192">
   {% endfor %}
-  <button class="btn btn-primary" type="submit" name="switch" value="review" data-testid="campus-switch-prepare">Check the lab and review settings</button>
-  <button class="btn btn-outline-primary" type="submit" name="switch" value="result" data-testid="campus-switch-result">Check saved result</button>
+  <button class="btn btn-primary" type="submit" name="switch" value="review" data-testid="campus-switch-prepare">Review switch template</button>
+  <button class="btn btn-outline-primary" type="submit" name="switch" value="result" data-testid="campus-switch-result">Check switch result</button>
+  <button class="btn btn-primary" type="submit" name="switch" value="gateway_review" data-testid="campus-gateway-prepare">Review gateway template</button>
+  <button class="btn btn-outline-primary" type="submit" name="switch" value="gateway_result" data-testid="campus-gateway-result">Check gateway result</button>
   {% endif %}
   {% endif %}
   {% if not switch.review %}<a class="btn btn-link" href="{{ url_for('.preview') }}" data-testid="campus-switch-back">Return to the address preview</a>{% endif %}

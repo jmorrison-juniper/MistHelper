@@ -27,6 +27,7 @@ from tests.support.campus.cloud import (
     DESTINATION,
     EAST,
     FLOOR,
+    GATEWAYS,
     LAB,
     LAB_DERIVED,
     LAB_NETWORKS,
@@ -43,7 +44,14 @@ from tests.support.campus.cloud import (
 SOURCE = SiteScope(PROD, WEST)
 TARGET = SiteScope(LAB, EAST)
 POOL = Allocation("10.0.0.0/24", "172.20.0.0/22", "172.20.0.0/24")
-REQUEST = SwitchRequest(MSP, SOURCE, TARGET, "lab-floor", POOL)
+REQUEST = SwitchRequest(MSP, SOURCE, TARGET, "lab-floor", POOL, family="switch")
+EDGE_BODY = {
+    "name": "lab-floor",
+    "type": "standalone",
+    "router_id": "172.20.1.2",
+    "networks": [{"name": "users", "subnet": "172.20.1.0/24", "gateway": "172.20.1.1"}],
+}
+TEMPLATES = [("switch", DESTINATION, TRANSLATED), ("gateway", GATEWAYS, EDGE_BODY)]
 
 
 @pytest.fixture(autouse=True)
@@ -63,6 +71,102 @@ class Cloud(CampusTransport):
         """Bind the fixture to the test directory and the synthetic operator."""
         super().__init__()
         self.staging = SwitchStaging(self.session, self.identity, directory)
+
+
+def test_gateway_review_preserves_routing_and_separates_history(tmp_path: Path) -> None:
+    """Translate the peer, router ID, gateway, and policy with one allocation."""
+    cloud = Cloud(tmp_path)
+    peer = {"neighbor_as": 64513, "import_policy": "edge"}
+    group = {"via": "lan", "type": "external", "local_as": 64512, "bfd_multiplier": 4, "networks": ["users"]}
+    cloud.gateway["bgp_config"] = {"transit": {**group, "neighbors": {"10.0.0.3": peer}}}
+    term = {"matching": {"prefix": ["10.0.0.128/25"]}, "actions": {"accept": True}}
+    cloud.gateway["routing_policies"] = {"edge": {"terms": [term]}}
+    request = replace(REQUEST, family="gateway", allocation=replace(POOL, sources="auto"))
+    commands = SwitchCommands(cloud.staging)
+    reply = exchange(commands, "review", **asdict(request))
+    display = SwitchDisplay.parse(request, reply)
+    body = json.loads(display.review.body)
+    assert body["bgp_config"] == {"transit": {**group, "neighbors": {"172.20.1.3": peer}}}
+    assert body["router_id"] == "172.20.1.2" and body["networks"][0]["gateway"] == "172.20.1.1"
+    assert body["routing_policies"]["edge"]["terms"][0]["matching"]["prefix"] == ["172.20.1.128/25"]
+    cloud.session.mist_post.assert_not_called()
+    assert commands.run(display.decision(display.reference, "CONFIRM")) == {"ok": True, "status": "created"}
+    cloud.session.mist_post.assert_called_once_with(uri=GATEWAYS, body=body)
+    assert Cloud(tmp_path).staging.result(request) == "created"
+    assert Cloud(tmp_path).staging.result(REQUEST) is None
+
+
+@pytest.mark.parametrize("family", ["switch", "gateway"])
+@pytest.mark.parametrize("change", ["none", "settings", "assignment", "foreign", "unsupported"])
+def test_lab_gateway_protection(family: str, change: str, tmp_path: Path) -> None:
+    """A single lab router ID can exclude a whole block even outside the inherited network."""
+    cloud = Cloud(tmp_path)
+    cloud.lab_gateways.append({"id": FLOOR, "org_id": LAB})
+    networks = [{"name": "transit", "subnet": "172.20.2.128/25"}]
+    detail = {"id": FLOOR, "org_id": LAB, "name": "edge", "router_id": "172.20.1.9", "networks": networks}
+    cloud.gateways.append(detail)
+    request = replace(REQUEST, family=family)
+    review = cloud.staging.prepare(request)
+    assert review.exclusions == ("172.20.1.9/32", "172.20.2.128/25")
+    assert review.prefixes == ((POOL.sources, "172.20.3.0/24"),)
+    if change == "none":
+        cloud.staging.discard()
+        return
+    if change == "assignment":
+        cloud.lab_site["gatewaytemplate_id"] = FLOOR
+    else:
+        key = {"settings": "router_id", "foreign": "org_id", "unsupported": "ip_configs"}[change]
+        detail[key] = "192.0.2.9"
+    assert cloud.staging.apply(review, "CONFIRM") == "blocked"
+    cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ["foreign", "spoke", "unmapped", "service", "conflict", "revoked", "missing"])
+def test_gateway_preflight_refuses_unsafe_changes(case: str, tmp_path: Path) -> None:
+    """A gateway decision cannot create an unreviewed dependency or overwrite a new name."""
+    cloud = Cloud(tmp_path)
+    request = replace(REQUEST, family="gateway")
+    review = cloud.staging.prepare(request)
+    if case == "conflict":
+        cloud.gateways.append({"name": "LAB-floor", "id": FLOOR, "org_id": LAB})
+    elif case == "revoked":
+        cloud.grant["role"] = "read"
+    elif case == "missing":
+        del cloud.gateway["type"]
+    else:
+        cloud.gateway.update(
+            {
+                "foreign": {"org_id": LAB},
+                "spoke": {"type": "spoke"},
+                "unmapped": {"router_id": "192.0.2.1"},
+                "service": {
+                    "service_policies": [
+                        {"name": "office", "services": ["missing"], "tenants": ["users"], "action": "allow"}
+                    ]
+                },
+            }[case]
+        )
+    assert cloud.staging.apply(review, "CONFIRM") == "blocked"
+    with pytest.raises(ValueError, match="Check the MSP"):
+        cloud.staging.prepare(request)
+    cloud.session.mist_post.assert_not_called()
+
+
+def test_gateway_family_cannot_change_after_review(tmp_path: Path) -> None:
+    """Reject a different family in a saved review or a decision, without submitting either template."""
+    cloud = Cloud(tmp_path)
+    commands = SwitchCommands(cloud.staging)
+    request = replace(REQUEST, family="gateway")
+    reply = exchange(commands, "review", **asdict(request))
+    with pytest.raises(ValueError, match="Cannot verify the switch review"):
+        SwitchDisplay.parse(REQUEST, reply)
+    reply["review"]["body"] = json.dumps(TRANSLATED, sort_keys=True)
+    with pytest.raises(ValueError, match="Cannot verify the gateway review"):
+        SwitchDisplay.parse(request, reply)
+    args = {"reference": reply["reference"], "answer": "CONFIRM"}
+    assert exchange(commands, "apply", **args, family="switch")["reason"] == "invalid_switch_request"
+    assert exchange(commands, "apply", **args)["reason"] == "invalid_switch_review"
+    cloud.session.mist_post.assert_not_called()
 
 
 def test_one_unattached_template(caplog: pytest.LogCaptureFixture, tmp_path: Path) -> None:
@@ -329,52 +433,59 @@ def test_preflight_changes_prevent_submission(change: str, tmp_path: Path) -> No
     cloud.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize("template", TEMPLATES)
 @pytest.mark.parametrize("case", ["duplicate", "wrong-org", "changed", "reused"])
-def test_read_back_requires_a_unique_new_object(case: str, tmp_path: Path) -> None:
+def test_read_back_requires_a_unique_new_object(case: str, tmp_path: Path, template: tuple[str, str, dict]) -> None:
     """Detect a race after the final check without a retry, deletion, or repair."""
     cloud = Cloud(tmp_path)
+    family, endpoint, expected = template
+    target = cloud.target if family == "switch" else cloud.gateways
+    request = replace(REQUEST, family=family)
     if case == "reused":
-        cloud.target.append({"id": NEW, "name": "existing", "org_id": LAB})
-    review = cloud.staging.prepare(REQUEST)
+        target.append({"id": NEW, "name": "existing", "org_id": LAB})
+    review = cloud.staging.prepare(request)
 
     def race(uri: str, body: dict[str, object]) -> SimpleNamespace:
         """Change the observed result independently from the create reply."""
         reply = cloud.create(uri, body)
         if case == "duplicate":
-            cloud.target.append({**reply.data, "id": OTHER})
+            target.append({**reply.data, "id": OTHER})
         elif case == "wrong-org":
             reply.data = {**reply.data, "org_id": PROD}
         elif case == "changed":
-            cloud.target[0] = {**reply.data, "networks": {}}
+            target[0] = {**reply.data, "networks": {}}
         return reply
 
     cloud.session.mist_post.side_effect = race
     assert cloud.staging.apply(review, "CONFIRM") == "unknown"
     assert cloud.staging.apply(review, "CONFIRM") == "blocked"
     with pytest.raises(ValueError, match="uncertain"):
-        cloud.staging.prepare(REQUEST)
-    cloud.session.mist_post.assert_called_once_with(uri=DESTINATION, body=TRANSLATED)
+        cloud.staging.prepare(request)
+    cloud.session.mist_post.assert_called_once_with(uri=endpoint, body=expected)
 
 
+@pytest.mark.parametrize("template", TEMPLATES)
 @pytest.mark.parametrize("status", [400, 403, 429, 500, None])
-def test_submission_failure_never_retries(status: int | None, tmp_path: Path) -> None:
+def test_submission_failure_never_retries(status: int | None, tmp_path: Path, template: tuple[str, str, dict]) -> None:
     """Report unknown results separately from a definite rejection."""
     cloud = Cloud(tmp_path)
-    review = cloud.staging.prepare(REQUEST)
+    family, endpoint, expected = template
+    review = cloud.staging.prepare(replace(REQUEST, family=family))
     response = SimpleNamespace(status_code=status, proxy_error=False, data={}, next=None)
     cloud.session.mist_post.side_effect = [response if status else requests.Timeout("private")]
     assert cloud.staging.apply(review, "CONFIRM") == ("failed" if status in (400, 403) else "unknown")
     assert cloud.staging.apply(review, "CONFIRM") == "blocked"
     assert cloud.session._MAX_429_RETRIES == 3 and cloud.session._session.max_redirects == 30
-    cloud.session.mist_post.assert_called_once_with(uri=DESTINATION, body=TRANSLATED)
+    cloud.session.mist_post.assert_called_once_with(uri=endpoint, body=expected)
 
 
+@pytest.mark.parametrize("template", TEMPLATES)
 @pytest.mark.parametrize(
     "status, truncated",
     [(307, False), (308, False), (429, False), (500, False), (400, False), (200, False), (200, True)],
 )
 def test_real_sdk_empty_body_and_malformed_json(
-    status: int, truncated: bool, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    status: int, truncated: bool, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, template: tuple[str, str, dict]
 ) -> None:
     """Check the real request loop and redirect handling without a network connection."""
     cloud = Cloud(tmp_path)
@@ -388,24 +499,31 @@ def test_real_sdk_empty_body_and_malformed_json(
     response._content = b'{"id":' if truncated else b""
     with pytest.raises(requests.exceptions.JSONDecodeError):
         response.json()
-    response.url = f"https://api.example.invalid{DESTINATION}"
+    family, endpoint, body = template
+    request = replace(REQUEST, family=family)
+    response.url = f"https://api.example.invalid{endpoint}"
     send = Mock(return_value=response)
     monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
     staging = SwitchStaging(sdk, cloud.identity, tmp_path)
-    review = staging.prepare(REQUEST)
+    review = staging.prepare(request)
     expected = "failed" if status == 400 else "unknown"
     assert staging.apply(review, "CONFIRM") == expected
-    assert SwitchHistory(tmp_path, cloud.identity.mist_user_id).result(REQUEST) == expected
+    assert SwitchHistory(tmp_path, cloud.identity.mist_user_id).result(request) == expected
     assert send.call_count == 1
     sent = send.call_args.args[0]
     assert sent.method == "POST" and sent.url == response.url
-    assert json.loads(sent.body) == TRANSLATED
+    assert json.loads(sent.body) == body
     assert sdk._MAX_429_RETRIES == 3 and sdk._session.max_redirects == 30
 
 
-def test_sdk_success_needs_matching_read_back(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+@pytest.mark.parametrize("template", TEMPLATES)
+def test_sdk_success_needs_matching_read_back(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, template: tuple[str, str, dict]
+) -> None:
     """Verify a successful SDK POST and a second, independent destination observation."""
     cloud = Cloud(tmp_path)
+    family, endpoint, body = template
+    target = cloud.target if family == "switch" else cloud.gateways
     sdk = APIRequest()
     sdk._cloud_uri = "api.example.invalid"
     sdk._session.trust_env = False
@@ -413,19 +531,20 @@ def test_sdk_success_needs_matching_read_back(monkeypatch: pytest.MonkeyPatch, t
 
     def accept(request: requests.PreparedRequest, **_kwargs: object) -> requests.Response:
         """Store a synthetic new object so the subsequent GET reads what the SDK sent."""
-        assert request.method == "POST" and request.url == f"https://api.example.invalid{DESTINATION}"
-        assert isinstance(request.body, bytes) and json.loads(request.body) == TRANSLATED
-        cloud.target.append({"id": NEW, "org_id": LAB, **TRANSLATED})
+        assert request.method == "POST" and request.url == f"https://api.example.invalid{endpoint}"
+        assert cloud.paths[-1] == endpoint
+        assert isinstance(request.body, bytes) and json.loads(request.body) == body
+        target.append({"id": NEW, "org_id": LAB, **body})
         response = requests.Response()
         response.status_code, response.url, response.request = 200, request.url, request
-        response._content = json.dumps(cloud.target[0]).encode()
+        response._content = json.dumps(target[0]).encode()
         return response
 
     send = Mock(side_effect=accept)
     monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
     staging = SwitchStaging(sdk, cloud.identity, tmp_path)
-    assert staging.apply(staging.prepare(REQUEST), "CONFIRM") == "created"
-    assert send.call_count == 1 and cloud.paths[-1] == f"{DESTINATION}/{NEW}"
+    assert staging.apply(staging.prepare(replace(REQUEST, family=family)), "CONFIRM") == "created"
+    assert send.call_count == 1 and cloud.paths[-1] == f"{endpoint}/{NEW}"
 
 
 def test_interrupted_post_survives_restart(tmp_path: Path) -> None:
@@ -648,7 +767,7 @@ def test_single_use_worker_reference(change: str, tmp_path: Path) -> None:
     cloud.session.mist_post.assert_not_called()
 
 
-@pytest.mark.parametrize("change", ["path", "identity", "site", "body", "pool", "operation", "empty", "none"])
+@pytest.mark.parametrize("change", ["path", "identity", "site", "body", "pool", "operation", "empty", "none", "family"])
 def test_invalid_wire_scope_precedes_discovery(change: str, tmp_path: Path) -> None:
     """Do not forward caller-controlled paths, owners, settings, or malformed scopes."""
     cloud = Cloud(tmp_path)

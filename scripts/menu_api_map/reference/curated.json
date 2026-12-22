@@ -43,6 +43,9 @@
         "api.v1.sites.gatewaytemplates.listSiteGatewayTemplatesDerived",
         "api.v1.sites.networktemplates.listSiteNetworkTemplatesDerived",
         "api.v1.sites.sitetemplates.listSiteSiteTemplatesDerived",
+        "api.v1.orgs.gatewaytemplates.listOrgGatewayTemplates",
+        "api.v1.orgs.gatewaytemplates.getOrgGatewayTemplate",
+        "api.v1.orgs.gatewaytemplates.createOrgGatewayTemplate",
         "api.v1.orgs.networktemplates.listOrgNetworkTemplates",
         "api.v1.orgs.networktemplates.getOrgNetworkTemplate",
         "api.v1.orgs.networktemplates.createOrgNetworkTemplate"

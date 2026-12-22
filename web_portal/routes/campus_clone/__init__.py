@@ -1,4 +1,4 @@
-"""Serve private campus previews and switch reviews for the verified MSP operator."""
+"""Serve private campus previews and template reviews for the verified MSP operator."""
 
 from __future__ import annotations
 
@@ -103,24 +103,24 @@ class CampusPreview:
         """Recheck the original login before releasing any private result."""
         flow = SwitchForm.current()
         if flow is None:
-            return cls._render(503, "The operator service does not support private switch reviews.")
+            return cls._render(503, "The operator service does not support private template reviews.")
         try:
             step = SwitchForm.step()
         except ValueError:
             return cls._render(400, "Submit one value per field. Open a new review.")
-        LOGGER.info("Processing the private switch form: %s.", step)
+        LOGGER.info("Processing the private template form: %s.", step)
         try:
             page = SwitchForm.submit(flow, step)
         except PermissionError:
-            return cls._render(403, "The switch review does not match this login.")
+            return cls._render(403, "The template review does not match this login.")
         except PreviewError as error:
-            LOGGER.error("The private switch operation did not complete.")
+            LOGGER.error("The private template operation did not complete.")
             return cls._switch_error(step, error)
         except (TypeError, ValueError, RecursionError):
             LOGGER.error("The switch selection or worker reply failed validation.")
             return cls._render(*(cls.refusal() or (422, "Check the MSP, sites, lab name, and address inputs.")))
         refusal = cls.refusal()
-        LOGGER.debug("Processed the private switch form: %s.", step)
+        LOGGER.debug("Processed the private template form: %s.", step)
         return cls._render(*refusal) if refusal else cls._render(200, switch=page)
 
     @classmethod

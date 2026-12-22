@@ -181,9 +181,12 @@ The review checks the observation time before confirmation and again before it c
 Only the review that issued the approval can consume it. An invalid attempt ends that review.
 The review does not verify a live session or permit a Mist write.
 
-## Private switch template review
+## Private template review
 
 `SwitchRequest` binds one MSP, two different organizations and sites, a new `lab-` name, and the operator's address inputs.
+The required `family` selects `switch` or `gateway` for both review and result lookup.
+The worker and client use `network_templates` for switch maps and `gateway_templates` for gateway lists.
+Only an explicit `standalone` gateway qualifies for creation. The decision cannot change the family or supply settings.
 `Allocation.sources` retains `auto` for an automatic review. The worker derives a temporary list for each allocation.
 The displayed prefix pairs must reproduce the exact subnets of the reverse translation in automatic allocation order.
 The worker reads the assigned source template. It rejects unresolved inheritance and empty settings.
@@ -191,12 +194,13 @@ The worker reads the assigned source template. It rejects unresolved inheritance
 Its `exclusions` list names the additional destination subnets that overlap the operator pool.
 The private command returns one random reference. A decision contains only the reference and the exact operator answer.
 The worker consumes the reference once. Cancellation or sign-out removes the pending review.
-`Snapshot` also retains the original settings, destination template names and IDs, and the destination switch assignment.
+`Snapshot` also retains the original settings, destination template names and IDs, and all four destination assignment states.
 It retains the destination network IDs and their supported settings for comparison, not for the operator report.
 The private `templates` tuple records each derived lab switch template ID, name, and canonical settings in response order.
-Up to five templates can contribute explicit IPv4 and IPv6 subnets. Only network settings are supported for these templates.
+The `gateways` tuple records the corresponding gateway evidence. Each family can contribute up to five templates.
+The worker excludes explicit IPv4 and IPv6 subnets and each explicit gateway router ID as a host prefix.
 The worker compares the private records even if a change does not affect the selected pool.
-`LabEvidence` groups organization networks, inherited switch templates, site EVPN details, and the additional exclusions.
+`LabEvidence` groups organization networks, both template families, site EVPN details, and the additional exclusions.
 Only the private worker compares the complete records, including normalized member addresses.
 The operator sees the overlapping prefixes, not the private membership records.
 The worker checks up to two pages of 1,000 networks each. The combined exclusion list cannot exceed 128 prefixes.
@@ -218,9 +222,10 @@ Only a `fabric_plan` request adds validated options for each listed topology to 
 `FabricPool` holds the lab pool and operator protections. It uses reachable network settings and explicit EVPN prefixes.
 The result is a read-only `LabPreview`. It contains no approval, template reservation, or device assignment.
 
-## Switch submission history
+## Template submission history
 
 The local SQLite record uses the destination organization and case-insensitive template name for each reservation.
+Only gateway keys append `gateway` before hashing. Existing switch reservations remain valid after an upgrade.
 The owner key includes the operator ID, MSP, source organization, source site, and destination site.
 The database stores both keys as fingerprints. It stores no address, credential, template body, or raw identifier from Mist.
 Each attempt has a random ID, a UTC time, and a status. The worker commits `unknown` before the POST.

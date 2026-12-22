@@ -4844,7 +4844,7 @@ menu_actions: dict[str, Any] = {
     "310": GlobalImportManager.MenuEntry(
         menu_id="310",
         handler=lambda dry_run=None: _preview_campus_addresses(dry_run),
-        title="Preview campus fabric settings or create an unattached lab switch template",
+        title="Preview campus fabric settings or create an unattached lab switch or gateway template",
         category=OperationRegistry.skip_category("310"),
         destructive=True,
         supports_fast=False,

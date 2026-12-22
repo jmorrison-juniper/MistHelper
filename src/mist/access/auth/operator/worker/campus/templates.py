@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from mistapi import APISession
+from mistapi.api.v1.orgs.gatewaytemplates import getOrgGatewayTemplate
 from mistapi.api.v1.orgs.networktemplates import getOrgNetworkTemplate
 from mistapi.api.v1.sites.gatewaytemplates import listSiteGatewayTemplatesDerived
 from mistapi.api.v1.sites.networktemplates import listSiteNetworkTemplatesDerived
@@ -23,6 +24,7 @@ from src.interfaces.campus_clone.discovery.site.template_references import (
 )
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.composition.templates import TemplateFields
+from src.interfaces.campus_clone.planning.routing.network import NetworkFields
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
 from src.mist.access.auth.operator.worker.campus.schema import AccessDenied, CampusRequest, CampusRows
 
@@ -30,7 +32,7 @@ LOGGER = logging.getLogger(__name__)
 
 
 class Record:
-    """Validate switch template evidence before either preview or creation."""
+    """Validate template evidence before either preview or creation."""
 
     @staticmethod
     def detail(response: object) -> dict[str, object]:
@@ -62,17 +64,22 @@ class Record:
         supplied.pop("site_id", None)  # The derived reader already checked the site owner.
         expected = json.dumps(settings, sort_keys=True, allow_nan=False)
         if json.dumps({**settings, **supplied}, sort_keys=True, allow_nan=False) != expected:
-            raise ValueError("The derived switch template differs from its organization record.")
+            raise ValueError("The derived template differs from its organization record.")
         return json.dumps(supplied, sort_keys=True, allow_nan=False)
 
     @classmethod
-    def template(cls, session: APISession, scope: SiteScope, identifier: str) -> dict[str, object]:
+    def template(cls, session: APISession, scope: SiteScope, identifier: str, *, switch: bool) -> dict[str, object]:
         """Bind the returned template to the requested organization and identifier."""
-        LOGGER.info("Reading the selected switch template.")
-        data = cls.detail(getOrgNetworkTemplate(session, scope.org_id, identifier))
+        LOGGER.info("Reading the selected organization template.")
+        response = (
+            getOrgNetworkTemplate(session, scope.org_id, identifier)
+            if switch
+            else getOrgGatewayTemplate(session, scope.org_id, identifier)
+        )
+        data = cls.detail(response)
         if data.get("org_id") != scope.org_id or data.get("id") != identifier:
             raise AccessDenied
-        LOGGER.debug("Verified the switch template owner and identifier.")
+        LOGGER.debug("Verified the template owner and identifier.")
         return data
 
 
@@ -84,35 +91,51 @@ class LabTemplates:
     prefixes: frozenset[str]
 
     @staticmethod
-    def settings(derived: dict[str, object], detail: dict[str, object]) -> dict[str, object]:
+    def settings(derived: dict[str, object], detail: dict[str, object], switch: bool) -> dict[str, object]:
         """Accept only network settings whose address use the lab planner can verify."""
         settings = Record.settings(detail)
-        if set(settings) != {"name", "networks"}:
-            raise ValueError("The lab switch template has unsupported settings.")
-        TemplateFields.validate(settings, switch=True)
+        allowed = {"name", "networks"} if switch else {"name", "networks", "type", "router_id"}
+        if "name" not in settings or set(settings) - allowed:
+            raise ValueError("The lab template has unsupported settings.")
+        TemplateFields.validate(settings, switch)
         Record.check_derived(derived, settings)
         return settings
+
+    @classmethod
+    def _records(
+        cls, session: APISession, scope: SiteScope, assignment: SiteTemplateReference
+    ) -> tuple[tuple[str, dict[str, object]], ...]:
+        """Keep the two derived endpoints separate. A router assignment is not a gateway assignment."""
+        if assignment.field_name == "networktemplate_id":
+            response = listSiteNetworkTemplatesDerived(session, scope.site_id)
+        elif assignment.field_name == "gatewaytemplate_id":
+            response = listSiteGatewayTemplatesDerived(session, scope.site_id)
+        else:
+            raise AccessDenied
+        identifiers = DerivedTemplateDiscovery.validate_response(response, scope.site_id, scope.org_id)
+        if len(identifiers) > 5 or (assignment.template_id and assignment.template_id not in identifiers):
+            raise ValueError("Cannot verify all destination templates.")
+        return tuple(zip(identifiers, response.data, strict=True))
 
     @classmethod
     def read(cls, session: APISession, scope: SiteScope, verify: Callable[[], SiteTemplateReference]) -> LabTemplates:
         """Require the caller's original grant and assignment before each read and after the last one."""
         assignment = verify()
-        LOGGER.info("Checking the destination switch template assignments.")
-        response = listSiteNetworkTemplatesDerived(session, scope.site_id)
-        identifiers = DerivedTemplateDiscovery.validate_response(response, scope.site_id, scope.org_id)
-        if len(identifiers) > 5 or (assignment.template_id and assignment.template_id not in identifiers):
-            raise ValueError("Cannot verify all destination switch templates.")
+        LOGGER.info("Checking the destination template assignments.")
+        switch = assignment.field_name == "networktemplate_id"
         evidence = []
         prefixes: set[str] = set()
-        for key, row in zip(identifiers, response.data, strict=True):
+        for key, row in cls._records(session, scope, assignment):
             if verify() != assignment:
                 raise AccessDenied
-            settings = cls.settings(row, Record.template(session, scope, key))
-            prefixes.update(TemplateFields.switch_prefixes(settings))
+            settings = cls.settings(row, Record.template(session, scope, key, switch=switch), switch)
+            prefixes.update(TemplateFields.prefixes(settings, switch=switch))
+            if "router_id" in settings:
+                prefixes.add(f"{NetworkFields.address(settings['router_id'], 4)}/32")
             evidence.append((key, Record.name(settings["name"]), json.dumps(settings, sort_keys=True, allow_nan=False)))
         if verify() != assignment:
             raise AccessDenied
-        LOGGER.debug("Checked %d destination switch templates.", len(evidence))
+        LOGGER.debug("Checked %d destination templates.", len(evidence))
         return cls(tuple(evidence), frozenset(prefixes))
 
 

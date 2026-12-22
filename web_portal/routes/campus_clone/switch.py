@@ -1,4 +1,4 @@
-"""Accept one protected form at each step of a private switch template review."""
+"""Accept one protected form at each step of a private template review."""
 
 from __future__ import annotations
 
@@ -71,11 +71,13 @@ class SwitchForm:
             "sites": orgs,
             "review": scope | address,
             "result": scope,
+            "gateway_review": scope | address,
+            "gateway_result": scope,
             "cancel": decision,
             "apply": decision,
         }
         keys = set(form)
-        if step == "result" and all(form.get(key) == "" for key in address):
+        if step in ("result", "gateway_result") and all(form.get(key) == "" for key in address):
             keys -= address  # A browser submits the empty allocation controls with a result lookup.
         if step not in fields or keys != fields[step] | {"csrf_token", "campus_binding", "switch"}:
             raise ValueError("Invalid switch form.")
@@ -100,10 +102,11 @@ class SwitchForm:
             return cls._decision(flow, step)
         source = SiteScope(form["source_org"], form["source_site"])
         lab = SiteScope(form["destination_org"], form["destination_site"])
-        scope = SwitchScope(form["msp"], source, lab, form["name"])
-        if step == "review":
+        family = "gateway" if step in ("gateway_review", "gateway_result") else "switch"
+        scope = SwitchScope(form["msp"], source, lab, form["name"], family=family)
+        if step in ("review", "gateway_review"):
             inputs = Allocation(form["sources"], form["pool"], form["protected"])
-            scope = SwitchRequest(scope.msp, source, lab, scope.name, inputs)
+            scope = SwitchRequest(scope.msp, source, lab, scope.name, inputs, family=family)
         result = flow.inspect(scope)
         return SwitchPage(result=result) if isinstance(result, str) else SwitchPage(review=result)
 

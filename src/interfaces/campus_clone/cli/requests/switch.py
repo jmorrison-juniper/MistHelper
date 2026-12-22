@@ -46,7 +46,7 @@ class SwitchOutcome:
 
     UNKNOWN = "Unknown result. Check the lab and the saved result. Do not submit again."
     MESSAGES = {
-        "created": "Created and verified one unattached switch template. No site or device changed.",
+        "created": "Created and verified one unattached template. No site or device changed.",
         "failed": "Mist rejected the request. Check the account and settings before a new review.",
         "blocked": "The review expired or a check failed. Check the lab and start a new review.",
         "unknown": UNKNOWN,
@@ -74,7 +74,7 @@ class SwitchOutcome:
         try:
             status = cls.validate(operation, reply)
         except ValueError:
-            LOGGER.error("The private switch command has no verified result.")
+            LOGGER.error("The private template command has no verified result.")
             if operation == "apply" and reply != {"ok": False, "reason": "invalid_switch_review"}:
                 return cls.UNKNOWN
             raise PreviewError("Cannot verify the review or result. Check the lab before a new review.") from None
@@ -282,9 +282,14 @@ class SwitchFlow:
         operation = "review" if isinstance(scope, SwitchRequest) else "result"
         reply = self._send({"op": "campus_switch", "name": operation, "args": asdict(scope)})
         if not isinstance(scope, SwitchRequest):
-            return SwitchOutcome.describe(operation, reply)
+            return f"Saved {scope.family} template result for {scope.name}: {SwitchOutcome.describe(operation, reply)}"
         if reply == {"ok": False, "reason": "switch_reserved"}:
             raise PreviewError("A previous submission reserves this name. Check the saved result and the lab.")
+        if reply == {"ok": False, "reason": "switch_unavailable"} and scope.family == "gateway":
+            raise PreviewError(
+                "Cannot verify the gateway review. Check the MSP grant, direct standalone assignment, and lab name. "
+                "Check the pool, subnets, and routing references. External services are preview only."
+            )
         return SwitchDisplay.parse(scope, reply)
 
     def decide(self, reference: str, answer: str) -> str:
@@ -295,6 +300,6 @@ class SwitchFlow:
     def submit(self, message: dict[str, object]) -> str:
         """Accept only terminal or browser decisions and interpret the private outcome."""
         if message.get("name") not in ("apply", "cancel"):
-            raise PreviewError("Submit only a switch decision.")
+            raise PreviewError("Submit only a template decision.")
         SwitchCommand.parse(message)
         return SwitchOutcome.describe(str(message["name"]), self._send(message))

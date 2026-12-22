@@ -70,7 +70,7 @@ The worker checks up to five site EVPN topologies per site. It does not read org
 The report shows `none` when Mist reports that role. It shows `unavailable` when the worker cannot match a switch.
 Neither value counts as an assigned role. Unmatched members are topology entries without a matching site switch.
 If either read fails or the switch list changes, repeat the comparison. The report does not assign devices.
-The report does not copy settings or authorize a change. The switch template procedure is separate.
+The report does not copy settings or authorize a change. The template procedure is separate.
 
 Select **Networks** (component `5`) to compare both organization inventories before translation.
 The worker verifies the MSP and site before each page and after the last page.
@@ -95,13 +95,13 @@ It lists direct and derived IDs separately for gateway, switch, router, and site
 The report identifies direct IDs absent from a derived list. The list does not show inheritance order.
 If either site read fails, check your MSP access before you repeat the comparison.
 
-### Copy one switch template
+### Copy one switch or standalone gateway template
 
 For a review without creation, run `python MistHelper.py --menu 310 --dry-run`.
 The standalone module also accepts `--dry-run`. A dry run discards the review without a confirmation prompt.
 
 1. Sign in as an administrator of the MSP that manages both organizations.
-2. At the first prefix prompt, enter `switch`.
+2. At the first prefix prompt, enter `switch` or `gateway`.
 3. Select the MSP, source organization, and lab organization. Check each identifier.
 4. Select a source site and a different lab site.
 5. Enter a new template name that starts with `lab-`.
@@ -109,14 +109,21 @@ The standalone module also accepts `--dry-run`. A dry run discards the review wi
 7. Check the source template, destination, excluded subnets, prefix translations, and proposed settings.
 8. To create one unattached template, type `CONFIRM` at the terminal. Any other answer cancels the review.
 
-The source site must have one direct switch template that agrees with its derived template.
-Use `auto` only for a switch review. It reads up to 32 explicit source subnets from the assigned switch template.
+The source site must have one direct template of the selected type that agrees with its derived template.
+For a gateway, Mist must report `standalone`. A router template does not qualify.
+The gateway review translates network lists, gateways, the router ID, LAN BGP peers, and supported routing policy prefixes.
+It preserves AS numbers, BFD settings, and policy order.
+The worker rejects external service references, interface settings, management settings, tunnels, and extra commands.
+Use the supplied preview for a gateway pair or application policies.
+
+Enter `auto` to read up to 32 explicit source subnets from the assigned template.
 The worker allocates larger blocks first. It does not infer a subnet from a gateway, peer, or policy.
 If routing needs a range outside the template subnets, supply the full source list manually.
 Both modes require one address family. Review every source and lab pair before confirmation.
 The worker compares each supplied derived setting with the source organization template before review and before creation.
 If the settings disagree or the source evidence changes, the worker stops without a submission.
-The worker checks destination organization networks and supported switch templates at the lab site.
+The worker checks destination organization networks and up to five lab site templates of each type.
+It excludes switch and gateway subnets and explicit gateway router IDs. Unsupported lab template settings block creation.
 It also checks up to five lab site EVPN topologies. It excludes overlapping underlay, loopback, and router ID pools.
 The exclusions include possible Mist defaults, even when Mist reports a different range.
 If Mist omits the page totals or topology options, the worker refuses the review.
@@ -127,7 +134,8 @@ The review expires five minutes after the first check starts. The operation does
 
 Warning: Another client can create a conflict after the final check. This operation does not verify connectivity.
 If the result is unknown or the connection ends after confirmation, do not repeat the submission.
-Sign in again with the same account. Enter `result` instead of `switch`.
+Sign in again with the same account. Enter `result` for a switch or `gateway-result` for a gateway.
+The two template types have separate results, even for the same lab name.
 Select the same MSP, organizations, and sites. Enter the original lab template name.
 Check the saved result and the lab inventory. A missing result does not prove that no creation occurred.
 

@@ -1,4 +1,4 @@
-"""Stage one translated switch template without assigning it to any site or device."""
+"""Stage one translated template without assigning it to any site or device."""
 
 import json
 import logging
@@ -8,6 +8,7 @@ from threading import Lock
 from time import monotonic
 
 from mistapi import APISession
+from mistapi.api.v1.orgs.gatewaytemplates import createOrgGatewayTemplate
 from mistapi.api.v1.orgs.networktemplates import createOrgNetworkTemplate
 from requests import RequestException, Session
 
@@ -61,21 +62,21 @@ class SwitchStaging:
         with self._lock:
             self._pending = None
             if not isinstance(request, SwitchRequest):
-                raise ValueError("Supply a switch template request.")
+                raise ValueError("Supply a template request.")
             self._deadline = monotonic() + 300  # Bound the age of the first observation, not the last.
-            LOGGER.info("Checking the source switch template and the lab inventory.")
+            LOGGER.info("Checking the source %s template and the lab inventory.", request.family)
             try:
                 with SettingsRequestGuard(self._inventory.session):
                     snapshot = self._inventory.collect(request, self._history.require_free)
             except ReservedTemplate:
-                LOGGER.error("A previous switch template submission requires inspection.")
+                LOGGER.error("A previous template submission requires inspection.")
                 raise
             except READ_ERRORS + STORE_ERRORS as error:
-                LOGGER.error("Switch template review failed with %s.", type(error).__name__)
+                LOGGER.error("Template review failed with %s.", type(error).__name__)
             else:
                 if monotonic() < self._deadline:
                     self._pending = snapshot
-                    LOGGER.debug("Prepared one unattached switch template for review.")
+                    LOGGER.debug("Prepared one unattached %s template for review.", request.family)
                     return snapshot.review
         raise ValueError("Check the MSP grant, site assignments, template fields, address pool, and lab name.")
 
@@ -84,9 +85,9 @@ class SwitchStaging:
         with self._lock:
             pending, self._pending = self._pending, None
             if pending is None or pending.review is not review or not isinstance(answer, str) or answer != "CONFIRM":
-                LOGGER.error("The switch template review or confirmation did not match.")
+                LOGGER.error("The template review or confirmation did not match.")
                 return "blocked"
-            LOGGER.info("Checking the current switch template and destination before creation.")
+            LOGGER.info("Checking the current %s template and destination before creation.", review.request.family)
             session = self._inventory.session
             try:
                 with SettingsRequestGuard(session, write=True):
@@ -98,7 +99,7 @@ class SwitchStaging:
                         return "blocked"
                     return self._submit(pending, transport, attempt)
             except READ_ERRORS + STORE_ERRORS as error:
-                LOGGER.error("Switch template operation stopped with %s.", type(error).__name__)
+                LOGGER.error("Template operation stopped with %s.", type(error).__name__)
                 return "blocked"
 
     def _recheck(self, pending: Snapshot) -> None:
@@ -125,7 +126,7 @@ class SwitchStaging:
             self._history.finish(attempt, result)
             return result
         except READ_ERRORS + STORE_ERRORS as error:
-            LOGGER.error("The switch template outcome is uncertain after %s.", type(error).__name__)
+            LOGGER.error("The template outcome is uncertain after %s.", type(error).__name__)
             return "unknown"
 
     def _create(self, pending: Snapshot, transport: Session) -> str:
@@ -133,16 +134,21 @@ class SwitchStaging:
         session = self._inventory.session
         previous = transport.max_redirects
         target = pending.review.request.destination.org_id
-        LOGGER.info("Submitting one unattached switch template to the lab.")
+        family = pending.review.request.family
+        LOGGER.info("Submitting one unattached %s template to the lab.", family)
         try:
             transport.max_redirects = 0
-            reply = createOrgNetworkTemplate(session, target, json.loads(pending.review.body))
+            body = json.loads(pending.review.body)
+            if family == "gateway":
+                reply = createOrgGatewayTemplate(session, target, body)
+            else:
+                reply = createOrgNetworkTemplate(session, target, body)
         finally:
             transport.max_redirects = previous
-        LOGGER.debug("Received the switch template submission response.")
+        LOGGER.debug("Received the %s template submission response.", family)
         status = getattr(reply, "status_code", None)
         if getattr(reply, "proxy_error", None) is False and status in (400, 401, 403, 404):
-            LOGGER.error("Mist rejected the switch template with HTTP %d.", reply.status_code)
+            LOGGER.error("Mist rejected the %s template with HTTP %d.", family, reply.status_code)
             return "failed"
         self._verify(pending, Record.detail(reply))
         return "created"
@@ -165,7 +171,7 @@ class SwitchStaging:
         expected = tuple(sorted((*pending.inventory, (identifier, request.name))))
         if self._inventory.targets(request) != expected:
             raise ValueError("The destination inventory changed.")
-        detail = Record.template(self._inventory.session, target, identifier)
+        detail = Record.template(self._inventory.session, target, identifier, switch=request.family == "switch")
         if json.dumps(Record.settings(detail), sort_keys=True, allow_nan=False) != review.body:
             raise ValueError("The new template settings do not match the review.")
-        LOGGER.debug("Verified one new switch template.")
+        LOGGER.debug("Verified one new %s template.", request.family)

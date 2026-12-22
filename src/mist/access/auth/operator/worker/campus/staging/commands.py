@@ -68,14 +68,14 @@ class SwitchCommand:
             return Decision.parse(name, args)
         if name not in ("review", "result"):
             raise ValueError("Unknown switch command.")
-        fields = {"msp", "source", "destination", "name"}
+        fields = {"msp", "source", "destination", "name", "family"}
         cls.fields(args, fields | {"allocation"} if name == "review" else fields)
         source = SiteScope(**cls.fields(args["source"], {"org_id", "site_id"}))
         target = SiteScope(**cls.fields(args["destination"], {"org_id", "site_id"}))
         if name == "result":
-            return SwitchScope(args["msp"], source, target, args["name"])
+            return SwitchScope(args["msp"], source, target, args["name"], family=args["family"])
         allocation = Allocation(**cls.fields(args["allocation"], {"sources", "pool", "protected"}))
-        return SwitchRequest(args["msp"], source, target, args["name"], allocation)
+        return SwitchRequest(args["msp"], source, target, args["name"], allocation, family=args["family"])
 
 
 class SwitchCommands:
@@ -105,7 +105,7 @@ class SwitchCommands:
             except ValueError:
                 self._pending = None
                 self._staging.discard()
-                LOGGER.error("Rejected a malformed switch command.")
+                LOGGER.error("Rejected a malformed template command.")
                 return {"ok": False, "reason": "invalid_switch_request"}
             try:
                 if isinstance(command, Decision):
@@ -116,12 +116,12 @@ class SwitchCommands:
                     reply = {"ok": True, "status": self._staging.result(command)}
                 return reply
             except ReservedTemplate:
-                LOGGER.error("A prior switch submission requires inspection.")
+                LOGGER.error("A prior template submission requires inspection.")
                 return {"ok": False, "reason": "switch_reserved"}
             except READ_ERRORS + STORE_ERRORS as error:
                 self._pending = None
                 self._staging.discard()
-                LOGGER.error("The switch command failed with %s.", type(error).__name__)
+                LOGGER.error("The template command failed with %s.", type(error).__name__)
                 return {"ok": False, "reason": "switch_unavailable"}
 
     def _prepare(self, command: SwitchRequest) -> dict[str, object]:
@@ -140,10 +140,10 @@ class SwitchCommands:
         pending, self._pending = self._pending, None
         if pending is None or not command.matches(pending[0]):
             self._staging.discard()
-            LOGGER.error("Rejected a stale switch review reference.")
+            LOGGER.error("Rejected a stale template review reference.")
             return {"ok": False, "reason": "invalid_switch_review"}
         if command.answer is None:
             self._staging.discard()
-            LOGGER.info("Canceled the pending switch review.")
+            LOGGER.info("Canceled the pending %s review.", pending[1].request.family)
             return {"ok": True, "status": "canceled"}
         return {"ok": True, "status": self._staging.apply(pending[1], command.answer)}

@@ -11,6 +11,7 @@ from src.mist.access.auth.operator.identity.identity import OperatorIdentity
 
 USER, MSP, PROD, WEST, LAB, EAST, FLOOR, NEW, OTHER = (str(UUID(int=index)) for index in range(1, 10))
 DESTINATION = f"/api/v1/orgs/{LAB}/networktemplates"
+GATEWAYS = f"/api/v1/orgs/{LAB}/gatewaytemplates"
 LAB_NETWORKS = f"/api/v1/orgs/{LAB}/networks"
 LAB_DERIVED = f"/api/v1/sites/{EAST}/networktemplates/derived"
 TRANSLATED = {"name": "lab-floor", "networks": {"users": {"vlan_id": 40, "subnet": "172.20.1.0/24"}}}
@@ -31,6 +32,16 @@ class CampusTransport:
         self.detail = {"id": FLOOR, "org_id": PROD, "name": "floor"}
         self.detail["networks"] = {"users": {"vlan_id": 40, "subnet": "10.0.0.0/24"}}
         self.target: list[dict[str, object]] = []
+        self.gateway = {
+            "id": OTHER,
+            "org_id": PROD,
+            "name": "edge",
+            "type": "standalone",
+            "router_id": "10.0.0.2",
+            "networks": [{"name": "users", "subnet": "10.0.0.0/24", "gateway": "10.0.0.1"}],
+        }
+        self.gateways: list[dict[str, object]] = []
+        self.lab_gateways: list[dict[str, object]] = []
         self.networks: list[dict[str, object]] = []
         self.source_networks: list[dict[str, object]] = [
             {
@@ -67,7 +78,12 @@ class CampusTransport:
         return {
             f"/api/v1/orgs/{PROD}/sites": [{"id": WEST, "org_id": PROD, "name": "West"}],
             f"/api/v1/orgs/{LAB}/sites": [{"id": EAST, "org_id": LAB, "name": "East"}],
-            f"/api/v1/sites/{WEST}": {"id": WEST, "org_id": PROD, "networktemplate_id": FLOOR},
+            f"/api/v1/sites/{WEST}": {
+                "id": WEST,
+                "org_id": PROD,
+                "networktemplate_id": FLOOR,
+                "gatewaytemplate_id": OTHER,
+            },
             f"/api/v1/sites/{EAST}": self.lab_site,
             **{f"/api/v1/sites/{site}/devices": devices for site, devices in self.devices.items()},
             f"/api/v1/sites/{WEST}/evpn_topologies": [self.fabric],
@@ -79,7 +95,7 @@ class CampusTransport:
             f"/api/v1/sites/{EAST}/evpn_topologies": self.lab_fabric,
             **{f"/api/v1/sites/{EAST}/evpn_topologies/{row['id']}": row for row in self.lab_fabric},
             f"/api/v1/sites/{WEST}/gatewaytemplates/derived": [{"id": OTHER, "org_id": PROD}],
-            f"/api/v1/sites/{EAST}/gatewaytemplates/derived": [],
+            f"/api/v1/sites/{EAST}/gatewaytemplates/derived": self.lab_gateways,
             f"/api/v1/sites/{WEST}/sitetemplates/derived": [],
             f"/api/v1/sites/{EAST}/sitetemplates/derived": [{"id": NEW, "org_id": LAB}],
             f"/api/v1/sites/{WEST}/networktemplates/derived": self.derived,
@@ -99,6 +115,9 @@ class CampusTransport:
             **self._sites(),
             f"/api/v1/orgs/{PROD}/networktemplates/{FLOOR}": self.detail,
             DESTINATION: self.target,
+            f"/api/v1/orgs/{PROD}/gatewaytemplates/{OTHER}": self.gateway,
+            GATEWAYS: self.gateways,
+            **{f"{GATEWAYS}/{row['id']}": row for row in self.gateways},
             f"/api/v1/orgs/{PROD}/networks": self.source_networks,
             LAB_NETWORKS: self.networks,
             **{f"{DESTINATION}/{row['id']}": row for row in self.target},
@@ -110,9 +129,13 @@ class CampusTransport:
 
     def create(self, uri: str, body: dict[str, object]) -> SimpleNamespace:
         """Prove that a single POST uses the translated body and never attaches a device."""
-        assert self.paths[-1] == uri == DESTINATION
+        assert self.paths[-1] == uri and uri in (DESTINATION, GATEWAYS)
         assert self.session._MAX_429_RETRIES == self.session._session.max_redirects == 0
-        assert body == TRANSLATED
         row = {"org_id": LAB, "id": NEW, **body}
-        self.target.append(row)
+        if uri == GATEWAYS:
+            assert body["type"] == "standalone" and body["name"].startswith("lab-")
+            self.gateways.append(row)
+        else:
+            assert body == TRANSLATED
+            self.target.append(row)
         return SimpleNamespace(status_code=200, proxy_error=False, data=row, next=None)

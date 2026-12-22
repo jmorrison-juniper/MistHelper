@@ -56,15 +56,15 @@ class TemplateFields:
         return tuple(rows)
 
     @classmethod
-    def switch_prefixes(cls, record: Settings) -> tuple[str, ...]:
+    def prefixes(cls, record: Settings, *, switch: bool) -> tuple[str, ...]:
         """Keep duplicate claims for validation. Allocate larger blocks before smaller ones."""
-        LOGGER.info("Checking explicit switch template subnets.")
+        LOGGER.info("Checking explicit template subnets.")
         prefixes: list[IPv4Network | IPv6Network] = []
-        for item in cls.networks(record, switch=True):
+        for item in cls.networks(record, switch):
             network = NetworkFields.validate(item)
             prefixes.extend(ip_network(str(network[key])) for key in ("subnet", "subnet6") if key in network)
         prefixes.sort(key=lambda block: (block.prefixlen, int(block.network_address)))
-        LOGGER.debug("Checked %d explicit switch template subnets.", len(prefixes))
+        LOGGER.debug("Checked %d explicit template subnets.", len(prefixes))
         return tuple(map(str, prefixes))
 
     @staticmethod

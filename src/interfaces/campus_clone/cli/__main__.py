@@ -1,4 +1,4 @@
-"""Preview lab settings or review one unattached switch template in a private MSP session."""
+"""Preview lab settings or review one unattached template in a private MSP session."""
 
 from __future__ import annotations
 
@@ -106,10 +106,11 @@ class CampusConsole:
         directory = PreviewDirectory(service, cls.sign_in(service))
         directory.require_access()
         print("MSP access verified. Use one IP family. Separate entries with commas. An empty answer cancels.")
-        print("Enter sites for preview labels, switch for an unattached lab template, or result for a saved status.")
+        print("Enter sites for preview labels. Enter switch or gateway to review one unattached lab template.")
+        print("Enter result for a switch result or gateway-result for a gateway result.")
         print("Enter devices to compare source and lab device counts by type and model without changes.")
-        sources = cls.ask("Source prefixes (1 to 32), sites, devices, switch, or result: ")
-        if sources in ("devices", "switch", "result"):
+        sources = cls.ask("Source prefixes (1 to 32), sites, devices, switch, gateway, result, or gateway-result: ")
+        if sources in ("devices", "switch", "gateway", "result", "gateway-result"):
             SwitchConsole.run(directory, sources, dry_run=dry_run)
             return
         selection = cls.select(directory) if sources == "sites" else ()
@@ -227,16 +228,17 @@ class SwitchConsole:
         if operation == "devices":
             InventoryConsole().compare(flow, sites)
             return
-        name = CampusConsole.ask("Lab switch template name (starts with lab-): ")
-        scope = SwitchScope(sites.msp, sites.source, sites.destination, name)
-        if operation == "switch":
+        family = "gateway" if operation in ("gateway", "gateway-result") else "switch"
+        name = CampusConsole.ask(f"Lab {family} template name (starts with lab-): ")
+        scope = SwitchScope(sites.msp, sites.source, sites.destination, name, family=family)
+        if operation in ("switch", "gateway"):
             allocation = Allocation(
-                CampusConsole.ask("Source prefixes (1 to 32) or auto for explicit switch template subnets: "),
+                CampusConsole.ask("Source prefixes (1 to 32) or auto for explicit template subnets: "),
                 CampusConsole.ask("Lab pool (one prefix): "),
                 CampusConsole.ask("Protected prefixes, including all lab management and transit routes: "),
             )
-            scope = SwitchRequest(scope.msp, scope.source, scope.destination, scope.name, allocation)
-            print("Reading the source switch template. Checking the lab networks, assignments, and template names.")
+            scope = SwitchRequest(scope.msp, scope.source, scope.destination, scope.name, allocation, family=family)
+            print(f"Reading the source {family} template. Checking the lab networks, assignments, and template names.")
         result = flow.inspect(scope)
         if isinstance(result, str):
             print(result)
@@ -252,7 +254,7 @@ class SwitchConsole:
 
 def main(*, dry_run: bool = False) -> int:
     """Own the complete session lifetime, including cancellation and sign-in failure."""
-    print("Campus fabric preview and switch template review. Only switch with exact CONFIRM can change Mist.")
+    print("Campus fabric preview. Only a switch or gateway template review with exact CONFIRM can change Mist.")
     try:
         service = CampusConsole.service()
         try:
@@ -278,6 +280,6 @@ def main(*, dry_run: bool = False) -> int:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Preview campus settings or review a lab switch template.")
+    parser = argparse.ArgumentParser(description="Preview campus settings or review a lab switch or gateway template.")
     parser.add_argument("--dry-run", action="store_true", help="Show the template without an approval prompt.")
     raise SystemExit(main(dry_run=parser.parse_args().dry_run))
