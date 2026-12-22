@@ -210,7 +210,9 @@ def test_switch_scope_and_empty_result(operator_client: tuple[FlaskClient, Mock]
     switch_cloud.session.mist_post.assert_not_called()
 
 
-@pytest.mark.parametrize("change", ["source", "lab", "scope", "duplicate", "unknown", "mixed"])
+@pytest.mark.parametrize(
+    "change", ["source", "lab", "source_model", "lab_model", "scope", "duplicate", "unknown", "mixed"]
+)
 def test_refuse_changed_device_request(
     operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, change: str
 ) -> None:
@@ -224,6 +226,8 @@ def test_refuse_changed_device_request(
     request_fields = dict(fields, inventory_proof=proof, switch="compare", device=staging.FLOOR, component="networks")
     if change in ("source", "lab"):
         switch_cloud.devices[staging.WEST if change == "source" else staging.EAST][0]["type"] = "ap"
+    elif change in ("source_model", "lab_model"):
+        switch_cloud.devices[staging.WEST if change == "source_model" else staging.EAST][0]["model"] = "EX4300"
     elif change == "scope":
         request_fields["destination_site"] = staging.WEST
     elif change == "duplicate":
@@ -284,6 +288,8 @@ def test_device_browser_selection(
             expect(report).to_contain_text(text)
         expect(report).to_contain_text(f"Source gateway template: direct missing. Derived: {staging.OTHER}.")
         expect(report).to_contain_text("Lab gateway template: direct missing. Derived: none.")
+        expect(report).to_contain_text("switch model EX4400-48P: requested 1, lab 0")
+        expect(report).to_contain_text("switch model EX4100-48P: requested 0, lab 1")
         expect(report).to_contain_text("These IDs do not establish inheritance order")
         expect(page.get_by_test_id("campus-switch-apply")).to_have_count(0)
     finally:

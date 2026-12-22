@@ -1,10 +1,10 @@
 """Compare supplied device pairs without inferring live ownership or hardware compatibility."""
 
 import logging
-import re
 from dataclasses import dataclass
 
 from src.interfaces.campus_clone.discovery.evpn.schemas.foundation.codes import SWITCH_ROLES
+from src.interfaces.campus_clone.discovery.site.devices.rules.field_rules import MODEL_PATTERN
 from src.interfaces.campus_clone.planning.routing.gateway.schema import TemplateReferenceError
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
 
@@ -35,7 +35,7 @@ class DeviceProfile:
         if set(record) != fields or not NetworkReferenceNames.network_labels([record.get("name")]):
             raise TemplateReferenceError("Check the device fields and use an alias instead of an address.")
         model = record["model"]
-        if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", model):
+        if not isinstance(model, str) or not MODEL_PATTERN.fullmatch(model):
             raise TemplateReferenceError("Supply a model code for each device.")
         return cls(record["name"], record["type"], model, record.get("role"))
 

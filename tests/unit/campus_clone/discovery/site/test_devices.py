@@ -118,13 +118,14 @@ def discover(
     return result, fake
 
 
-def test_single_page_requests_type_all_and_keeps_only_identifiers_and_type() -> None:
-    """One page with type all returns three fields per device and sends no name filter."""
-    pages = build_pages([device_entry(1), device_entry(2, type="switch")], page_size=100)  # Two devices, one page
+def test_single_page_requests_all_types_and_keeps_model_codes_without_names() -> None:
+    """Keep the model with the correct device, without the device name."""
+    pages = build_pages([device_entry(1), device_entry(2, type="switch", model="EX4400-48P")], page_size=100)
     result, fake = discover(pages)  # Run the discovery
     assert [call["type"] for call in fake.calls] == ["all"]  # Explicit all, not the SDK access-point default
     assert [device.device_type for device in result.devices] == ["ap", "switch"]  # Types come through as reported
     assert result.devices[0].device_id == device_uuid(1)  # Identifier kept in page order
+    assert [device.model for device in result.devices] == [None, "EX4400-48P"]
     assert not hasattr(result.devices[0], "name")  # Non-identifier fields are not copied
 
 

@@ -53,7 +53,7 @@ class ScopeReads:
         result = SiteDiscoveryComposition(page_read).discovery().discover(self._session, organization)
         return CampusRows(tuple((site.site_id.lower(), site.name) for site in result.sites))
 
-    def devices(self, msp: str, organization: str, site: str) -> CampusRows:
+    def devices(self, msp: str, organization: str, site: str) -> dict[str, object]:
         """Check the site list and detail before each all-device GET."""
 
         def page_read(
@@ -73,7 +73,10 @@ class ScopeReads:
             return listSiteDevices(mist_session, site_id, type="all", limit=limit, page=page)
 
         result = build_site_device_inventory(page_read).discover(self._session, site, DeviceInventoryBounds())
-        return CampusRows(tuple((item.device_id.lower(), item.device_type) for item in result.devices))
+        rows = [
+            {"id": item.device_id.lower(), "type": item.device_type, "model": item.model} for item in result.devices
+        ]
+        return CampusRows.bounded({"ok": True, "rows": rows})
 
 
 @dataclass(frozen=True, repr=False)
@@ -106,12 +109,12 @@ class CampusReads:
         """Dispatch only command shapes checked by the request schema."""
         grants = OperatorGrants(self._session, self._operator)
         if request.name == "msps":
-            return grants.current().reply(request.name)
+            return grants.current().reply()
         scope = ScopeReads(self._session, grants)
         if request.name == "organizations":
-            return scope.organizations(request.scope[0]).reply(request.name)
+            return scope.organizations(request.scope[0]).reply()
         if request.name == "sites":
-            return scope.sites(request.scope[0], request.scope[1]).reply(request.name)
+            return scope.sites(request.scope[0], request.scope[1]).reply()
         if request.name == "templates":
             return TemplateReads(self._session, scope.sites).read(request).reply()
-        return scope.devices(request.scope[0], request.scope[1], request.scope[2]).reply(request.name)
+        return scope.devices(request.scope[0], request.scope[1], request.scope[2])

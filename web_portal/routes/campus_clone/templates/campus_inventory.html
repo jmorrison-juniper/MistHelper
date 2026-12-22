@@ -19,7 +19,7 @@
   <legend class="h5">Source devices ({{ survey.source|length }})</legend>
   {% for device in survey.source %}
   <label class="d-block text-break"><input type="checkbox" name="device" value="{{ device.identifier }}"
-    data-testid="campus-device-{{ device.identifier }}"> {{ device.identifier }} ({{ device.device_type }})</label>
+    data-testid="campus-device-{{ device.identifier }}"> {{ device.label }}</label>
   {% endfor %}
 </fieldset>
 <fieldset class="mb-3">

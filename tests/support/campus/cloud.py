@@ -36,8 +36,11 @@ class CampusTransport:
         self.derived = [{"id": FLOOR, "org_id": PROD}]
         self.lab_derived: list[dict[str, object]] = []
         self.devices = {
-            WEST: [{"id": FLOOR, "site_id": WEST, "type": "switch"}, {"id": OTHER, "site_id": WEST, "type": "gateway"}],
-            EAST: [{"id": NEW, "site_id": EAST, "type": "switch"}],
+            WEST: [
+                {"id": FLOOR, "site_id": WEST, "type": "switch", "model": "EX4400-48P"},
+                {"id": OTHER, "site_id": WEST, "type": "gateway"},
+            ],
+            EAST: [{"id": NEW, "site_id": EAST, "type": "switch", "model": "EX4100-48P"}],
         }
         self.paths: list[str] = []
 

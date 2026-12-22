@@ -1,4 +1,4 @@
-"""Validate one SDK device page and convert each entry into a record with only its identifiers and type."""
+"""Validate a device page and retain only identifiers, device types, and model codes."""
 
 import logging  # Record each validation step for operators
 from collections.abc import Mapping  # Read each entry without trusting its exact type
@@ -59,7 +59,7 @@ class DevicePageValidator:
 
     @staticmethod
     def _parse_entry(entry: object, site_id: str, position: int) -> DeviceRecord:
-        """Validate one device object and return a record with only its identifiers and type."""
+        """Reject foreign devices and invalid model codes before the private worker sends any rows."""
         if not isinstance(entry, Mapping):  # Each entry must be one JSON object
             raise SiteDeviceInventoryError(f"device entry {position} must be an object")
         device_id = FieldRules.require_uuid(f"device entry {position} id", entry.get("id"))  # Identify the device
@@ -67,4 +67,4 @@ class DevicePageValidator:
         if entry_site_id.lower() != site_id.lower():  # A different site means the entry is not ours
             raise SiteDeviceInventoryError(f"device entry {position} names a different site")
         device_type = FieldRules.require_device_type(f"device entry {position} type", entry.get("type"))  # Keep type
-        return DeviceRecord(device_id=device_id, site_id=entry_site_id, device_type=device_type)
+        return DeviceRecord(device_id, entry_site_id, device_type, FieldRules.optional_model(entry.get("model")))

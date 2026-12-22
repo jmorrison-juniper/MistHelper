@@ -32,6 +32,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T047 [US1] Compare both device lists through the selected MSP in `src/interfaces/campus_clone/discovery/inventory_pages/resources/selection.py`. Test device and component choices, stale evidence, and cancellation in the CLI and portal. Keep selection separate from creation.
 - [X] T048 [US1] Report direct and derived template references at both sites in `src/interfaces/campus_clone/discovery/inventory_pages/resources/templates.py`. Test unavailable evidence, invalid replies, and both interfaces. Keep template discovery read only.
 - [X] T050 [US1] Keep optional campus and export dependencies outside the private login deadline. Check cold startup, device cancellation, and licensing exports in separate processes.
+- [X] T051 [US1] Compare reported device models by type in the CLI and Operations. Bind model evidence to the refreshed survey. Test missing models, changed inventories, and same-type mismatches.
 - [ ] T014 [US1] Implement source and destination inventory and dependency collection in `src/interfaces/campus_clone/discovery/`.
 - [ ] T015 [US1] Implement read-only plan construction in `src/interfaces/campus_clone/planning/`.
 - [X] T043 [US1] Select two organizations and their sites for the manual preview in `src/interfaces/campus_clone/cli/requests/directory.py` and `web_portal/routes/campus_clone/`. Test fresh membership, expiry, cancellation, and both displays.
