@@ -18,6 +18,19 @@ REMOVED_PREVIEW_PATHS = (  # List every former synthetic page that must now be a
     f"/wan-performance/preview/port/{SITE_ID}/ge-0%2F0%2F1",
     f"/wan-performance/preview/vpn/{SITE_ID}/11%3A22%3A33%3A44%3A55%3A66",
 )
+LIVE_PAGE_PATHS = (  # List every operator-facing live WAN page that must omit simulated example text.
+    "/wan-performance/live/",
+    f"/wan-performance/live/gateway/{GATEWAY_ID}?site_id={SITE_ID}",
+    f"/wan-performance/live/port/{SITE_ID}/ge-0%2F0%2F1?gateway_id={GATEWAY_ID}",
+    f"/wan-performance/live/vpn/{SITE_ID}/11%3A22%3A33%3A44%3A55%3A66",
+    "/wan-performance/live/replacements",
+)
+SIMULATED_TEXT = (  # Name each simulated-data marker that an operator must not see on a live page.
+    "offline example",
+    "synthetic data",
+    "synthetic preview",
+    'data-testid="wan-offline-link"',
+)
 
 
 def test_portal_navigation_opens_live_wan_snapshots(client: FlaskClient) -> None:
@@ -63,3 +76,13 @@ def test_replacement_page_offers_no_synthetic_archive_controls(client: FlaskClie
     assert 'data-testid="wan-archive-export"' not in page, "The replacement page still offers synthetic export."
     assert "Type IMPORT for matching live provenance" in page, "The replacement page omits the live import word."
     logger.debug("The replacement page exposed only live archive controls")  # Record the verified page state.
+
+
+@pytest.mark.parametrize("path", LIVE_PAGE_PATHS)
+def test_live_pages_omit_simulated_example_text(client: FlaskClient, path: str) -> None:
+    """Keep simulated example text out of every operator-facing live WAN page."""
+    logger.info("Requesting a live WAN page to check for simulated example text")  # Trace before the page request.
+    page = client.get(path).get_data(as_text=True).lower()  # Read the rendered page once for case-insensitive checks.
+    for marker in SIMULATED_TEXT:  # Check each simulated-data marker against the rendered page.
+        assert marker not in page, f"The live WAN page {path} still contains {marker!r}."
+    logger.debug("The live WAN page exposed no simulated example text")  # Record the verified page state.
