@@ -8,6 +8,7 @@ import pytest
 import requests
 from requests.structures import CaseInsensitiveDict
 
+from src.interfaces.campus_clone.discovery.site.devices.rules.management import ManagementRanges
 from src.interfaces.campus_clone.discovery.site.devices.schema.errors import SiteDeviceInventoryError
 from src.interfaces.campus_clone.discovery.site.devices.schema.inputs import DeviceInventoryBounds
 from src.interfaces.campus_clone.discovery.site.devices.wiring import build_site_device_inventory
@@ -116,6 +117,61 @@ def discover(
     fake = ScriptedDeviceList(pages)  # Fake read function with the scripted outcomes
     result = build_site_device_inventory(list_function=fake).discover(object(), site_id, bounds)  # Run the discovery
     return result, fake
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"type": "static"},
+        {"type": "static", "ip": "192.0.2.17"},
+        {"type": "dhcp", "ip": "192.0.2.17", "netmask": "24"},
+        {"type": "other"},
+        {"type": ""},
+        {"type6": None},
+        {"ip6": "fe80::1%zone", "netmask6": "/64"},
+        {"ip": "192.0.2.17", "netmask": "0.0.0.255"},
+        {"ip": "192.0.2.17", "netmask": "255.0.255.0"},
+        {"ip": "192.0.2.17", "netmask": "024"},
+        {"ip": "192.0.2.17", "netmask": 24},
+        {"ip": "192.0.2.17", "netmask": "24", "gateway": "198.51.100.1"},
+        {"ip6": "192.0.2.17", "netmask6": "/64"},
+        {"ip6": "fd00::1", "netmask6": "/129"},
+        {"type6": "static", "ip6": "fd00::1"},
+        {"node1": {}},
+        None,
+    ],
+)
+def test_management_rejects_ambiguous_settings(settings: object) -> None:
+    """Invalid masks and mixed modes must not reduce a management subnet to a host."""
+    with pytest.raises(ValueError):
+        ManagementRanges.collect({"type": "ap", "ip_config": settings})
+
+
+@pytest.mark.parametrize(
+    "device",
+    [
+        {"type": "gateway", "ip_config": {}},
+        {"type": "ap", "oob_ip_config": {}},
+        {"type": "switch", "oob_ip_config": {"ip6": "fd00::1", "netmask6": "/64"}},
+        {"type": "switch", "ip_config": {"network": "users", "ip": "192.0.2.1", "netmask": "24"}},
+        {"type": "gateway", "oob_ip_config": {"node1": {"node1": {}}}},
+    ],
+)
+def test_management_requires_verified_interface(device: dict[str, object]) -> None:
+    """Reject misplaced fields and masks that a network can override."""
+    with pytest.raises(ValueError):
+        ManagementRanges.collect(device)
+
+
+def test_management_dual_stack_and_second_node() -> None:
+    """Keep explicit ranges for both address families and both gateway nodes."""
+    ap = {"ip": "192.0.2.17", "netmask": "255.255.255.128", "ip6": "fd00::1", "netmask6": "/64"}
+    assert ManagementRanges.collect({"type": "ap", "ip_config": ap}) == {"192.0.2.0/25", "fd00::/64"}
+    primary = {"type": "static", "ip": "192.0.2.52", "gateway": "192.0.2.49", "netmask": "28"}
+    secondary = {"ip": "198.51.100.70", "netmask": "/26"}
+    device = {"type": "gateway", "oob_ip_config": {**primary, "node1": secondary}}
+    assert ManagementRanges.collect(device) == {"192.0.2.48/28", "198.51.100.64/26"}
+    assert ManagementRanges.collect({"type": "ap", "ip_config": {"type": "dhcp", "type6": "autoconf"}}) == set()
 
 
 def test_single_page_requests_all_types_and_keeps_model_codes_without_names() -> None:

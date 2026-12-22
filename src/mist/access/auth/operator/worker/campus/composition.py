@@ -12,7 +12,11 @@ from requests import RequestException
 from src.interfaces.campus_clone.discovery.evpn.site import SiteFabric, SwitchIndex
 from src.interfaces.campus_clone.discovery.inventory_pages.composition import NetworkInventoryComposition
 from src.interfaces.campus_clone.discovery.msp_orgs.composition import MspOrgDiscoveryComposition
-from src.interfaces.campus_clone.discovery.site.devices.behavior.inventory import SiteDeviceInventory
+from src.interfaces.campus_clone.discovery.site.devices.behavior.inventory import (
+    DeviceListFunction,
+    SiteDeviceInventory,
+)
+from src.interfaces.campus_clone.discovery.site.devices.behavior.page_validator import ManagementIndex
 from src.interfaces.campus_clone.discovery.site.devices.schema.inputs import DeviceInventoryBounds
 from src.interfaces.campus_clone.discovery.site.devices.wiring import build_site_device_inventory
 from src.interfaces.campus_clone.discovery.site.site_list.composition import SiteDiscoveryComposition
@@ -82,9 +86,9 @@ class ScopeReads:
         rows = [NetworkObservation.project(item.resource_id, item.configuration()) for item in result.networks]
         return request.site_report({"rows": rows, "blocked": list(result.blocked_network_ids)})
 
-    def devices(self, request: CampusRequest) -> dict[str, object]:
-        """Check the site list and detail before each all-device GET."""
-        msp, organization, site = request.scope
+    def _device_reader(self, scope: tuple[str, ...], *, admin: bool) -> DeviceListFunction:
+        """Require the original site and the correct permission before each page."""
+        msp, organization, site = scope
 
         def page_read(
             mist_session: APISession,
@@ -98,8 +102,29 @@ class ScopeReads:
             if mist_session is not self._session or site_id != site or filters != {"type": "all"}:
                 raise AccessDenied
             self.verify_site(msp, organization, site)
+            if admin:
+                self._grants.current(admin_msp=msp)
             return listSiteDevices(mist_session, site_id, type="all", limit=limit, page=page)
 
+        return page_read
+
+    def management(self, scope: tuple[str, ...], *, admin: bool) -> frozenset[str]:
+        """Release no partial ranges if the last device page or permission check fails."""
+        msp, organization, site = scope
+        index = ManagementIndex(organization)
+        reader = SiteDeviceInventory(self._device_reader(scope, admin=admin), index)
+        reader.discover(self._session, site, DeviceInventoryBounds())
+        self.verify_site(msp, organization, site)
+        if admin:
+            self._grants.current(admin_msp=msp)
+        return frozenset(index.prefixes)
+
+    def devices(self, request: CampusRequest) -> dict[str, object]:
+        """Check the site list and detail before each all-device GET."""
+        if request.name == "management_prefixes":
+            return request.site_report({"prefixes": sorted(self.management(request.scope, admin=False))})
+        msp, organization, site = request.scope
+        page_read = self._device_reader(request.scope, admin=False)
         if request.name in {"fabric", "fabric_plan"}:
             index = SwitchIndex()
             result = SiteDeviceInventory(page_read, index).discover(self._session, site, DeviceInventoryBounds())
@@ -158,6 +183,6 @@ class CampusReads:
             return TemplateReads(self._session, scope.sites).project(request)
         if request.name == "networks":
             return scope.networks(request)
-        if request.name in {"devices", "fabric", "fabric_plan"}:
+        if request.name in {"devices", "fabric", "fabric_plan", "management_prefixes"}:
             return scope.devices(request)
         raise ValueError("Unsupported campus read.")

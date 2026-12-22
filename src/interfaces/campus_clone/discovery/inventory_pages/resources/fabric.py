@@ -130,6 +130,7 @@ class FabricSettings:
     lab: FabricReport
     template_prefixes: frozenset[str]
     templates: tuple[AssignedTemplate, ...] = ()
+    management_prefixes: frozenset[str] = frozenset()
 
     @staticmethod
     def parse(raw: object, expected: set[str]) -> tuple[tuple[str, bytes], ...]:
@@ -175,7 +176,7 @@ class FabricSettings:
         """Keep the address map separate from the display text for a later comparison."""
         topology = self.selected_topology(selected)
         options = self._decode(dict(self.source.options).get(topology))
-        excluded = set(self.template_prefixes)
+        excluded = set(self.template_prefixes.union(self.management_prefixes))
         for _, settings in self.lab.options:
             excluded.update(EvpnOptionsSchema.protected_prefixes(self._decode(settings)))
         try:
@@ -188,6 +189,8 @@ class FabricSettings:
             f"Address preview for source topology {topology}. No write is available.",
             f"Lab pool: {pool.pool}. Operator protections: {pool.protected}.",
             f"Distinct lab switch and gateway template prefixes checked: {len(self.template_prefixes)}.",
+            f"Lab management prefixes checked: {len(self.management_prefixes)}.",
+            "Protect dynamic and unreported routes separately. The check cannot verify live connectivity.",
             *(f"Prefix: {source} -> {target}" for source, target in result.prefixes),
             f"Translated source templates: {len(self.templates)}. Only supported assigned settings appear.",
             "Template routing does not establish device overrides or verify a dual-router deployment.",

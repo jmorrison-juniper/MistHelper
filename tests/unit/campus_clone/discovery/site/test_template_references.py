@@ -6,7 +6,7 @@ from typing import cast
 
 import pytest
 
-from src.interfaces.campus_clone.discovery.inventory_pages.resources.templates import TemplatePrefixes, TemplateReport
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.templates import SitePrefixes, TemplateReport
 from src.interfaces.campus_clone.discovery.site.template_references import (
     SiteTemplateReferenceError,
     SiteTemplateReferenceProjector,
@@ -38,7 +38,7 @@ def test_lab_prefixes_reject_inconsistent_evidence(change: dict[str, object]) ->
     """A forged reply cannot remove a lab exclusion or add fields to the report."""
     reply = {"ok": True, "complete": False, "org_id": ORG, "site_id": SITE, "prefixes": ["fd00::/64"]}
     with pytest.raises(ValueError):
-        TemplatePrefixes.parse({**reply, **change}, SiteScope(ORG, SITE))
+        SitePrefixes.parse({**reply, **change}, SiteScope(ORG, SITE))
 
 
 @pytest.fixture

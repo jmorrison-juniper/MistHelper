@@ -329,6 +329,29 @@ def selected_fields(client: FlaskClient) -> dict[str, object]:
     }
 
 
+def test_lab_management_moves_fabric_map(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud
+) -> None:
+    """Reserve the entire configured management range without displaying the private host."""
+    client, _ = operator_client
+    switch_cloud.devices[staging.EAST][0]["oob_ip_config"] = {
+        "type": "static",
+        "ip": "172.20.1.77",
+        "netmask": "255.255.255.0",
+    }
+    fields = selected_fields(client)
+    response = client.post(PAGE, data=fields)
+    assert response.status_code == 200 and b"172.20.1.77" not in response.data
+    assert b"Lab management prefixes checked: 1." in response.data
+    assert b"172.20.2.9" in response.data and b"172.20.3.0/24" in response.data
+    proof = re.findall(rb'name="selection_proof" value="([^"]+)"', response.data)[0].decode()
+    fields.update(switch="selected_review", name="lab-floor", selection_proof=proof)
+    review = client.post(PAGE, data=fields)
+    assert review.status_code == 200 and b"campus-switch-apply" in review.data
+    assert b"172.20.2.2" in review.data and b"172.20.1.77" not in review.data
+    switch_cloud.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("case", ["routing", "infrastructure", "overlap", "private", "missing"])
 def test_selected_routing_preview(
     operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str

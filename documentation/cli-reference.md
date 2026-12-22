@@ -150,7 +150,15 @@ It also checks up to five lab site EVPN topologies. It excludes overlapping unde
 The exclusions include possible Mist defaults, even when Mist reports a different range.
 If Mist omits the page totals or topology options, the worker refuses the review.
 If the evidence changes before submission, the worker blocks creation. A change during verification gives an unknown result.
-Supply management, transit, and organization-wide fabric prefixes separately. The site checks cannot verify all lab connectivity.
+The fabric preview and template review check all devices at the lab site, not only the selected types.
+They exclude configured AP and switch management subnets and out-of-band subnets for switches and both gateway nodes.
+IPv4 accepts a dotted netmask or a prefix length such as `24` or `/24`. AP IPv6 accepts a length such as `/64`.
+An incomplete static address, a conflicting mode, or an unresolved static management network stops allocation.
+The worker checks these ranges again before creation and during verification.
+If a range changes before creation, the worker blocks the request. A change during verification makes the result unknown.
+
+Supply management, transit, inherited, and organization-wide fabric prefixes separately.
+DHCP and automatic IPv6 settings do not identify a subnet. The site checks cannot verify live connectivity.
 It refuses unsupported settings, unverified ownership, name conflicts, and changes to the reviewed inventory.
 The review expires five minutes after the first check starts. The operation does not assign a template or change existing resources.
 
