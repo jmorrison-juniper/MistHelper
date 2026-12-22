@@ -340,7 +340,7 @@ python-crfsuite==0.9.12
     # via usaddress
 python-dateutil==4.0.0
     # via matplotlib
-python-discovery==1.9.6
+python-discovery==1.9.14
     # via virtualenv
 python-dotenv==1.2.4
     # via
