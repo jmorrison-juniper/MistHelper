@@ -5,7 +5,6 @@ import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from ipaddress import ip_network
 
 from mistapi import APISession
 from mistapi.api.v1.orgs.gatewaytemplates import listOrgGatewayTemplates
@@ -78,18 +77,19 @@ class LabNetworks:
     @staticmethod
     def overlaps(allocation: Allocation, records: tuple[dict[str, object], ...]) -> tuple[str, ...]:
         """Exclude only canonical subnets that can intersect this allocation."""
-        pool = ip_network(allocation.pool.strip())
-        field = "subnet" if pool.version == 4 else "subnet6"
-        subnets = {str(NetworkFields.network(record[field], pool.version)) for record in records if field in record}
+        subnets = {
+            str(NetworkFields.network(record[field], version))
+            for record in records
+            for field, version in (("subnet", 4), ("subnet6", 6))
+            if field in record
+        }
         return LabNetworks.exclusions_for(allocation, subnets)
 
     @staticmethod
     def exclusions_for(allocation: Allocation, prefixes: set[str]) -> tuple[str, ...]:
-        """Keep only additional exclusions for the selected address family and lab pool."""
-        pool = ip_network(allocation.pool.strip())
-        protected = {item.strip() for item in allocation.protected.split(",")}
-        subnets = (ip_network(prefix) for prefix in prefixes - protected)
-        return tuple(sorted(str(net) for net in subnets if net.version == pool.version and net.overlaps(pool)))
+        """Keep additional exclusions for every selected lab pool."""
+        pools = LabInputs.pool_inputs(allocation.pool, allocation.protected)
+        return pools.additional(prefixes)
 
     @staticmethod
     def preview(allocation: Allocation, exclusions: tuple[str, ...] = ()) -> LabPreview:

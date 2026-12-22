@@ -1595,6 +1595,33 @@ def test_automatic_pair_rejects_ambiguous_or_exhausted_map(tmp_path: Path, extra
     cloud.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize("drift", [False, True])
+def test_dual_stack_pair(tmp_path: Path, drift: bool) -> None:
+    """Use both organization subnets, check the independent map, and recheck IPv6 before the first POST."""
+    cloud = Cloud(tmp_path)
+    cloud.detail["networks"]["users"]["subnet6"] = "2001:db8:1::/64"
+    cloud.gateway["dns_servers"] = ["2001:db8:1::53", "10.0.0.53"]
+    users = {"vlan_id": 40, "subnet": "172.20.2.0/24", "subnet6": "fd00:0:0:2::/64"}
+    cloud.expected_switch = {**TRANSLATED, "networks": {"users": users}}
+    subnet = {"subnet": "172.20.1.0/24", "subnet6": "fd00:0:0:1::/64"}
+    cloud.networks.append({"org_id": LAB, "id": WEST, "name": "lab", **subnet})
+    request = replace(REQUEST, allocation=Allocation("auto", "fd00::/62,172.20.0.0/22", "172.20.0.0/24,fd00::/64"))
+    commands = SwitchCommands(cloud.staging)
+    reply = exchange(commands, "pair_review", **asdict(request))
+    display = SwitchDisplay.parse(request, reply, paired=True)
+    assert display.review.exclusions == ("172.20.1.0/24", "fd00:0:0:1::/64")
+    assert json.loads(reply["gateway"]["body"])["dns_servers"] == ["fd00:0:0:2::53", "172.20.2.53"]
+    reply["review"]["exclusions"].pop()
+    with pytest.raises(ValueError, match="Cannot verify"):
+        SwitchDisplay.parse(request, reply, paired=True)
+    if drift:
+        cloud.lab_settings["ntp_servers"] = ["fd00:0:0:2::123"]
+    result = exchange(commands, "apply", reference=display.reference, answer="CONFIRM")
+    assert result["switch"] == ("blocked" if drift else "created")
+    assert result["gateway"] == ("skipped" if drift else "created")
+    assert cloud.session.mist_post.call_count == (0 if drift else 2)
+
+
 def test_automatic_pair_rechecks_both_sources(tmp_path: Path) -> None:
     """Reject a plausible map with a missing claim and a source change after review."""
     cloud = Cloud(tmp_path)

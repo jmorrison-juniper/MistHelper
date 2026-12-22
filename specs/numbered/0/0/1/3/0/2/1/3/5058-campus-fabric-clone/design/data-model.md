@@ -56,6 +56,9 @@ protected inventory, freshness, complete dependency coverage, or write authoriza
 The mapping planner excludes the source prefix when it overlaps the destination pool.
 This computed exclusion does not prove that the destination inventory is complete.
 The batch planner accepts up to 1000 requests with one pool, collision domain, and inventory.
+One operator review can combine an IPv4 batch and an IPv6 batch in the same routing domain.
+`LabPools` holds canonical pools and manual protections. Each batch receives only its own family.
+The review preserves the input prefix order and host order. Both batches share the limits of the operator form.
 It excludes all batch sources and each earlier destination before it plans the next mapping.
 It rejects overlapping sources and returns no partial batch when allocation fails.
 It uses request order and can report exhaustion when a different order might fit.

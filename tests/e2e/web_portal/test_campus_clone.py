@@ -462,6 +462,29 @@ def selected_fields(client: FlaskClient) -> dict[str, object]:
     }
 
 
+@pytest.mark.parametrize("protected", ["172.20.0.0/24", "172.20.0.0/24,fd00::/64"])
+def test_dual_stack_selected_review(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, protected: str
+) -> None:
+    """An observed IPv6 host cannot replace the operator's own IPv6 protection."""
+    client, _ = operator_client
+    switch_cloud.detail["networks"]["users"]["subnet6"] = "2001:db8:1::/64"
+    switch_cloud.lab_settings["ntp_servers"] = ["fd00:0:0:1::123"]
+    fields = selected_fields(client)
+    fields.update(fabric_pool="172.20.0.0/22,fd00::/62", fabric_protected=protected)
+    page = client.post(PAGE, data=fields)
+    if "," not in protected:
+        assert page.status_code == 422 and b"campus-selected-review" not in page.data
+    else:
+        assert page.status_code == 200 and b"campus-selected-review" in page.data
+        proof = re.findall(rb'name="selection_proof" value="([^"]+)"', page.data)[0].decode()
+        fields.update(switch="selected_review", name="lab-floor", selection_proof=proof)
+        review = client.post(PAGE, data=fields)
+        assert review.status_code == 200 and b"campus-switch-apply" in review.data
+        assert b"172.20.1.0/24" in review.data and b"fd00:0:0:2::/64" in review.data
+    switch_cloud.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("pool", ["10.2.0.0/26", "10.1.0.0/24", "10.0.0.128/25"])
 def test_selected_vrf_loopback(
     operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, pool: str

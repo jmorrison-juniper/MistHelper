@@ -281,7 +281,10 @@ Use one-based member numbers within the same topology. Reject self links, repeat
 Verify the device IDs, roles, topology assignments, and unmatched count against the separate role inventory.
 Include the projection in the source fingerprint. Do not treat the report as proof of physical connections.
 For both network reports, include explicit network gateways to preserve host offsets.
-The operator supplies one lab pool and a nonempty protected list. Require Fabric topology and Networks together.
+The operator supplies one lab pool and at least one protected prefix per source address family.
+Separate IPv4 and IPv6 pools with a comma. Reject a missing, repeated, or unused pool family.
+An observed address cannot replace an operator protection. Never return a partial map when one family fails.
+Require Fabric topology and Networks together for a discovered fabric preview.
 Each selected switch must have one known role on the same topology. Require at least one selected switch.
 Reject blocked inventory records, unresolved reachable references, duplicate source ranges, and mixed address families.
 Retain explicit routing references. Do not copy unrelated organization networks. Do not infer site use from a name alone.
@@ -345,7 +348,7 @@ Include each inherited lab server as a host exclusion and compare the entire tem
 
 Require a specific canonical range of the documented family. Preserve its prefix length and instance.
 Reject a range that overlaps another pool or a reported endpoint subnet, even across the paired templates.
-Apply the existing single-family allocation limit. Verify translated fields before and after creation.
+Apply the combined limits of 32 source prefixes and 128 protected prefixes. Verify translated fields before and after creation.
 
 ### Switch VRF aggregate routes
 

@@ -194,6 +194,40 @@ def test_two_router_offsets_and_protected_routes(caplog: pytest.LogCaptureFixtur
     assert "10.0." not in repr(preview) + caplog.text
 
 
+def test_dual_stack_order_and_reservations() -> None:
+    """Reserve later sources in each family before mapping interleaved requests."""
+    preview = LabPreview.build(
+        "2001:db8:1::/64,10.1.0.0/24,fd00:0:0:1::/64,172.20.1.0/24",
+        "172.20.0.0/22, fd00::/62",
+        "fd00::/64,172.20.0.0/24",
+        "10.1.0.7,2001:db8:1::a",
+    )
+    assert preview.prefixes == (
+        ("2001:db8:1::/64", "fd00:0:0:2::/64"),
+        ("10.1.0.0/24", "172.20.2.0/24"),
+        ("fd00:0:0:1::/64", "fd00:0:0:3::/64"),
+        ("172.20.1.0/24", "172.20.3.0/24"),
+    )
+    assert preview.hosts == (("10.1.0.7", "172.20.2.7"), ("2001:db8:1::a", "fd00:0:0:2::a"))
+
+
+@pytest.mark.parametrize(
+    "sources,pools,protected",
+    [
+        ("10.0.0.0/24", "172.20.0.0/22,fd00::/62", "172.20.0.0/24,fd00::/64"),
+        ("10.0.0.0/24", "172.20.0.0/22,172.21.0.0/22", "172.20.0.0/24"),
+        ("10.0.0.0/24,2001:db8::/64", "172.20.0.0/22", "172.20.0.0/24"),
+        ("10.0.0.0/24,2001:db8::/64", "172.20.0.0/22,fd00::/62", "172.20.0.0/24"),
+        ("10.0.0.0/24,2001:db8::/64", "172.20.0.0/22,fd00::/62", "172.20.0.0/24,fd00::/62"),
+        ("10.0.0.0/24,2001:db8::/64", "172.20.0.0/22,fd00::/62", "172.20.0.0/24," * 128 + "fd00::/64"),
+    ],
+)
+def test_dual_stack_requires_both_complete_batches(sources: str, pools: str, protected: str) -> None:
+    """Reject unused, repeated, unprotected, missing, or exhausted families without a partial map."""
+    with pytest.raises(PreviewError):
+        LabPreview.build(sources, pools, protected, "")
+
+
 def test_ipv6_keeps_the_router_offset() -> None:
     """Protect a full IPv6 allocation before choosing the next prefix."""
     preview = LabPreview.build("2001:db8:1::/64", "2001:db8:2::/63", "2001:db8:2::/64", "2001:db8:1::a")
