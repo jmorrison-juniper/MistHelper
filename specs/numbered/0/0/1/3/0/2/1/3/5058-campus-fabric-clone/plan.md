@@ -265,6 +265,13 @@ Keep only the referenced device network names and subnets in the routing evidenc
 Require the exact translated network name and subnet in the reachable fabric. Do not infer an inherited interface.
 Reject an invalid pair before the report. Repeat both projections before each selected template submission.
 
+For T082, use the existing switch inventory page and verified EVPN membership for a selected interface report.
+Only Device configuration with a fabric address map requests the interface evidence.
+Validate selected device owners and networks in the worker. Return only the settings necessary for translation.
+Use the reachable fabric network, VLAN, and full mapped subnet to verify each proposed address.
+Include the selected switch IDs and the complete response fingerprint in the existing preflight.
+Keep all device settings outside the creation body.
+
 For T081, classify source template failures only after the worker verifies the source assignment again.
 Use the same fixed diagnostic codes in selected comparisons and administrator reviews.
 Report a destination name conflict only after a complete inventory. Never return a name or an arbitrary field.

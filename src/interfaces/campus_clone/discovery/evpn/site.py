@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from mistapi import APISession
 
 from src.interfaces.campus_clone.discovery.site.devices.behavior.page_validator import ConfigurationPage
+from src.interfaces.campus_clone.discovery.site.devices.behavior.switch_interfaces import SwitchProjection
 from src.interfaces.campus_clone.discovery.site.devices.schema.records import DeviceInventoryResult, PageResult
 from src.interfaces.campus_clone.discovery.site.site_ownership import VerifiedSite
 from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsSchema
@@ -23,9 +24,10 @@ LOGGER = logging.getLogger(__name__)
 class SwitchIndex(ConfigurationPage):
     """Keep the MAC to ID association local to one fabric request, never in the device inventory."""
 
-    def __init__(self, organization: str) -> None:
+    def __init__(self, organization: str, switches: tuple[str, ...] = ()) -> None:
         """Start with no identity evidence from earlier requests."""
         super().__init__(organization)
+        self.interfaces = SwitchProjection(switches)
         self._identifiers: dict[str, str] = {}
 
     def validate_page(self, response: object, site_id: str, page_number: int, page_size: int) -> PageResult:
@@ -35,6 +37,7 @@ class SwitchIndex(ConfigurationPage):
         if not isinstance(entries, list) or len(entries) != len(page.records):
             raise ValueError("The site device page changed.")
         for entry, device in zip(entries, page.records, strict=True):
+            self.interfaces.capture(device.device_id.lower(), entry, self.organization)
             if device.device_type != "switch" or entry.get("mac") is None:
                 continue
             value = entry["mac"]

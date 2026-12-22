@@ -32,7 +32,7 @@ from unittest.mock import Mock
 out, sys.stdout = sys.stdout, sys.stderr
 from tests.unit.mist_access_auth_operator.worker.fake_mist_http import install_network_block
 install_network_block()
-from tests.support.campus.cloud import EAST, WEST, CampusTransport
+from tests.support.campus.cloud import EAST, PROD, WEST, CampusTransport
 from src.operations.execution.firmware_policy.recovery.backup import BackupAccess
 from src.mist.access.auth.operator.worker import worker
 folder = Path(sys.argv[1])
@@ -40,6 +40,10 @@ cloud = CampusTransport()
 if sys.argv[2:] == ["invalid-profile"]:
     cloud.detail["port_usages"] = {"private-marker": {"mode": "dynamic"}}
 if sys.argv[2:] == ["profiles"]:
+    cloud.devices[WEST][0].update(
+        org_id=PROD, networks={"users": {"subnet": "10.0.0.0/24", "vlan_id": 40}},
+        other_ip_configs={"users": {"type": "static", "ip": "10.0.0.17", "evpn_anycast": True}},
+    )
     profiles = {"floor-link": {"mode": "trunk", "networks": ["users"]}}
     cloud.detail["port_usages"] = profiles
     cloud.expected_switch = {**cloud.expected_switch, "port_usages": profiles}
@@ -368,7 +372,7 @@ def selected_prompts(components: str) -> list[str]:
     return [*login, *choices, staging.POOL.pool, staging.POOL.protected, "lab-floor"]
 
 
-@pytest.mark.parametrize("components,dry_run", [("1,3,5", True), ("1,3,4,5", False)])
+@pytest.mark.parametrize("components,dry_run", [("1,3,5", True), ("1,2,3,4,5", False)])
 def test_cli_selected_review(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], components: str, dry_run: bool
 ) -> None:
@@ -385,6 +389,8 @@ def test_cli_selected_review(
     assert output.count("Prefix: 10.1.0.0/24 -> 172.20.2.0/24") == 2
     assert "Before each creation, the worker checks source devices, networks, and EVPN again." in output
     assert "Source prefixes: selected fabric comparison." in output
+    assert ("172.20.1.17" in output and '"evpn_anycast": true' in output) == (not dry_run)
+    assert "10.0.0.17" not in output
     assert '"floor-link"' in output and '"networks": ["users"]' in output
     assert "Member 1: selected" in output and "Member 2: unmatched" in output
     assert "0200000000cc" not in output and "0200000000ab" not in output

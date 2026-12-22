@@ -144,26 +144,33 @@ class ScopeReads:
             return self.routers(request)
         if request.name == "management_prefixes":
             return request.site_report({"prefixes": sorted(self.management(request.scope, admin=False))})
-        msp, organization, site = request.scope
+        _, organization, site = request.scope
         page_read = self._device_reader(request.scope, admin=False)
-        if request.name in {"fabric", "fabric_plan"}:
-            index = SwitchIndex(organization)
-            result = SiteDeviceInventory(page_read, index).discover(self._session, site, DeviceInventoryBounds())
-            planning = request.name == "fabric_plan"
-            fabric = SiteFabric.read(
-                self._session, lambda: self.verify_site(msp, organization, site), require_paging=planning
-            )
-            reply = fabric.project(result, index)
-            if planning:
-                reply["options"] = fabric.options()
-                reply["dependencies"] = index.dependencies(fabric.details)
-            return CampusRows.bounded(reply)
+        if request.name in {"fabric", "fabric_plan", "fabric_interfaces"}:
+            return self._fabric(request, page_read)
         reader = SiteDeviceInventory(page_read, ConfigurationPage(organization))
         result = reader.discover(self._session, site, DeviceInventoryBounds())
         rows = [
             {"id": item.device_id.lower(), "type": item.device_type, "model": item.model} for item in result.devices
         ]
         return CampusRows.bounded({"ok": True, "rows": rows})
+
+    def _fabric(self, request: CampusRequest, page_read: DeviceListFunction) -> dict[str, object]:
+        """Use one device inventory for selected addresses, models, and EVPN membership."""
+        msp, organization, site = request.scope
+        index = SwitchIndex(organization, request.switches)
+        result = SiteDeviceInventory(page_read, index).discover(self._session, site, DeviceInventoryBounds())
+        planning = request.name != "fabric"
+        fabric = SiteFabric.read(
+            self._session, lambda: self.verify_site(msp, organization, site), require_paging=planning
+        )
+        reply = fabric.project(result, index)
+        if planning:
+            reply["options"] = fabric.options()
+            reply["dependencies"] = index.dependencies(fabric.details)
+        if request.switches:
+            reply["interfaces"] = index.interfaces.verified(reply["rows"])
+        return CampusRows.bounded(reply)
 
 
 @dataclass(frozen=True, repr=False)
@@ -209,6 +216,13 @@ class CampusReads:
             return TemplateReads(self._session, scope.sites).project(request)
         if request.name == "networks":
             return scope.networks(request)
-        if request.name in {"devices", "fabric", "fabric_plan", "management_prefixes", "router_plan"}:
+        if request.name in {
+            "devices",
+            "fabric",
+            "fabric_plan",
+            "fabric_interfaces",
+            "management_prefixes",
+            "router_plan",
+        }:
             return scope.devices(request)
         raise ValueError("Unsupported campus read.")

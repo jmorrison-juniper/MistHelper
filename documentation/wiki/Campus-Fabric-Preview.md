@@ -36,6 +36,12 @@ Read each uplink, downlink, and ESI-LAG reference as a member number in that top
 An unavailable list does not mean that the switch has no links. The preview does not add suggested or reverse links.
 Check the reported pods and links before approval. A change to this evidence stops the next selected template creation.
 
+To preview additional static switch interfaces, select **Device configuration**, **Fabric topology**, and **Networks** with a lab pool.
+Select switches on one topology. Check each proposed address and the optional EVPN anycast setting.
+The switch network must match a reachable fabric network by name, VLAN, and subnet.
+An absent interface map does not prove that the switch has no inherited addresses.
+The worker checks these settings again before each selected template creation. It never changes a switch.
+
 To see device routing, select exactly two gateways in addition to switches on the selected topology.
 Select **Routing, BGP, and BFD** and **Routing policies** with **Fabric topology**, **Networks**, and the lab pool.
 The report shows explicit LAN sessions and local policies separately for each gateway.

@@ -81,6 +81,14 @@ It rejects unknown fields and does not establish a safe destination or authorize
 7. Add another lab service named `TOOLS`. Verify `Lab service tools: ambiguous.`
 8. Remove `tools` from the simulated source organization. Verify that neither interface shows a partial plan.
 
+### Check a selected switch interface
+
+1. Use the synthetic `users` network on VLAN 40 and the static switch address `10.0.0.17`.
+2. Select components `1,2,3,5` with pool `172.20.0.0/22` and protected range `172.20.0.0/24`.
+3. Verify that the report shows `172.20.1.17` and retains the explicit anycast setting.
+4. Verify that the switch template body omits the device address.
+5. Change the synthetic anycast setting after review. Verify that the worker sends no creation request.
+
 ### Check a refused review
 
 Use a synthetic source switch with a dynamic port profile. Compare the switch template in both interfaces.

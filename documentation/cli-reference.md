@@ -88,6 +88,14 @@ If the worker cannot verify those subnets, the preview stops. Use `-` to compare
 The preview follows explicit virtual switch references and routing references. It does not translate unrelated organization networks.
 See [the address example and limits](wiki/Campus-Fabric-Preview.md#address-example).
 
+For additional static switch interfaces, select source switches and enter `1,2,5`.
+Supply a lab pool and protected prefixes. The report shows translated addresses for the selected switches only.
+Each `other_ip_configs` entry needs one explicit static address family and a local switch network.
+The exact name, numeric VLAN, and subnet must match a reachable fabric network.
+If Mist omits the mask, the worker uses the local subnet and leaves the mask absent.
+The report preserves an explicit `evpn_anycast` value. It distinguishes a missing interface map from an empty map.
+The worker does not infer inherited addresses or change a switch.
+
 To include both assigned templates in the address preview, select source switches and gateways. Enter `1,3,4,5`.
 Component `3` selects switch templates. Component `4` selects gateway templates.
 The preview uses one map for EVPN, reachable networks, and the selected templates.

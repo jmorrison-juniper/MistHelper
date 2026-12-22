@@ -263,7 +263,7 @@ class SwitchFlow:
         """Offer only the complete selected template set from one verified topology."""
         selected = selection.selected
         pool = selection.choices.pool
-        production = self._fabric(survey, "Source", pool is not None)
+        production = self._fabric(survey, "Source", pool is not None, selection.interface_switches)
         destination = self._fabric(survey, "Lab", pool is not None)
         counts = production.compare(destination, selected)
         if not pool or not networks:
@@ -299,7 +299,11 @@ class SwitchFlow:
         if any(item.services for item in settings.templates):
             return (*lines, *self._service_lines(survey.scope, preview.routing)), None
         evidence = SourceEvidence(
-            survey.source_fingerprint(), networks[0].fingerprint, settings.source.fingerprint, pair
+            survey.source_fingerprint(),
+            networks[0].fingerprint,
+            settings.source.fingerprint,
+            pair,
+            selection.interface_switches,
         )
         plan = SelectedPlan(survey.scope, pool, preview, settings.templates, evidence)
         if not plan.supported(selection.selected):
@@ -397,6 +401,8 @@ class SwitchFlow:
     ) -> tuple[str, ...]:
         """Do not treat a requested component label as a verified inventory."""
         supported = {"fabric_topology", "switch_templates", "gateway_templates", "networks"}
+        if selection.interface_switches:
+            supported.add("device_configuration")
         if selection.device_routing:
             supported.update(("routing", "routing_policies"))
         if any(item.services for item in templates):
@@ -427,19 +433,25 @@ class SwitchFlow:
                 "Network comparison unavailable. Check access, page counts, and network names."
             ) from None
 
-    def _fabric(self, survey: DeviceSurvey, side: str, planning: bool) -> FabricReport:
+    def _fabric(self, survey: DeviceSurvey, side: str, planning: bool, switches: tuple[str, ...] = ()) -> FabricReport:
         """Do not display partial or stale fabric observations."""
         site = survey.scope.source if side == "Source" else survey.scope.destination
         devices = survey.source if side == "Source" else survey.lab
         scope = {"msp_id": survey.scope.msp, "org_id": site.org_id, "site_id": site.site_id}
         message: dict[str, object] = {"op": "campus", "name": "fabric_plan" if planning else "fabric", "args": scope}
-        CampusRequest.parse(message)
-        reply = self._send(message)
+        if switches:
+            message.update(name="fabric_interfaces", args={**scope, "switches": list(switches)})
         LOGGER.info("Checking the %s site EVPN membership.", side)
         try:
-            report = FabricReport.parse(reply, site.site_id, devices, planning)
+            CampusRequest.parse(message)
+            reply = self._send(message)
+            report = FabricReport.parse(reply, site.site_id, devices, planning, switches)
+        except PreviewError:
+            raise
         except (ValueError, TypeError, RecursionError):
             LOGGER.error("Cannot verify the %s site EVPN evidence.", side)
+            if switches:
+                raise PreviewError("Check source access, EVPN roles, and static switch interface settings.") from None
             raise PreviewError(
                 f"{side} EVPN roles are unavailable. Check access, topology options, and paging."
             ) from None

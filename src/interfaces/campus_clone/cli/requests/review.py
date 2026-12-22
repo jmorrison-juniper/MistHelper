@@ -182,7 +182,7 @@ class SwitchDisplay:
     def _verified(request: SwitchRequest, raw: object) -> SwitchReview:
         """Do not trust supplied address pairs, source identifiers, or translated addresses."""
         data = SwitchCommand.fields(raw, {field.name for field in fields(SwitchReview)})
-        if data["request"] != asdict(request):
+        if json.dumps(data["request"], sort_keys=True, allow_nan=False) != json.dumps(asdict(request), sort_keys=True):
             raise ValueError("The template scope changed.")
         template = ReviewFields.pair(data["source_template"])
         CampusRequest.identifier(template[0])
@@ -238,8 +238,14 @@ class SwitchDisplay:
         if evidence is None:
             return ()
         checks = "EVPN, and both gateway routing reports" if evidence.router_plan else "and EVPN"
+        interfaces = (
+            ("The worker also checks the selected switch interfaces. No device will change.",)
+            if evidence.switches
+            else ()
+        )
         return (
             f"Before each creation, the worker checks source devices, networks, {checks} again.",
+            *interfaces,
             "If a source check fails, repeat the comparison. Any verified template remains in the lab.",
         )
 

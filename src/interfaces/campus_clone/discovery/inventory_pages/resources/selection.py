@@ -63,6 +63,13 @@ class SelectedDevices:
         """Never choose two gateways from a larger selection."""
         return len(self.gateways) == 2
 
+    @property
+    def interface_switches(self) -> tuple[str, ...]:
+        """Do not read device settings for a role or template comparison alone."""
+        if self.choices.pool is None or "device_configuration" not in self.choices.components:
+            return ()
+        return tuple(item.identifier for item in self.selected if item.device_type == "switch")
+
 
 @dataclass(frozen=True, slots=True, repr=False)
 class DeviceSurvey:
