@@ -342,7 +342,7 @@ def test_lab_management_moves_fabric_map(
     fields = selected_fields(client)
     response = client.post(PAGE, data=fields)
     assert response.status_code == 200 and b"172.20.1.77" not in response.data
-    assert b"Lab management prefixes checked: 1." in response.data
+    assert b"Lab device management and static route prefixes checked: 1." in response.data
     assert b"172.20.2.9" in response.data and b"172.20.3.0/24" in response.data
     proof = re.findall(rb'name="selection_proof" value="([^"]+)"', response.data)[0].decode()
     fields.update(switch="selected_review", name="lab-floor", selection_proof=proof)
@@ -415,6 +415,7 @@ def test_discovered_gateway_pair(
     fields = selected_fields(client)
     fields["component"] = ["fabric_topology", "networks", "routing", "routing_policies"]
     second = switch_cloud.devices[staging.WEST][2]
+    second["extra_routes"] = {"10.0.0.64/26": {"via": "10.0.0.17"}}
     if case in ("unmapped", "duplicate"):
         second["router_id"] = "10.0.0.2" if case == "duplicate" else "192.0.2.3"
     if case == "missing":
@@ -426,6 +427,7 @@ def test_discovered_gateway_pair(
     response = client.post(PAGE, data=fields)
     if case == "valid":
         assert response.status_code == 200 and b"Device routing" in response.data
+        assert b"172.20.2.64/26" in response.data and b"172.20.2.17" in response.data
         for expected in (b"172.20.2.2", b"172.20.2.3", b"172.20.2.12", b"172.20.2.13", b"172.20.2.128/25"):
             assert expected in response.data
     else:
@@ -557,6 +559,7 @@ def test_review_selected_templates(
         "device-owner",
         "router-owner",
         "router-bfd",
+        "router-route",
         "removed",
         "revoked",
         "expired",
@@ -633,6 +636,8 @@ def change_devices(cloud: staging.Cloud, case: str) -> None:
         devices[0 if case == "device-owner" else 1]["org_id"] = staging.LAB
     elif case == "router-bfd":
         devices[1]["bgp_config"]["inside"]["bfd_multiplier"] = 5
+    elif case == "router-route":
+        devices[2]["extra_routes"] = {"0.0.0.0/0": {"via": "10.0.0.17"}}
     elif case == "removed":
         devices.pop()
     elif case == "revoked":

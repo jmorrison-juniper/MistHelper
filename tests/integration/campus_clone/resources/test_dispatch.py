@@ -32,7 +32,7 @@ from unittest.mock import Mock
 out, sys.stdout = sys.stdout, sys.stderr
 from tests.unit.mist_access_auth_operator.worker.fake_mist_http import install_network_block
 install_network_block()
-from tests.support.campus.cloud import CampusTransport
+from tests.support.campus.cloud import WEST, CampusTransport
 from src.operations.execution.firmware_policy.recovery.backup import BackupAccess
 from src.mist.access.auth.operator.worker import worker
 folder = Path(sys.argv[1])
@@ -43,6 +43,7 @@ if sys.argv[2:] == ["applications"]:
     cloud.application_policy()
 if sys.argv[2:] == ["routers"]:
     cloud.dual_routers()
+    cloud.devices[WEST][2]["extra_routes"] = {"10.0.0.64/26": {"via": "10.0.0.17"}}
 cloud.session.get_cloud.return_value = "api.mist.com"
 worker.login_operator_session = Mock(return_value=SimpleNamespace(reason=worker.REASON_AUTHENTICATED))
 owner = "S-1-5-21-1"
@@ -254,6 +255,7 @@ def test_cli_gateway_services(tmp_path: Path, capsys: pytest.CaptureFixture[str]
         assert '"bfd_multiplier": 3' in output and '"bfd_multiplier": 4' in output
         assert '"accept": true' in output and '"accept": false' in output
         assert "172.20.1.3: BFD multiplier 4 differs from 3." in output
+        assert "172.20.1.64/26" in output and "172.20.1.17" in output
         return
     assert "Application services: 3." in output
     assert output.index('"action": "deny"') < output.index('"action": "allow"')
@@ -294,7 +296,7 @@ def test_cli_device_request(tmp_path: Path, capsys: pytest.CaptureFixture[str], 
         assert "Source site topologies: 1. Unmatched members: 1." in output
         assert "Source organization networks: 2 supported, 0 blocked." in output
         assert "Distinct lab switch and gateway template prefixes checked: 0." in output
-        assert "Lab management prefixes checked: 0." in output
+        assert "Lab device management and static route prefixes checked: 0." in output
         assert "Source routing reference: voice -> users" in output
         assert "Source unresolved network: transit" in output
         assert "10.0.0.0/24 -> 172.20.1.0/24" in output and "10.1.0.0/24 -> 172.20.2.0/24" in output

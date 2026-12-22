@@ -231,6 +231,11 @@ For T072, bind the source comparison to the allocation in a selected review.
 Use canonical fingerprints of the validated device, network, and fabric reports. Include both gateway identifiers and routing evidence only for a requested pair.
 The worker repeats the fixed source reads before review and before each action. It checks the destination name last.
 The first successful action must survive a later change. Direct template reviews do not imply a fabric comparison.
+
+For T073, use one static route schema for device projections and template translation.
+Translate each explicit destination prefix and next hop with the reviewed map. Preserve a default destination as a route selector.
+Never infer address pools from routes. Protect configured lab route destinations and next hops without reserving all addresses for a default route.
+Use the existing template actions and verification. Do not attach a template or modify a device.
 An exact match does not resolve group or user ambiguity. Keep service-dependent templates read-only.
 Refuse missing or unsupported options. Treat changes after submission as an unknown outcome.
 

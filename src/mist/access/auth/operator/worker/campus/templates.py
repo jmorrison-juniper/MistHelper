@@ -28,7 +28,7 @@ from src.interfaces.campus_clone.planning.composition import AssignedTemplate
 from src.interfaces.campus_clone.planning.composition.names import TemplateNames
 from src.interfaces.campus_clone.planning.composition.services import ServiceDependencies
 from src.interfaces.campus_clone.planning.composition.templates import TemplateFields
-from src.interfaces.campus_clone.planning.routing.network import NetworkFields
+from src.interfaces.campus_clone.planning.routing.network import NetworkFields, StaticRoutes
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
 from src.mist.access.auth.operator.worker.campus.schema import AccessDenied, CampusRequest, CampusRows
 
@@ -99,7 +99,7 @@ class LabTemplates:
         """Accept only network settings whose address use the lab planner can verify."""
         settings = Record.settings(detail)
         allowed = {"name", "networks"} if switch else {"name", "networks", "type", "router_id"}
-        if "name" not in settings or set(settings) - allowed:
+        if "name" not in settings or set(settings) - allowed - StaticRoutes.FAMILIES.keys():
             raise ValueError("The lab template has unsupported settings.")
         TemplateFields.validate(settings, switch)
         Record.check_derived(derived, settings)
@@ -154,6 +154,7 @@ class LabTemplates:
                 raise AccessDenied
             settings = cls.settings(row, Record.template(session, scope, key, switch=switch), switch)
             prefixes.update(TemplateFields.prefixes(settings, switch=switch))
+            prefixes.update(StaticRoutes.read(settings).exclusions())
             if "router_id" in settings:
                 prefixes.add(f"{NetworkFields.address(settings['router_id'], 4)}/32")
             evidence.append((key, Record.name(settings["name"]), json.dumps(settings, sort_keys=True, allow_nan=False)))

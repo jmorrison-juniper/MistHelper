@@ -52,7 +52,7 @@ class DeviceRouting:
         fabric = FabricDocument.parse(json.loads(preview.routing)["fabric"])
         routing = GatewayPairComposition(preview.prefixes).device_routes(pair.rows(), fabric)
         return (
-            "Device routing: two source gateways. Only explicit LAN BGP, BFD, and local routing policies appear.",
+            "Device routing: two source gateways. The report shows explicit LAN BGP, BFD, policies, and static routes.",
             "The preview does not combine inherited settings or verify ports, other routes, or live peers.",
             "No device will change.",
             json.dumps(routing, indent=2, ensure_ascii=True, allow_nan=False),
@@ -232,7 +232,7 @@ class FabricSettings:
             f"Address preview for source topology {topology}. No write is available.",
             f"Lab pool: {pool.pool}. Operator protections: {pool.protected}.",
             f"Distinct lab switch and gateway template prefixes checked: {len(self.template_prefixes)}.",
-            f"Lab management prefixes checked: {len(self.management_prefixes)}.",
+            f"Lab device management and static route prefixes checked: {len(self.management_prefixes)}.",
             "Protect dynamic and unreported routes separately. The check cannot verify live connectivity.",
             *(f"Prefix: {source} -> {target}" for source, target in result.prefixes),
             f"Translated source templates: {len(self.templates)}. Only supported assigned settings appear.",

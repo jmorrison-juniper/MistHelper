@@ -11,9 +11,57 @@ from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, PreviewError
 from src.interfaces.campus_clone.planning.composition import NetworkDependencyComposition
 from src.interfaces.campus_clone.planning.composition.networks import NetworkReport
-from src.interfaces.campus_clone.planning.routing.network import NetworkPreviewError, NetworkPreviewPlanner
+from src.interfaces.campus_clone.planning.routing.network import (
+    NetworkPreviewError,
+    NetworkPreviewPlanner,
+    StaticRoutes,
+)
 from src.interfaces.campus_clone.planning.routing.schema import NetworkDependencyResolver
 from tests.support.campus import cloud
+
+
+@pytest.mark.parametrize(
+    "routes",
+    [
+        None,
+        [],
+        {"users": {"via": "10.0.0.1"}},
+        {"{{prefix}}": {"via": "10.0.0.1"}},
+        {"10.0.0.1/24": {"via": "10.0.0.1"}},
+        {"::/0": {"via": "2001:db8::1"}},
+        {"0.0.0.0/0": {"via": "2001:db8::1"}},
+        {"0.0.0.0/0": {"via": "10.0.0.1", "discard": False}},
+        {"0.0.0.0/0": {"via": "{{hop}}"}},
+        {"0.0.0.0/0": {}},
+        {f"10.{index // 256}.{index % 256}.0/24": {"via": "10.0.0.1"} for index in range(257)},
+    ],
+)
+def test_static_routes_require_exact_settings(routes: object) -> None:
+    """Reject ambiguous, incompatible, or unbounded settings before a worker releases them."""
+    with pytest.raises(ValueError, match="static route|network subnet|network gateway"):
+        StaticRoutes.read({"extra_routes": routes})
+
+
+@pytest.mark.parametrize("target", ["10.0.0.0/25", "172.20.1.0/24", "172.20.1.0/25"])
+def test_static_route_translation_keeps_both_destinations(target: str) -> None:
+    """Reject source reuse, resizing, and the collapse of two prefixes into one."""
+    table = {prefix: {"via": "10.0.0.2"} for prefix in ("10.0.0.0/25", "10.0.0.128/25")}
+    routes = StaticRoutes.read({"extra_routes": table})
+    with pytest.raises(ValueError, match="static route"):
+        routes.translate(lambda _: target, lambda _: "172.20.1.2")
+
+
+def test_static_routes_preserve_empty_family_and_default_selector() -> None:
+    """A default route protects the next hop without excluding all lab addresses."""
+    records = {"extra_routes": {}, "extra_routes6": {"::/0": {"via": "2001:db8::2"}}}
+    routes = StaticRoutes.read(records)
+    assert routes.exclusions() == {"2001:db8::2/128"}
+    assert routes.translate(str, lambda _: "fd00::2") == {
+        "extra_routes": {},
+        "extra_routes6": {"::/0": {"via": "fd00::2"}},
+    }
+    with pytest.raises(ValueError, match="next hop"):
+        routes.translate(str, str)
 
 
 def network_reply() -> dict[str, object]:

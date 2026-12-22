@@ -324,7 +324,7 @@ class SwitchFlow:
             raise
         except (ValueError, TypeError, RecursionError):
             LOGGER.error("Cannot verify the selected gateway routing settings.")
-        raise PreviewError("Check both gateway router IDs, LAN peers, routing policies, networks, and address ranges.")
+        raise PreviewError("Check both gateway router IDs, LAN peers, static routes, policies, and address ranges.")
 
     def _service_lines(self, scope: CampusScope, routing: str) -> tuple[str, ...]:
         """Compare only dependencies of the translated gateway, never the raw source subnet."""
@@ -454,7 +454,9 @@ class SwitchFlow:
         except (ValueError, TypeError, RecursionError):
             LOGGER.error("Cannot verify the lab address exclusions for %s.", name)
             if name == "management_prefixes":
-                raise PreviewError("Check lab management addresses, masks, device ownership, and MSP access.") from None
+                raise PreviewError(
+                    "Check lab management addresses, masks, static routes, owners, and MSP access."
+                ) from None
             raise PreviewError("Check switch and gateway assignments, network settings, and MSP access.") from None
         LOGGER.debug("Checked %d distinct ranges for %s.", len(result.prefixes), name)
         return result.prefixes

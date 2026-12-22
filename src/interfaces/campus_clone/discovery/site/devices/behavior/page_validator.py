@@ -9,6 +9,7 @@ from src.interfaces.campus_clone.discovery.site.devices.rules.paging import Head
 from src.interfaces.campus_clone.discovery.site.devices.rules.status import ResponseStatusRules
 from src.interfaces.campus_clone.discovery.site.devices.schema.errors import SiteDeviceInventoryError
 from src.interfaces.campus_clone.discovery.site.devices.schema.records import DeviceRecord, PageMetadata, PageResult
+from src.interfaces.campus_clone.planning.routing.network import StaticRoutes
 
 LOGGER = logging.getLogger(__name__)  # Module logger for validation progress
 
@@ -118,6 +119,7 @@ class RouterIndex(ConfigurationPage):
             "router_id": entry.get("router_id"),
             "bgp_config": entry.get("bgp_config"),
             "routing_policies": entry.get("routing_policies", {}),
+            **{field: entry[field] for field in StaticRoutes.FAMILIES if field in entry},
         }
         return record
 
@@ -136,4 +138,5 @@ class ManagementIndex(ConfigurationPage):
         if not isinstance(entry, Mapping):
             raise SiteDeviceInventoryError("The management settings require a device record.")
         self.prefixes.update(ManagementRanges.collect(entry))
+        self.prefixes.update(StaticRoutes.read(entry).exclusions())
         return record

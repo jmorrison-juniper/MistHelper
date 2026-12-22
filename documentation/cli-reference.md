@@ -176,6 +176,19 @@ The fabric preview and template review check all devices at the lab site, not on
 They exclude configured AP and switch management subnets and out-of-band subnets for switches and both gateway nodes.
 IPv4 accepts a dotted netmask or a prefix length such as `24` or `/24`. AP IPv6 accepts a length such as `/64`.
 An incomplete static address, a conflicting mode, or an unresolved static management network stops allocation.
+
+#### Campus static routes
+
+The preview and the new templates support `extra_routes` for IPv4 and `extra_routes6` for IPv6.
+Each map accepts up to 256 destination prefixes. Each prefix must have exactly one `via` address of the same family.
+For example, `10.0.0.64/26` through `10.0.0.17` becomes `172.20.1.64/26` through `172.20.1.17` when `10.0.0.0/24` maps to `172.20.1.0/24`.
+The default destinations `0.0.0.0/0` and `::/0` stay unchanged. The planner translates their next hops.
+The planner does not use a route to infer a source subnet.
+Names, variables, missing mappings, and additional route settings stop the affected review.
+
+The planner excludes specific static destinations and all static next hops on lab devices and inherited templates.
+A default route does not reserve the entire address family. Protect dynamic routes and unreported transit ranges separately.
+The two selected gateway devices contribute routes to the report only. The worker never changes a device.
 The worker checks these ranges again before creation and during verification.
 If a range changes before creation, the worker blocks the request. A change during verification makes the result unknown.
 

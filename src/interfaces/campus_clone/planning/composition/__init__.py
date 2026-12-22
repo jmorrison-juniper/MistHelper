@@ -31,7 +31,7 @@ from src.interfaces.campus_clone.planning.routing.gateway.schema import (
     GatewayBgpSchema,
     GatewayDocument,
 )
-from src.interfaces.campus_clone.planning.routing.network import NetworkFields, NetworkPreviewPlanner
+from src.interfaces.campus_clone.planning.routing.network import NetworkFields, NetworkPreviewPlanner, StaticRoutes
 from src.interfaces.campus_clone.planning.routing.schema import NetworkDependencyPreview, NetworkDependencyResolver
 from src.interfaces.campus_clone.planning.routing.switch_bgp import SwitchBgpSchema
 
@@ -57,6 +57,7 @@ class AssignedTemplate:
         switch = collection == "network_templates"
         NamedRecords.index([raw])
         TemplateFields.validate(raw, switch)
+        StaticRoutes.read(raw)
         if "router_id" in raw:
             NetworkFields.address(raw["router_id"], 4)
         dependencies = ServiceDependencies.checked(raw, services)
@@ -161,6 +162,7 @@ class GatewayPairComposition:
                 {
                     "id": router["id"],
                     "router_id": self.translate_host(str(router["router_id"])),
+                    **StaticRoutes.read(router).translate(self._subnet, self.translate_host),
                     "bgp_config": sessions,
                     "routing_policies": policies,
                 }

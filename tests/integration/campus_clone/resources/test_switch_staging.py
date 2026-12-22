@@ -76,6 +76,68 @@ class Cloud(CampusTransport):
         self.staging = SwitchStaging(self.session, self.identity, directory)
 
 
+@pytest.mark.parametrize("family", ["switch", "gateway"])
+@pytest.mark.parametrize("ipv6", [False, True])
+def test_static_template_routes(tmp_path: Path, family: str, ipv6: bool) -> None:
+    """Check the actual proposed and submitted route keys, including the default selector."""
+    cloud = Cloud(tmp_path)
+    template = cloud.detail if family == "switch" else cloud.gateway
+    allocation = replace(POOL, sources="auto")
+    field, default = "extra_routes", "0.0.0.0/0"
+    source, target = ("10.0.0.128/25", "10.0.0.9"), ("172.20.1.128/25", "172.20.1.9")
+    if ipv6:
+        allocation = Allocation("auto", "fd00::/62", "fd00::/64")
+        field, default = "extra_routes6", "::/0"
+        source, target = ("2001:db8:1::80/121", "2001:db8:1::9"), ("fd00:0:0:1::80/121", "fd00:0:0:1::9")
+        network = {"vlan_id": 40, "subnet6": "2001:db8:1::/64"}
+        template.pop("router_id", None)
+        template["networks"] = {"users": network} if family == "switch" else [{"name": "users", **network}]
+    template[field] = {default: {"via": source[1]}, source[0]: {"via": source[1]}}
+    expected = {default: {"via": target[1]}, target[0]: {"via": target[1]}}
+    users = {"vlan_id": 40, "subnet6": "fd00:0:0:1::/64"} if ipv6 else {"vlan_id": 40, "subnet": "172.20.1.0/24"}
+    cloud.expected_switch = {"name": "lab-floor", "networks": {"users": users}, field: expected}
+    request = replace(REQUEST, family=family, allocation=allocation)
+    commands = SwitchCommands(cloud.staging)
+    display = SwitchDisplay.parse(request, exchange(commands, "review", **asdict(request)))
+    body = json.loads(display.review.body)
+    assert body[field] == expected
+    assert commands.run(display.decision(display.reference, "CONFIRM")) == {"ok": True, "status": "created"}
+    cloud.session.mist_post.assert_called_once_with(uri=DESTINATION if family == "switch" else GATEWAYS, body=body)
+
+
+@pytest.mark.parametrize("location", ["device", "gateway", "switch"])
+def test_lab_static_route_exclusions(tmp_path: Path, location: str) -> None:
+    """Protect both the next hop and destination and block a route change after review."""
+    cloud = Cloud(tmp_path)
+    routes = {"0.0.0.0/0": {"via": "172.20.1.2"}, "172.20.2.0/24": {"via": "172.20.1.2"}}
+    if location == "device":
+        cloud.devices[EAST][0]["extra_routes"] = routes
+    else:
+        assigned = {"id": FLOOR, "org_id": LAB}
+        derived, templates = (
+            (cloud.lab_gateways, cloud.gateways) if location == "gateway" else (cloud.lab_derived, cloud.target)
+        )
+        derived.append(assigned)
+        templates.append({**assigned, "name": "transit", "extra_routes": routes})
+    review = cloud.staging.prepare(REQUEST)
+    assert review.exclusions == ("172.20.1.2/32", "172.20.2.0/24")
+    assert review.prefixes == ((POOL.sources, "172.20.3.0/24"),)
+    routes["0.0.0.0/0"]["via"] = "172.20.3.2"
+    assert cloud.staging.apply(review, "CONFIRM") == "blocked"
+    cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("prefix,hop", [("192.0.2.0/24", "10.0.0.2"), ("0.0.0.0/0", "192.0.2.1")])
+def test_static_routes_cannot_supply_missing_mappings(tmp_path: Path, prefix: str, hop: str) -> None:
+    """Do not infer a new subnet from a next hop or a routed destination."""
+    cloud = Cloud(tmp_path)
+    cloud.gateway["extra_routes"] = {prefix: {"via": hop}}
+    request = replace(REQUEST, family="gateway", allocation=replace(POOL, sources="auto"))
+    with pytest.raises(ValueError, match="Check the MSP"):
+        cloud.staging.prepare(request)
+    cloud.session.mist_post.assert_not_called()
+
+
 def test_gateway_review_preserves_routing_and_separates_history(tmp_path: Path) -> None:
     """Translate the peer, router ID, gateway, and policy with one allocation."""
     cloud = Cloud(tmp_path)

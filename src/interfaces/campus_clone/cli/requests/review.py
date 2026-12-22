@@ -224,7 +224,7 @@ class SwitchDisplay:
             f"Lab pool: {request.allocation.pool}",
             f"Operator protections: {request.allocation.protected}",
             "The lab check covers organization networks, switch and gateway template subnets, and site EVPN pools.",
-            "The check excludes possible EVPN defaults and configured lab device management subnets.",
+            "The check excludes EVPN defaults, management subnets, specific static routes, and static next hops.",
             "Protect dynamic and unreported management, transit, and other fabric routes separately.",
             f"Additional lab exclusions: {', '.join(review.exclusions) or 'none observed'}",
             *(f"Prefix: {original} -> {lab}" for original, lab in review.prefixes),

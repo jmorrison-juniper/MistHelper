@@ -34,6 +34,8 @@ An overlap with an EVPN infrastructure range stops the preview.
 To see device routing, select exactly two gateways in addition to switches on the selected topology.
 Select **Routing, BGP, and BFD** and **Routing policies** with **Fabric topology**, **Networks**, and the lab pool.
 The report shows explicit LAN sessions and local policies separately for each gateway.
+The report also shows explicit static routes. A change to either gateway route map stops a selected template creation after review.
+See the [static route rules](../cli-reference.md#campus-static-routes) for the supported fields and lab exclusions.
 It uses the same map for router IDs, peers, and policy prefixes. It does not merge device settings with template defaults.
 For one external IPv4 LAN group per router, the report compares settings with the Juniper MX example.
 This comparison does not change the proposed settings. It cannot verify active routes or live peer state.
