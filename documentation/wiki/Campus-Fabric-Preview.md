@@ -205,7 +205,8 @@ The review counts other sites with a missing assignment field separately. An exp
 The site list does not show inherited use at other sites.
 The worker checks reported direct switch and gateway assignments across the lab organization.
 A missing field does not prove that a lab site uses no template.
-If an assignment changes during verification, the result stays unknown. Do not submit again.
+After the worker reads the new template, it checks both inherited template lists and protected addresses at the selected lab site.
+If an assignment or a protected address changes during verification, the result stays unknown. Do not submit again.
 If a site assignment changes, repeat the review even if the counts stay the same.
 
 To proceed, type `CONFIRM`. Select **Create one unattached template** or **Create two unattached templates**.

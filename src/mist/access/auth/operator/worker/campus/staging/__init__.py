@@ -270,21 +270,22 @@ class SwitchStaging:
         LOGGER.info("Verifying the new template and the destination inventory.")
         if self._inventory.lab_sites(request) != (review.destination, pending.assignment):
             raise ValueError("The destination changed.")
-        if self._inventory.lab_evidence(request, pending.assignment) != pending.lab:
-            raise ValueError("The destination address or site EVPN evidence changed.")
         expected = tuple(sorted((*pending.inventory, (identifier, request.name))))
         if self._inventory.targets(request) != expected:
             raise ValueError("The destination inventory changed.")
         self._verify_settings(pending, identifier)
+        # Direct site fields can stay unchanged when the lab inherits a template during the detail read.
+        if self._inventory.lab_evidence(request, pending.assignment) != pending.lab:
+            raise ValueError("The destination templates, addresses, or site EVPN evidence changed.")
+        if self._inventory.lab_sites(request) != (review.destination, pending.assignment):
+            raise ValueError("The destination changed during verification.")
         LOGGER.debug("Verified one new %s template.", request.family)
 
     def _verify_settings(self, pending: Snapshot, identifier: str) -> None:
-        """Check the settings and detect direct assignments made during the independent read."""
+        """Compare the independent template detail with the exact settings that the operator approved."""
         review = pending.review
         request = review.request
         switch = request.family == "switch"
         detail = Record.template(self._inventory.session, request.destination, identifier, switch=switch)
         if json.dumps(Record.settings(detail), sort_keys=True, allow_nan=False) != review.body:
             raise ValueError("The new template settings do not match the review.")
-        if self._inventory.lab_sites(request) != (review.destination, pending.assignment):
-            raise ValueError("The destination changed during verification.")

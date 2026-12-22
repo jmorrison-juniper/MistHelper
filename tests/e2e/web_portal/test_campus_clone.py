@@ -5,6 +5,7 @@ import re
 from collections.abc import Iterator
 from pathlib import Path
 from threading import Thread
+from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import UUID
 
@@ -115,6 +116,26 @@ def test_lab_site_assignment_change(operator_client: tuple[FlaskClient, Mock], s
     assert b"Gateway: Skipped" in reply.data
     assert site["id"].encode() not in reply.data and b"private-lab" not in reply.data
     switch_cloud.session.mist_post.assert_not_called()
+
+
+def test_late_inheritance(operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud) -> None:
+    """Do not offer another submission when the lab inherits the switch during verification."""
+    client, _ = operator_client
+    fields = decision_fields(client, "pair_review")
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Keep the direct assignment empty while the derived list changes."""
+        reply = switch_cloud.read(uri, query)
+        if uri == f"{staging.DESTINATION}/{staging.NEW}":
+            switch_cloud.lab_derived.append({"id": staging.NEW, "org_id": staging.LAB})
+        return reply
+
+    switch_cloud.session.mist_get.side_effect = read
+    reply = client.post(PAGE, data=fields)
+    assert reply.status_code == 200 and b"Do not submit again" in reply.data
+    assert b"Gateway: Skipped" in reply.data and b"Created and verified" not in reply.data
+    assert client.post(PAGE, data=fields).status_code == 422
+    assert switch_cloud.session.mist_post.call_count == 1
 
 
 @pytest.mark.parametrize("case", ["profile", "matching", "conflict"])

@@ -83,6 +83,10 @@ It rejects unknown fields and does not establish a safe destination or authorize
 
 ### Check lab site assignments
 
+During the synthetic detail GET, add the new template to the derived list only.
+Check that the result stays unknown after a restart. For a switch, check that the gateway action stops.
+Repeat with a new lab time server instead of a template assignment.
+
 1. Add another synthetic lab site with an existing switch template.
 2. Reverse the site order. Verify that the review remains valid.
 3. Replace one site before confirmation. Verify that the worker sends no POST.

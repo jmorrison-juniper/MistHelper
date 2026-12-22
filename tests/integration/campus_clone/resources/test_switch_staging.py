@@ -252,6 +252,32 @@ def test_lab_site_external_attachment(tmp_path: Path, caplog: pytest.LogCaptureF
     assert other not in json.dumps(asdict(pair))
 
 
+@pytest.mark.parametrize("template", TEMPLATES)
+@pytest.mark.parametrize("change", ["inherit", "server"])
+def test_late_lab_change(tmp_path: Path, template: tuple[str, str, dict], change: str) -> None:
+    """A new derived assignment or protected address invalidates an apparent success."""
+    cloud = Cloud(tmp_path)
+    family, endpoint, body = template
+    request = replace(REQUEST, family=family)
+    review = cloud.staging.prepare(request)
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Change only evidence that the direct site fields cannot establish."""
+        reply = cloud.read(uri, query)
+        if uri == f"{endpoint}/{NEW}":
+            if change == "inherit":
+                records = cloud.lab_derived if family == "switch" else cloud.lab_gateways
+                records.append({"id": NEW, "org_id": LAB, "site_id": EAST})
+            else:
+                cloud.lab_settings["ntp_servers"] = ["172.20.1.123"]
+        return reply
+
+    cloud.session.mist_get.side_effect = read
+    assert cloud.staging.apply(review, "CONFIRM") == "unknown"
+    cloud.session.mist_post.assert_called_once_with(uri=endpoint, body=body)
+    assert Cloud(tmp_path).staging.result(request) == "unknown"
+
+
 @pytest.mark.parametrize("change", ["none", "source", "destination"])
 def test_switch_port_profiles(tmp_path: Path, change: str) -> None:
     """Verify ordered VLAN references through the independent destination read."""
@@ -1284,6 +1310,8 @@ def test_sdk_success_needs_matching_read_back(
     assert staging.apply(staging.prepare(replace(REQUEST, family=family)), "CONFIRM") == "created"
     assert send.call_count == 1 and cloud.paths.count(f"{endpoint}/{NEW}") == 1
     after_detail = cloud.paths[cloud.paths.index(f"{endpoint}/{NEW}") + 1 :]
+    assert LAB_DERIVED in after_detail and f"/api/v1/sites/{EAST}/gatewaytemplates/derived" in after_detail
+    assert LAB_NETWORKS in after_detail and f"/api/v1/sites/{EAST}/setting" in after_detail
     assert after_detail[-3:] == [f"/api/v1/orgs/{LAB}/sites", f"/api/v1/sites/{EAST}", "/api/v1/self"]
 
 
