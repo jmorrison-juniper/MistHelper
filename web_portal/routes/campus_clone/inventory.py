@@ -11,7 +11,7 @@ from src.interfaces.campus_clone.cli.requests.switch import SwitchFlow
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import CampusScope, DeviceSurvey
 from src.interfaces.campus_clone.domain.device_selection import DeviceRequest, DeviceSelectionError
 from src.interfaces.campus_clone.domain.selection import SiteScope
-from src.interfaces.campus_clone.planning.addressing.placement.preview import PreviewError
+from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, PreviewError
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -41,6 +41,8 @@ class InventoryForm:
             groups.clear()
         else:
             fixed.add("inventory_proof")
+            if "fabric_pool" in form or "fabric_protected" in form:
+                fixed.update(("fabric_pool", "fabric_protected"))
         if request.files or set(form) - groups != fixed or any(len(form.getlist(key)) != 1 for key in fixed):
             raise ValueError("Invalid inventory form.")
 
@@ -69,8 +71,10 @@ class InventoryForm:
         if not supplied.isascii() or not hmac.compare_digest(supplied, proof):
             raise PreviewError("The sites or device inventories changed. Select both sites again.")
         choices = DeviceRequest(source.site_id, tuple(form.getlist("device")), tuple(form.getlist("device_type")))
+        components = tuple(form.getlist("component"))
+        pool = FabricPool.optional(components, form.get("fabric_pool", ""), form.get("fabric_protected", ""))
         try:
-            report = flow.compare(survey, choices, tuple(form.getlist("component")), dict(InventoryPage.categories))
+            report = flow.compare(survey, choices, components, pool)
         except DeviceSelectionError:
             raise PreviewError("Select listed source devices or types without duplicate choices.") from None
         return InventoryPage(survey, proof, report)

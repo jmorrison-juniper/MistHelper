@@ -32,6 +32,17 @@ class CampusTransport:
         self.detail["networks"] = {"users": {"vlan_id": 40, "subnet": "10.0.0.0/24"}}
         self.target: list[dict[str, object]] = []
         self.networks: list[dict[str, object]] = []
+        self.source_networks: list[dict[str, object]] = [
+            {
+                "id": OTHER,
+                "org_id": PROD,
+                "name": "users",
+                "vlan_id": 40,
+                "subnet": "10.0.0.0/24",
+                "gateway": "10.0.0.9",
+            },
+            {"id": FLOOR, "org_id": PROD, "name": "voice", "routed_for_networks": ["users", "transit"]},
+        ]
         self.lab_site = {"id": EAST, "org_id": LAB}
         self.derived = [{"id": FLOOR, "org_id": PROD}]
         self.lab_derived: list[dict[str, object]] = []
@@ -43,6 +54,10 @@ class CampusTransport:
             EAST: [{"id": NEW, "site_id": EAST, "type": "switch", "model": "EX4100-48P"}],
         }
         self.fabric = {"id": OTHER, "site_id": WEST, "org_id": PROD, "for_site": True}
+        self.options = {
+            "underlay": {"subnet": "10.1.0.0/24", "as_base": 64512},
+            "vs_instances": {"blue": {"networks": ["users"]}},
+        }
         self.members = [{"mac": "0200000000ab", "role": "border"}, {"mac": "0200000000cc", "role": "access"}]
         self.lab_fabric: list[dict[str, object]] = []
         self.paths: list[str] = []
@@ -56,7 +71,11 @@ class CampusTransport:
             f"/api/v1/sites/{EAST}": self.lab_site,
             **{f"/api/v1/sites/{site}/devices": devices for site, devices in self.devices.items()},
             f"/api/v1/sites/{WEST}/evpn_topologies": [self.fabric],
-            f"/api/v1/sites/{WEST}/evpn_topologies/{OTHER}": {**self.fabric, "switches": self.members},
+            f"/api/v1/sites/{WEST}/evpn_topologies/{OTHER}": {
+                **self.fabric,
+                "switches": self.members,
+                "evpn_options": self.options,
+            },
             f"/api/v1/sites/{EAST}/evpn_topologies": self.lab_fabric,
             **{f"/api/v1/sites/{EAST}/evpn_topologies/{row['id']}": row for row in self.lab_fabric},
             f"/api/v1/sites/{WEST}/gatewaytemplates/derived": [{"id": OTHER, "org_id": PROD}],
@@ -80,6 +99,7 @@ class CampusTransport:
             **self._sites(),
             f"/api/v1/orgs/{PROD}/networktemplates/{FLOOR}": self.detail,
             DESTINATION: self.target,
+            f"/api/v1/orgs/{PROD}/networks": self.source_networks,
             LAB_NETWORKS: self.networks,
             **{f"{DESTINATION}/{row['id']}": row for row in self.target},
         }

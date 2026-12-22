@@ -1,7 +1,8 @@
-"""Compose a bounded address preview from operator input, not from verified inventory."""
+"""Compose bounded address previews from manual inputs or selected site evidence."""
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass
 from ipaddress import ip_network
@@ -9,7 +10,13 @@ from ipaddress import ip_network
 from src.interfaces.campus_clone.planning.addressing.placement.advisory import WanComparison
 from src.interfaces.campus_clone.planning.addressing.rules import AddressPoolExhaustedError
 from src.interfaces.campus_clone.planning.addressing.schemas import LabAddressRequest, ProtectedPrefix
-from src.interfaces.campus_clone.planning.composition import AddressPlanningComposition, GatewayPairComposition
+from src.interfaces.campus_clone.planning.composition import (
+    AddressPlanningComposition,
+    GatewayPairComposition,
+    NetworkDependencyComposition,
+)
+from src.interfaces.campus_clone.planning.composition.networks import NetworkReport
+from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsSchema
 from src.interfaces.campus_clone.planning.routing.gateway.schema import TemplateReferenceError
 
 LOGGER = logging.getLogger(__name__)
@@ -102,3 +109,60 @@ class LabPreview:
         except ValueError:
             LOGGER.error("A host address has no valid source mapping.")
         raise PreviewError("Each host address must belong to a supplied source prefix.")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class FabricPool:
+    """Allocate only the explicit ranges of one selected topology and its reachable networks."""
+
+    pool: str
+    protected: str
+
+    @classmethod
+    def optional(cls, components: tuple[str, ...], pool: str, protected: str) -> FabricPool | None:
+        """Two blank fields request a comparison without an address preview."""
+        if not pool and not protected:
+            return None
+        if not {"fabric_topology", "networks"}.issubset(components):
+            raise PreviewError("Select Fabric topology and Networks for a discovered address preview.")
+        if not pool.strip() or not protected.strip() or max(len(pool), len(protected)) > 8192:
+            raise PreviewError("Enter both a lab pool and protected prefixes. Use at most 8192 characters per field.")
+        return cls(pool.strip(), protected)
+
+    @staticmethod
+    def _reachable(options: dict[str, object], source: NetworkReport) -> tuple[dict[str, object], ...]:
+        """Follow exact network references. Never import unrelated organization resources."""
+        records = {row.name: json.loads(row.settings) for row in source.rows}
+        graph = NetworkDependencyComposition.preview(options, tuple(records.values()))
+        if graph.missing:
+            raise PreviewError("A selected topology references a missing network. Check its routing references.")
+        return tuple(records[name] for name in graph.networks)
+
+    def translate(
+        self,
+        options: dict[str, object],
+        networks: tuple[NetworkReport, NetworkReport],
+        excluded: set[str],
+    ) -> LabPreview:
+        """Do not infer implicit source pools or translate an unresolved dependency."""
+        source, lab = networks
+        if source.blocked or lab.blocked:
+            raise PreviewError("Unsupported network records block the address preview. Check both organizations.")
+        records = self._reachable(options, source)
+        prefixes = list(EvpnOptionsSchema.explicit_prefixes(options))
+        prefixes.extend(str(row[key]) for row in records for key in ("subnet", "subnet6") if key in row)
+        if not prefixes:
+            raise PreviewError("The selected topology and its referenced networks report no explicit prefixes.")
+        lab_ranges = excluded.union(str(prefix) for row in lab.rows for prefix in row.prefixes)
+        blocked = self._exclusions(lab_ranges)
+        document = json.dumps({"fabric": {"options": options, "networks": records}}, allow_nan=False)
+        preview = LabPreview.build(",".join(sorted(prefixes)), self.pool, blocked, "")
+        return preview.with_routing(document)
+
+    def _exclusions(self, observed: set[str]) -> str:
+        """Retain all operator protections, even when a site reports no matching ranges."""
+        pool = ip_network(self.pool)
+        manual = {item.strip() for item in self.protected.split(",")}
+        ranges = (ip_network(item) for item in sorted(observed - manual))
+        additional = (str(item) for item in ranges if item.version == pool.version and item.overlaps(pool))
+        return ",".join((self.protected, *additional))

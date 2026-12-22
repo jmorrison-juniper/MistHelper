@@ -4,8 +4,9 @@ from uuid import UUID
 
 import pytest
 
-from src.interfaces.campus_clone.discovery.inventory_pages.resources.fabric import FabricReport
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.fabric import FabricReport, FabricSettings
 from src.interfaces.campus_clone.domain.device_selection import Device
+from src.interfaces.campus_clone.planning.addressing.placement.preview import PreviewError
 
 SITE, FABRIC, FIRST, SECOND, THIRD = (str(UUID(int=index)) for index in range(1, 6))
 DEVICES = (Device(FIRST, "switch", SITE, "EX4400"), Device(SECOND, "switch", SITE), Device(THIRD, "switch", SITE))
@@ -67,3 +68,35 @@ def test_reject_changed_switch(change: dict[str, str]) -> None:
     rows[0].update(change)
     with pytest.raises(ValueError):
         FabricReport.parse(reply, SITE, DEVICES)
+
+
+@pytest.mark.parametrize("options", [None, {}, {FIRST: {}}, {FABRIC: {"private": True}}])
+def test_planning_requires_matching_validated_options(options: object) -> None:
+    """Reject incomplete or unrelated settings without weakening the role-only contract."""
+    reply = dict(evidence(), options=options)
+    with pytest.raises(ValueError):
+        FabricReport.parse(reply, SITE, DEVICES, planning=True)
+    with pytest.raises(ValueError, match="Invalid fabric evidence"):
+        FabricReport.parse(reply, SITE, DEVICES)
+
+
+@pytest.mark.parametrize("selected", [(), DEVICES[1:2], DEVICES[2:], DEVICES])
+def test_unverified_selection_has_no_address_plan(selected: tuple[Device, ...]) -> None:
+    """Do not infer membership from another switch in the same selection."""
+    reply = dict(evidence(), options={FABRIC: {}})
+    source = FabricReport.parse(reply, SITE, DEVICES, planning=True)
+    with pytest.raises(PreviewError, match="verified site EVPN roles"):
+        FabricSettings(source, source).selected_topology(selected)
+
+
+def test_two_assigned_fabrics_cannot_share_a_pool() -> None:
+    """A switch in a different topology does not inherit the first switch's address domain."""
+    reply = dict(evidence(), topologies=[FABRIC, SECOND], options={FABRIC: {}, SECOND: {}})
+    rows = reply["rows"]
+    assert isinstance(rows, list)
+    rows[1].update(topology_id=SECOND, role="border")
+    source = FabricReport.parse(reply, SITE, DEVICES, planning=True)
+    settings = FabricSettings(source, source)
+    assert settings.selected_topology(DEVICES[1:2]) == SECOND
+    with pytest.raises(PreviewError, match="one source site topology"):
+        settings.selected_topology(DEVICES[:2])

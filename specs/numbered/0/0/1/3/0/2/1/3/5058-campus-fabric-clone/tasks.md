@@ -35,6 +35,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T051 [US1] Compare reported device models by type in the CLI and Operations. Bind model evidence to the refreshed survey. Test missing models, changed inventories, and same-type mismatches.
 - [X] T052 [US1] Resolve site EVPN roles for selected switches in the private worker. Compare both sites without exposing MAC addresses. Refuse ambiguous members and changed device evidence.
 - [X] T053 [US1] Protect reported lab site EVPN pools and documented defaults during switch template review. Repeat the checks before and after submission. Test both address families and changed evidence.
+- [X] T054 [US1] Compare organization networks for the selected sites. Show name, VLAN, and prefix conflicts, routing references, unsupported records, and unimplemented component choices in both interfaces.
 - [ ] T014 [US1] Implement source and destination inventory and dependency collection in `src/interfaces/campus_clone/discovery/`.
 - [ ] T015 [US1] Implement read-only plan construction in `src/interfaces/campus_clone/planning/`.
 - [X] T043 [US1] Select two organizations and their sites for the manual preview in `src/interfaces/campus_clone/cli/requests/directory.py` and `web_portal/routes/campus_clone/`. Test fresh membership, expiry, cancellation, and both displays.
@@ -68,6 +69,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T025 [P] [US3] Test templates, device mappings, BGP, BFD, policy references, and unsupported fields in `tests/integration/campus_clone/test_fabric_mapping.py`.
 - [X] T026 [US3] Define address mappings in `src/interfaces/campus_clone/domain/addressing/mapping.py`, following [data-model.md](design/data-model.md) for `AddressMapping.source`, `AddressMapping.destination`, `AddressMapping.collision_domain`, and `AddressMapping.provenance`.
 - [X] T027 [US3] Implement address planning and conflict checks in `src/interfaces/campus_clone/planning/addressing/`.
+- [X] T055 [US3] Preview one selected site topology with its referenced organization networks. Reuse the address planner and exclude observed lab prefixes. Exercise both clients without a write.
 - [ ] T028 [US3] Implement verified fabric, template, network, routing, and policy transformations in `src/interfaces/campus_clone/planning/`.
 - [X] T029 [US3] Report supported reference-design deviations without changing the source design in `src/interfaces/campus_clone/planning/`. Compare the explicit local AS, group hold time, and BFD multiplier for two IPv4 eBGP groups. Report absent evidence separately.
 

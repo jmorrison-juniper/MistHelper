@@ -17,7 +17,7 @@ from src.interfaces.campus_clone.cli.validation import ChoiceValidator, Selectio
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import CampusScope
 from src.interfaces.campus_clone.domain.device_selection import DeviceRequest, DeviceSelector
 from src.interfaces.campus_clone.domain.selection import SiteScope
-from src.interfaces.campus_clone.planning.addressing.placement.preview import LabPreview, PreviewError
+from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, LabPreview, PreviewError
 from src.mist.access.auth.operator.login.clouds import OperatorCloudCatalog
 from src.mist.access.auth.operator.sessions.operator_sessions import OperatorSessionService
 from src.mist.access.auth.operator.sessions.session_store import OperatorCleanupError, OperatorSessionStore
@@ -164,6 +164,17 @@ class InventoryConsole:
         """Keep device and component prompts on the private terminal."""
         print(text)
 
+    @staticmethod
+    def _pool(components: tuple[str, ...]) -> FabricPool | None:
+        """A comparison needs no pool unless the operator requests address translation."""
+        if not {"fabric_topology", "networks"}.issubset(components):
+            return None
+        pool = CampusConsole.ask("Enter the lab pool for an EVPN address preview or - for comparison only: ")
+        if pool == "-":
+            return None
+        protected = CampusConsole.ask("Protected prefixes, including management, transit, and inherited routes: ")
+        return FabricPool.optional(components, pool, protected)
+
     def compare(self, flow: SwitchFlow, scope: CampusScope) -> None:
         """Refuse to reinterpret an earlier choice against a changed list."""
         print("Reading all device types at the source and lab sites.")
@@ -174,14 +185,17 @@ class InventoryConsole:
         components = ComponentSelectionCli(self).run()
         if not components.components:
             raise PreviewError(components.reason)
+        pool = self._pool(components.components)
         print("Checking both site inventories again.")
         if flow.inventory(scope) != survey:
             raise PreviewError("The device inventory changed. Select the sites and devices again.")
         request = DeviceRequest(scope.source.site_id, selection.device_ids, ())
+        if "networks" in components.components:
+            print("Reading both organization network lists. Checking routing references and conflicts.")
         if {"switch_templates", "gateway_templates"}.intersection(components.components):
             print("Reading direct and derived template IDs at both sites.")
-        for line in flow.compare(survey, request, components.components, dict(ComponentSelectionCli.CATEGORIES)):
-            print(line)
+        for line in flow.compare(survey, request, components.components, pool):
+            print(line.encode("ascii", "backslashreplace").decode("ascii"))
 
 
 class SwitchConsole:

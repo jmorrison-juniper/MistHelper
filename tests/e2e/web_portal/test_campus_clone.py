@@ -252,6 +252,9 @@ def test_template_scope_failure_withholds_report(
     page = client.post(PAGE, data={**fields, "switch": "devices"})
     proof = re.findall(rb'name="inventory_proof" value="([^"]+)"', page.data)[0].decode()
     switch_cloud.lab_derived.append({"id": staging.FLOOR, "org_id": staging.PROD})
+    switch_cloud.networks.append(
+        {"id": staging.NEW, "org_id": staging.LAB, "name": "USERS", "vlan_id": 40, "subnet": "10.0.0.128/25"}
+    )
     fields.update(inventory_proof=proof, switch="compare", device=staging.FLOOR, component=component)
     response = client.post(PAGE, data=fields)
     if component in {"networks", "fabric_topology"}:
@@ -263,6 +266,10 @@ def test_template_scope_failure_withholds_report(
         assert staging.LAB_DERIVED in switch_cloud.paths and b"Lab template" in response.data
         assert b"Source switch template:" not in response.data
     assert any("/evpn_topologies" in path for path in switch_cloud.paths) == (component == "fabric_topology")
+    assert (staging.LAB_NETWORKS in switch_cloud.paths) == (component == "networks")
+    assert (b"Source network users conflicts with the lab: name, VLAN, IPv4." in response.data) == (
+        component == "networks"
+    )
     switch_cloud.session.mist_post.assert_not_called()
 
 
@@ -281,6 +288,47 @@ def test_lab_fabric_failure_hides_both_reports(
     assert response.status_code == 422 and b"Lab EVPN roles are unavailable" in response.data
     assert b"campus-device-report" not in response.data and b"role border" not in response.data
     assert b"campus-switch-apply" not in response.data
+    switch_cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("case", "message"),
+    [
+        ("foreign", b"Network comparison unavailable"),
+        ("partial", b"Enter both a lab pool"),
+        ("blocked", b"Unsupported network records"),
+        ("missing", b"references a missing network"),
+        ("overlap", b"source overlaps"),
+        ("exhausted", b"no free block"),
+        ("invalid", b"Check the lab pool"),
+    ],
+)
+def test_fabric_preview_refuses_partial_evidence(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str, message: bytes
+) -> None:
+    """Failed second reads and allocation errors must not expose a partial report or an approval."""
+    client, _ = operator_client
+    fields = {key: value for key, value in switch_fields().items() if key.endswith(("_org", "_site")) or key == "msp"}
+    fields.update(form_proofs(client.get(PAGE).data))
+    page = client.post(PAGE, data={**fields, "switch": "devices"})
+    proof = re.findall(rb'name="inventory_proof" value="([^"]+)"', page.data)[0].decode()
+    fields.update(inventory_proof=proof, switch="compare", device=staging.FLOOR)
+    fields.update(fabric_pool="invalid" if case == "invalid" else "172.20.0.0/22")
+    fields.update(fabric_protected="" if case == "partial" else "172.20.0.0/24")
+    fields["component"] = ["fabric_topology", "networks"]
+    if case in {"foreign", "exhausted"}:
+        owner = staging.PROD if case == "foreign" else staging.LAB
+        switch_cloud.networks.append({"id": staging.NEW, "org_id": owner, "name": "lab", "subnet": "172.20.0.0/22"})
+    if case == "blocked":
+        switch_cloud.source_networks[1]["unsupported"] = "private"
+    if case == "missing":
+        switch_cloud.source_networks[0]["routed_for_networks"] = ["voice"]
+    if case == "overlap":
+        switch_cloud.options["auto_loopback_subnet"] = "10.0.0.0/24"
+    response = client.post(PAGE, data=fields)
+    assert response.status_code == 422 and message in response.data
+    assert b"campus-device-report" not in response.data and b"Source network users" not in response.data
+    assert b"campus-switch-apply" not in response.data and b"172.20.1.9" not in response.data
     switch_cloud.session.mist_post.assert_not_called()
 
 
@@ -303,12 +351,20 @@ def test_device_browser_selection(
             page.get_by_test_id("campus-" + key).check()
         page.get_by_test_id("campus-component-gateway_templates").check()
         page.get_by_test_id("campus-component-fabric_topology").check()
+        page.get_by_test_id("campus-fabric-pool").fill("172.20.0.0/22")
+        page.get_by_test_id("campus-fabric-protected").fill("172.20.0.0/24")
         page.get_by_test_id("campus-compare").click()
         report = page.get_by_test_id("campus-device-report")
         for text in (staging.FLOOR, staging.OTHER, "gateway: requested 1, lab 0, shortage 1", "Routing, BGP, and BFD"):
             expect(report).to_contain_text(text)
         expect(report).to_contain_text(f"Source gateway template: direct missing. Derived: {staging.OTHER}.")
         expect(report).to_contain_text("Lab gateway template: direct missing. Derived: none.")
+        expect(report).to_contain_text("Source routing reference: voice -> users")
+        expect(report).to_contain_text("10.1.0.0/24 -> 172.20.2.0/24")
+        expect(report).to_contain_text('"gateway": "172.20.1.9"')
+        expect(report).to_contain_text("Source unresolved network: transit")
+        expect(report).to_contain_text("Lab organization networks: 0 supported, 0 blocked.")
+        expect(report).to_contain_text("Settings unavailable in this comparison: Routing, BGP, and BFD")
         expect(report).to_contain_text("switch model EX4400-48P: requested 1, lab 0")
         expect(report).to_contain_text("switch model EX4100-48P: requested 0, lab 1")
         expect(report).to_contain_text(f"Source switch {staging.FLOOR}: role border, topology {staging.OTHER}.")

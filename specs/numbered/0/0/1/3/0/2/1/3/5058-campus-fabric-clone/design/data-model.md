@@ -202,6 +202,18 @@ The assignment distinguishes a missing field from an explicit null and an assign
 The worker compares the full snapshot before submission. Only the same worker can consume the original review within 300 seconds.
 The pending review does not survive a restart. The review never authorizes a site or device assignment.
 
+## Discovered network and address evidence
+
+`NetworkObservation` holds an ID, name, optional VLAN, explicit prefixes, and immutable settings for a comparison.
+The settings include reported gateways and routing references. They exclude access rules and server metadata.
+`NetworkReport` separates checked observations from blocked IDs. Each organization can supply up to 200 records.
+`NetworkIndex` compares normalized names, explicit VLANs, and same-family prefix intersections. Routing names retain their exact spelling.
+
+Only a `fabric_plan` request adds validated options for each listed topology to `FabricReport`.
+`FabricSettings` requires the selected switches to share one assigned topology.
+`FabricPool` holds the lab pool and operator protections. It uses reachable network settings and explicit EVPN prefixes.
+The result is a read-only `LabPreview`. It contains no approval, template reservation, or device assignment.
+
 ## Switch submission history
 
 The local SQLite record uses the destination organization and case-insensitive template name for each reservation.

@@ -25,6 +25,8 @@ class CampusRequest:
         "sites": ("msp_id", "org_id"),
         "devices": ("msp_id", "org_id", "site_id"),
         "fabric": ("msp_id", "org_id", "site_id"),
+        "fabric_plan": ("msp_id", "org_id", "site_id"),
+        "networks": ("msp_id", "org_id", "site_id"),
         "templates": ("msp_id", "org_id", "site_id"),
     }
 

@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import json
 from collections import Counter
 from dataclasses import dataclass
 
 from src.interfaces.campus_clone.discovery.evpn.schemas.checks.switch import SwitchFieldRules
 from src.interfaces.campus_clone.discovery.evpn.schemas.foundation.limits import MAX_SWITCHES
 from src.interfaces.campus_clone.domain.device_selection import Device
+from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, PreviewError
+from src.interfaces.campus_clone.planning.composition.networks import NetworkReport
+from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsSchema
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows
 
 
@@ -48,22 +52,33 @@ class FabricReport:
     count: int
     unmatched: int
     switches: tuple[SwitchRole, ...]
+    options: tuple[tuple[str, bytes], ...]
 
     @classmethod
-    def parse(cls, reply: dict[str, object], site: str, devices: tuple[Device, ...]) -> FabricReport:
+    def parse(
+        cls, reply: dict[str, object], site: str, devices: tuple[Device, ...], planning: bool = False
+    ) -> FabricReport:
         """Verify all switch IDs and models, including switches outside the selection."""
-        fields = {"ok", "complete", "site_id", "topologies", "unmatched", "rows"}
-        if set(reply) != fields or reply["ok"] is not True or reply["complete"] is not False:
-            raise ValueError("Invalid fabric evidence.")
-        if reply["site_id"] != site:
-            raise ValueError("Cannot verify the fabric scope.")
+        cls._scope(reply, site, planning)
         rows = CampusRows.bounded(reply)["rows"]
         expected = tuple(device for device in devices if device.device_type == "switch")
         if not isinstance(rows, list) or len(rows) != len(expected):
             raise ValueError("The switch count changed.")
         ids = cls._topologies(reply["topologies"])
         switches = tuple(SwitchRole.parse(row, item, ids) for row, item in zip(rows, expected, strict=True))
-        return cls(len(ids), cls._unmatched(reply["unmatched"], len(ids), switches), switches)
+        options = FabricSettings.parse(reply["options"], ids) if planning else ()
+        return cls(len(ids), cls._unmatched(reply["unmatched"], len(ids), switches), switches, options)
+
+    @staticmethod
+    def _scope(reply: dict[str, object], site: str, planning: bool) -> None:
+        """Only an explicit planning request can receive site settings."""
+        fields = {"ok", "complete", "site_id", "topologies", "unmatched", "rows"}
+        if planning:
+            fields.add("options")
+        if set(reply) != fields or reply["ok"] is not True or reply["complete"] is not False:
+            raise ValueError("Invalid fabric evidence.")
+        if reply["site_id"] != site:
+            raise ValueError("Cannot verify the fabric scope.")
 
     @staticmethod
     def _unmatched(unmatched: object, count: int, switches: tuple[SwitchRole, ...]) -> int:
@@ -100,4 +115,64 @@ class FabricReport:
             *lab.lines("Lab"),
             *(f"EVPN role {role}: requested {source[role]}, lab {target[role]}" for role in roles),
             "Site EVPN roles do not prove complete membership, available ports, or permission to attach devices.",
+        )
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class FabricSettings:
+    """Bind the source options to selected switch roles and all observed lab pools."""
+
+    source: FabricReport
+    lab: FabricReport
+
+    @staticmethod
+    def parse(raw: object, expected: set[str]) -> tuple[tuple[str, bytes], ...]:
+        """Require settings for exactly the topologies that the worker observed."""
+        if not isinstance(raw, dict) or set(raw) != expected:
+            raise ValueError("The EVPN options do not match the listed topologies.")
+        return tuple(
+            (key, json.dumps(EvpnOptionsSchema.validate(raw[key], "options"), sort_keys=True).encode("ascii"))
+            for key in sorted(expected)
+        )
+
+    def selected_topology(self, selected: tuple[Device, ...]) -> str:
+        """Refuse a missing role and a selection that spans multiple collision domains."""
+        identifiers = {device.identifier for device in selected if device.device_type == "switch"}
+        members = [member for member in self.source.switches if member.identifier in identifiers]
+        if not members or len(members) != len(identifiers):
+            raise PreviewError("Select switches with verified site EVPN roles for the address preview.")
+        return self._single_topology(members)
+
+    @staticmethod
+    def _single_topology(members: list[SwitchRole]) -> str:
+        """An explicit none role cannot identify a usable switch assignment."""
+        if any(item.role in (None, "none") for item in members):
+            raise PreviewError("Select switches with verified site EVPN roles for the address preview.")
+        topology = members[0].topology
+        if topology is None or any(item.topology != topology for item in members):
+            raise PreviewError("Select switches from one source site topology.")
+        return topology
+
+    def preview(
+        self, selected: tuple[Device, ...], networks: tuple[NetworkReport, NetworkReport], pool: FabricPool
+    ) -> tuple[str, ...]:
+        """Show a read-only projection, not an executable or complete copy of the source."""
+        topology = self.selected_topology(selected)
+        options = json.loads(dict(self.source.options)[topology])
+        excluded: set[str] = set()
+        for _, settings in self.lab.options:
+            excluded.update(EvpnOptionsSchema.protected_prefixes(json.loads(settings)))
+        try:
+            result = pool.translate(options, networks, excluded)
+        except PreviewError:
+            raise
+        except ValueError:
+            raise PreviewError("Check the lab pool, source address ranges, and network dependencies.") from None
+        return (
+            f"Address preview for source topology {topology}. No write is available.",
+            f"Lab pool: {pool.pool}. Operator protections: {pool.protected}.",
+            *(f"Prefix: {source} -> {target}" for source, target in result.prefixes),
+            "Only explicit EVPN options and referenced network address settings follow.",
+            "Check site use, shared names, management routes, transit routes, and inherited settings separately.",
+            result.routing,
         )

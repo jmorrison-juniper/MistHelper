@@ -10,12 +10,14 @@ from mistapi.api.v1.sites.sites import getSiteInfo
 from requests import RequestException
 
 from src.interfaces.campus_clone.discovery.evpn.site import SiteFabric, SwitchIndex
+from src.interfaces.campus_clone.discovery.inventory_pages.composition import NetworkInventoryComposition
 from src.interfaces.campus_clone.discovery.msp_orgs.composition import MspOrgDiscoveryComposition
 from src.interfaces.campus_clone.discovery.site.devices.behavior.inventory import SiteDeviceInventory
 from src.interfaces.campus_clone.discovery.site.devices.schema.inputs import DeviceInventoryBounds
 from src.interfaces.campus_clone.discovery.site.devices.wiring import build_site_device_inventory
 from src.interfaces.campus_clone.discovery.site.site_list.composition import SiteDiscoveryComposition
 from src.interfaces.campus_clone.discovery.site.site_ownership import SiteOwnershipVerifier, VerifiedSite
+from src.interfaces.campus_clone.planning.composition.networks import NetworkObservation
 from src.mist.access.auth.operator.identity.errors import OperatorAuthenticationError
 from src.mist.access.auth.operator.identity.identity import OperatorIdentity
 from src.mist.access.auth.operator.worker.campus.grants import OperatorGrants
@@ -64,6 +66,31 @@ class ScopeReads:
             raise AccessDenied
         return SiteOwnershipVerifier(lambda _: detail).verify(site, organization)
 
+    def networks(self, request: CampusRequest) -> dict[str, object]:
+        """Release only supported comparison fields after a final check of the selected site."""
+        msp, organization, site = request.scope
+
+        def authorize(org_id: str) -> None:
+            """Do not use organization access from another site or MSP."""
+            if org_id != organization:
+                raise AccessDenied
+            self.verify_site(msp, organization, site)
+
+        reader = NetworkInventoryComposition(self._session).discovery(authorize)
+        result = reader.discover(organization, page_size=100, max_pages=2, max_networks=200)
+        authorize(organization)
+        rows = [NetworkObservation.project(item.resource_id, item.configuration()) for item in result.networks]
+        return CampusRows.bounded(
+            {
+                "ok": True,
+                "complete": False,
+                "org_id": organization,
+                "site_id": site,
+                "rows": rows,
+                "blocked": list(result.blocked_network_ids),
+            }
+        )
+
     def devices(self, request: CampusRequest) -> dict[str, object]:
         """Check the site list and detail before each all-device GET."""
         msp, organization, site = request.scope
@@ -82,11 +109,17 @@ class ScopeReads:
             self.verify_site(msp, organization, site)
             return listSiteDevices(mist_session, site_id, type="all", limit=limit, page=page)
 
-        if request.name == "fabric":
+        if request.name in {"fabric", "fabric_plan"}:
             index = SwitchIndex()
             result = SiteDeviceInventory(page_read, index).discover(self._session, site, DeviceInventoryBounds())
-            fabric = SiteFabric.read(self._session, lambda: self.verify_site(msp, organization, site))
-            return CampusRows.bounded(fabric.project(result, index))
+            planning = request.name == "fabric_plan"
+            fabric = SiteFabric.read(
+                self._session, lambda: self.verify_site(msp, organization, site), require_paging=planning
+            )
+            reply = fabric.project(result, index)
+            if planning:
+                reply["options"] = fabric.options()
+            return CampusRows.bounded(reply)
         result = build_site_device_inventory(page_read).discover(self._session, site, DeviceInventoryBounds())
         rows = [
             {"id": item.device_id.lower(), "type": item.device_type, "model": item.model} for item in result.devices
@@ -132,6 +165,8 @@ class CampusReads:
             return scope.sites(request.scope[0], request.scope[1]).reply()
         if request.name == "templates":
             return TemplateReads(self._session, scope.sites).read(request).reply()
-        if request.name in {"devices", "fabric"}:
+        if request.name == "networks":
+            return scope.networks(request)
+        if request.name in {"devices", "fabric", "fabric_plan"}:
             return scope.devices(request)
         raise ValueError("Unsupported campus read.")

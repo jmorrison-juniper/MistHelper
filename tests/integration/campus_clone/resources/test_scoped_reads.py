@@ -19,6 +19,87 @@ PROFILE = {"id": USER, "email": IDENTITY.email, "privileges": [{"scope": "msp", 
 SCOPE = {"msp_id": MSP, "org_id": ORG, "site_id": SITE}
 
 
+def test_network_projection_releases_only_comparison_fields(caplog: pytest.LogCaptureFixture) -> None:
+    """Keep unrelated settings private and explain why a record cannot enter the comparison."""
+    source = cloud.CampusTransport()
+    source.grant["role"] = "read"
+    source.source_networks[0].update(gateway="10.0.0.1", internal_access={"enabled": True})
+    source.source_networks[1]["unknown_setting"] = "private-value"
+    args = {"msp_id": cloud.MSP, "org_id": cloud.PROD, "site_id": cloud.WEST}
+    with caplog.at_level(logging.DEBUG):
+        reply = CampusReads(source.session, source.identity).run({"op": "campus", "name": "networks", "args": args})
+    assert reply["rows"] == [
+        {"id": cloud.OTHER, "name": "users", "vlan_id": 40, "subnet": "10.0.0.0/24", "gateway": "10.0.0.1"}
+    ]
+    assert reply["blocked"] == [cloud.FLOOR] and reply["complete"] is False
+    assert "private-value" not in str(reply) + caplog.text
+    assert source.paths[-1] == f"/api/v1/sites/{cloud.WEST}"
+    source.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("damage", ["proxy", "foreign", "revoked", "total", "denied", "server"])
+def test_network_comparison_requires_current_access_and_complete_pages(damage: str) -> None:
+    """Drop the inventory on an incomplete page or an access change after the last network GET."""
+    source = cloud.CampusTransport()
+    args = {"msp_id": cloud.MSP, "org_id": cloud.PROD, "site_id": cloud.WEST}
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Alter the synthetic network response without changing site discovery."""
+        response = source.read(uri, query)
+        if uri.endswith("/networks"):
+            response.proxy_error = damage == "proxy"
+            response.status_code = {"denied": 403, "server": 500}.get(damage, 200)
+            if damage == "foreign":
+                response.data[0]["org_id"] = cloud.LAB
+            if damage == "revoked":
+                source.grant["msp_id"] = cloud.OTHER
+            if damage == "total":
+                response.headers["X-Page-Total"] = "201"
+        return response
+
+    source.session.mist_get.side_effect = read
+    result = CampusReads(source.session, source.identity).run({"op": "campus", "name": "networks", "args": args})
+    reason = "campus_access_denied" if damage == "revoked" else "campus_read_failed"
+    assert result == {"ok": False, "reason": reason}
+    source.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ["complete", "revoked", "excess"])
+def test_network_page_boundary(case: str) -> None:
+    """Check membership again before page two. Never follow the supplied link or truncate a third page."""
+    source = cloud.CampusTransport()
+    args = {"msp_id": cloud.MSP, "org_id": cloud.PROD, "site_id": cloud.WEST}
+    pages = []
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Use the actual SDK page number to serve distinct records."""
+        response = source.read(uri, query)
+        if not uri.endswith("/networks"):
+            return response
+        assert query is not None and int(query["limit"]) == 100
+        page = int(query["page"])
+        pages.append(page)
+        response.headers.update({"X-Page-Page": str(page), "X-Page-Total": "201" if case == "excess" else "200"})
+        response.next = "unused" if page == 1 else None
+        response.data = [
+            {"id": str(UUID(int=index)), "org_id": cloud.PROD, "name": f"net-{index}"}
+            for index in range(100 * page, 100 * page + 100)
+        ]
+        if case == "revoked":
+            source.grant["msp_id"] = cloud.OTHER
+        return response
+
+    source.session.mist_get.side_effect = read
+    result = CampusReads(source.session, source.identity).run({"op": "campus", "name": "networks", "args": args})
+    if case == "complete":
+        assert pages == [1, 2] and result["blocked"] == []
+        assert [item["name"] for item in result["rows"]] == [f"net-{index}" for index in range(100, 300)]
+    else:
+        reason = "campus_access_denied" if case == "revoked" else "campus_read_failed"
+        assert pages == [1] and result == {"ok": False, "reason": reason}
+    source.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("damage", ["foreign", "duplicate", "ambiguous", "role", "bad_mac", "long_mac"])
 def test_fabric_withholds_unverified_roles(damage: str) -> None:
     """Reject the full comparison if a page, switch identity, or site becomes ambiguous."""

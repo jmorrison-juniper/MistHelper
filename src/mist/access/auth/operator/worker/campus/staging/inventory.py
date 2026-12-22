@@ -7,15 +7,13 @@ from dataclasses import dataclass
 from ipaddress import ip_network
 
 from mistapi import APISession
-from mistapi.api.v1.orgs.networks import listOrgNetworks
 from mistapi.api.v1.orgs.networktemplates import getOrgNetworkTemplate, listOrgNetworkTemplates
 from mistapi.api.v1.sites.networktemplates import listSiteNetworkTemplatesDerived
 from mistapi.api.v1.sites.sites import getSiteInfo
 
 from src.interfaces.campus_clone.discovery.evpn.site import SiteFabric
-from src.interfaces.campus_clone.discovery.inventory_pages.resources.network import NetworkInventory
+from src.interfaces.campus_clone.discovery.inventory_pages.composition import NetworkInventoryComposition
 from src.interfaces.campus_clone.discovery.site.derived_templates import DerivedTemplateDiscovery, DerivedTemplatePage
-from src.interfaces.campus_clone.discovery.site.site_list.rules.paging.headers import HeaderRules
 from src.interfaces.campus_clone.discovery.site.site_ownership import VerifiedSite
 from src.interfaces.campus_clone.discovery.site.template_references import (
     SiteTemplateReference,
@@ -26,7 +24,6 @@ from src.interfaces.campus_clone.planning.addressing.placement.preview import La
 from src.interfaces.campus_clone.planning.composition.names import TemplateNames
 from src.interfaces.campus_clone.planning.composition.templates import TemplateFields
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields
-from src.interfaces.campus_clone.planning.routing.network_source import NetworkSourceProjector
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
 from src.mist.access.auth.operator.worker.campus.composition import ScopeReads
 from src.mist.access.auth.operator.worker.campus.grants import OperatorGrants
@@ -102,18 +99,13 @@ class LabNetworks:
         """Authorize each page independently and never follow a supplied continuation URL."""
         scope = request.destination
 
-        def page(org: str, size: int, number: int) -> object:
+        def authorize(org: str) -> None:
             """Require the original MSP administrator grant and membership on every page."""
             grants.current(admin_msp=request.msp)
             if org != scope.org_id or org not in dict(ScopeReads(session, grants).organizations(request.msp).entries):
                 raise AccessDenied
-            response = listOrgNetworks(session, org, limit=size, page=number)
-            if getattr(response, "proxy_error", None) is not False:
-                raise ValueError("Cannot verify the destination network response.")
-            return response
 
-        projector = NetworkSourceProjector(NetworkFields.validate)
-        reader = NetworkInventory(page, projector.project, HeaderRules.read_metadata)
+        reader = NetworkInventoryComposition(session).discovery(authorize)
         result = reader.discover(scope.org_id, page_size=1000, max_pages=2, max_networks=2000)
         if result.blocked_network_ids:
             raise ValueError("The lab has unsupported network settings.")
