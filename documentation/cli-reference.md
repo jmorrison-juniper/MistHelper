@@ -174,6 +174,10 @@ If Mist omits the page totals or topology options, the worker refuses the review
 If the evidence changes before submission, the worker blocks creation. A change during verification gives an unknown result.
 The fabric preview and template review check all devices at the lab site, not only the selected types.
 They exclude configured AP and switch management subnets and out-of-band subnets for switches and both gateway nodes.
+They also exclude explicit IPv4 and IPv6 subnets on additional switch interfaces and gateway network interfaces.
+The check accepts up to 256 named interfaces per device and 256 secondary IPv4 addresses per gateway interface.
+Each secondary address needs a prefix length, such as `172.20.1.77/24`. This example protects all of `172.20.1.0/24`.
+If a static interface lacks a mask, the check stops. It does not guess a mask from the network name.
 IPv4 accepts a dotted netmask or a prefix length such as `24` or `/24`. AP IPv6 accepts a length such as `/64`.
 An incomplete static address, a conflicting mode, or an unresolved static management network stops allocation.
 

@@ -1436,6 +1436,21 @@ def test_site_fabric_unverified_inventory_refuses_review(site_fabric: Cloud, dam
     site_fabric.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize("kind", ["switch", "gateway"])
+def test_lab_interface_drift_blocks_creation(tmp_path: Path, kind: str) -> None:
+    """A lab interface change must invalidate the reviewed map before any creation."""
+    cloud = Cloud(tmp_path)
+    field = "other_ip_configs" if kind == "switch" else "ip_configs"
+    settings = {"type": "static", "ip": "172.20.1.91", "netmask": "/24"}
+    cloud.devices[EAST][0].update({"type": kind, field: {"private-lab-transit": settings}})
+    review = cloud.staging.prepare(REQUEST)
+    assert review.prefixes == ((POOL.sources, "172.20.2.0/24"),)
+    assert review.exclusions == ("172.20.1.0/24",)
+    settings["ip"] = "172.20.2.91"
+    assert cloud.staging.apply(review, "CONFIRM") == "blocked"
+    cloud.session.mist_post.assert_not_called()
+
+
 def test_lab_management_drift_blocks_creation(tmp_path: Path) -> None:
     """An unselected lab switch still owns its management subnet during a gateway review."""
     cloud = Cloud(tmp_path)

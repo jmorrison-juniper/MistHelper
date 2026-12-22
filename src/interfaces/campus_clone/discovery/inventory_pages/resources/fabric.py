@@ -232,7 +232,7 @@ class FabricSettings:
             f"Address preview for source topology {topology}. No write is available.",
             f"Lab pool: {pool.pool}. Operator protections: {pool.protected}.",
             f"Distinct lab switch and gateway template prefixes checked: {len(self.template_prefixes)}.",
-            f"Lab device management and static route prefixes checked: {len(self.management_prefixes)}.",
+            f"Lab device interface and static route prefixes checked: {len(self.management_prefixes)}.",
             "Protect dynamic and unreported routes separately. The check cannot verify live connectivity.",
             *(f"Prefix: {source} -> {target}" for source, target in result.prefixes),
             f"Translated source templates: {len(self.templates)}. Only supported assigned settings appear.",

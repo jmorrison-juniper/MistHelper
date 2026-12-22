@@ -81,8 +81,10 @@ The worker checks up to five templates of each type. Each explicit gateway route
 For example, an inherited `172.20.1.128/25` blocks the entire `172.20.1.0/24` allocation.
 The proposed users gateway then becomes `172.20.2.9`. The underlay becomes `172.20.3.0/24`.
 The report counts distinct template prefixes across both address families. It does not show the lab template settings.
-**Lab management prefixes checked** counts distinct configured subnets across all devices at the lab site.
+**Lab device interface and static route prefixes checked** counts distinct interface subnets, specific route destinations, and next hops at the lab site.
 The check covers AP and switch management interfaces, switch out-of-band interfaces, and both gateway out-of-band interfaces.
+It also covers explicit IPv4 and IPv6 subnets on additional switch interfaces and gateway network interfaces.
+Gateway secondary IPv4 addresses require a prefix length. The report omits the network names and interface settings.
 For example, `172.20.1.77` with mask `255.255.255.0` reserves `172.20.1.0/24`, not only one address.
 An incomplete static setting or an unresolved static management network stops the preview.
 The worker repeats the check before each creation and during verification.

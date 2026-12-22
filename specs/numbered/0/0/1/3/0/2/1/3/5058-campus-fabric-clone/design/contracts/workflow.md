@@ -99,6 +99,10 @@ After a restart, the operator needs no address inputs to check a result. A resul
 Use `management_prefixes` with `msp_id`, `org_id`, and `site_id`. Check the grant before each page and after the last page.
 Return only the verified site scope, `ok=true`, `complete=false`, and sorted distinct `prefixes`.
 Read `ip_config` for access points and switches. Read `oob_ip_config` for switches and gateways, including gateway `node1`.
+For switches, read `other_ip_configs`. For gateways, read `ip_configs` and `secondary_ips`.
+Check at most 256 named interfaces per device and 256 secondary addresses per interface. Reject larger inputs without truncation.
+Use both address families on these named interfaces. Require canonical IPv4 host and prefix notation for secondary addresses.
+Reject unknown interface fields and incompatible device types. Never return the interface names or the raw settings.
 Require an address and a valid mask for a static setting. Reject ambiguous ownership, families, modes, and masks.
 Dynamic settings do not prove a range. Manual protection remains mandatory.
 Keep the complete management prefix set in private review evidence. Reject drift even outside the selected pool.

@@ -241,6 +241,11 @@ For T074, report only the pending request until the worker returns a verified ou
 Use the same decision description in the CLI and portal. Keep the pending state inside the private panel.
 Prevent repeated submission without disabling the named button before the browser serializes it.
 Do not add worker retries, infer success from time, or present planned steps as completed actions.
+
+For T075, check `device_switch.other_ip_configs` and `device_gateway.ip_configs` in the existing private device inventory.
+Use explicit IPv4 and IPv6 masks and the gateway `secondary_ips` IPv4 prefixes. Reject unresolved static masks.
+Keep network names and interface settings private. Protect reported network definitions separately because a switch can inherit its subnet.
+Keep the existing destination checks before and after each creation. Do not change the source or permit new write methods.
 An exact match does not resolve group or user ambiguity. Keep service-dependent templates read-only.
 Refuse missing or unsupported options. Treat changes after submission as an unknown outcome.
 

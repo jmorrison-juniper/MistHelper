@@ -238,7 +238,10 @@ Only a `fabric_plan` request adds validated options for each listed topology to 
 `FabricSettings` requires the selected switches to share one assigned topology.
 `SitePrefixes` binds each template or management prefix report to the verified lab organization and site.
 `ManagementIndex` collects distinct subnets from validated device pages. It retains no host settings.
-`LabEvidence.infrastructure` holds topology details and the full management prefix set, including ranges outside the pool.
+`NamedInterfaces` checks secondary IPv4 prefixes and explicit switch and gateway network interfaces.
+`InterfaceRanges` validates static addresses and masks for the supported address families.
+`LabEvidence.infrastructure` holds topology details and the full device prefix set, including ranges outside the pool.
+The prefix set includes management interfaces, named interfaces, specific static route destinations, and static next hops.
 The worker compares this evidence before each creation and during independent verification.
 
 The template report combines switch and gateway prefixes.

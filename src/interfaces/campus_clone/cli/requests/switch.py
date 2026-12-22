@@ -455,7 +455,7 @@ class SwitchFlow:
             LOGGER.error("Cannot verify the lab address exclusions for %s.", name)
             if name == "management_prefixes":
                 raise PreviewError(
-                    "Check lab management addresses, masks, static routes, owners, and MSP access."
+                    "Check lab interface addresses, masks, static routes, owners, and MSP access."
                 ) from None
             raise PreviewError("Check switch and gateway assignments, network settings, and MSP access.") from None
         LOGGER.debug("Checked %d distinct ranges for %s.", len(result.prefixes), name)

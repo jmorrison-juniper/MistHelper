@@ -1,20 +1,21 @@
-"""Derive configured management ranges without retaining device identifiers or host settings."""
+"""Derive lab interface ranges without retaining device identifiers, network names, or host settings."""
 
 import re
 from collections.abc import Mapping
-from ipaddress import IPv4Network, IPv6Network
+from ipaddress import IPv4Interface, IPv4Network, IPv6Network
 
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields
+from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
 
 
 class ManagementRanges:
-    """Accept only management interfaces that the device schema identifies."""
+    """Protect management and named network interfaces from reuse in the lab."""
 
     @classmethod
     def collect(cls, device: Mapping[str, object]) -> set[str]:
         """Keep in-band, out-of-band, and second-node assignments separate."""
         kind = device.get("type")
-        prefixes: set[str] = set()
+        prefixes = NamedInterfaces.collect(device)
         for field in ("ip_config", "oob_ip_config"):
             if field not in device:
                 continue
@@ -22,17 +23,78 @@ class ManagementRanges:
             settings = device[field]
             if kind not in allowed or not isinstance(settings, dict):
                 raise ValueError("Check the device management interface.")
-            prefixes.update(cls._interface(settings, ipv6=kind == "ap"))
+            prefixes.update(InterfaceRanges.collect(settings, ipv6=kind == "ap"))
             if "node1" in settings:
-                node = settings["node1"]
-                if kind != "gateway" or not isinstance(node, dict) or "node1" in node:
-                    raise ValueError("Check the second gateway management interface.")
-                prefixes.update(cls._interface(node, ipv6=False))
+                prefixes.update(cls.second_node(kind, settings["node1"]))
+        return prefixes
+
+    @staticmethod
+    def second_node(kind: object, node: object) -> set[str]:
+        """Only a gateway can supply a second out-of-band management interface."""
+        if kind != "gateway" or not isinstance(node, dict) or "node1" in node:
+            raise ValueError("Check the second gateway management interface.")
+        return InterfaceRanges.collect(node, ipv6=False)
+
+
+class NamedInterfaces:
+    """Check additional switch and gateway networks before releasing any lab ranges."""
+
+    FIELDS = {"ip", "ip6", "type", "type6", "netmask", "netmask6"}
+
+    @classmethod
+    def collect(cls, device: Mapping[str, object]) -> set[str]:
+        """Reject a misplaced map even if it contains no entries."""
+        prefixes: set[str] = set()
+        for field, kind in (("other_ip_configs", "switch"), ("ip_configs", "gateway")):
+            if field not in device:
+                continue
+            interfaces = device[field]
+            if device.get("type") != kind or not isinstance(interfaces, dict) or len(interfaces) > 256:
+                raise ValueError("Check the lab network interface map.")
+            for name, settings in interfaces.items():
+                if not NetworkReferenceNames.label(name) or not isinstance(settings, dict):
+                    raise ValueError("Check the lab network interface.")
+                prefixes.update(cls._ranges(settings, kind))
         return prefixes
 
     @classmethod
-    def _interface(cls, settings: dict[str, object], *, ipv6: bool) -> set[str]:
-        """Reject IPv6 evidence on a family without a documented management IPv6 field."""
+    def _ranges(cls, settings: dict[str, object], kind: str) -> set[str]:
+        """Never invent a missing static mask from an interface name."""
+        option = "evpn_anycast" if kind == "switch" else "secondary_ips"
+        if settings.keys() - cls.FIELDS - {option}:
+            raise ValueError("Unsupported lab network interface settings.")
+        if not isinstance(settings.get("evpn_anycast", False), bool):
+            raise ValueError("Check the switch anycast setting.")
+        prefixes = InterfaceRanges.collect(settings, ipv6=True)
+        if "secondary_ips" in settings:
+            prefixes.update(cls.secondary(settings["secondary_ips"]))
+        return prefixes
+
+    @staticmethod
+    def secondary(values: object) -> set[str]:
+        """Require an explicit IPv4 host and prefix length, not an implicit host route."""
+        if not isinstance(values, list) or len(values) > 256:
+            raise ValueError("Check the secondary gateway addresses.")
+        prefixes: set[str] = set()
+        for value in values:
+            if not isinstance(value, str) or not 3 <= len(value) <= 18:
+                raise ValueError("Check the secondary gateway address.")
+            try:
+                interface = IPv4Interface(value)
+            except ValueError:
+                raise ValueError("Check the secondary gateway prefix.") from None
+            if str(interface) != value:
+                raise ValueError("Use a canonical IPv4 address and prefix length.")
+            prefixes.add(str(interface.network))
+        return prefixes
+
+
+class InterfaceRanges:
+    """Validate both address families consistently for each documented interface."""
+
+    @classmethod
+    def collect(cls, settings: dict[str, object], *, ipv6: bool) -> set[str]:
+        """Reject IPv6 evidence on an interface without a documented IPv6 field."""
         prefixes = cls._family(settings, "")
         if ipv6:
             prefixes.update(cls._family(settings, "6"))
