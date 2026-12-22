@@ -49,6 +49,14 @@ It rejects unknown fields and does not establish a safe destination or authorize
 6. Confirm that the source receives no writes in every test.
 7. For a live change, verify the specific lab target and require exact `CONFIRM` after review.
 
+### Check two source gateways
+
+1. Select a switch with an EVPN role and two gateways with explicit router IDs.
+2. Use `1,5,6,8` in the CLI. In the portal, select the corresponding topology, network, and routing components.
+3. Use the same policy name on each gateway. Set one to accept and the other to reject.
+4. Verify both actions, translated peers, policy prefixes, and original BFD multipliers.
+5. Remove one policy definition. Verify that the preview stops instead of using the other definition.
+
 ### Check application services
 
 1. Use the synthetic gateway with the `tools`, `office`, and `voice` services.

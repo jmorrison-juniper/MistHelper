@@ -142,7 +142,7 @@ class TemplatePlanner:
         """Preserve missing fields and keep all network and policy checks local."""
         TemplateFields.validate(record, switch)
         rows = TemplateFields.networks(record, switch)
-        sessions, policies = self._routing(record, switch)
+        sessions, policies = self.routing(record, switch)
         self.check_networks(FabricDocument({}, rows), sessions, policies)
         result = dict(record)
         if "bgp_config" in record:
@@ -165,7 +165,7 @@ class TemplatePlanner:
         """Restore the Mist switch map without changing the translated records."""
         return {str(row["name"]): {key: value for key, value in row.items() if key != "name"} for row in networks}
 
-    def _routing(self, record: Settings, switch: bool) -> tuple[NamedSettings, NamedSettings]:
+    def routing(self, record: Settings, switch: bool) -> tuple[NamedSettings, NamedSettings]:
         """Validate policy names on both the BGP sessions and their individual neighbors."""
         policies: NamedSettings = {}
         for name, rule in TemplateFields.named(record.get("routing_policies", {})).items():

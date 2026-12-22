@@ -41,6 +41,8 @@ if sys.argv[2:] == ["lost-switch"]:
     cloud.session.mist_post.side_effect = TimeoutError("private")
 if sys.argv[2:] == ["applications"]:
     cloud.application_policy()
+if sys.argv[2:] == ["routers"]:
+    cloud.dual_routers()
 cloud.session.get_cloud.return_value = "api.mist.com"
 worker.login_operator_session = Mock(return_value=SimpleNamespace(reason=worker.REASON_AUTHENTICATED))
 owner = "S-1-5-21-1"
@@ -223,18 +225,19 @@ def test_lost_worker(tmp_path: Path, loss: str) -> None:
     client.close.assert_called_once()
 
 
-def test_cli_gateway_services(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("mode,components", [("applications", "1,4,5,7"), ("routers", "1,5,6,8")])
+def test_cli_gateway_services(tmp_path: Path, capsys: pytest.CaptureFixture[str], mode: str, components: str) -> None:
     """Show ordered rules and the translated subnet without offering an incomplete review."""
 
     def client(identifier: str, _email: str, directory: Path) -> WorkerClient:
         """Use a network-blocked child with the source service dependencies."""
-        command = [sys.executable, "-c", CHILD, str(directory), "applications"]
+        command = [sys.executable, "-c", CHILD, str(directory), mode]
         return WorkerClient(identifier, command=command, export_directory=directory)
 
     service = OperatorSessionService(OperatorSessionStore(), client, tmp_path)
     hosts = [entry["host"] for entry in OperatorCloudCatalog.choices()]
     login = [str(hosts.index(workers.PINNED_CLOUD_HOST) + 1), "operator@example.invalid"]
-    choices = ["devices", "1", "1", "2", "1", "1", "1,type:gateway", "1,4,5,7", "172.20.0.0/22", "172.20.0.0/24"]
+    choices = ["devices", "1", "1", "2", "1", "1", "1,type:gateway", components, "172.20.0.0/22", "172.20.0.0/24"]
     with (
         patch.object(CampusConsole, "service", return_value=service),
         patch("getpass.getpass", side_effect=[workers.GOOD_PASSWORD, ""]),
@@ -244,7 +247,15 @@ def test_cli_gateway_services(tmp_path: Path, capsys: pytest.CaptureFixture[str]
         status = main()
         output = capsys.readouterr().out
         terminal.assert_not_called()
-    assert status == 0 and "Application services: 3." in output
+    assert status == 0
+    if mode == "routers":
+        assert "Device routing: two source gateways." in output and "PRIVATE-DEVICE" not in output
+        assert "172.20.1.12" in output and "172.20.1.13" in output and "172.20.1.128/25" in output
+        assert '"bfd_multiplier": 3' in output and '"bfd_multiplier": 4' in output
+        assert '"accept": true' in output and '"accept": false' in output
+        assert "172.20.1.3: BFD multiplier 4 differs from 3." in output
+        return
+    assert "Application services: 3." in output
     assert output.index('"action": "deny"') < output.index('"action": "allow"')
     assert "172.20.1.64/26" in output and "10.0.0.64/26" not in output
     assert "Lab service tools: missing." in output and "PRIVATE-MARKER" not in output

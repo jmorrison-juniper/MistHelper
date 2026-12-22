@@ -27,9 +27,17 @@ The report identifies unavailable settings separately from a device count of zer
 
 With a pool, the preview includes the selected templates in the fabric address map.
 Each template needs one direct assignment and one matching derived record.
-The preview includes supported template routing policies, BGP peers, and BFD settings. It does not read device overrides.
+The template preview includes supported routing policies, BGP peers, and BFD settings.
 If the templates and reachable networks share a subnet, they share one lab range.
 An overlap with an EVPN infrastructure range stops the preview.
+
+To see device routing, select exactly two gateways in addition to switches on the selected topology.
+Select **Routing, BGP, and BFD** and **Routing policies** with **Fabric topology**, **Networks**, and the lab pool.
+The report shows explicit LAN sessions and local policies separately for each gateway.
+It uses the same map for router IDs, peers, and policy prefixes. It does not merge device settings with template defaults.
+For one external IPv4 LAN group per router, the report compares settings with the Juniper MX example.
+This comparison does not change the proposed settings. It cannot verify active routes or live peer state.
+If a local policy or a reachable network is missing, the preview stops. No device settings enter a creation request.
 
 For application policies, select **Gateway templates**, **Application policies**, **Fabric topology**, and **Networks** with a lab pool.
 The preview resolves the service names in the assigned gateway template, even without a separate application selection.

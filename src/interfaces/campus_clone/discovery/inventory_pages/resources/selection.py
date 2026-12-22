@@ -41,6 +41,27 @@ class DeviceChoices:
     components: tuple[str, ...]
     pool: FabricPool | None
 
+    def resolve(self, source: tuple[Device, ...]) -> SelectedDevices:
+        """Use the same source selection for the report and every configuration read."""
+        selected = DeviceSelector().resolve(self.request, source)
+        gateways = tuple(item for item in selected if item.device_type == "gateway")
+        requested = self.pool is not None and bool({"routing", "routing_policies"}.intersection(self.components))
+        return SelectedDevices(self, selected, gateways if requested else ())
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class SelectedDevices:
+    """Keep requested components separate from the available routing evidence."""
+
+    choices: DeviceChoices
+    selected: tuple[Device, ...]
+    gateways: tuple[Device, ...]
+
+    @property
+    def device_routing(self) -> bool:
+        """Never choose two gateways from a larger selection."""
+        return len(self.gateways) == 2
+
 
 @dataclass(frozen=True, slots=True, repr=False)
 class DeviceSurvey:
@@ -66,12 +87,13 @@ class DeviceSurvey:
         """Offer only types present at the source site."""
         return tuple(sorted({device.device_type for device in self.source}))
 
-    def report(self, request: DeviceRequest, components: tuple[str, ...], labels: dict[str, str]) -> tuple[str, ...]:
+    def report(self, selection: SelectedDevices, labels: dict[str, str]) -> tuple[str, ...]:
         """Compare quantities only. A count cannot prove that the lab hardware is suitable."""
+        components = selection.choices.components
         if not components or len(set(components)) != len(components) or not set(components) <= labels.keys():
             raise PreviewError("Select one or more listed components without duplicates.")
         LOGGER.info("Comparing the selected source devices with the lab inventory.")
-        selected = DeviceSelector().resolve(request, self.source)
+        selected = selection.selected
         source, lab = self.scope.source, self.scope.destination
         lines = [
             f"MSP: {self.scope.msp}",

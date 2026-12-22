@@ -18,6 +18,20 @@ class WanComparison:
     disabled: bool
 
     @classmethod
+    def devices(cls, routers: list[dict[str, object]]) -> tuple[str, ...]:
+        """Never choose a session by position when a device has several groups."""
+        groups = {}
+        for router in routers:
+            sessions = router["bgp_config"]
+            if not isinstance(sessions, dict) or len(sessions) != 1:
+                return ("Layer 3 eBGP comparison unavailable. Each gateway must have one LAN group.",)
+            group = next(iter(sessions.values()))
+            if any(ip_address(peer).version != 4 for peer in group["neighbors"]):
+                return ("Layer 3 eBGP comparison unavailable. The MX example requires IPv4 peers.",)
+            groups[str(router["router_id"])] = group
+        return cls.describe(json.dumps({"gateways": groups}, allow_nan=False))
+
+    @classmethod
     def describe(cls, translated: str) -> tuple[str, ...]:
         """Read only the validated gateway pair, never a template or partial source export."""
         LOGGER.info("Comparing the translated gateway groups with the Layer 3 eBGP example.")

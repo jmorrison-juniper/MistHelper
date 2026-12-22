@@ -70,24 +70,55 @@ class DevicePageValidator:
         return DeviceRecord(device_id, entry_site_id, device_type, FieldRules.optional_model(entry.get("model")))
 
 
-class ManagementIndex(DevicePageValidator):
+class ConfigurationPage(DevicePageValidator):
+    """Require explicit transport success and a final page for configuration reads."""
+
+    def validate_page(self, response: object, site_id: str, page_number: int, page_size: int) -> PageResult:
+        """Do not use device settings from a proxy error or an incomplete page."""
+        if getattr(response, "proxy_error", None) is not False:
+            raise SiteDeviceInventoryError("Cannot verify the device inventory.")
+        page = super().validate_page(response, site_id, page_number, page_size)
+        if page_number * page_size >= page.metadata.total and getattr(response, "next", None):
+            raise SiteDeviceInventoryError("The final configuration page reports more devices.")
+        return page
+
+
+class RouterIndex(ConfigurationPage):
+    """Retain only the selected gateways until the complete device inventory passes."""
+
+    def __init__(self, organization: str, identifiers: tuple[str, ...]) -> None:
+        """Never select a gateway by its position in the site inventory."""
+        self.organization = organization
+        self.identifiers = identifiers
+        self.rows: dict[str, dict[str, object]] = {}
+
+    def parse_entry(self, entry: object, site_id: str, position: int) -> DeviceRecord:
+        """Exclude management, credentials, and unselected devices from the projection."""
+        record = super().parse_entry(entry, site_id, position)
+        identifier = record.device_id.lower()
+        if identifier not in self.identifiers:
+            return record
+        if record.device_type != "gateway" or not isinstance(entry, Mapping):
+            raise SiteDeviceInventoryError("The selected device is not a gateway.")
+        if entry.get("org_id") != self.organization:
+            raise SiteDeviceInventoryError("The selected gateway owner or type changed.")
+        self.rows[identifier] = {
+            "id": identifier,
+            "model": record.model,
+            "router_id": entry.get("router_id"),
+            "bgp_config": entry.get("bgp_config"),
+            "routing_policies": entry.get("routing_policies", {}),
+        }
+        return record
+
+
+class ManagementIndex(ConfigurationPage):
     """Collect ranges only after the normal ownership and page checks succeed."""
 
     def __init__(self, organization: str) -> None:
         """Limit evidence to one inventory read for one organization."""
         self.organization = organization
         self.prefixes: set[str] = set()
-
-    def validate_page(self, response: object, site_id: str, page_number: int, page_size: int) -> PageResult:
-        """Do not use a management range from a proxy error response."""
-        if getattr(response, "proxy_error", None) is not False:
-            raise SiteDeviceInventoryError("Cannot verify the management inventory.")
-        LOGGER.info("Checking management settings on device page %d.", page_number)
-        page = super().validate_page(response, site_id, page_number, page_size)
-        if page_number * page_size >= page.metadata.total and getattr(response, "next", None):
-            raise SiteDeviceInventoryError("The final management page reports more devices.")
-        LOGGER.debug("Checked %d distinct management ranges.", len(self.prefixes))
-        return page
 
     def parse_entry(self, entry: object, site_id: str, position: int) -> DeviceRecord:
         """Project the same validated row without retaining the original configuration."""

@@ -16,8 +16,9 @@ from src.interfaces.campus_clone.discovery.site.devices.behavior.inventory impor
     DeviceListFunction,
     SiteDeviceInventory,
 )
-from src.interfaces.campus_clone.discovery.site.devices.behavior.page_validator import ManagementIndex
+from src.interfaces.campus_clone.discovery.site.devices.behavior.page_validator import ManagementIndex, RouterIndex
 from src.interfaces.campus_clone.discovery.site.devices.schema.inputs import DeviceInventoryBounds
+from src.interfaces.campus_clone.discovery.site.devices.schema.routers import RouterPair
 from src.interfaces.campus_clone.discovery.site.devices.wiring import build_site_device_inventory
 from src.interfaces.campus_clone.discovery.site.site_list.composition import SiteDiscoveryComposition
 from src.interfaces.campus_clone.discovery.site.site_ownership import SiteOwnershipVerifier, VerifiedSite
@@ -119,8 +120,25 @@ class ScopeReads:
             self._grants.current(admin_msp=msp)
         return frozenset(index.prefixes)
 
+    def routers(self, request: CampusRequest) -> dict[str, object]:
+        """Release the two requested gateway projections only after the final site check."""
+        scope, identifiers = request.scope[:3], request.scope[3:]
+        msp, organization, site = scope
+        index = RouterIndex(organization, identifiers)
+        reader = SiteDeviceInventory(self._device_reader(scope, admin=False), index)
+        reader.discover(self._session, site, DeviceInventoryBounds())
+        self.verify_site(msp, organization, site)
+        rows = [index.rows.get(identifier) for identifier in identifiers]
+        try:
+            pair = RouterPair.checked(rows, identifiers)
+        except (TypeError, RecursionError):
+            raise ValueError("Invalid source gateway settings.") from None
+        return request.site_report({"routers": pair.rows()})
+
     def devices(self, request: CampusRequest) -> dict[str, object]:
         """Check the site list and detail before each all-device GET."""
+        if request.name == "router_plan":
+            return self.routers(request)
         if request.name == "management_prefixes":
             return request.site_report({"prefixes": sorted(self.management(request.scope, admin=False))})
         msp, organization, site = request.scope
@@ -183,6 +201,6 @@ class CampusReads:
             return TemplateReads(self._session, scope.sites).project(request)
         if request.name == "networks":
             return scope.networks(request)
-        if request.name in {"devices", "fabric", "fabric_plan", "management_prefixes"}:
+        if request.name in {"devices", "fabric", "fabric_plan", "management_prefixes", "router_plan"}:
             return scope.devices(request)
         raise ValueError("Unsupported campus read.")

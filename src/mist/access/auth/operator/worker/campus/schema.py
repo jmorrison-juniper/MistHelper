@@ -33,6 +33,7 @@ class CampusRequest:
         "management_prefixes": ("msp_id", "org_id", "site_id"),
         "switch_plan": ("msp_id", "org_id", "site_id"),
         "gateway_plan": ("msp_id", "org_id", "site_id"),
+        "router_plan": ("msp_id", "org_id", "site_id", "first", "second"),
         "service_check": ("msp_id", "org_id", "site_id", "matches"),
         "templates": ("msp_id", "org_id", "site_id"),
     }
@@ -55,6 +56,11 @@ class CampusRequest:
             fields = fields[:-1]
         return cls(name, tuple(cls.identifier(args[key]) for key in fields), matches)
 
+    def __post_init__(self) -> None:
+        """Keep both device IDs distinct after UUID normalization."""
+        if self.name == "router_plan" and self.scope[3] == self.scope[4]:
+            raise ValueError("Select two distinct gateways.")
+
     @staticmethod
     def identifier(value: object) -> str:
         """Accept only UUID text that cannot change a request path."""
@@ -62,7 +68,7 @@ class CampusRequest:
 
     def site_report(self, fields: dict[str, object]) -> dict[str, object]:
         """Bind private observations to the original site without claiming complete configuration."""
-        _, organization, site = self.scope
+        _, organization, site = self.scope[:3]
         return CampusRows.bounded({**fields, "ok": True, "complete": False, "org_id": organization, "site_id": site})
 
 

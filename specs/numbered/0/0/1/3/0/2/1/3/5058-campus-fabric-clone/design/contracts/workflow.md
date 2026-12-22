@@ -261,7 +261,16 @@ Return only `ok`, `complete: false`, `org_id`, `site_id`, and distinct canonical
 Reject a missing or invalid reply. Never interpret failed discovery as an empty list.
 Read access suffices for a preview. Staging still requires the selected MSP administrator grant.
 
-### Gateway application dependencies
+### Selected gateway routing
+
+`router_plan` accepts `msp_id`, `org_id`, `site_id`, `first`, and `second`. The last two fields must identify different gateways.
+Validate every device page and repeat the site access check before the reply.
+Return only the two selected IDs, models, and explicit `router_id`, `bgp_config`, and `routing_policies` settings.
+Bind the response to the organization and site. Reject duplicate router IDs, changed models, and unsupported nested fields.
+Check each policy reference on the same router. Check network references against the reachable fabric networks.
+Translate each router and peer address and each policy prefix with the fabric map. Keep the result separate from template creation.
+
+## Gateway application dependencies
 
 Include `services` in each template plan reply. Use an empty list for a template without service references.
 Only a gateway template with service policies requires an organization service read.

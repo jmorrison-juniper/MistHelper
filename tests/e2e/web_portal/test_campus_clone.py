@@ -404,6 +404,56 @@ def test_selected_gateway_services(
     switch_cloud.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize("case", ["valid", "unmapped", "duplicate", "missing", "private", "network"])
+def test_discovered_gateway_pair(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str
+) -> None:
+    """Project both selected devices with separate policies and the actual lab exclusions."""
+    client, _ = operator_client
+    switch_cloud.dual_routers()
+    switch_cloud.devices[staging.EAST][0]["ip_config"] = {"ip": "172.20.1.77", "netmask": "24"}
+    fields = selected_fields(client)
+    fields["component"] = ["fabric_topology", "networks", "routing", "routing_policies"]
+    second = switch_cloud.devices[staging.WEST][2]
+    if case in ("unmapped", "duplicate"):
+        second["router_id"] = "10.0.0.2" if case == "duplicate" else "192.0.2.3"
+    if case == "missing":
+        second.pop("routing_policies")
+    if case == "private":
+        second["bgp_config"]["inside"]["password"] = "PRIVATE-DEVICE"
+    if case == "network":
+        second["bgp_config"]["inside"]["networks"] = ["unlisted"]
+    response = client.post(PAGE, data=fields)
+    if case == "valid":
+        assert response.status_code == 200 and b"Device routing" in response.data
+        for expected in (b"172.20.2.2", b"172.20.2.3", b"172.20.2.12", b"172.20.2.13", b"172.20.2.128/25"):
+            assert expected in response.data
+    else:
+        assert response.status_code == 422 and b"campus-device-report" not in response.data
+    assert b"PRIVATE-DEVICE" not in response.data and b"campus-selected-review" not in response.data
+    switch_cloud.session.mist_post.assert_not_called()
+
+
+def test_changed_device_policy_stops_template_review(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud
+) -> None:
+    """Bind the policy on the second router to the original comparison proof."""
+    client, _ = operator_client
+    switch_cloud.dual_routers()
+    fields = selected_fields(client)
+    fields["component"] = ["fabric_topology", "networks", "switch_templates", "routing"]
+    page = client.post(PAGE, data=fields)
+    assert page.status_code == 200 and b"Device routing: two source gateways." in page.data
+    proof = re.findall(rb'name="selection_proof" value="([^"]+)"', page.data)[0].decode()
+    fields.update(switch="selected_review", name="lab-floor", selection_proof=proof)
+    policy = switch_cloud.devices[staging.WEST][2]["routing_policies"]["edge"]
+    policy["terms"][0]["actions"]["accept"] = True
+    rejected = client.post(PAGE, data=fields)
+    assert rejected.status_code == 422 and b"The selection or comparison changed." in rejected.data
+    assert b"campus-switch-apply" not in rejected.data
+    switch_cloud.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("case", ["routing", "infrastructure", "overlap", "private", "missing"])
 def test_selected_routing_preview(
     operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str

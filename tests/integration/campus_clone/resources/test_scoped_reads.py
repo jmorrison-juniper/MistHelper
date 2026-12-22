@@ -133,6 +133,50 @@ def test_lab_management_projection(
     lab.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "case", ["valid", "missing", "duplicate", "foreign", "type", "revoked", "proxy", "truncated", "400", "503"]
+)
+def test_gateway_pair_scope(inherited_lab: cloud.CampusTransport, case: str, caplog: pytest.LogCaptureFixture) -> None:
+    """Return only the two selected routers, in selection order, after final authorization."""
+    lab = inherited_lab
+    lab.dual_routers()
+    devices = lab.devices[cloud.WEST]
+    devices.append({"id": cloud.NEW, "site_id": cloud.WEST, "type": "gateway", "router_id": "PRIVATE-UNSELECTED"})
+    if case == "foreign":
+        devices[1]["org_id"] = cloud.LAB
+    if case == "type":
+        devices[1]["type"] = "switch"
+    if case == "missing":
+        devices.pop(1)
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Simulate a failed source GET or a lost grant during a successful GET."""
+        response = lab.read(uri, query)
+        if uri.endswith("/devices"):
+            assert uri == f"/api/v1/sites/{cloud.WEST}/devices"
+            if case == "revoked":
+                lab.grant["msp_id"] = cloud.OTHER
+            response.proxy_error = case == "proxy"
+            response.next = "unused" if case == "truncated" else None
+            response.status_code = int(case) if case.isdecimal() else 200
+        return response
+
+    lab.session.mist_get.side_effect = read
+    args = {"msp_id": cloud.MSP, "org_id": cloud.PROD, "site_id": cloud.WEST, "first": cloud.USER}
+    args["second"] = cloud.USER if case == "duplicate" else cloud.OTHER
+    with caplog.at_level(logging.DEBUG):
+        result = CampusReads(lab.session, lab.identity).run({"op": "campus", "name": "router_plan", "args": args})
+    if case == "valid":
+        assert [row["router_id"] for row in result["routers"]] == ["10.0.0.3", "10.0.0.2"]
+    else:
+        assert result["ok"] is False and "routers" not in result
+    if case == "duplicate":
+        lab.session.mist_get.assert_not_called()
+    assert "PRIVATE-" not in str(result) and "PRIVATE-" not in caplog.text
+    assert "10.0.0.12" not in caplog.text
+    lab.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("case", ["complete", "revoked", "total", "continuation", "site"])
 def test_management_pages(inherited_lab: cloud.CampusTransport, case: str) -> None:
     """Withhold earlier ranges if access, ownership, or the final device count changes."""

@@ -11,11 +11,16 @@ from src.interfaces.campus_clone.cli.requests.component_selection import Compone
 from src.interfaces.campus_clone.cli.requests.directory import Choices, DirectoryPage
 from src.interfaces.campus_clone.cli.requests.review import SelectedPlan, SwitchDisplay
 from src.interfaces.campus_clone.cli.validation import ChoiceValidator
-from src.interfaces.campus_clone.discovery.inventory_pages.resources.fabric import FabricReport, FabricSettings
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.fabric import (
+    DeviceRouting,
+    FabricReport,
+    FabricSettings,
+)
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import (
     CampusScope,
     DeviceChoices,
     DeviceSurvey,
+    SelectedDevices,
 )
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.templates import (
     LabServices,
@@ -23,9 +28,9 @@ from src.interfaces.campus_clone.discovery.inventory_pages.resources.templates i
     TemplateReport,
 )
 from src.interfaces.campus_clone.discovery.site.devices.rules.field_rules import FieldRules
-from src.interfaces.campus_clone.domain.device_selection import Device, DeviceSelector
+from src.interfaces.campus_clone.domain.device_selection import Device
 from src.interfaces.campus_clone.domain.selection import SiteScope
-from src.interfaces.campus_clone.planning.addressing.placement.preview import PreviewError
+from src.interfaces.campus_clone.planning.addressing.placement.preview import LabPreview, PreviewError
 from src.interfaces.campus_clone.planning.composition import AssignedTemplate
 from src.interfaces.campus_clone.planning.composition.networks import NetworkReport
 from src.interfaces.campus_clone.planning.composition.services import ServiceMatches
@@ -232,29 +237,30 @@ class SwitchFlow:
         """Validate the choices before requesting any additional private observations."""
         components = choices.components
         labels = dict(ComponentSelectionCli.CATEGORIES)
-        counts = survey.report(choices.request, components, labels)
+        selection = choices.resolve(survey.source)
+        counts = survey.report(selection, labels)
         scope = survey.scope
         templates, references = self._selected_templates(scope, components, choices.pool is not None)
-        counts = (*counts, *self._unavailable(components, labels, templates))
+        counts = (*counts, *self._unavailable(selection, labels, templates))
         networks = None
         if "networks" in components:
             networks, observations = self._networks(scope)
             counts = (*counts, *observations)
         if "fabric_topology" not in components:
             return (*counts, *references), None
-        fabric, plan = self._fabric_plan(survey, choices, networks, templates)
+        fabric, plan = self._fabric_plan(survey, selection, networks, templates)
         return (*counts, *fabric, *references), plan
 
     def _fabric_plan(
         self,
         survey: DeviceSurvey,
-        choices: DeviceChoices,
+        selection: SelectedDevices,
         networks: tuple[NetworkReport, NetworkReport] | None,
         templates: tuple[AssignedTemplate, ...],
     ) -> tuple[tuple[str, ...], SelectedPlan | None]:
         """Offer only the complete selected template set from one verified topology."""
-        selected = DeviceSelector().resolve(choices.request, survey.source)
-        pool = choices.pool
+        selected = selection.selected
+        pool = selection.choices.pool
         production = self._fabric(survey, "Source", pool is not None)
         destination = self._fabric(survey, "Lab", pool is not None)
         counts = production.compare(destination, selected)
@@ -268,6 +274,8 @@ class SwitchFlow:
             self._lab_prefixes(survey.scope, "management_prefixes"),
         )
         preview, lines = settings.preview(selected, networks, pool)
+        if selection.device_routing:
+            lines = (*lines, *self._router_lines(survey.scope, selection.gateways, preview))
         if not templates:
             return (*counts, *lines), None
         if any(item.services for item in templates):
@@ -277,6 +285,21 @@ class SwitchFlow:
             reason = "For review, select matching source device types and a standalone gateway if applicable."
             return (*counts, *lines, reason), None
         return (*counts, *lines), plan
+
+    def _router_lines(self, scope: CampusScope, routers: tuple[Device, ...], preview: LabPreview) -> tuple[str, ...]:
+        """Do not request settings for other gateways or display either half of an invalid pair."""
+        site = scope.source
+        args = {"msp_id": scope.msp, "org_id": site.org_id, "site_id": site.site_id}
+        args.update(first=routers[0].identifier, second=routers[1].identifier)
+        message: dict[str, object] = {"op": "campus", "name": "router_plan", "args": args}
+        try:
+            CampusRequest.parse(message)
+            return DeviceRouting(site, routers).lines(self._send(message), preview)
+        except PreviewError:
+            raise
+        except (ValueError, TypeError, RecursionError):
+            LOGGER.error("Cannot verify the selected gateway routing settings.")
+        raise PreviewError("Check both gateway router IDs, LAN peers, routing policies, networks, and address ranges.")
 
     def _service_lines(self, scope: CampusScope, routing: str) -> tuple[str, ...]:
         """Compare only dependencies of the translated gateway, never the raw source subnet."""
@@ -340,15 +363,22 @@ class SwitchFlow:
 
     @staticmethod
     def _unavailable(
-        components: tuple[str, ...], labels: dict[str, str], templates: tuple[AssignedTemplate, ...]
+        selection: SelectedDevices, labels: dict[str, str], templates: tuple[AssignedTemplate, ...]
     ) -> tuple[str, ...]:
         """Do not treat a requested component label as a verified inventory."""
         supported = {"fabric_topology", "switch_templates", "gateway_templates", "networks"}
+        if selection.device_routing:
+            supported.update(("routing", "routing_policies"))
         if any(item.services for item in templates):
             supported.add("application_policies")
-        return tuple(
-            f"Settings unavailable in this comparison: {labels[key]}" for key in components if key not in supported
-        )
+        missing = [key for key in selection.choices.components if key not in supported]
+        lines = tuple(f"Settings unavailable in this comparison: {labels[key]}" for key in missing)
+        if {"routing", "routing_policies"}.intersection(missing):
+            return (
+                *lines,
+                "Select exactly two gateways, Fabric topology, Networks, and a lab pool for device routing.",
+            )
+        return lines
 
     def _networks(self, scope: CampusScope) -> tuple[tuple[NetworkReport, NetworkReport], tuple[str, ...]]:
         """Require both inventories and their routing references before showing either one."""

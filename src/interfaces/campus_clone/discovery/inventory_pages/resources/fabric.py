@@ -9,14 +9,54 @@ from dataclasses import dataclass
 
 from src.interfaces.campus_clone.discovery.evpn.schemas.checks.switch import SwitchFieldRules
 from src.interfaces.campus_clone.discovery.evpn.schemas.foundation.limits import MAX_SWITCHES
+from src.interfaces.campus_clone.discovery.site.devices.schema.routers import RouterPair
 from src.interfaces.campus_clone.domain.device_selection import Device
+from src.interfaces.campus_clone.domain.selection import SiteScope
+from src.interfaces.campus_clone.planning.addressing.placement.advisory import WanComparison
 from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, LabPreview, PreviewError
-from src.interfaces.campus_clone.planning.composition import AssignedTemplate
+from src.interfaces.campus_clone.planning.composition import AssignedTemplate, GatewayPairComposition
 from src.interfaces.campus_clone.planning.composition.networks import NetworkReport
 from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsSchema
+from src.interfaces.campus_clone.planning.routing.gateway.schema import FabricDocument
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows
 
 LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class DeviceRouting:
+    """Bind explicit device settings to the original source selection, not a template."""
+
+    site: SiteScope
+    gateways: tuple[Device, ...]
+
+    def parse(self, reply: object) -> RouterPair:
+        """Reject changed scope, order, or model before applying the lab map."""
+        if not isinstance(reply, dict) or set(reply) != {"ok", "complete", "org_id", "site_id", "routers"}:
+            raise ValueError("Invalid gateway evidence.")
+        CampusRows.bounded(reply)
+        if reply["ok"] is not True or reply["complete"] is not False:
+            raise ValueError("Invalid gateway report status.")
+        if (reply["org_id"], reply["site_id"]) != (self.site.org_id, self.site.site_id):
+            raise ValueError("The source site changed.")
+        pair = RouterPair.checked(reply["routers"], tuple(device.identifier for device in self.gateways))
+        for device, row in zip(self.gateways, pair.rows(), strict=True):
+            if device.model != row["model"]:
+                raise ValueError("The source gateway model changed.")
+        return pair
+
+    def lines(self, reply: object, preview: LabPreview) -> tuple[str, ...]:
+        """Use only the networks in this fabric and keep all device settings read-only."""
+        pair = self.parse(reply)
+        fabric = FabricDocument.parse(json.loads(preview.routing)["fabric"])
+        routing = GatewayPairComposition(preview.prefixes).device_routes(pair.rows(), fabric)
+        return (
+            "Device routing: two source gateways. Only explicit LAN BGP, BFD, and local routing policies appear.",
+            "The preview does not combine inherited settings or verify ports, other routes, or live peers.",
+            "No device will change.",
+            json.dumps(routing, indent=2, ensure_ascii=True, allow_nan=False),
+            *WanComparison.devices(routing),
+        )
 
 
 @dataclass(frozen=True, slots=True, repr=False)
