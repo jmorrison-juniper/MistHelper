@@ -47,7 +47,7 @@ Run `python MistHelper.py --menu 310` from the repository root.
 This command uses a private MSP login instead of the shared account.
 It ignores `--org`, `--site`, and `--device`. Neither test mode starts this preview.
 You can also select menu 310 in an existing session or run `python -m src.interfaces.campus_clone.cli`.
-For the browser procedure, see [Web Portal](wiki/Web-Portal.md#campus-fabric-address-preview).
+For the browser procedure, see [Campus fabric lab tools](wiki/Campus-Fabric-Preview.md).
 
 ### Compare devices
 
