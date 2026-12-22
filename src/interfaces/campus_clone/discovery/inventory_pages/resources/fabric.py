@@ -92,6 +92,64 @@ class SwitchRole:
         return f"{label}: role {self.role}, topology {self.topology}."
 
 
+class FabricEvidence:
+    """Check the private reply before either interface can use a site report."""
+
+    @staticmethod
+    def dependencies(
+        reply: dict[str, object], ids: set[str], switches: tuple[SwitchRole, ...], unmatched: int
+    ) -> FabricDependencies:
+        """Only a planning reply can have links after the scope check."""
+        if "dependencies" not in reply:
+            return FabricDependencies(())
+        roles = {
+            item.identifier: (item.topology, item.role)
+            for item in switches
+            if item.topology is not None and item.role is not None
+        }
+        return FabricDependencies.parse(reply["dependencies"], ids, roles, unmatched)
+
+    @staticmethod
+    def scope(reply: dict[str, object], site: str, planning: bool) -> None:
+        """Only an explicit planning request can receive site settings."""
+        fields = {"ok", "complete", "site_id", "topologies", "unmatched", "rows"}
+        if planning:
+            fields.update(("options", "dependencies"))
+        if set(reply) != fields or reply["ok"] is not True or reply["complete"] is not False:
+            raise ValueError("Invalid fabric evidence.")
+        if reply["site_id"] != site:
+            raise ValueError("Cannot verify the fabric scope.")
+
+    @staticmethod
+    def unmatched(unmatched: object, count: int, switches: tuple[SwitchRole, ...]) -> int:
+        """Do not accept more members than the validated site topologies can hold."""
+        if not isinstance(unmatched, int) or isinstance(unmatched, bool) or unmatched < 0:
+            raise ValueError("Invalid unmatched member count.")
+        if unmatched + sum(item.role is not None for item in switches) > count * MAX_SWITCHES:
+            raise ValueError("The member count exceeds the topology limit.")
+        return unmatched
+
+    @staticmethod
+    def topologies(values: object) -> set[str]:
+        """Reject duplicate or unbounded topology identifiers before matching members."""
+        if not isinstance(values, list) or len(values) > 5:
+            raise ValueError("Invalid site topology list.")
+        identifiers = {CampusRequest.identifier(value) for value in values}
+        if len(identifiers) != len(values):
+            raise ValueError("Duplicate site topology.")
+        return identifiers
+
+    @staticmethod
+    def decode(settings: bytes | None) -> dict[str, object]:
+        """Keep damaged private JSON out of the operator error and its exception context."""
+        if settings is not None:
+            try:
+                return EvpnOptionsSchema.validate(json.loads(settings), "options")
+            except (ValueError, RecursionError):
+                LOGGER.error("Cannot verify the saved site EVPN settings.")
+        raise PreviewError("Read both sites again. The EVPN settings are missing or invalid.")
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class FabricReport:
     """Compare the selected switches with lab members without assuming that roles are interchangeable."""
@@ -108,61 +166,23 @@ class FabricReport:
         cls, reply: dict[str, object], site: str, devices: tuple[Device, ...], planning: bool = False
     ) -> FabricReport:
         """Verify all switch IDs and models, including switches outside the selection."""
-        cls._scope(reply, site, planning)
+        FabricEvidence.scope(reply, site, planning)
         rows = CampusRows.bounded(reply)["rows"]
         expected = tuple(device for device in devices if device.device_type == "switch")
         if not isinstance(rows, list) or len(rows) != len(expected):
             raise ValueError("The switch count changed.")
-        ids = cls._topologies(reply["topologies"])
+        ids = FabricEvidence.topologies(reply["topologies"])
         switches = tuple(SwitchRole.parse(row, item, ids) for row, item in zip(rows, expected, strict=True))
         options = FabricSettings.parse(reply["options"], ids) if planning else ()
-        unmatched = cls._unmatched(reply["unmatched"], len(ids), switches)
-        dependencies = cls._dependencies(reply, ids, switches, unmatched)
-        return cls(len(ids), unmatched, switches, options, SourceEvidence.fingerprint(reply), dependencies)
-
-    @staticmethod
-    def _dependencies(
-        reply: dict[str, object], ids: set[str], switches: tuple[SwitchRole, ...], unmatched: int
-    ) -> FabricDependencies:
-        """Only a planning reply can have links after the scope check."""
-        if "dependencies" not in reply:
-            return FabricDependencies(())
-        roles = {
-            item.identifier: (item.topology, item.role)
-            for item in switches
-            if item.topology is not None and item.role is not None
-        }
-        return FabricDependencies.parse(reply["dependencies"], ids, roles, unmatched)
-
-    @staticmethod
-    def _scope(reply: dict[str, object], site: str, planning: bool) -> None:
-        """Only an explicit planning request can receive site settings."""
-        fields = {"ok", "complete", "site_id", "topologies", "unmatched", "rows"}
-        if planning:
-            fields.update(("options", "dependencies"))
-        if set(reply) != fields or reply["ok"] is not True or reply["complete"] is not False:
-            raise ValueError("Invalid fabric evidence.")
-        if reply["site_id"] != site:
-            raise ValueError("Cannot verify the fabric scope.")
-
-    @staticmethod
-    def _unmatched(unmatched: object, count: int, switches: tuple[SwitchRole, ...]) -> int:
-        """Do not accept more members than the validated site topologies can hold."""
-        if not isinstance(unmatched, int) or isinstance(unmatched, bool) or unmatched < 0:
-            raise ValueError("Invalid unmatched member count.")
-        if unmatched + sum(item.role is not None for item in switches) > count * MAX_SWITCHES:
-            raise ValueError("The member count exceeds the topology limit.")
-        return unmatched
-
-    @staticmethod
-    def _topologies(values: object) -> set[str]:
-        """Reject duplicate or unbounded topology identifiers before matching members."""
-        if not isinstance(values, list) or len(values) > 5:
-            raise ValueError("Invalid site topology list.")
-        identifiers = {CampusRequest.identifier(value) for value in values}
-        if len(identifiers) != len(values):
-            raise ValueError("Duplicate site topology.")
-        return identifiers
+        unmatched = FabricEvidence.unmatched(reply["unmatched"], len(ids), switches)
+        return cls(
+            len(ids),
+            unmatched,
+            switches,
+            options,
+            SourceEvidence.fingerprint(reply),
+            FabricEvidence.dependencies(reply, ids, switches, unmatched),
+        )
 
     def lines(self, side: str, selected: set[str] | None = None) -> tuple[str, ...]:
         """Show site totals separately from the selected switch roles."""
@@ -221,34 +241,28 @@ class FabricSettings:
             raise PreviewError("Select switches from one source site topology.")
         return topology
 
-    @staticmethod
-    def _decode(settings: bytes | None) -> dict[str, object]:
-        """Keep damaged private JSON out of the operator error and its exception context."""
-        if settings is not None:
-            try:
-                return EvpnOptionsSchema.validate(json.loads(settings), "options")
-            except (ValueError, RecursionError):
-                LOGGER.error("Cannot verify the saved site EVPN settings.")
-        raise PreviewError("Read both sites again. The EVPN settings are missing or invalid.")
-
     def preview(
         self, selected: tuple[Device, ...], networks: tuple[NetworkReport, NetworkReport], pool: FabricPool
     ) -> tuple[LabPreview, tuple[str, ...]]:
         """Keep the address map separate from the display text for a later comparison."""
         topology = self.selected_topology(selected)
-        options = self._decode(dict(self.source.options).get(topology))
+        options = FabricEvidence.decode(dict(self.source.options).get(topology))
         excluded = set(self.template_prefixes.union(self.management_prefixes))
         for _, settings in self.lab.options:
-            excluded.update(EvpnOptionsSchema.protected_prefixes(self._decode(settings)))
+            excluded.update(EvpnOptionsSchema.protected_prefixes(FabricEvidence.decode(settings)))
         try:
             result = pool.translate(options, networks, excluded, self.templates)
         except PreviewError:
             raise
         except ValueError:
             raise PreviewError("Check the lab pool, source address ranges, and network dependencies.") from None
-        return result, (
+        return result, self._lines(topology, {item.identifier for item in selected}, pool, result)
+
+    def _lines(self, topology: str, selected: set[str], pool: FabricPool, result: LabPreview) -> tuple[str, ...]:
+        """Report the proposed map and its scope without granting permission to write."""
+        return (
             f"Address preview for source topology {topology}. No write is available.",
-            *self.source.dependencies.lines(topology, {item.identifier for item in selected}),
+            *self.source.dependencies.lines(topology, selected),
             f"Lab pool: {pool.pool}. Operator protections: {pool.protected}.",
             f"Distinct lab switch and gateway template prefixes checked: {len(self.template_prefixes)}.",
             f"Lab device interface and static route prefixes checked: {len(self.management_prefixes)}.",

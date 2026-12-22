@@ -146,8 +146,12 @@ The gateway value class no longer defines its own name validation methods.
 The `planning/routing/network_source.py` module projects a supported organization network record into
 preview fields. It receives the field validator from the caller and rejects unsupported fields.
 The projection does not prove inventory completeness or authorize writes.
-The `discovery/inventory_pages/resources/network.py` module reads bounded organization network pages through
+The `discovery/inventory_pages/resources/network` package reads bounded organization network pages through
 injected read and projection functions. It reports records that the projector cannot support.
+T037 separates page checks from the records for one discovery. The reader and its logger keep the original module name.
+`PagingMetadata`, `ProjectedNetwork`, and `NetworkInventoryResult` use the `network.schema` module in that package.
+Separate types check address inputs, site responses, template identifiers, device counts, topology membership, and fabric reports.
+Each discovery starts with empty record collections. Never retain a prior site's accepted or blocked records.
 It rejects missing or inconsistent pagination evidence and never follows a server-supplied URL.
 The `discovery/inventory_pages/composition.py` module connects the reader to the Mist SDK
 `listOrgNetworks` GET and the network projector. The operator worker checks access before each page.

@@ -36,9 +36,7 @@ class MspOrgResponseValidator:
         """Return the organization records. Raise MspOrgDiscoveryError for any missing or malformed evidence."""
         LOGGER.info("Validating the MSP organization list response")  # Log before the checks run
         self._status.require_success_status(response)  # Reject every status other than HTTP 200
-        entries = self._shape.require_entry_list(getattr(response, "data", None))  # Reject a body that is not a list
-        records = self._parse_entries(entries, msp_id)  # Convert each entry into a checked record
-        self._uniqueness.require_unique_ids(records)  # Reject a repeated organization ID
+        records = self._parse_entries(getattr(response, "data", None), msp_id)
         LOGGER.debug("Validated %d organization entries", len(records))  # Log the count of accepted entries
         return records
 
@@ -46,12 +44,12 @@ class MspOrgResponseValidator:
         """Reject an organization ID that appears in more than one page."""
         self._uniqueness.require_unique_ids(records)  # Reject duplicate IDs across the completed walk
 
-    def _parse_entries(self, entries: list[object], msp_id: str) -> tuple[MspOrgRecord, ...]:
+    def _parse_entries(self, data: object, msp_id: str) -> tuple[MspOrgRecord, ...]:
         """Convert every entry in order. Stop at the first malformed entry."""
-        records: list[MspOrgRecord] = []  # Collect the accepted records in response order
-        for position, entry in enumerate(entries, start=1):  # Number entries from one for operator messages
-            records.append(self._parse_entry(entry, msp_id, position))  # Validate and convert one entry
-        return tuple(records)
+        entries = self._shape.require_entry_list(data)
+        records = tuple(self._parse_entry(entry, msp_id, position) for position, entry in enumerate(entries, 1))
+        self._uniqueness.require_unique_ids(records)
+        return records
 
     def _parse_entry(self, entry: object, msp_id: str, position: int) -> MspOrgRecord:
         """Validate one organization object and return its record."""
@@ -59,5 +57,9 @@ class MspOrgResponseValidator:
         org_id = self._fields.require_uuid(f"organization entry {position} id", entry_map.get("id"))  # Identify the org
         name = self._fields.require_text(f"organization entry {position} name", entry_map.get("name"))  # Name required
         reported = self._entries.check_msp_owner(entry_map, msp_id, position)  # Fail closed on a different MSP owner
-        groups = self._entries.read_orggroup_ids(entry_map, position)  # Keep group metadata only when reported
-        return MspOrgRecord(org_id=org_id, name=name, msp_id_reported=reported, orggroup_ids=groups)
+        return MspOrgRecord(
+            org_id=org_id,
+            name=name,
+            msp_id_reported=reported,
+            orggroup_ids=self._entries.read_orggroup_ids(entry_map, position),
+        )

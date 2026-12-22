@@ -24,7 +24,7 @@ from src.interfaces.campus_clone.discovery.site.template_references import (
 )
 from src.interfaces.campus_clone.domain.plan.source import SourceEvidence
 from src.interfaces.campus_clone.domain.selection import SiteScope
-from src.interfaces.campus_clone.planning.addressing.placement.preview import LabPreview
+from src.interfaces.campus_clone.planning.addressing.placement.preview import LabInputs, LabPreview
 from src.interfaces.campus_clone.planning.composition.names import TemplateNames
 from src.interfaces.campus_clone.planning.composition.templates import TemplateFields, TemplateSubnets
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields
@@ -107,7 +107,7 @@ class SourceTemplate:
     def validate_inputs(inputs: Allocation) -> None:
         """Reject invalid manual ranges and lab protections before any cloud request."""
         if inputs.sources == "auto":
-            LabPreview.pool_inputs(inputs.pool, inputs.protected)
+            LabInputs.pool_inputs(inputs.pool, inputs.protected)
         else:
             LabNetworks.preview(inputs)
 

@@ -79,12 +79,15 @@ class DerivedTemplateDiscovery:
 
     def read(self, site_id: str, org_id: str) -> DerivedTemplateInventory:
         """Return validated identifiers without proving site ownership or completeness."""
-        site_id = self._uuid(site_id)
-        org_id = self._uuid(org_id)
-        gateways = self._read_one("gateway", self._gateway, site_id, org_id)
-        networks = self._read_one("network", self._network, site_id, org_id)
-        sites = self._read_one("site", self._site, site_id, org_id)
-        return DerivedTemplateInventory(site_id, org_id, gateways, networks, sites)
+        site_id = TemplateIdentifiers.require(site_id)
+        org_id = TemplateIdentifiers.require(org_id)
+        return DerivedTemplateInventory(
+            site_id,
+            org_id,
+            self._read_one("gateway", self._gateway, site_id, org_id),
+            self._read_one("network", self._network, site_id, org_id),
+            self._read_one("site", self._site, site_id, org_id),
+        )
 
     def _read_one(self, kind: str, lookup: Callable[[str], object], site_id: str, org_id: str) -> tuple[str, ...]:
         """Reject failed, partial, malformed, or foreign-organization responses."""
@@ -102,8 +105,8 @@ class DerivedTemplateDiscovery:
         self.LOGGER.debug("Read %d derived %s template identifiers", len(identifiers), kind)
         return identifiers
 
-    @classmethod
-    def validate_response(cls, response: object, site_id: str, org_id: str) -> tuple[str, ...]:
+    @staticmethod
+    def validate_response(response: object, site_id: str, org_id: str) -> tuple[str, ...]:
         """Validate one SDK response without making another request or returning configuration."""
         status = getattr(response, "status_code", None)
         if isinstance(status, bool) or not isinstance(status, int) or status != 200:
@@ -112,23 +115,28 @@ class DerivedTemplateDiscovery:
             raise DerivedTemplateError("The proxy could not verify the derived template response")
         if getattr(response, "next", None) not in (None, ""):
             raise DerivedTemplateError("Derived template response has an unsupported next page")
-        identifiers = cls._records(getattr(response, "data", None), cls._uuid(org_id), cls._uuid(site_id))
+        identifiers = TemplateIdentifiers.records(getattr(response, "data", None), org_id, site_id)
         DerivedTemplatePage.require_single(response, len(identifiers))
         return identifiers
 
+
+class TemplateIdentifiers:
+    """Check the scope and unique identifiers without retaining template settings."""
+
     @classmethod
-    def _records(cls, data: object, org_id: str, site_id: str) -> tuple[str, ...]:
+    def records(cls, data: object, org_id: str, site_id: str) -> tuple[str, ...]:
         """Check each bounded record and discard all configuration fields."""
+        org_id, site_id = cls.require(org_id), cls.require(site_id)
         if not isinstance(data, list) or len(data) > 2000:
             raise DerivedTemplateError("Derived template response must be a bounded list")
         identifiers: list[str] = []
         seen: set[str] = set()
         for item in data:
-            if not isinstance(item, dict) or "error" in item or cls._uuid(item.get("org_id")) != org_id:
+            if not isinstance(item, dict) or "error" in item or cls.require(item.get("org_id")) != org_id:
                 raise DerivedTemplateError("Derived template organization does not match")
-            if "site_id" in item and cls._uuid(item["site_id"]) != site_id:
+            if "site_id" in item and cls.require(item["site_id"]) != site_id:
                 raise DerivedTemplateError("Derived template site does not match")
-            identifier = cls._uuid(item.get("id"))
+            identifier = cls.require(item.get("id"))
             if identifier in seen:
                 raise DerivedTemplateError("Derived template response contains a duplicate ID")
             identifiers.append(identifier)
@@ -136,7 +144,7 @@ class DerivedTemplateDiscovery:
         return tuple(identifiers)
 
     @staticmethod
-    def _uuid(value: object) -> str:
+    def require(value: object) -> str:
         """Require a canonical UUID before use in a path or comparison."""
         if not isinstance(value, str):
             raise DerivedTemplateError("A template scope or identifier is not a canonical UUID")

@@ -117,13 +117,14 @@ class EvpnTopologyDiscovery:
         page_number: int,
     ) -> tuple[EvpnTopologySummary, ...]:
         """Request one list page and validate it before the caller uses any value from it."""
-        LOGGER.info("Requesting EVPN topology list page %d for organization %s", page_number, request.org_id)
-        page_size = request.bounds.page_size  # Page size comes from the validated request
+        LOGGER.info("Requesting EVPN topology list page %d.", page_number)
         response = self._run_read(
             "listOrgEvpnTopologies",
-            lambda: self._list_function(mist_session, request.org_id, request.for_site, page_size, page_number),
+            lambda: self._list_function(
+                mist_session, request.org_id, request.for_site, request.bounds.page_size, page_number
+            ),
         )  # Send one list request in the SDK's positional order: session, organization, scope, limit, page
-        summaries = self._validate_list_page(response, request.org_id, page_number, page_size)  # Check first
+        summaries = self._validate_list_page(response, request.org_id, page_number, request.bounds.page_size)
         LOGGER.debug("EVPN topology list page %d validated with %d entries", page_number, len(summaries))
         return summaries
 

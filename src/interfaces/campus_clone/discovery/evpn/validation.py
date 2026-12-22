@@ -114,13 +114,13 @@ class TopologyListValidator:
                 f"page {page_number} holds {len(entries)} entries, above the requested page size of {page_size}"
             )
         summaries = tuple(
-            self._parse_entry(entry, org_id, position) for position, entry in enumerate(entries, start=1)
+            self.parse_entry(entry, org_id, position) for position, entry in enumerate(entries, start=1)
         )  # Convert each entry in order and stop at the first invalid one
         LOGGER.debug("Validated %d EVPN topology entries on page %d", len(summaries), page_number)  # Log the count
         return summaries
 
     @staticmethod
-    def _parse_entry(entry: object, org_id: str, position: int) -> EvpnTopologySummary:
+    def parse_entry(entry: object, org_id: str, position: int) -> EvpnTopologySummary:
         """Validate one list entry and return its summary."""
         if not isinstance(entry, Mapping) or "error" in entry:  # An error row cannot prove site ownership.
             raise EvpnDiscoveryError(f"topology entry {position} must be an object")
@@ -148,13 +148,13 @@ class TopologyDetailValidator:
         returned_id = IdentifierRules.require_uuid("topology id", body.get("id"))  # Read the identifier that came back
         if returned_id.lower() != scope.topology_id.lower():  # The body must describe the topology that was requested
             raise EvpnDiscoveryError("response names a different EVPN topology than the one requested")
-        self._require_scope_flag(body.get("for_site"), scope)  # An optional flag must agree with the scope
+        site = self.validate_scope(body, scope)
         detail = EvpnTopologyDetail(
             topology_id=returned_id,  # Identifier that matched the request
             org_id=FieldRules.require_same_org("org_id", body.get("org_id"), scope.org_id),  # Organization must match
             name=FieldRules.optional_text("topology name", body.get("name")),  # Keep a name when given
-            site_id=self._require_site_match(body.get("site_id"), scope),  # Site must match the scope
-            switches=self._parse_switches(body.get("switches")),  # Switch members are required
+            site_id=site,
+            switches=TopologyMembers.parse(body.get("switches")),  # Switch members are required
             options=(
                 self._project_options(body["evpn_options"])
                 if "evpn_options" in body
@@ -163,6 +163,12 @@ class TopologyDetailValidator:
         )
         LOGGER.debug("Validated EVPN topology detail with %d switch members", len(detail.switches))  # Log the count
         return detail
+
+    @classmethod
+    def validate_scope(cls, body: Mapping[str, object], scope: EvpnTopologyScope) -> str | None:
+        """Check the site identifier and scope flag together before reading switches."""
+        cls._require_scope_flag(body.get("for_site"), scope)
+        return cls._require_site_match(body.get("site_id"), scope)
 
     @staticmethod
     def _require_scope_flag(value: object, scope: EvpnTopologyScope) -> None:
@@ -186,15 +192,19 @@ class TopologyDetailValidator:
             raise EvpnDiscoveryError("response names a different site than the requested scope")
         return returned_site
 
+
+class TopologyMembers:
+    """Validate the bounded member list independently of the topology owner."""
+
     @classmethod
-    def _parse_switches(cls, value: object) -> tuple[EvpnSwitchMember, ...]:
+    def parse(cls, value: object) -> tuple[EvpnSwitchMember, ...]:
         """Return the switch members. Reject a missing list, an excess count, or a repeated MAC address."""
         if not isinstance(value, list):  # The switch list is required, so a missing list is an error
             raise EvpnDiscoveryError("topology switches must be a list")
         if len(value) > MAX_SWITCHES:  # Reject an excess count instead of truncating the list
             raise EvpnDiscoveryError(f"topology holds more than {MAX_SWITCHES} switch members")
         members = tuple(
-            cls._parse_switch(entry, position) for position, entry in enumerate(value, start=1)
+            cls.parse_member(entry, position) for position, entry in enumerate(value, start=1)
         )  # Convert each switch in order and stop at the first invalid one
         macs = [member.mac for member in members]  # Collect the normalized MAC addresses
         if len(set(macs)) != len(macs):  # Two members with one MAC address would be ambiguous
@@ -202,7 +212,7 @@ class TopologyDetailValidator:
         return members
 
     @staticmethod
-    def _parse_switch(entry: object, position: int) -> EvpnSwitchMember:
+    def parse_member(entry: object, position: int) -> EvpnSwitchMember:
         """Validate one switch member. Switch configuration is not copied into the record."""
         if not isinstance(entry, Mapping) or "error" in entry:  # Refuse partial member settings.
             raise EvpnDiscoveryError(f"switch member {position} must be an object")

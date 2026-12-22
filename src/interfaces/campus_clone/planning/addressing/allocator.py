@@ -50,9 +50,8 @@ class LabAddressAllocator:
             raise AddressPlanningError("Request must be a LabAddressRequest")
         inputs = self._input_source.build(request)
         logger.info("Planning lab candidate from %d protected prefixes", len(inputs.protected))
-        candidate = self._placer.place(inputs)
         result = LabAddressCandidate(
-            prefix=str(candidate),
+            prefix=str(self._placer.place(inputs)),
             source_prefix=inputs.source_prefix,
             pool_prefix=inputs.pool_prefix,
             collision_domain=inputs.collision_domain,

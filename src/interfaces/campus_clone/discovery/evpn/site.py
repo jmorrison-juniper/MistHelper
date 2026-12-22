@@ -57,6 +57,17 @@ class SwitchIndex(ConfigurationPage):
         LOGGER.debug("Resolved link evidence for %d topologies.", len(groups))
         return groups
 
+    def rows(self, inventory: DeviceInventoryResult, roles: dict[str, tuple[str, str]]) -> list[dict[str, str | None]]:
+        """Keep the switch order from inventory, including switches with no role."""
+        matches = self.match(roles)
+        rows = []
+        for switch in inventory.devices:
+            if switch.device_type != "switch":
+                continue
+            topology, role = matches.get(switch.device_id.lower(), (None, None))
+            rows.append({"id": switch.device_id.lower(), "model": switch.model, "topology_id": topology, "role": role})
+        return rows
+
 
 @dataclass(frozen=True, slots=True, repr=False)
 class SiteFabric:
@@ -113,13 +124,7 @@ class SiteFabric:
             for detail in self.details
             for member in detail.switches
         }
-        matches = index.match(roles)
-        rows = []
-        for switch in inventory.devices:
-            if switch.device_type != "switch":
-                continue
-            topology, role = matches.get(switch.device_id.lower(), (None, None))
-            rows.append({"id": switch.device_id.lower(), "model": switch.model, "topology_id": topology, "role": role})
+        rows = index.rows(inventory, roles)
         LOGGER.debug("Checked %d switches. Unmatched members: %d.", len(rows), len(roles))
         return {
             "ok": True,

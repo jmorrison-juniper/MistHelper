@@ -65,10 +65,8 @@ class SiteOwnershipVerifier:
             raise SiteOwnershipError(f"{label} must be a canonical UUID")
         return str(parsed)
 
-    def verify(self, site_id: str, org_id: str) -> VerifiedSite:
-        """Read a site and reject a missing or mismatched organization identifier."""
-        site_id = self._require_id(site_id, "Site ID")
-        org_id = self._require_id(org_id, "Organization ID")
+    def _read(self, site_id: str) -> dict[str, object]:
+        """Keep transport failures separate from site ownership checks."""
         self.LOGGER.info("Reading the selected site to verify its organization")
         try:
             response = self._lookup(site_id)
@@ -86,6 +84,14 @@ class SiteOwnershipVerifier:
             raise SiteOwnershipError("The selected site response must be an object")
         if data.get("error"):
             raise SiteOwnershipError("The selected site response reports an error")
+        self.LOGGER.debug("Received a site record for the ownership check.")
+        return data
+
+    def verify(self, site_id: str, org_id: str) -> VerifiedSite:
+        """Read a site and reject a missing or mismatched organization identifier."""
+        site_id = self._require_id(site_id, "Site ID")
+        org_id = self._require_id(org_id, "Organization ID")
+        data = self._read(site_id)
         actual_site = self._require_id(data.get("id"), "Response site ID")
         actual_org = self._require_id(data.get("org_id"), "Response organization ID")
         if actual_site != site_id or actual_org != org_id:

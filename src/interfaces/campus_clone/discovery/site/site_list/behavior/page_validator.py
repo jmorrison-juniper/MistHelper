@@ -10,7 +10,7 @@ from src.interfaces.campus_clone.discovery.site.site_list.schema.page_protocols 
     ResponseStatusCheck,
 )
 from src.interfaces.campus_clone.discovery.site.site_list.schema.read_protocols import FieldCheck
-from src.interfaces.campus_clone.discovery.site.site_list.schema.records import PageResult, SiteRecord
+from src.interfaces.campus_clone.discovery.site.site_list.schema.records import PageMetadata, PageResult, SiteRecord
 
 LOGGER = logging.getLogger(__name__)
 
@@ -34,16 +34,25 @@ class SiteResponseValidator:
     def validate_page(self, response: object, org_id: str, page_number: int, page_size: int) -> PageResult:
         """Return the validated page. Raise SiteDiscoveryError for any missing or inconsistent evidence."""
         LOGGER.info("Validating site page %d.", page_number)
+        metadata, entries = self._page(response, page_number, page_size)
+        self._shape.require_entry_count(metadata, page_number, page_size, len(entries))
+        return self._records(metadata, entries, org_id)
+
+    def _records(self, metadata: PageMetadata, entries: list[object], org_id: str) -> PageResult:
+        """Release site records only after the full page passes ownership checks."""
+        records = tuple(
+            self._parse_entry(entry, org_id, position) for position, entry in enumerate(entries, start=1)
+        )  # Convert each entry in order, stopping at the first malformed one
+        LOGGER.debug("Validated %d site entries on page %d", len(records), metadata.page)
+        return PageResult(metadata=metadata, records=records)
+
+    def _page(self, response: object, page_number: int, page_size: int) -> tuple[PageMetadata, list[object]]:
+        """Verify status and page boundaries before parsing the site entries."""
         self._status.require_success(response)  # Reject every status other than HTTP 200
         metadata = self._headers.read_metadata(response)  # Read the paging headers, failing closed when missing
         self._shape.require_requested_paging(metadata, page_number, page_size)  # Reject a page or size that differs
         entries = self._shape.require_entry_list(getattr(response, "data", None))  # Reject a body that is not a list
-        self._shape.require_entry_count(metadata, page_number, page_size, len(entries))  # Reject a short or long page
-        records = tuple(
-            self._parse_entry(entry, org_id, position) for position, entry in enumerate(entries, start=1)
-        )  # Convert each entry in order, stopping at the first malformed one
-        LOGGER.debug("Validated %d site entries on page %d", len(records), page_number)  # Log the accepted count
-        return PageResult(metadata=metadata, records=records)
+        return metadata, entries
 
     def _parse_entry(self, entry: object, org_id: str, position: int) -> SiteRecord:
         """Validate one site object and return its record."""

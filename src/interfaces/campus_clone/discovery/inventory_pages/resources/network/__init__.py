@@ -5,59 +5,17 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Literal, Protocol
 from uuid import UUID
 
 import requests
+
+from .schema import NetworkInventoryResult, PagingMetadata, ProjectedNetwork
 
 LOGGER = logging.getLogger(__name__)
 
 
 class NetworkInventoryError(ValueError):
     """Report invalid network inventory without exposing response content."""
-
-
-class PagingMetadata(Protocol):
-    """Describe the validated paging headers supplied by the caller."""
-
-    @property
-    def total(self) -> int:
-        """Return the advertised record count."""
-
-    @property
-    def limit(self) -> int:
-        """Return the applied page size."""
-
-    @property
-    def page(self) -> int:
-        """Return the page number."""
-
-
-class ProjectedNetwork(Protocol):
-    """Describe the source identity supplied by the projection."""
-
-    @property
-    def org_id(self) -> str:
-        """Return the source organization identifier."""
-
-    @property
-    def resource_id(self) -> str:
-        """Return the source network identifier."""
-
-    def configuration(self) -> dict[str, object]:
-        """Return the supported configuration for a read-only preview."""
-
-
-@dataclass(frozen=True)
-class NetworkInventoryResult:
-    """Hold supported and blocked records without claiming a complete snapshot."""
-
-    org_id: str = field(repr=False)
-    networks: tuple[ProjectedNetwork, ...] = field(repr=False)
-    blocked_network_ids: tuple[str, ...] = field(repr=False)
-    page_count: int
-    complete: Literal[False] = field(default=False, init=False)
-    write_authorized: Literal[False] = field(default=False, init=False)
 
 
 class NetworkInventory:
@@ -70,39 +28,51 @@ class NetworkInventory:
         read_headers: Callable[[object], PagingMetadata],
     ) -> None:
         """Store the independent read, projection, and header validation functions."""
-        self._read_page = read_page
+        self._pages = NetworkPages(read_page, read_headers)
         self._project = project
-        self._read_headers = read_headers
 
     def discover(
         self, org_id: str, page_size: int = 100, max_pages: int = 20, max_networks: int = 2000
     ) -> NetworkInventoryResult:
         """Return all checked pages and identify records that cannot enter a preview."""
-        org_id = self._uuid(org_id)
-        self._bounds(page_size, max_pages, max_networks)
+        org_id = NetworkRecords.identifier(org_id)
+        self.validate_bounds(page_size, max_pages, max_networks)
         LOGGER.info("Reading network inventory for one organization")
-        supported: list[ProjectedNetwork] = []
-        blocked: list[str] = []
-        seen: set[str] = set()
+        records = NetworkRecords(org_id, self._project)
         total: int | None = None
         for number in range(1, max_pages + 1):
-            entries, advertised, has_next = self._page(org_id, page_size, number)
+            entries, advertised, has_next = self._pages.read(org_id, page_size, number)
             if total is not None and total != advertised:
                 raise NetworkInventoryError("Network page totals changed")
             total = advertised
             if total > max_networks or (total + page_size - 1) // page_size > max_pages:
                 raise NetworkInventoryError("The network inventory exceeds its bounds")
-            self._collect(entries, org_id, seen, supported, blocked)
+            records.collect(entries)
             if not has_next:
-                LOGGER.debug("Read %d network records across %d pages", len(seen), number)
-                return NetworkInventoryResult(org_id, tuple(supported), tuple(blocked), number)
+                LOGGER.debug("Read %d network records across %d pages", len(records.seen), number)
+                return NetworkInventoryResult(org_id, tuple(records.supported), tuple(records.blocked), number)
         raise NetworkInventoryError("The network inventory exceeds its page bound")
 
-    def _page(self, org_id: str, size: int, number: int) -> tuple[list[object], int, bool]:
+    @staticmethod
+    def validate_bounds(size: int, pages: int, networks: int) -> None:
+        """Reject invalid or excessive request limits before the first read."""
+        for value, maximum in ((size, 1000), (pages, 100), (networks, 10000)):
+            if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= maximum:
+                raise NetworkInventoryError("A network inventory bound is invalid")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class NetworkPages:
+    """Validate one requested page before the inventory uses its rows."""
+
+    _read_page: Callable[[str, int, int], object]
+    _read_headers: Callable[[object], PagingMetadata]
+
+    def read(self, org_id: str, size: int, number: int) -> tuple[list[object], int, bool]:
         """Read one page and reject inconsistent pagination before using its records."""
         response = self._request(org_id, size, number)
         status = getattr(response, "status_code", None)
-        if type(status) is not int:
+        if not isinstance(status, int) or isinstance(status, bool):
             raise NetworkInventoryError("The network page has no valid HTTP status")
         if status != 200:
             raise NetworkInventoryError(f"The network page request failed with HTTP {status}")
@@ -153,61 +123,66 @@ class NetworkInventory:
             metadata = self._read_headers(response)
         except ValueError:
             LOGGER.error("Network page metadata failed validation")
-        if metadata is None or any(type(value) is not int for value in (metadata.total, metadata.limit, metadata.page)):
+        if metadata is None:
+            raise NetworkInventoryError("The network page metadata is invalid")
+        values = (metadata.total, metadata.limit, metadata.page)
+        if any(not isinstance(value, int) or isinstance(value, bool) for value in values):
             raise NetworkInventoryError("The network page metadata is invalid")
         if metadata.total < 0:
             raise NetworkInventoryError("The network page total is invalid")
         return metadata
 
-    def _collect(
-        self,
-        entries: list[object],
-        org_id: str,
-        seen: set[str],
-        supported: list[ProjectedNetwork],
-        blocked: list[str],
-    ) -> None:
+
+@dataclass(slots=True, repr=False)
+class NetworkRecords:
+    """Keep accepted and rejected records local to one inventory read."""
+
+    org_id: str
+    _project: Callable[[object, str], ProjectedNetwork]
+    seen: set[str] = field(default_factory=set, init=False)
+    supported: list[ProjectedNetwork] = field(default_factory=list, init=False)
+    blocked: list[str] = field(default_factory=list, init=False)
+
+    def collect(self, entries: list[object]) -> None:
         """Check each source identity and report records the projector cannot support."""
+        LOGGER.info("Checking network record identities and settings.")
         for entry in entries:
             if not isinstance(entry, dict):
                 raise NetworkInventoryError("A network record must be an object")
-            identifier = self._uuid(entry.get("id"))
-            if self._uuid(entry.get("org_id")) != org_id or identifier in seen:
+            identifier = self.identifier(entry.get("id"))
+            if self.identifier(entry.get("org_id")) != self.org_id or identifier in self.seen:
                 raise NetworkInventoryError("A network record has a foreign or repeated identity")
-            seen.add(identifier)
-            projected = self._projection(entry, org_id)
+            self.seen.add(identifier)
+            projected = self._projection(entry)
             if projected is None:
-                blocked.append(identifier)
-            elif self._uuid(projected.resource_id) != identifier or self._uuid(projected.org_id) != org_id:
+                self.blocked.append(identifier)
+            elif (self.identifier(projected.resource_id), self.identifier(projected.org_id)) != (
+                identifier,
+                self.org_id,
+            ):
                 raise NetworkInventoryError("The network projection changed its identity")
             else:
-                supported.append(projected)
+                self.supported.append(projected)
+        LOGGER.debug("Checked %d network records. Blocked %d.", len(self.seen), len(self.blocked))
 
-    def _projection(self, entry: object, org_id: str) -> ProjectedNetwork | None:
+    def _projection(self, entry: object) -> ProjectedNetwork | None:
         """Return a projection or mark a rejected record without exposing its contents."""
         try:
-            return self._project(entry, org_id)
+            return self._project(entry, self.org_id)
         except ValueError:
             LOGGER.error("A network record cannot enter the preview")
         return None
 
     @staticmethod
-    def _uuid(value: object) -> str:
+    def identifier(value: object) -> str:
         """Require a canonical UUID before a request or record is accepted."""
         if not isinstance(value, str):
             raise NetworkInventoryError("A network identifier is invalid")
-        parsed = None
         try:
-            parsed = UUID(value)
+            canonical = str(UUID(value))
         except ValueError:
-            parsed = None
-        if parsed is None or str(parsed) != value.lower():
-            raise NetworkInventoryError("A network identifier is invalid")
-        return str(parsed)
-
-    @staticmethod
-    def _bounds(size: int, pages: int, networks: int) -> None:
-        """Reject invalid or excessive request limits before the first read."""
-        for value, maximum in ((size, 1000), (pages, 100), (networks, 10000)):
-            if type(value) is not int or not 1 <= value <= maximum:
-                raise NetworkInventoryError("A network inventory bound is invalid")
+            LOGGER.error("A network identifier failed validation.")
+        else:
+            if canonical == value.lower():
+                return canonical
+        raise NetworkInventoryError("A network identifier is invalid")

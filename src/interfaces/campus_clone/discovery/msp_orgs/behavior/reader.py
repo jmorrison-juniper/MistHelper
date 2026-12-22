@@ -43,14 +43,14 @@ class MspOrgDiscovery:
         """Return the organizations for one MSP. Raise MspOrgDiscoveryError for any failure."""
         checked_msp_id = self._fields.require_uuid("msp_id", msp_id)  # Reject a bad MSP ID before any request
         LOGGER.info("Requesting organizations for the selected MSP.")
-        response = self._call_list_function(mist_session, checked_msp_id)  # Make the first read request
-        records = self._read_pages(mist_session, checked_msp_id, response)  # Discard partial results on failure
+        records = self._read_pages(mist_session, checked_msp_id)
         LOGGER.debug("Discovered %d organization records.", len(records))
         return MspOrgDiscoveryResult(msp_id=checked_msp_id, orgs=records)
 
-    def _read_pages(self, session: object, msp_id: str, response: object) -> tuple[MspOrgRecord, ...]:
+    def _read_pages(self, session: object, msp_id: str) -> tuple[MspOrgRecord, ...]:
         """Collect all validated pages, then reject identifiers repeated across pages."""
         state = MspPagingState(msp_id)  # Keep request state local to this discovery.
+        response = self._call_list_function(session, msp_id)
         records: list[MspOrgRecord] = []  # Do not publish rows until the entire walk passes.
         while True:
             page = self._validator.validate(response, msp_id)  # Validate status and every record.

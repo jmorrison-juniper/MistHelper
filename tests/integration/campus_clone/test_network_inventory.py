@@ -37,6 +37,24 @@ def record(identifier: str, **fields: object) -> dict[str, object]:
     return {"id": identifier, "org_id": ORG, "name": "users", **fields}
 
 
+def test_reused_reader_discards_incomplete_inventory() -> None:
+    """A failed second page must not leave accepted or blocked records in the next read."""
+    read = Mock(
+        side_effect=[
+            page([record(FIRST), record(SECOND, hosts={"private": PRIVATE})], 3, 1, 2),
+            page([], 3, 2, 2, status=500),
+            page([record(SECOND, subnet="10.0.0.0/24")], 1, 1, 2),
+        ]
+    )
+    projector = NetworkSourceProjector(NetworkFields.validate)
+    reader = NetworkInventory(read, projector.project, HeaderRules.read_metadata)
+    with pytest.raises(NetworkInventoryError, match="HTTP 500"):
+        reader.discover(ORG, 2, 2, 3)
+    result = reader.discover(ORG, 2, 2, 3)
+    assert [item.resource_id for item in result.networks] == [SECOND]
+    assert result.blocked_network_ids == () and result.page_count == 1
+
+
 def test_discovery_reports_unsupported_network_and_continues() -> None:
     """Keep supported networks and explicitly report unsupported records."""
     read = Mock(

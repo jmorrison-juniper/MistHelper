@@ -107,13 +107,10 @@ class CandidateVerifier:
     @staticmethod
     def _require_inside_pool(inputs: PlanningInputs, candidate: NetworkType) -> None:
         """Raise when the candidate leaves the pool or changes the IP family."""
-        candidate_low = int(candidate.network_address)
-        candidate_high = int(candidate.broadcast_address)
-        pool_low = int(inputs.pool_network.network_address)
-        pool_high = int(inputs.pool_network.broadcast_address)
-        same_version = candidate.version == inputs.pool_network.version
-        inside_range = pool_low <= candidate_low and candidate_high <= pool_high
-        if not (same_version and inside_range):  # Fail closed if the candidate escapes the pool
+        pool = inputs.pool_network
+        lower_bound = int(pool.network_address) <= int(candidate.network_address)
+        upper_bound = int(candidate.broadcast_address) <= int(pool.broadcast_address)
+        if candidate.version != pool.version or not (lower_bound and upper_bound):
             raise AddressPlanningError("Internal check failed: candidate is outside the pool")
 
     @staticmethod
@@ -121,12 +118,7 @@ class CandidateVerifier:
         """Return True when the protected prefix blocks the candidate in the same routing scope."""
         same_scope = scoped.collision_domain == inputs.collision_domain
         same_family = scoped.network.version == candidate.version
-        protected_low = int(scoped.network.network_address)
-        protected_high = int(scoped.network.broadcast_address)
-        candidate_low = int(candidate.network_address)
-        candidate_high = int(candidate.broadcast_address)
-        overlaps = candidate_low <= protected_high and protected_low <= candidate_high
-        return same_scope and same_family and overlaps
+        return same_scope and same_family and candidate.overlaps(scoped.network)
 
 
 class SlotPlacer:

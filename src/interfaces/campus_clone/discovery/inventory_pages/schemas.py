@@ -62,11 +62,11 @@ class InventoryPage:
         FieldRules.require_int("page_number", self.page_number, minimum=1)
         FieldRules.require_int("page_size", self.page_size, minimum=1, maximum=MAX_PAGE_SIZE)
         FieldRules.require_int("advertised_total", self.advertised_total, minimum=0)
-        FieldRules.require_int("expected_record_count", self.expected_record_count, minimum=0)
         self._require_proof_and_records()
 
     def _require_proof_and_records(self) -> None:
         """Require immutable records and an empty-page proof that matches the count."""
+        FieldRules.require_int("expected_record_count", self.expected_record_count, minimum=0)
         if not isinstance(self.empty_page_proven, bool):
             raise InventoryEvidenceError("empty_page_proven must be a boolean")
         if self.empty_page_proven != (self.expected_record_count == 0):
