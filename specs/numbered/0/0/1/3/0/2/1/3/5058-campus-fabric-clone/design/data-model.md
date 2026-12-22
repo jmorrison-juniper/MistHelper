@@ -280,6 +280,12 @@ The worker creates the evidence and blocked attempt rows together. A deferred ga
 An active reservation takes precedence over a later blocked attempt. Existing records without evidence retain their original status.
 Only a transition from `blocked` to `unknown` can reserve a name. A lookup never releases a reservation.
 
+## Switch VRF loopback ranges
+
+Each instance retains immutable pairs of field names and canonical address ranges.
+An explicit range adds one infrastructure claim. An absent field adds no claim.
+The lab inventory protects explicit pools in both device and inherited switch settings.
+
 ## Switch aggregate route tables
 
 Each table retains its family, canonical destination prefixes, and immutable pairs of attribute names and values.

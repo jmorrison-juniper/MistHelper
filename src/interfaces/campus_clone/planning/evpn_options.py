@@ -5,8 +5,9 @@ from __future__ import annotations
 import ipaddress
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from itertools import pairwise
 from typing import Literal
 
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
@@ -158,7 +159,7 @@ class EvpnOptionsPlanner:
     """Translate supported prefixes without authorizing any action."""
 
     @staticmethod
-    def _translate(value: object, kind: str, translate: Callable[[str], str]) -> str:
+    def translate_prefix(value: object, kind: str, translate: Callable[[str], str]) -> str:
         """Require a disjoint destination subnet of the same family and size."""
         source = EvpnOptionsSchema.network(value, kind)
         LOGGER.info("Translating an EVPN subnet for the preview.")
@@ -185,7 +186,7 @@ class EvpnOptionsPlanner:
         for key, value in data.items():
             kind = EvpnOptionsSchema.FIELDS[scope][key]
             if kind in ("ipv4", "ipv6", "network"):
-                result[key] = cls._translate(value, kind, translate)
+                result[key] = cls.translate_prefix(value, kind, translate)
             elif kind in ("underlay", "overlay") and isinstance(value, dict):
                 result[key] = cls._convert(value, kind, translate)
             else:
@@ -201,3 +202,40 @@ class EvpnOptionsPlanner:
         converted = self._convert(validated, "options", translate)
         LOGGER.debug("Prepared an incomplete EVPN options preview.")
         return EvpnOptionsPreview(converted)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class VrfLoopbacks:
+    """Keep explicit VRF loopback pools distinct from the topology defaults."""
+
+    FIELDS = {"evpn_auto_loopback_subnet": "ipv4", "evpn_auto_loopback_subnet6": "ipv6"}
+    entries: tuple[tuple[str, str], ...]
+
+    @classmethod
+    def read(cls, settings: dict[str, object]) -> VrfLoopbacks:
+        """Validate only supplied pools and never infer a missing family."""
+        entries = []
+        for key, kind in cls.FIELDS.items():
+            if key in settings:
+                network = EvpnOptionsSchema.network(settings[key], kind)
+                if not network.prefixlen:
+                    raise EvpnOptionsError("A VRF loopback pool must use a specific subnet.")
+                entries.append((key, str(network)))
+        return cls(tuple(entries))
+
+    def translate(self, subnet: Callable[[str], str]) -> dict[str, str]:
+        """Apply the same size and family checks as the topology address map."""
+        return {
+            key: EvpnOptionsPlanner.translate_prefix(value, self.FIELDS[key], subnet) for key, value in self.entries
+        }
+
+    @staticmethod
+    def require_isolation(pools: list[str], reserved: Iterable[str]) -> None:
+        """Merge only endpoint ranges so a duplicate pool still fails the adjacent interval check."""
+        claimed = tuple(map(ipaddress.ip_network, reserved))
+        blocks = list(map(ipaddress.ip_network, pools))
+        blocks.extend(ipaddress.collapse_addresses(item for item in claimed if isinstance(item, ipaddress.IPv4Network)))
+        blocks.extend(ipaddress.collapse_addresses(item for item in claimed if isinstance(item, ipaddress.IPv6Network)))
+        ordered = sorted(blocks, key=lambda block: (block.version, int(block.network_address)))
+        if any(left.overlaps(right) for left, right in pairwise(ordered) if left.version == right.version):
+            raise EvpnOptionsError("A VRF loopback pool overlaps another address range.")

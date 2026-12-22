@@ -10,7 +10,11 @@ from src.interfaces.campus_clone.discovery.site.devices.behavior.switch_interfac
 from src.interfaces.campus_clone.domain.addressing.address_translation import AddressTranslation
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, PreviewError
-from src.interfaces.campus_clone.planning.composition import AssignedTemplate, NetworkDependencyComposition
+from src.interfaces.campus_clone.planning.composition import (
+    AssignedTemplate,
+    GatewayPairComposition,
+    NetworkDependencyComposition,
+)
 from src.interfaces.campus_clone.planning.composition.networks import NetworkReport
 from src.interfaces.campus_clone.planning.composition.templates import GatewayInterface, TemplatePlanner
 from src.interfaces.campus_clone.planning.routing.network import (
@@ -144,6 +148,11 @@ def test_switch_profile_identity(case: str) -> None:
         {"vrf_instances": {"users": {"networks": ["users", "users"]}}},
         {"vrf_instances": {"users": {"networks": ["users"], "aggregate_routes": None}}},
         {"aggregate_routes": {}},
+        {"evpn_auto_loopback_subnet": "10.2.0.0/24"},
+        {"vrf_instances": {"users": {"networks": ["users"], "evpn_auto_loopback_subnet": "10.0.0.1/24"}}},
+        {"vrf_instances": {"users": {"networks": ["users"], "evpn_auto_loopback_subnet": "0.0.0.0/0"}}},
+        {"vrf_instances": {"users": {"networks": ["users"], "evpn_auto_loopback_subnet6": "10.2.0.0/24"}}},
+        {"vrf_instances": {"users": {"networks": ["users"], "evpn_auto_loopback_subnet6": None}}},
         {"vrf_instances": {"users": {"networks": ["users"], "extra_routes6": {"::/0": {"via": "10.0.0.1"}}}}},
     ],
 )
@@ -173,6 +182,30 @@ def test_invalid_aggregate_routes(routes: object) -> None:
     instances = {"users": {"networks": ["users"], "aggregate_routes": routes}}
     with pytest.raises(ValueError):
         AssignedTemplate.checked(cloud.FLOOR, "network_templates", {**cloud.TRANSLATED, "vrf_instances": instances}, [])
+
+
+@pytest.mark.parametrize("other", ["10.2.0.0/24", "10.2.0.0/25", "10.2.0.0/23"])
+def test_overlapping_vrf_loopbacks(other: str) -> None:
+    """Do not merge conflicting VRF infrastructure claims, even in a single manual source block."""
+    networks = {"users": {"vlan_id": 40}, "voice": {"vlan_id": 41}}
+    instances = {
+        "users": {"networks": ["users"], "evpn_auto_loopback_subnet": "10.2.0.0/24"},
+        "voice": {"networks": ["voice"], "evpn_auto_loopback_subnet": other},
+    }
+    record = {"name": "floor", "networks": networks, "vrf_instances": instances}
+    planner = GatewayPairComposition((("10.2.0.0/23", "172.20.2.0/23"),))
+    with pytest.raises(ValueError, match="overlaps"):
+        planner.preview(json.dumps({"templates": {"network_templates": [record]}}))
+
+
+def test_manual_loopback_fabric_overlap() -> None:
+    """Do not accept a shared fabric endpoint as a switch infrastructure allocation."""
+    instance = {"networks": ["users"], "evpn_auto_loopback_subnet": "10.2.0.0/24"}
+    record = {"name": "floor", "networks": {"users": {"vlan_id": 40}}, "vrf_instances": {"users": instance}}
+    fabric = {"options": {}, "networks": [{"name": "voice", "subnet": "10.2.0.128/25"}]}
+    planner = GatewayPairComposition((("10.2.0.0/24", "172.20.2.0/24"),))
+    with pytest.raises(ValueError, match="overlaps"):
+        planner.preview(json.dumps({"fabric": fabric, "templates": {"network_templates": [record]}}))
 
 
 def test_aggregate_route_snapshot() -> None:
@@ -218,6 +251,7 @@ def test_aggregate_route_bound(size: int) -> None:
         ("BLUE", {"networks": ["users"]}),
         ("red", {"networks": ["users"], "extra_routes": {}}),
         ("red", {"networks": ["users"], "aggregate_routes6": {}}),
+        ("red", {"networks": ["users"], "evpn_auto_loopback_subnet": "10.2.0.0/24"}),
         ("{{vrf}}", {"networks": ["users"]}),
     ],
 )

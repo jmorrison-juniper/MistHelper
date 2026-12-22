@@ -13,6 +13,7 @@ from src.interfaces.campus_clone.planning.composition.devices import DevicePairs
 from src.interfaces.campus_clone.planning.composition.names import TemplateNames
 from src.interfaces.campus_clone.planning.composition.networks import RoutingInstances
 from src.interfaces.campus_clone.planning.composition.services import ApplicationServices, NamedRecords
+from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsSchema, VrfLoopbacks
 from src.interfaces.campus_clone.planning.routing.gateway.planner import GatewayBgpPlanner
 from src.interfaces.campus_clone.planning.routing.gateway.policy import GatewayPolicyPlanner
 from src.interfaces.campus_clone.planning.routing.gateway.schema import FabricDocument, GatewayDocument
@@ -27,6 +28,31 @@ type NamedSettings = dict[str, Settings]
 
 class TemplateSubnets:
     """Build a deterministic address list without hiding duplicate claims in one template."""
+
+    @staticmethod
+    def loopbacks(switches: Iterable[Settings], reserved: Iterable[str]) -> tuple[str, ...]:
+        """Reject repeated infrastructure claims before shared endpoint ranges lose their multiplicity."""
+        pools = [
+            prefix
+            for record in switches
+            for instance in RoutingInstances.read(record, True).entries or ()
+            for _, prefix in instance.loopbacks.entries
+        ]
+        if not pools:
+            return ()
+        LOGGER.info("Checking the isolation of %d VRF loopback pools.", len(pools))
+        VrfLoopbacks.require_isolation(pools, reserved)
+        LOGGER.debug("Verified %d separate VRF loopback pools.", len(pools))
+        return tuple(pools)
+
+    @staticmethod
+    def network_ranges(rows: Iterable[object]) -> list[IPv4Network | IPv6Network]:
+        """Use the same validated network boundaries in the fabric and template checks."""
+        prefixes: list[IPv4Network | IPv6Network] = []
+        for item in rows:
+            network = NetworkFields.validate(item)
+            prefixes.extend(ip_network(str(network[key])) for key in ("subnet", "subnet6") if key in network)
+        return prefixes
 
     @staticmethod
     def check_secondary(additional: list[IPv4Network], networks: NamedSettings) -> None:
@@ -236,13 +262,13 @@ class TemplateFields:
 
     @classmethod
     def prefixes(cls, record: Settings, *, switch: bool) -> tuple[str, ...]:
-        """Keep duplicate claims for validation. Allocate larger blocks before smaller ones."""
+        """Keep duplicate claims for validation and reserve explicit VRF pools separately."""
         LOGGER.info("Checking explicit template subnets.")
-        prefixes: list[IPv4Network | IPv6Network] = []
-        for item in cls.networks(record, switch):
-            network = NetworkFields.validate(item)
-            prefixes.extend(ip_network(str(network[key])) for key in ("subnet", "subnet6") if key in network)
-        if not switch and "ip_configs" in record:
+        prefixes = TemplateSubnets.network_ranges(cls.networks(record, switch))
+        if switch:
+            pools = TemplateSubnets.loopbacks((record,), map(str, prefixes))
+            prefixes.extend(map(ip_network, pools))
+        elif "ip_configs" in record:
             for interface in GatewayInterface.read(record):
                 prefixes.extend(interface.additional())
         LOGGER.debug("Checked %d explicit template subnets.", len(prefixes))
@@ -270,7 +296,25 @@ class TemplatePlanner:
     subnet: Callable[[str], str]
     check_networks: Callable[[FabricDocument, NamedSettings, NamedSettings], None]
 
-    def preview(self, source: Settings) -> Settings:
+    @staticmethod
+    def check_scope(templates: Settings, fabric: FabricDocument | None = None) -> None:
+        """Check both template families and fabric ranges before shared endpoint claims can merge."""
+        switches = NamedRecords.index(templates.get("network_templates", [])).values()
+        if not any("vrf_instances" in row for row in switches):
+            return
+        gateways = NamedRecords.index(templates.get("gateway_templates", [])).values()
+        reserved: list[str] = []
+        for row in switches:
+            networks = TemplateFields.networks(row, True)
+            reserved.extend(map(str, TemplateSubnets.network_ranges(networks)))
+        for row in gateways:
+            reserved.extend(TemplateFields.prefixes(row, switch=False))
+        if fabric is not None:
+            reserved.extend(EvpnOptionsSchema.explicit_prefixes(fabric.options))
+            reserved.extend(map(str, TemplateSubnets.network_ranges(fabric.networks)))
+        TemplateSubnets.loopbacks(switches, reserved)
+
+    def preview(self, source: Settings, fabric: FabricDocument | None = None) -> Settings:
         """Return all supplied resources only after every template passes validation."""
         LOGGER.info("Checking supplied switch and gateway templates.")
         if set(source) - {"network_templates", "gateway_templates", "services", "device_pairs", "destination_names"}:
@@ -289,6 +333,7 @@ class TemplatePlanner:
         count = len(names["switch"]) + len(names["gateway"])
         if not count:
             raise ValueError("Supply at least one template.")
+        self.check_scope(source, fabric)
         if "destination_names" in source:
             TemplateNames.check(names, source["destination_names"])
         if "device_pairs" in source:

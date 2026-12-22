@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from ipaddress import IPv4Network, IPv6Network
 
 from src.interfaces.campus_clone.domain.addressing.secondary import SecondaryAddresses
+from src.interfaces.campus_clone.planning.evpn_options import VrfLoopbacks
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields, StaticRoutes
 from src.interfaces.campus_clone.planning.routing.network_source import AggregateRoutes
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
@@ -12,8 +13,6 @@ from src.interfaces.campus_clone.planning.routing.schema import NetworkReference
 
 class DeviceRoutes:
     """Collect switch routes without requiring local copies of inherited network definitions."""
-
-    LOOPBACKS = {"evpn_auto_loopback_subnet": 4, "evpn_auto_loopback_subnet6": 6}
 
     @classmethod
     def collect(cls, device: Mapping[str, object]) -> set[str]:
@@ -31,16 +30,14 @@ class DeviceRoutes:
             prefixes.update(cls.instance(instance))
         return prefixes
 
-    @classmethod
-    def instance(cls, settings: object) -> set[str]:
-        """Reserve explicit lab loopback ranges even when the source cannot copy those fields."""
-        allowed = {"networks", *StaticRoutes.FAMILIES, *AggregateRoutes.FAMILIES, *cls.LOOPBACKS}
+    @staticmethod
+    def instance(settings: object) -> set[str]:
+        """Reserve explicit lab loopback ranges without requiring local network membership."""
+        allowed = {"networks", *StaticRoutes.FAMILIES, *AggregateRoutes.FAMILIES, *VrfLoopbacks.FIELDS}
         if not isinstance(settings, dict) or set(settings) - allowed:
             raise ValueError("Check the lab switch routing instance settings.")
         prefixes = StaticRoutes.read(settings).exclusions() | AggregateRoutes.read(settings).exclusions()
-        for name, version in cls.LOOPBACKS.items():
-            if name in settings:
-                prefixes.add(str(NetworkFields.network(settings[name], version)))
+        prefixes.update(prefix for _, prefix in VrfLoopbacks.read(settings).entries)
         return prefixes
 
 

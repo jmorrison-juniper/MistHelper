@@ -246,7 +246,11 @@ Each map can contain up to 256 specific destinations. Each destination must fit 
 For example, `10.0.0.128/25` becomes `172.20.1.128/25` when the map pairs `10.0.0.0/24` with `172.20.1.0/24`.
 The worker preserves a Boolean `discard` and a `metric` or `preference` from 0 through 4294967295.
 It keeps null values for `metric` and `preference`. It does not add missing attributes.
-Default aggregates, multicast settings, and automatic loopback pools in source instances prevent review.
+Default aggregates and multicast settings in source instances prevent review.
+Switch instances can specify `evpn_auto_loopback_subnet` for IPv4 or `evpn_auto_loopback_subnet6` for IPv6.
+With `auto`, the worker reserves each explicit loopback pool separately. The request supports one address family.
+With manual ranges, include the entire loopback pool. Do not reuse a network, underlay, or another loopback pool.
+The worker excludes inherited lab loopback pools. It does not add an omitted pool.
 The lab check protects aggregate destinations on switches and in inherited switch templates.
 It also protects explicit switch VRF loopback pools, static destinations, and static next hops on lab devices.
 These fields stop the review. No template review changes a device or verifies forwarding.

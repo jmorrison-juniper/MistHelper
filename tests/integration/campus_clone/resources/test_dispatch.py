@@ -55,6 +55,8 @@ if sys.argv[2:] == ["profiles"]:
     cloud.expected_switch["vrf_instances"] = {
         "users": {"networks": ["users"], "aggregate_routes": {"172.20.1.128/25": {}}}
     }
+    cloud.detail["vrf_instances"]["users"]["evpn_auto_loopback_subnet"] = "10.2.0.0/26"
+    cloud.expected_switch["vrf_instances"]["users"]["evpn_auto_loopback_subnet"] = "172.20.4.0/26"
     cloud.gateway["vrf_instances"] = {"lab-routing": {"networks": ["users"]}}
 if sys.argv[2:] == ["lost-switch"]:
     cloud.session.mist_post.side_effect = TimeoutError("private")
@@ -379,7 +381,7 @@ def selected_prompts(components: str) -> list[str]:
     clouds = [entry["host"] for entry in OperatorCloudCatalog.choices()]
     login = [str(clouds.index(workers.PINNED_CLOUD_HOST) + 1), "operator@example.invalid"]
     choices = ["devices", "1", "1", "2", "1", "1", "1,type:gateway", components]
-    return [*login, *choices, staging.POOL.pool, staging.POOL.protected, "lab-floor"]
+    return [*login, *choices, "172.20.0.0/21", staging.POOL.protected, "lab-floor"]
 
 
 @pytest.mark.parametrize("components,dry_run", [("1,3,5", True), ("1,2,3,4,5", False)])
@@ -397,6 +399,8 @@ def test_cli_selected_review(
         assert main(dry_run=dry_run) == 0
     output = capsys.readouterr().out
     assert output.count("Prefix: 10.1.0.0/24 -> 172.20.3.0/24") == 2
+    assert output.count("Prefix: 10.2.0.0/26 -> 172.20.4.0/26") == 2
+    assert '"evpn_auto_loopback_subnet": "172.20.4.0/26"' in output
     assert "private-lab-core" not in output and "Lab organization EVPN prefixes checked:" in output
     assert "Before each creation, the worker checks source devices, networks, and EVPN again." in output
     assert "Source prefixes: selected fabric comparison." in output

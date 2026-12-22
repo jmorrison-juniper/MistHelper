@@ -28,6 +28,7 @@ from src.interfaces.campus_clone.planning.composition import AssignedTemplate
 from src.interfaces.campus_clone.planning.composition.names import TemplateNameConflict, TemplateNames
 from src.interfaces.campus_clone.planning.composition.services import ServiceDependencies
 from src.interfaces.campus_clone.planning.composition.templates import TemplateFields
+from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsError
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields, StaticRoutes
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
 from src.mist.access.auth.operator.worker.campus.schema import AccessDenied, CampusRequest, CampusRows, TemplateRefusal
@@ -39,18 +40,29 @@ class TemplateChecks:
     """Identify blocked settings or names only after the owner and assignment checks."""
 
     @staticmethod
-    def source(settings: dict[str, object], switch: bool) -> None:
-        """Keep private keys and parser exceptions outside the public failure."""
+    def _unsupported(settings: dict[str, object], switch: bool) -> None:
+        """Refuse command text and switch matching rules before validation of the local networks."""
         if "additional_config_cmds" in settings:
             raise TemplateRefusal("source_commands")
         if switch and "switch_matching" in settings:
             raise TemplateRefusal("source_matching")
+
+    @classmethod
+    def source(cls, settings: dict[str, object], switch: bool) -> None:
+        """Keep private keys and parser exceptions outside the public failure."""
+        cls._unsupported(settings, switch)
         reason = "source_switch_fields" if switch else "source_gateway_fields"
         try:
             TemplateFields.validate(settings, switch)
             if switch and "port_usages" in settings:
                 reason = "source_switch_profiles"  # A profile requires valid local VLAN references.
-            TemplateFields.networks(settings, switch)
+            if switch and "vrf_instances" in settings:
+                TemplateFields.prefixes(settings, switch=True)
+            else:
+                TemplateFields.networks(settings, switch)
+        except EvpnOptionsError:
+            LOGGER.error("The source switch VRF loopback check failed.")
+            reason = "source_switch_loopbacks"
         except ValueError:
             LOGGER.error("The source template failed the %s check.", reason)
         else:

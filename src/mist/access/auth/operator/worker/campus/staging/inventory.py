@@ -26,7 +26,7 @@ from src.interfaces.campus_clone.domain.plan.source import SourceEvidence
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import LabInputs, LabPreview
 from src.interfaces.campus_clone.planning.composition.names import TemplateNames
-from src.interfaces.campus_clone.planning.composition.templates import TemplateFields, TemplateSubnets
+from src.interfaces.campus_clone.planning.composition.templates import TemplateFields, TemplatePlanner, TemplateSubnets
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields
 from src.mist.access.auth.operator.worker.campus.composition import ScopeReads
 from src.mist.access.auth.operator.worker.campus.grants import OperatorGrants
@@ -122,6 +122,12 @@ class SourceTemplate:
         TemplateChecks.source(Record.settings(self.original), self.request.family == "switch")
         if isinstance(peer, SourceTemplate):
             TemplateChecks.source(Record.settings(peer.original), peer.request.family == "switch")
+            TemplatePlanner.check_scope(
+                {
+                    self.request.collection: [Record.settings(self.original)],
+                    peer.request.collection: [Record.settings(peer.original)],
+                }
+            )
             peer = peer.prefixes()
         inputs = self.request.allocation
         if inputs.sources != "auto":

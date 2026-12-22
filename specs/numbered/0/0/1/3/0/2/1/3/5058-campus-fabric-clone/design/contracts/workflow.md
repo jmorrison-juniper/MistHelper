@@ -308,6 +308,12 @@ Reject empty, duplicate, overlapping, mixed-family, or excessive lists. Retain t
 The client repeats the allocation and reverses the proposed body. Require the resulting source blocks to match the displayed list.
 Repeat source discovery before the single submission. A changed mapping or template invalidates the approval.
 
+### Switch VRF loopback ranges
+
+Require a specific canonical range of the documented family. Preserve its prefix length and instance.
+Reject a range that overlaps another pool or a reported endpoint subnet, even across the paired templates.
+Apply the existing single-family allocation limit. Verify translated fields before and after creation.
+
 ### Switch VRF aggregate routes
 
 Accept up to 256 specific canonical prefixes per family. Each destination must fit one reviewed address mapping.
@@ -348,6 +354,7 @@ Only the source comparison requests these fields. Repeat the same selection befo
 The worker can return `{"ok":false,"reason":"source_switch_profiles"}` instead of a review or a selected source template.
 Only an exact Boolean failure with one known reason can select a local message.
 The source codes are `source_commands`, `source_matching`, `source_switch_profiles`, `source_switch_fields`, and `source_gateway_fields`.
+The worker also returns `source_switch_loopbacks` for invalid switch VRF pools or overlaps within the source template.
 Only a creation review can return `destination_switch_name` or `destination_gateway_name`.
 Require the requested family. A pair permits both families. A selected comparison never proves a destination conflict.
 Identify the source template family, unsupported command or matching fields, invalid port profiles, or a destination name conflict.
