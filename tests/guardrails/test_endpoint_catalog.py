@@ -545,8 +545,8 @@ class TestMenuText:
             (
                 "MistHelper.py",
                 310,
-                "bc45e8dea632f78684b32f49ef38fa2b20ed4902e03d7610c2e6f9d144c12ad6",
-            ),  # Issue #5058 adds only the private preview to the command-line menu.
+                "803d7b73b12ec9db6f2f4a8aa318f185e226794ea6e16832a8968ab7c3b62c83",
+            ),  # Menu 310 now passes dry-run and marks the unattached template operation as destructive.
             (
                 "web_portal/menu_registry.py",
                 192,
