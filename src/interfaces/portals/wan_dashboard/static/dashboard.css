@@ -164,7 +164,7 @@
 
 .wan-details-row > td {
     background: var(--bs-secondary-bg);
-    padding: 1rem;
+    padding: 1rem 0.5rem;
 }
 
 .wan-details-grid {
@@ -192,7 +192,13 @@
 
 .wan-port-table th,
 .wan-port-table td {
+    padding-inline: 0.1875rem;
     white-space: nowrap;
+}
+
+.wan-port-table .btn {
+    --bs-btn-padding-x: 0.25rem;
+    font-size: inherit; /* Keep the counter links at the cell size on systems with wider fonts. */
 }
 
 .wan-traffic-value {
