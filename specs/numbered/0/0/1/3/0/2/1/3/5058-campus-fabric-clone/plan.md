@@ -265,6 +265,10 @@ Keep only the referenced device network names and subnets in the routing evidenc
 Require the exact translated network name and subnet in the reachable fabric. Do not infer an inherited interface.
 Reject an invalid pair before the report. Repeat both projections before each selected template submission.
 
+For T089, collect the requested assignment from the existing source site pages on both sides of the template read.
+Require the selected site detail and its derived template to agree. Reject an explicit contradiction in the site list.
+Compare private site membership before each creation. Show only counts for other sites. Do not infer inherited use.
+
 For T088, read the selected lab site settings in the private management inventory.
 Verify the owner and access before and after the read. Combine the site and device server addresses with the management ranges.
 Reuse the same evidence for comparison, review, final checks, and verification.

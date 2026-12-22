@@ -200,6 +200,11 @@ Start a new review. Do not change the production template to remove a warning.
 Warning: Another client can create a conflict after the last check. The review does not verify connectivity.
 Missing page totals or topology options block the review.
 Check both site identifiers, exclusions, translations, and exact settings. To stop, select **Cancel review**.
+Check the direct source site count for each template. It includes the selected site.
+The review counts other sites with a missing assignment field separately. An explicit null is not a missing field.
+The site list does not show inherited use at other sites.
+If a site assignment changes, repeat the review even if the counts stay the same.
+
 To proceed, type `CONFIRM`. Select **Create one unattached template** or **Create two unattached templates**.
 Only `CONFIRM` permits creation of the displayed templates. No site or device assignment changes.
 The worker checks both requests before the first creation. It checks the gateway again before the second creation.

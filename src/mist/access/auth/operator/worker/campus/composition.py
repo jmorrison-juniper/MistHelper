@@ -27,6 +27,7 @@ from src.interfaces.campus_clone.discovery.site.devices.schema.inputs import Dev
 from src.interfaces.campus_clone.discovery.site.devices.schema.routers import RouterPair
 from src.interfaces.campus_clone.discovery.site.site_list.composition import SiteDiscoveryComposition
 from src.interfaces.campus_clone.discovery.site.site_ownership import SiteOwnershipVerifier, VerifiedSite
+from src.interfaces.campus_clone.discovery.site.template_references import DirectAssignments
 from src.interfaces.campus_clone.planning.composition.networks import NetworkObservation
 from src.mist.access.auth.operator.identity.errors import OperatorAuthenticationError
 from src.mist.access.auth.operator.identity.identity import OperatorIdentity
@@ -51,7 +52,7 @@ class ScopeReads:
         result = MspOrgDiscoveryComposition().discovery().discover(self._session, msp)
         return CampusRows(tuple((org.org_id.lower(), org.name) for org in result.orgs))
 
-    def sites(self, msp: str, organization: str) -> CampusRows:
+    def sites(self, msp: str, organization: str, assignments: DirectAssignments | None = None) -> CampusRows:
         """Require a current MSP membership check before each organization GET."""
 
         def page_read(
@@ -62,7 +63,10 @@ class ScopeReads:
                 raise AccessDenied
             if organization not in dict(self.organizations(msp).entries):
                 raise AccessDenied
-            return listOrgSites(mist_session, org_id, limit=limit, page=page)
+            response = listOrgSites(mist_session, org_id, limit=limit, page=page)
+            if assignments is not None:
+                assignments.capture(response)  # Only staging needs the private reference fields.
+            return response
 
         result = SiteDiscoveryComposition(page_read).discovery().discover(self._session, organization)
         return CampusRows(tuple((site.site_id.lower(), site.name) for site in result.sites))

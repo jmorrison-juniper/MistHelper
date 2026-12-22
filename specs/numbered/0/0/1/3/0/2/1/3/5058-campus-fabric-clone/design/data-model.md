@@ -280,6 +280,13 @@ The worker creates the evidence and blocked attempt rows together. A deferred ga
 An active reservation takes precedence over a later blocked attempt. Existing records without evidence retain their original status.
 Only a transition from `blocked` to `unknown` can reserve a name. A lookup never releases a reservation.
 
+## Shared source template evidence
+
+The worker keeps one immutable set of site identifiers and reference states for each source template family.
+Each reference is missing, null, or an explicit template identifier. List order and unrelated site labels do not affect equality.
+The selected site detail supplies the direct assignment if the list omits the field.
+The review contains counts, not the set. The result database retains neither the set nor other site labels.
+
 ## Template servers
 
 The management inventory adds site and device server hosts to its immutable set of exclusions.

@@ -449,6 +449,7 @@ def test_cli_switch(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: 
         assert "172.20.1.0/24" in output and "Production" in output and "Another client" in output
         for kind in ("switch", "gateway") if family == "pair" else (family,):
             assert f"Create one unattached {kind} template: lab-floor" in output
+            assert f"Direct source sites for the {kind} template: 1. Other sites without the field: 0." in output
         if family == "pair":
             assert "172.20.1.2" in output and "One can succeed without the other" in output
             if answer == "CONFIRM":

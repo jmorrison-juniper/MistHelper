@@ -76,6 +76,105 @@ class Cloud(CampusTransport):
         self.staging = SwitchStaging(self.session, self.identity, directory)
 
 
+@pytest.mark.parametrize("change", ["order", "replace", "missing", "null", "new"])
+def test_shared_template_sites(tmp_path: Path, change: str, caplog: pytest.LogCaptureFixture) -> None:
+    """Compare identities, not counts, without releasing the other sites."""
+    caplog.set_level(logging.DEBUG)
+    cloud = Cloud(tmp_path)
+    other = str(UUID(int=101))
+    shared = {"id": other, "org_id": PROD, "name": "private-site", "networktemplate_id": FLOOR}
+    omitted = {"id": str(UUID(int=102)), "org_id": PROD}
+    cloud.source_sites.extend([shared, omitted, {"id": str(UUID(int=103)), "org_id": PROD, "networktemplate_id": None}])
+    commands = SwitchCommands(cloud.staging)
+    reply = exchange(commands, "review", **asdict(REQUEST))
+    assert reply["review"]["source_template"]["usage"] == [2, 1]
+    assert other not in json.dumps(reply) + caplog.text and "private-site" not in json.dumps(reply) + caplog.text
+    if change == "replace":
+        shared["id"] = str(UUID(int=104))
+    elif change == "missing":
+        del shared["networktemplate_id"]
+    elif change == "null":
+        omitted["networktemplate_id"] = None
+    elif change == "new":
+        omitted["networktemplate_id"] = FLOOR
+    cloud.source_sites.reverse()
+    result = exchange(commands, "apply", reference=reply["reference"], answer="CONFIRM")
+    assert result == {"ok": True, "status": "created" if change == "order" else "blocked"}
+    assert cloud.session.mist_post.call_count == int(change == "order")
+
+
+@pytest.mark.parametrize("assignment", [None, NEW, "invalid", False])
+def test_selected_site_disagreement(tmp_path: Path, assignment: object) -> None:
+    """Do not replace an explicit list assignment with a different site detail."""
+    cloud = Cloud(tmp_path)
+    cloud.source_sites[0]["networktemplate_id"] = assignment
+    reply = exchange(SwitchCommands(cloud.staging), "review", **asdict(REQUEST))
+    assert reply == {"ok": False, "reason": "switch_unavailable"}
+    cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ["complete", "short", "proxy", "extra", "foreign", "duplicate", "revoked", "drift"])
+def test_source_usage_second_page(tmp_path: Path, case: str) -> None:
+    """Require the last site and its permission on both sides of the source read."""
+    cloud = Cloud(tmp_path)
+    cloud.source_sites.extend({"id": str(UUID(int=index)), "org_id": PROD} for index in range(100, 199))
+    last = {"id": str(UUID(int=200)), "org_id": PROD, "networktemplate_id": FLOOR}
+    if case == "foreign":
+        last["org_id"] = LAB
+    if case == "duplicate":
+        last["id"] = WEST
+    cloud.session.mist_get.side_effect = source_pages(cloud, last, case)
+    reply = exchange(SwitchCommands(cloud.staging), "review", **asdict(REQUEST))
+    if case == "complete":
+        assert reply["review"]["source_template"]["usage"] == [2, 99]
+    else:
+        assert reply == {"ok": False, "reason": "switch_unavailable"}
+    cloud.session.mist_post.assert_not_called()
+
+
+def source_pages(cloud: Cloud, last: dict[str, str], case: str) -> Callable[..., SimpleNamespace]:
+    """Change only the source site paging evidence in the synthetic SDK."""
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """The SDK must request the next page by number, not use the continuation as a path."""
+        response = cloud.read(uri, query)
+        if uri != f"/api/v1/orgs/{PROD}/sites":
+            return response
+        page = (query or {})["page"]
+        response.headers.update({"X-Page-Total": "101", "X-Page-Page": page})
+        if page == "1":
+            response.next = "page-two"
+            if case == "revoked":
+                cloud.grant.clear()
+        else:
+            response.data = [] if case == "short" else [last.copy()]
+            response.proxy_error = case == "proxy"
+            response.next = "unexpected" if case == "extra" else None
+            if case == "drift":
+                last["networktemplate_id"] = NEW
+        return response
+
+    return read
+
+
+def test_paired_consumer_change_between_creations(tmp_path: Path) -> None:
+    """A late change to gateway usage must not remove the verified switch."""
+    cloud = Cloud(tmp_path)
+    site = {"id": str(UUID(int=109)), "org_id": PROD, "gatewaytemplate_id": OTHER}
+    cloud.source_sites.append(site)
+    pair = cloud.staging.prepare_pair(REQUEST)
+    assert pair.switch.source_template.usage == (1, 1) and pair.gateway.source_template.usage == (2, 0)
+
+    def submit(uri: str, body: dict[str, object]) -> SimpleNamespace:
+        """Keep the count fixed while another site replaces the gateway consumer."""
+        site["id"] = str(UUID(int=110))
+        return cloud.create(uri, body)
+
+    cloud.session.mist_post.side_effect = submit
+    assert cloud.staging.apply_pair(pair, "CONFIRM") == {"switch": "created", "gateway": "blocked"}
+    cloud.session.mist_post.assert_called_once_with(uri=DESTINATION, body=TRANSLATED)
+
+
 @pytest.mark.parametrize("change", ["none", "source", "destination"])
 def test_switch_port_profiles(tmp_path: Path, change: str) -> None:
     """Verify ordered VLAN references through the independent destination read."""
@@ -677,7 +776,7 @@ def test_one_unattached_template(caplog: pytest.LogCaptureFixture, tmp_path: Pat
     cloud = Cloud(tmp_path)
     review = cloud.staging.prepare(REQUEST)
     assert review.source == ("Production", "West") and review.destination == ("Test", "East")
-    assert review.source_template == (FLOOR, "floor")
+    assert review.source_template.identity == (FLOOR, "floor")
     assert review.request == REQUEST and json.loads(review.body) == TRANSLATED
     assert review.prefixes == (("10.0.0.0/24", "172.20.1.0/24"),)
     assert "another client" in review.warning.lower()
@@ -1453,6 +1552,9 @@ def test_display_and_decision(
         ("source", ["Production", "West\nDestination: Lab"]),
         ("destination", ["Lab"]),
         ("source_template", ["not-an-id", "name"]),
+        ("source_template", {"identity": ["not-an-id", "name"], "usage": [1, 0]}),
+        ("source_template", {"identity": [FLOOR, "floor"], "usage": [1, 0], "private": "other-site"}),
+        ("source_template", {"identity": [FLOOR, "floor"], "usage": [True, 0]}),
         ("prefixes", [[POOL.sources, POOL.protected]]),
         ("exclusions", None),
         ("exclusions", ["192.0.2.0/24"]),
@@ -1521,7 +1623,7 @@ def test_worker_review_and_recovery(tmp_path: Path, caplog: pytest.LogCaptureFix
     assert set(reply) == {"ok", "reference", "review", "warning"} and reply["ok"] is True
     review = reply["review"]
     assert set(review) == {"request", "source", "destination", "source_template", "prefixes", "body", "exclusions"}
-    assert review["request"] == args and review["source_template"] == [FLOOR, "floor"]
+    assert review["request"] == args and review["source_template"] == {"identity": [FLOOR, "floor"], "usage": [1, 0]}
     assert review["source"] == ["Production", "West"] and review["destination"] == ["Test", "East"]
     assert json.loads(review["body"]) == TRANSLATED and "unattached" in reply["warning"]
     cloud.session.mist_post.assert_not_called()

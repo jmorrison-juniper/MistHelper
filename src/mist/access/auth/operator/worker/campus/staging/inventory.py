@@ -19,6 +19,8 @@ from src.interfaces.campus_clone.discovery.inventory_pages.composition import Ne
 from src.interfaces.campus_clone.discovery.site.derived_templates import DerivedTemplateDiscovery, DerivedTemplatePage
 from src.interfaces.campus_clone.discovery.site.site_ownership import VerifiedSite
 from src.interfaces.campus_clone.discovery.site.template_references import (
+    DirectAssignments,
+    SiteTemplateReference,
     SiteTemplateReferenceProjector,
     SiteTemplateReferences,
 )
@@ -35,9 +37,11 @@ from src.mist.access.auth.operator.worker.campus.staging.schema import (
     Allocation,
     LabEvidence,
     Snapshot,
+    SourceSnapshot,
     SwitchRequest,
     SwitchReview,
     SwitchScope,
+    TemplateOrigin,
 )
 from src.mist.access.auth.operator.worker.campus.templates import LabTemplates, Record, TemplateChecks
 
@@ -102,6 +106,23 @@ class SourceTemplate:
     template: tuple[str, str]
     original: dict[str, object]
     projection: str
+    consumers: frozenset[tuple[str, SiteTemplateReference]]
+
+    def origin(self) -> TemplateOrigin:
+        """Count the selected detail once, even when the list omits its field."""
+        LOGGER.info("Checking direct source template use.")
+        others = [item for site, item in self.consumers if site != self.request.source.site_id]
+        direct = 1 + sum(item.template_id == self.template[0] for item in others)
+        missing = sum(item.state == "missing" for item in others)
+        LOGGER.debug("Found %d direct sites and %d other sites without the field.", direct, missing)
+        return TemplateOrigin(self.template, (direct, missing))
+
+    def snapshot(self) -> SourceSnapshot:
+        """Compare exact JSON types and assignment identities during the final check."""
+        LOGGER.info("Recording private source template evidence.")
+        original = json.dumps(self.original, sort_keys=True, allow_nan=False)
+        LOGGER.debug("Recorded source evidence for %d sites.", len(self.consumers))
+        return SourceSnapshot(original, self.projection, self.consumers)
 
     @staticmethod
     def validate_inputs(inputs: Allocation) -> None:
@@ -143,11 +164,14 @@ class Inventory:
     session: APISession
     grants: OperatorGrants
 
-    def site(self, msp: str, scope: SiteScope) -> tuple[tuple[str, str], SiteTemplateReferences]:
+    def site(
+        self, msp: str, scope: SiteScope, assignments: DirectAssignments | None = None
+    ) -> tuple[tuple[str, str], SiteTemplateReferences]:
         """Require both list membership and a matching site detail."""
         reads = ScopeReads(self.session, self.grants)
         organization = Record.name(dict(reads.organizations(msp).entries).get(scope.org_id))
-        site = Record.name(dict(reads.sites(msp, scope.org_id).entries).get(scope.site_id))
+        rows = reads.sites(msp, scope.org_id, assignments)
+        site = Record.name(dict(rows.entries).get(scope.site_id))
         LOGGER.info("Checking the site owner and template assignments.")
         data = Record.detail(getSiteInfo(self.session, scope.site_id))
         refs = SiteTemplateReferenceProjector().project(data, scope.site_id, scope.org_id)
@@ -244,15 +268,10 @@ class Inventory:
         inventory = self.targets(request)
         lab.require_membership(request.family, inventory)
         TemplateChecks.destination(request.family, request.name, inventory)
-        return Snapshot(
-            SwitchReview(request, source.source, destination, source.template, preview.prefixes, body, lab.exclusions),
-            json.dumps(source.original, sort_keys=True, allow_nan=False),
-            source.projection,
-            inventory,
-            assignment,
-            lab,
-            peer_prefixes,
+        review = SwitchReview(
+            request, source.source, destination, source.origin(), preview.prefixes, body, lab.exclusions
         )
+        return Snapshot(review, source.snapshot(), inventory, assignment, lab, peer_prefixes)
 
     def _review_target(
         self, request: SwitchRequest, require_free: Callable[[SwitchRequest], None]
@@ -291,12 +310,21 @@ class Inventory:
         """Do not flatten unresolved inheritance or trust a stale assignment."""
         SourceTemplate.validate_inputs(request.allocation)
         scope = request.source
-        source, references = self.site(request.msp, scope)
         switch = request.family == "switch"
         field = "networktemplate_id" if switch else "gatewaytemplate_id"
-        identifier = next(item.template_id for item in references.references if item.field_name == field)
-        if identifier is None:
-            raise ValueError("Select a site with a directly assigned template.")
+        initial, final = DirectAssignments(field), DirectAssignments(field)
+        source, references = self.site(request.msp, scope, initial)
+        identifier = initial.verify(references)
+        data, projection = self._derived(request, identifier)
+        if self.site(request.msp, scope, final) != (source, references) or initial != final:
+            raise AccessDenied
+        template = identifier, Record.name(data.get("name"))
+        return SourceTemplate(request, source, template, data, projection, frozenset(initial.entries.items()))
+
+    def _derived(self, request: SwitchRequest, identifier: str) -> tuple[dict[str, object], str]:
+        """Check the selected derived settings between two independent source assignment reads."""
+        scope = request.source
+        switch = request.family == "switch"
         LOGGER.info("Checking the derived %s template against the site assignment.", request.family)
         response = (
             listSiteNetworkTemplatesDerived(self.session, scope.site_id)
@@ -309,7 +337,5 @@ class Inventory:
         if not switch and data.get("type") != "standalone":
             raise ValueError("Select a standalone gateway template.")
         projection = Record.check_derived(response.data[0], Record.settings(data))
-        if self.site(request.msp, scope)[1] != references:
-            raise AccessDenied
         LOGGER.debug("Verified one derived %s template and its settings.", request.family)
-        return SourceTemplate(request, source, (identifier, Record.name(data.get("name"))), data, projection)
+        return data, projection

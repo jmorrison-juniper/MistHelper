@@ -94,6 +94,14 @@ A new review invalidates the old reference. Each confirmation attempt consumes t
 Never put a reference in a URL or a log. Discard it when the operator session ends.
 After a restart, the operator needs no address inputs to check a result. A result never authorizes another submission.
 
+### Shared source templates
+
+Each review has a `source_template` object with `identity` (identifier and name) and `usage` (two integers).
+The first integer counts direct sites, including the selected site.
+The second counts other sites without the requested field. Reject Boolean values, negative counts, zero direct sites, or a sum above 2,000.
+An explicit null means no direct assignment. A missing field does not prove absence.
+Keep other site identifiers inside the worker. Reject incomplete pages and changes to assignments before submission.
+
 ### Lab management ranges
 
 Read `getSiteSetting` for the selected lab site with the same permission as the device pages.
