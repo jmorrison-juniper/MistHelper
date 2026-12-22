@@ -156,6 +156,8 @@ worker. Its result remains incomplete and does not authorize writes.
 3. Implement source-only discovery and destination inventory with bounded reads. Record the provenance and freshness of each observation.
 4. Implement deterministic address mapping and dependency analysis. Reject unknown address-bearing fields and unverified external routes.
 5. Implement a read-only plan and both review interfaces. Do not expose an apply control until the write gates pass.
+   Read device IDs and types at both sites through the selected MSP. Compare the requested counts with lab counts by type.
+   Use the same device resolver and component choices in both interfaces. Repeat the reads before the report.
 6. Start with a new, unattached switch template. Recheck ownership, source settings, and destination inventory before one submission. Verify the new identifier, name, and settings.
    Keep the reviewed object inside one worker. Exchange a single-use reference through the fixed switch command schema.
    Separate the result scope from the allocation so the operator can check a result without the original address inputs.

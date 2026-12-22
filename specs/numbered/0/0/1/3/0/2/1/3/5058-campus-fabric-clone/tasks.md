@@ -29,6 +29,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T011 [P] [US1] Test MSP selection, site membership, pagination, missing permissions, and source read-only behavior in `tests/integration/test_campus_clone_selection.py` and `tests/integration/campus_clone/resources/test_scoped_reads.py`. Worker dispatch remains part of T010.
 - [ ] T012 [P] [US1] Test CLI review, end-of-file handling, and cancellation in `tests/unit/campus_clone/test_cli.py`.
 - [ ] T013 [P] [US1] Test portal selection, review, authorization, and stable controls in `tests/e2e/web_portal/test_campus_clone.py`.
+- [X] T047 [US1] Compare both device lists through the selected MSP in `src/interfaces/campus_clone/inventory/`. Test device and component choices, stale evidence, and cancellation in the CLI and portal. Keep selection separate from creation.
 - [ ] T014 [US1] Implement source and destination inventory and dependency collection in `src/interfaces/campus_clone/discovery/`.
 - [ ] T015 [US1] Implement read-only plan construction in `src/interfaces/campus_clone/planning/`.
 - [X] T043 [US1] Select two organizations and their sites for the manual preview in `src/interfaces/campus_clone/cli/requests/directory.py` and `web_portal/routes/campus_clone/`. Test fresh membership, expiry, cancellation, and both displays.

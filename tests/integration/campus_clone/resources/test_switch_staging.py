@@ -66,6 +66,10 @@ class Cloud:
         self.lab_site = {"id": EAST, "org_id": LAB}
         self.derived = [{"id": FLOOR, "org_id": PROD}]
         self.lab_derived: list[dict[str, object]] = []
+        self.devices = {
+            WEST: [{"id": FLOOR, "site_id": WEST, "type": "switch"}, {"id": OTHER, "site_id": WEST, "type": "gateway"}],
+            EAST: [{"id": NEW, "site_id": EAST, "type": "switch"}],
+        }
         self.paths: list[str] = []
         self.staging = SwitchStaging(self.session, self.identity, directory)
 
@@ -83,6 +87,7 @@ class Cloud:
             f"/api/v1/orgs/{LAB}/sites": [{"id": EAST, "org_id": LAB, "name": "East"}],
             f"/api/v1/sites/{WEST}": {"id": WEST, "org_id": PROD, "networktemplate_id": FLOOR},
             f"/api/v1/sites/{EAST}": self.lab_site,
+            **{f"/api/v1/sites/{site}/devices": devices for site, devices in self.devices.items()},
             f"/api/v1/sites/{WEST}/networktemplates/derived": self.derived,
             f"/api/v1/orgs/{PROD}/networktemplates/{FLOOR}": self.detail,
             DESTINATION: self.target,

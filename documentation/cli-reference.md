@@ -49,6 +49,19 @@ It ignores `--org`, `--site`, and `--device`. Neither test mode starts this prev
 You can also select menu 310 in an existing session or run `python -m src.interfaces.campus_clone.cli`.
 For the browser procedure, see [Web Portal](wiki/Web-Portal.md#campus-fabric-address-preview).
 
+### Compare devices
+
+1. At the first prefix prompt, enter `devices`.
+2. Select one MSP, two different organizations, and one site in each organization.
+3. Enter source device numbers, types, or both. For example, `1,type:gateway` selects device 1 and all gateways.
+4. Enter component numbers. For example, `3,6` requests switch templates and routing. To cancel either selection, enter `q`.
+
+The worker reads all device types at both sites. Each list must fit the 200-device limit.
+The worker checks both lists again before the report. If either list changes, repeat the selection.
+The report counts each selected device once and shows shortages by type.
+Lab counts do not prove availability, model compatibility, or connectivity.
+The report does not copy settings or authorize a change. The switch template procedure is separate.
+
 ### Copy one switch template
 
 For a review without creation, run `python MistHelper.py --menu 310 --dry-run`.

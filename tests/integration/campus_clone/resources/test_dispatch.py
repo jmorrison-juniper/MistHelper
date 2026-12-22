@@ -166,6 +166,31 @@ def test_lost_worker(tmp_path: Path, loss: str) -> None:
     client.close.assert_called_once()
 
 
+@pytest.mark.parametrize("choice", ["1,type:gateway", "q"])
+def test_cli_device_request(tmp_path: Path, capsys: pytest.CaptureFixture[str], choice: str) -> None:
+    """Select one ID and one type through the real worker without a template name or approval."""
+    service = OperatorSessionService(OperatorSessionStore(), private_client, tmp_path)
+    clouds = [entry["host"] for entry in OperatorCloudCatalog.choices()]
+    login = [str(clouds.index(workers.PINNED_CLOUD_HOST) + 1), "operator@example.invalid"]
+    prompts = [*login, "devices", "1", "1", "2", "1", "1", choice, "3,6"]
+    with (
+        patch.object(CampusConsole, "service", return_value=service),
+        patch("getpass.getpass", side_effect=[workers.GOOD_PASSWORD, ""]),
+        patch("builtins.input", side_effect=prompts),
+        patch.object(InputUtils, "_terminal_line") as terminal,
+    ):
+        assert main() == (1 if choice == "q" else 0)
+        output = capsys.readouterr().out
+        terminal.assert_not_called()
+    if choice == "q":
+        assert "Device selection was cancelled" in output and "shortage" not in output
+    else:
+        assert "gateway: requested 1, lab 0, shortage 1" in output
+        assert "switch: requested 1, lab 1, shortage 0" in output
+        assert "Routing, BGP, and BFD" in output and staging.OTHER in output
+    assert not (tmp_path / "operator_exports" / ".campus").exists()
+
+
 @pytest.mark.parametrize("answer", ["CONFIRM", " CONFIRM", "", "dry-run"])
 def test_cli_switch(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: str) -> None:
     """Only the final exact terminal prompt can submit. A new login reads the saved status."""

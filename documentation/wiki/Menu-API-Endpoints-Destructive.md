@@ -19,7 +19,7 @@ That diagram links the menu option to the classes that send the requests, and ea
 ```mermaid
 flowchart LR
     root["destructive: 51 menu<br/>options"]
-    root --> f_sites_devices["sites/devices<br/>26 menu options"]
+    root --> f_sites_devices["sites/devices<br/>27 menu options"]
     root --> f_orgs_sites["orgs/sites<br/>25 menu options"]
     root --> f_sites_stats["sites/stats<br/>16 menu options"]
     root --> f_orgs_gatewaytemplates["orgs/gatewaytemplates<br/>12 menu options"]
@@ -1187,7 +1187,7 @@ flowchart LR
 - Title: Preview campus fabric settings or create an unattached lab switch template
 - Handler: `lambda dry_run=None: _preview_campus_addresses(dry_run)`
 - Shared helpers: [`InputUtils`](Menu-API-Endpoints#inpututils)
-- Endpoints: 9
+- Endpoints: 10
 
 ```mermaid
 flowchart LR
@@ -1201,7 +1201,8 @@ flowchart LR
     c1 --> e6["GET<br/>/api/v1/orgs<br/>/{org_id}/sites"]
     c1 --> e7["GET<br/>/api/v1/self"]
     c1 --> e8["GET<br/>/api/v1/sites<br/>/{site_id}"]
-    c1 --> e9["GET<br/>/api/v1/sites<br/>/{site_id}<br/>/networktemplates<br/>/derived"]
+    c1 --> e9["GET<br/>/api/v1/sites<br/>/{site_id}/devices"]
+    c1 --> e10["GET<br/>/api/v1/sites<br/>/{site_id}<br/>/networktemplates<br/>/derived"]
 ```
 
 | Method | Path | SDK function | Called from | Found by |
@@ -1214,4 +1215,5 @@ flowchart LR
 | GET | `/api/v1/orgs/{org_id}/sites` | [`orgs.sites.listOrgSites`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/orgs/sites/list-org-sites) | [`SwitchConsole.run`](https://github.com/jmorrison-juniper/MistHelper/blob/main/src/interfaces/campus_clone/cli/__main__.py) | Curated |
 | GET | `/api/v1/self` | [`self.self.getSelf`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/self/account/get-self) | [`SwitchConsole.run`](https://github.com/jmorrison-juniper/MistHelper/blob/main/src/interfaces/campus_clone/cli/__main__.py) | Curated |
 | GET | `/api/v1/sites/{site_id}` | [`sites.sites.getSiteInfo`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/sites/get-site-info) | [`SwitchConsole.run`](https://github.com/jmorrison-juniper/MistHelper/blob/main/src/interfaces/campus_clone/cli/__main__.py) | Curated |
+| GET | `/api/v1/sites/{site_id}/devices` | [`sites.devices.listSiteDevices`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/sites/devices/list-site-devices) | [`SwitchConsole.run`](https://github.com/jmorrison-juniper/MistHelper/blob/main/src/interfaces/campus_clone/cli/__main__.py) | Curated |
 | GET | `/api/v1/sites/{site_id}/networktemplates/derived` | [`sites.networktemplates.listSiteNetworkTemplatesDerived`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/sites/network-templates/list-site-network-templates-derived) | [`SwitchConsole.run`](https://github.com/jmorrison-juniper/MistHelper/blob/main/src/interfaces/campus_clone/cli/__main__.py) | Curated |

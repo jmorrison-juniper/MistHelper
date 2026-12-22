@@ -210,6 +210,59 @@ def test_switch_scope_and_empty_result(operator_client: tuple[FlaskClient, Mock]
     switch_cloud.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize("change", ["source", "lab", "scope", "duplicate", "unknown", "mixed"])
+def test_refuse_changed_device_request(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, change: str
+) -> None:
+    """Do not disclose a stale report or turn a device request into a submission."""
+    client, _ = operator_client
+    fields = {key: value for key, value in switch_fields().items() if key.endswith(("_org", "_site")) or key == "msp"}
+    fields.update(form_proofs(client.get(PAGE).data))
+    page = client.post(PAGE, data={**fields, "switch": "devices"})
+    assert page.status_code == 200 and page.cache_control.no_store is True
+    proof = re.findall(rb'name="inventory_proof" value="([^"]+)"', page.data)[0].decode()
+    request_fields = dict(fields, inventory_proof=proof, switch="compare", device=staging.FLOOR, component="networks")
+    if change in ("source", "lab"):
+        switch_cloud.devices[staging.WEST if change == "source" else staging.EAST][0]["type"] = "ap"
+    elif change == "scope":
+        request_fields["destination_site"] = staging.WEST
+    elif change == "duplicate":
+        request_fields["component"] = ["routing", "routing"]
+    elif change == "unknown":
+        request_fields["device"] = staging.NEW
+    else:
+        request_fields["answer"] = "CONFIRM"
+    refused = client.post(PAGE, data=request_fields)
+    assert refused.status_code in (400, 403, 422) and b"campus-device-report" not in refused.data
+    switch_cloud.session.mist_post.assert_not_called()
+
+
+def test_device_browser_selection(
+    page: Page, campus_server: str, flask_app: Flask, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Use both selection modes in Chromium and check the live worker report without a write."""
+    service = flask_app.extensions[RUNTIME_KEY].bridge.service
+    monkeypatch.setattr(service, "_worker_factory", private_client)
+    monkeypatch.setattr(service, "_export_root", tmp_path / "operator_exports")
+    opened = service.open("operator@example.invalid", "synthetic-password", cloud_host="api.mist.com")
+    assert opened.ok is True
+    try:
+        page.context.add_cookies([{"name": SESSION_COOKIE_NAME, "value": opened.token, "url": campus_server}])
+        page.goto(campus_server + PAGE)
+        page.get_by_test_id("campus-switch-start").click()
+        select_sites(page)
+        page.get_by_test_id("campus-devices").click()
+        for key in ("device-" + staging.FLOOR, "type-gateway", "component-routing", "component-networks"):
+            page.get_by_test_id("campus-" + key).check()
+        page.get_by_test_id("campus-compare").click()
+        report = page.get_by_test_id("campus-device-report")
+        for text in (staging.FLOOR, staging.OTHER, "gateway: requested 1, lab 0, shortage 1", "Routing, BGP, and BFD"):
+            expect(report).to_contain_text(text)
+        expect(page.get_by_test_id("campus-switch-apply")).to_have_count(0)
+    finally:
+        service.close(opened.token)
+
+
 def test_switch_browser_review(
     page: Page, campus_server: str, flask_app: Flask, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -252,8 +305,8 @@ def confirm_and_check_result(page: Page) -> None:
     expect(page.get_by_test_id("campus-switch-status")).to_contain_text("Created and verified")
 
 
-def select_switch_scope(page: Page, *, lookup: bool = False) -> None:
-    """Exercise only named choices and never submit a write body."""
+def select_sites(page: Page) -> None:
+    """Choose both sites before the operator selects an operation."""
     fields = switch_fields()
     for step, keys in (("organizations", ["msp"]), ("sites", ["source_org", "destination_org"])):
         for key in keys:
@@ -261,6 +314,12 @@ def select_switch_scope(page: Page, *, lookup: bool = False) -> None:
         page.get_by_test_id("campus-switch-" + step).click()
     for key in ("source_site", "destination_site"):
         page.get_by_test_id("campus-switch-" + key).select_option(fields[key])
+
+
+def select_switch_scope(page: Page, *, lookup: bool = False) -> None:
+    """Exercise only named choices and never submit a write body."""
+    select_sites(page)
+    fields = switch_fields()
     page.get_by_test_id("campus-switch-name").fill(fields["name"])
     if lookup:
         page.get_by_test_id("campus-switch-result").click()

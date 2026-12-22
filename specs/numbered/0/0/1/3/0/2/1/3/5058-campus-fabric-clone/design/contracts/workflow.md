@@ -178,3 +178,13 @@ Reject incomplete lists, invalid names, duplicate identifiers, or a site outside
 Read the lists again before the final display. Check the original login after each worker response.
 Keep identifiers in the form body, not the URL. Do not store the selection.
 The selection labels a manual address proposal only. Never use it for staging, authorization, or address protection.
+
+## Device and component selection
+
+Use the fixed `devices` read for both sites under one selected MSP. Require distinct organizations and distinct sites.
+Show source device IDs and types. Accept the union of individual choices and complete types.
+Require one or more component choices from the common list. Do not require a template name or address inputs.
+Bind the browser form to the original login, both sites, and both inventories.
+Repeat both reads before the report. Reject a changed inventory, duplicate ID, unknown choice, or incomplete reply.
+Report each selected ID, requested component, lab count by selected type, and shortage.
+Counts do not prove model compatibility, availability, or safe attachment. Do not accept confirmation or submit changes here.

@@ -1,5 +1,7 @@
 """Test device selection against a simulated source site inventory."""
 
+from uuid import UUID
+
 import pytest
 
 from src.interfaces.campus_clone.domain.device_selection import (
@@ -8,6 +10,9 @@ from src.interfaces.campus_clone.domain.device_selection import (
     DeviceSelectionError,
     DeviceSelector,
 )
+from src.interfaces.campus_clone.domain.selection import SiteScope
+from src.interfaces.campus_clone.inventory.selection import CampusScope, DeviceSurvey
+from src.interfaces.campus_clone.planning.addressing.placement.preview import PreviewError
 
 INVENTORY = (
     Device("aa", "switch", "source"),
@@ -51,3 +56,19 @@ def test_rejects_invalid_or_cross_site_inventory(devices: tuple[Device, ...]) ->
     """A wrong site, duplicate ID, or missing type invalidates the inventory."""
     with pytest.raises(DeviceSelectionError):
         DeviceSelector().resolve(DeviceRequest("source", ("aa",), ()), devices)
+
+
+def test_empty_lab_counts_the_union_only_once() -> None:
+    """A lab with no devices has a shortage, not a failed inventory read."""
+    msp, prod, west, lab, east, first, second = (str(UUID(int=index)) for index in range(1, 8))
+    scope = CampusScope(msp, SiteScope(prod, west), SiteScope(lab, east))
+    devices = (Device(first, "switch", west), Device(second, "switch", west))
+    survey = DeviceSurvey(scope, devices, ())
+    lines = survey.report(DeviceRequest(west, (first,), ("switch",)), ("networks",), {"networks": "Networks"})
+    assert "switch: requested 2, lab 0, shortage 2" in lines
+    assert lines.count(f"Selected: {first} (switch)") == 1
+    assert f"Selected: {second} (switch)" in lines
+    with pytest.raises(PreviewError, match="more than once"):
+        DeviceSurvey(scope, devices, (Device(first, "switch", east),))
+    with pytest.raises(PreviewError, match="no devices"):
+        DeviceSurvey(scope, (), ())
