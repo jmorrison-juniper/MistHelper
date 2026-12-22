@@ -90,6 +90,20 @@ def test_existing_cookie_session_uses_the_same_org_ceiling():
     assert "placeholder" not in client.eval.call_args.args[2]
 
 
+def test_bytes_authorization_header_shares_the_text_credential_key():
+    """Admit bytes and text forms of one credential to the same one-way key without exposing it."""
+    text_client, bytes_client = MagicMock(), MagicMock()
+    text_client.eval.return_value = bytes_client.eval.return_value = 1
+    text_request = request()
+    bytes_request = request()
+    bytes_request.headers["Authorization"] = b"Token independent-test-placeholder"  # Model a bytes header.
+    RequestLedger(text_client).admit(text_request)
+    RequestLedger(bytes_client).admit(bytes_request)
+    key = bytes_client.eval.call_args.args[2]  # Read the per-credential key stored by the reservation.
+    assert key == text_client.eval.call_args.args[2]
+    assert "placeholder" not in key
+
+
 def test_common_adapter_factory_uses_shared_ledger_only_when_enabled(monkeypatch):
     """Keep existing timeout behavior unchanged unless admission is explicitly enabled."""
     from src.foundation.support.refactors.initialize_mist_session import MistSessionConfigurator
