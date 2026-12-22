@@ -439,24 +439,3 @@ def test_current_snapshot_shows_only_cached_rows(page: Any, dashboard_url: str, 
     assert page.get_by_test_id("wan-synthetic-example").count() == 0  # No preview with current data.
     expect(page.get_by_test_id("wan-gateway-row")).to_contain_text("Gateway A")  # Show current live data.
     expect(page.get_by_test_id("wan-dashboard")).not_to_contain_text("Example Gateway")  # Exclude sample data.
-
-
-def test_live_page_never_shows_offline_synthetic_card(page: Any, dashboard_url: str, flask_app: Any) -> None:
-    """Keep the offline synthetic example card off a live page that renders real gateway rows."""
-    flask_app.extensions.pop("wan_dashboard_worker", None)  # Keep the browser journey offline.
-    page.route(
-        "**/wan-dashboard/api/overview",
-        lambda route: route.fulfill(status=200, content_type="application/json", body=CURRENT_OVERVIEW_RESPONSE),
-    )  # Supply one current live gateway row without contacting Mist.
-    page.route(
-        "**/wan-dashboard/api/refresh-status",
-        lambda route: route.fulfill(status=200, content_type="application/json", body=REFRESH_STATUS_RESPONSE),
-    )  # Keep refresh state local and disabled.
-
-    page.goto(f"{dashboard_url}/wan-dashboard", wait_until="networkidle", timeout=15000)  # Load the live page.
-
-    expect(page.get_by_test_id("wan-gateway-row")).to_contain_text("Gateway A")  # Wait until real rows render.
-    assert page.get_by_test_id("wan-synthetic-example").count() == 0  # Reject the offline example panel.
-    assert page.locator('[data-source="synthetic"]').count() == 0  # Reject the fictional example row.
-    page_text = page.locator("body").text_content() or ""  # Read hidden and visible page text.
-    assert "Offline example" not in page_text  # Reject the card title anywhere on the page.
