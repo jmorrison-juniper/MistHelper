@@ -59,6 +59,39 @@ def test_read_only_lab_prefixes(inherited_lab: cloud.CampusTransport, caplog: py
     inherited_lab.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize("case", ["success", "revoked", "unsupported", "foreign", "contradiction"])
+def test_source_template_plan(
+    inherited_lab: cloud.CampusTransport, case: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Allow a read grant but release no settings after revocation or unsupported private fields."""
+    lab = inherited_lab
+    args = {"msp_id": cloud.MSP, "org_id": cloud.PROD, "site_id": cloud.WEST}
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Revoke the original grant after the detail GET."""
+        response = lab.read(uri, query)
+        if case == "revoked" and uri.endswith(f"/networktemplates/{cloud.FLOOR}"):
+            lab.grant["msp_id"] = cloud.OTHER
+        return response
+
+    lab.session.mist_get.side_effect = read
+    if case == "unsupported":
+        lab.detail["networks"]["users"]["unsupported"] = "PRIVATE-MARKER"
+    if case == "foreign":
+        lab.detail["org_id"] = cloud.LAB
+    if case == "contradiction":
+        lab.derived[0]["networks"] = {}
+    with caplog.at_level(logging.DEBUG):
+        reply = CampusReads(lab.session, lab.identity).run({"op": "campus", "name": "switch_plan", "args": args})
+    if case == "success":
+        assert reply["ok"] is True and reply["complete"] is False and reply["id"] == cloud.FLOOR
+        assert reply["settings"] == {"name": "floor", "networks": lab.detail["networks"]}
+    else:
+        assert reply["ok"] is False and "settings" not in reply
+    assert "PRIVATE-MARKER" not in caplog.text and "10.0.0.0" not in caplog.text
+    lab.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("case", ["revoked", "late", "assignment", "contradiction", "unsupported", "foreign", "cross"])
 def test_discard_lab_prefixes_on_change(inherited_lab: cloud.CampusTransport, case: str) -> None:
     """No partial protection may survive a changed owner, grant, assignment, or derived record."""

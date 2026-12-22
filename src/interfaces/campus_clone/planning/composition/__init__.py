@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import dataclass
 from ipaddress import ip_address, ip_network
 
 from src.interfaces.campus_clone.domain.addressing.address_translation import AddressTranslation
@@ -19,16 +20,70 @@ from src.interfaces.campus_clone.planning.addressing.placement.core import (
     SlotPlacer,
 )
 from src.interfaces.campus_clone.planning.addressing.validation import PlanningInputBuilder
-from src.interfaces.campus_clone.planning.composition.templates import TemplatePlanner
+from src.interfaces.campus_clone.planning.composition.services import NamedRecords
+from src.interfaces.campus_clone.planning.composition.templates import TemplateFields, TemplatePlanner
 from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsPlanner, EvpnOptionsSchema
 from src.interfaces.campus_clone.planning.mapping import AddressMappingPlanner
 from src.interfaces.campus_clone.planning.routing.gateway.planner import GatewayBgpPlanner
-from src.interfaces.campus_clone.planning.routing.gateway.policy import GatewayPolicyPlanner
-from src.interfaces.campus_clone.planning.routing.gateway.schema import FabricDocument, GatewayDocument
+from src.interfaces.campus_clone.planning.routing.gateway.policy import GatewayPolicyPlanner, GatewayPolicySchema
+from src.interfaces.campus_clone.planning.routing.gateway.schema import (
+    FabricDocument,
+    GatewayBgpSchema,
+    GatewayDocument,
+)
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields, NetworkPreviewPlanner
 from src.interfaces.campus_clone.planning.routing.schema import NetworkDependencyPreview, NetworkDependencyResolver
+from src.interfaces.campus_clone.planning.routing.switch_bgp import SwitchBgpSchema
 
 LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class AssignedTemplate:
+    """Keep a validated source template separate from a destination creation request."""
+
+    identifier: str
+    collection: str
+    settings: str
+    prefixes: tuple[str, ...]
+
+    @classmethod
+    def checked(cls, identifier: str, collection: str, raw: object) -> AssignedTemplate:
+        """Validate all nested settings before the worker releases a source projection."""
+        if collection not in ("network_templates", "gateway_templates") or not isinstance(raw, dict):
+            raise ValueError("Invalid source template collection or settings.")
+        LOGGER.info("Checking assigned template settings before translation.")
+        switch = collection == "network_templates"
+        NamedRecords.index([raw])
+        TemplateFields.validate(raw, switch)
+        if "router_id" in raw:
+            NetworkFields.address(raw["router_id"], 4)
+        if "service_policies" in raw and raw["service_policies"] != []:
+            raise ValueError("The template requires external application services.")
+        prefixes = TemplateFields.prefixes(raw, switch=switch)
+        cls._routing(raw, switch)
+        settings = json.dumps(raw, sort_keys=True, allow_nan=False)
+        LOGGER.debug("Verified one template with %d explicit subnets.", len(prefixes))
+        return cls(identifier, collection, settings, prefixes)
+
+    @staticmethod
+    def _routing(raw: dict[str, object], switch: bool) -> None:
+        """Validate source fields without applying the destination disjointness rule to the source."""
+        policies = TemplateFields.named(raw.get("routing_policies", {}))
+        for rule in policies.values():
+            policy = GatewayPolicySchema.validate(rule)
+            if switch:
+                TemplateFields.switch_terms(policy)
+        schema = SwitchBgpSchema if switch else GatewayBgpSchema
+        for session in TemplateFields.named(raw.get("bgp_config", {})).values():
+            schema.validate(session)
+
+    def record(self) -> dict[str, object]:
+        """Return a fresh document without a mutable reference to the original response."""
+        value = json.loads(self.settings)
+        if not isinstance(value, dict):
+            raise ValueError("Invalid assigned template.")
+        return value
 
 
 class GatewayPairComposition:

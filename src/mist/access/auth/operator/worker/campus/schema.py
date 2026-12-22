@@ -28,6 +28,8 @@ class CampusRequest:
         "fabric_plan": ("msp_id", "org_id", "site_id"),
         "networks": ("msp_id", "org_id", "site_id"),
         "template_prefixes": ("msp_id", "org_id", "site_id"),
+        "switch_plan": ("msp_id", "org_id", "site_id"),
+        "gateway_plan": ("msp_id", "org_id", "site_id"),
         "templates": ("msp_id", "org_id", "site_id"),
     }
 

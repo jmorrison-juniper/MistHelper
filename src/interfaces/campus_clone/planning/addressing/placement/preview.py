@@ -12,10 +12,12 @@ from src.interfaces.campus_clone.planning.addressing.rules import AddressPoolExh
 from src.interfaces.campus_clone.planning.addressing.schemas import LabAddressRequest, ProtectedPrefix
 from src.interfaces.campus_clone.planning.composition import (
     AddressPlanningComposition,
+    AssignedTemplate,
     GatewayPairComposition,
     NetworkDependencyComposition,
 )
 from src.interfaces.campus_clone.planning.composition.networks import NetworkReport
+from src.interfaces.campus_clone.planning.composition.templates import TemplateSubnets
 from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsSchema
 from src.interfaces.campus_clone.planning.routing.gateway.schema import TemplateReferenceError
 
@@ -144,26 +146,41 @@ class FabricPool:
             raise PreviewError("A selected topology references a missing network. Check its routing references.")
         return tuple(records[name] for name in graph.networks)
 
+    @staticmethod
+    def _sources(
+        options: dict[str, object], records: tuple[dict[str, object], ...], templates: tuple[AssignedTemplate, ...]
+    ) -> tuple[str, ...]:
+        """Share endpoint subnets, but never merge a fabric infrastructure pool with an endpoint."""
+        infrastructure = tuple(EvpnOptionsSchema.explicit_prefixes(options))
+        addresses = tuple(str(row[key]) for row in records for key in ("subnet", "subnet6") if key in row)
+        try:
+            endpoints = TemplateSubnets.combine(addresses, *(template.prefixes for template in templates))
+        except ValueError:
+            raise PreviewError("Check the selected networks and templates for source overlaps.") from None
+        return TemplateSubnets.ordered(map(ip_network, (*infrastructure, *endpoints)))
+
     def translate(
         self,
         options: dict[str, object],
         networks: tuple[NetworkReport, NetworkReport],
         excluded: set[str],
+        templates: tuple[AssignedTemplate, ...] = (),
     ) -> LabPreview:
         """Do not infer implicit source pools or translate an unresolved dependency."""
         source, lab = networks
         if source.blocked or lab.blocked:
             raise PreviewError("Unsupported network records block the address preview. Check both organizations.")
         records = self._reachable(options, source)
-        prefixes = list(EvpnOptionsSchema.explicit_prefixes(options))
-        prefixes.extend(str(row[key]) for row in records for key in ("subnet", "subnet6") if key in row)
+        prefixes = self._sources(options, records, templates)
         if not prefixes:
             raise PreviewError("The selected topology and its referenced networks report no explicit prefixes.")
         lab_ranges = excluded.union(str(prefix) for row in lab.rows for prefix in row.prefixes)
         blocked = self._exclusions(lab_ranges)
-        document = json.dumps({"fabric": {"options": options, "networks": records}}, allow_nan=False)
-        preview = LabPreview.build(",".join(sorted(prefixes)), self.pool, blocked, "")
-        return preview.with_routing(document)
+        document: dict[str, object] = {"fabric": {"options": options, "networks": records}}
+        if templates:
+            document["templates"] = {item.collection: [item.record()] for item in templates}
+        preview = LabPreview.build(",".join(prefixes), self.pool, blocked, "")
+        return preview.with_routing(json.dumps(document, allow_nan=False))
 
     def _exclusions(self, observed: set[str]) -> str:
         """Retain all operator protections, even when a site reports no matching ranges."""

@@ -38,7 +38,8 @@ def test_inherited_ipv6_intersection_excludes_the_whole_allocation() -> None:
     lab = replace(source, options=())
     pair = FabricSettings(source, lab, frozenset({"fd00:0:0:1::/80", "172.20.0.0/16"}))
     empty = NetworkReport((), ())
-    lines = pair.preview(DEVICES[:1], (empty, empty), FabricPool("fd00::/62", "fd00::/64"))
+    preview, lines = pair.preview(DEVICES[:1], (empty, empty), FabricPool("fd00::/62", "fd00::/64"))
+    assert ("2001:db8:1::/64", "fd00:0:0:2::/64") in preview.prefixes
     assert "Prefix: 2001:db8:1::/64 -> fd00:0:0:2::/64" in lines
     assert "Distinct lab switch and gateway template prefixes checked: 2." in lines
 

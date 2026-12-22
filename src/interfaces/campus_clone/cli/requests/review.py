@@ -6,16 +6,76 @@ from dataclasses import asdict, dataclass, fields, replace
 from ipaddress import ip_network
 
 from src.foundation.support.utils.input_utils import InputUtils
-from src.interfaces.campus_clone.planning.addressing.placement.preview import LabPreview, PreviewError
-from src.interfaces.campus_clone.planning.composition import GatewayPairComposition
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import CampusScope
+from src.interfaces.campus_clone.domain.device_selection import Device
+from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, LabPreview, PreviewError
+from src.interfaces.campus_clone.planning.composition import AssignedTemplate, GatewayPairComposition
 from src.interfaces.campus_clone.planning.composition.templates import TemplateFields, TemplateSubnets
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows
 from src.mist.access.auth.operator.worker.campus.staging.commands import Decision, SwitchCommand
-from src.mist.access.auth.operator.worker.campus.staging.schema import PairedReview, SwitchRequest, SwitchReview
+from src.mist.access.auth.operator.worker.campus.staging.schema import (
+    Allocation,
+    PairedReview,
+    SwitchRequest,
+    SwitchReview,
+)
 
 LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class SelectedPlan:
+    """Compare the new administrator review with the selected read-only projection."""
+
+    scope: CampusScope
+    pool: FabricPool
+    preview: LabPreview
+    templates: tuple[AssignedTemplate, ...]
+
+    def supported(self, devices: tuple[Device, ...]) -> bool:
+        """Never substitute another family or silently omit a selected template."""
+        kinds = {device.device_type for device in devices}
+        for template in self.templates:
+            if template.collection == "network_templates":
+                if "switch" not in kinds:
+                    return False
+            elif "gateway" not in kinds or template.record().get("type") != "standalone":
+                return False
+        return True
+
+    @property
+    def label(self) -> str:
+        """Identify only the families in the translated document."""
+        if len(self.templates) == 2:
+            return "switch and gateway templates"
+        return "switch template" if self.templates[0].collection == "network_templates" else "gateway template"
+
+    def request(self, name: str) -> SwitchRequest:
+        """Include the infrastructure ranges so the worker cannot reuse a proposed fabric address."""
+        scope = self.scope
+        sources = ",".join(source for source, _ in self.preview.prefixes)
+        inputs = Allocation(sources, self.pool.pool, self.pool.protected)
+        family = "switch" if self.templates[0].collection == "network_templates" else "gateway"
+        return SwitchRequest(scope.msp, scope.source, scope.destination, name, inputs, family=family)
+
+    def matches(self, first: SwitchReview, second: SwitchReview | None) -> bool:
+        """Only the new lab name may differ from each translated source record."""
+        reviews = (first, second) if second else (first,)
+        if len(reviews) != len(self.templates):
+            return False
+        settings = json.loads(self.preview.routing)["templates"]
+        for template, review in zip(self.templates, reviews, strict=True):
+            if review.request.collection != template.collection or review.prefixes != self.preview.prefixes:
+                return False
+            row = settings[template.collection][0]
+            if review.source_template != (template.identifier, row["name"]):
+                return False
+            expected = {**row, "name": review.request.name}
+            if review.body != json.dumps(expected, sort_keys=True, allow_nan=False):
+                return False
+        return True
 
 
 class ReviewFields:

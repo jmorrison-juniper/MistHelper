@@ -59,6 +59,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T061 [US2] Bind a switch and a standalone gateway to one address plan and one confirmation in the private worker. Test drift, rejection, uncertainty, and independent history.
 - [X] T062 [US2] Show both bodies and separate results in the CLI and portal. Test exact confirmation, cancellation, dry run, recovery, and incomplete replies.
 - [X] T063 [US2] Combine explicit subnets from both assigned templates in automatic mode. Check shared ranges, overlaps, omissions, stale evidence, and independent client verification.
+- [X] T065 [US2] Carry the verified device selection and fabric map into a fresh template review. Reject changed evidence, mismatched settings, or a substituted selection. Test both interfaces and dry-run.
 - [X] T039 [US2] Connect the private switch review to both interfaces through the original operator worker. Test both interfaces with isolated child processes.
 - [X] T044 [US2] Protect destination switch template subnets in `src/mist/access/auth/operator/worker/campus/staging/inventory.py`. Test direct and inherited templates, changed evidence, and incomplete reads in `tests/integration/campus_clone/resources/test_switch_staging.py`.
 - [X] T049 [US2] Refuse contradictory derived source settings in `src/mist/access/auth/operator/worker/campus/staging/inventory.py` before review and submission. Test partial and changed settings.
@@ -69,6 +70,8 @@ description: "Tasks for the campus fabric clone"
 - [X] T046 [US2] Implement the protected portal switch review in `web_portal/routes/campus_clone/`. Test MSP and site choices, review, exact confirmation, cancellation, result lookup, and expired sessions in `tests/e2e/web_portal/test_campus_clone.py`. Do not offer the flow without authenticated campus dispatch.
 
 ## Phase 5: User Story 3 - Translate a campus fabric
+
+- [X] T064 [US3] Include selected switch and gateway templates in the discovered EVPN preview. Verify assignment, private field limits, one address map, embedded routing, and zero writes.
 
 **Independent test**: Translate a simulated dual-router fabric and compare its topology and policy references with the source.
 

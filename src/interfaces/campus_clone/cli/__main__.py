@@ -12,9 +12,14 @@ from src.foundation.support.utils.input_utils import InputUtils
 from src.interfaces.campus_clone.cli.requests.component_selection import ComponentSelectionCli
 from src.interfaces.campus_clone.cli.requests.device_selection import DeviceSelectionCli
 from src.interfaces.campus_clone.cli.requests.directory import Choices, PreviewDirectory
+from src.interfaces.campus_clone.cli.requests.review import SwitchDisplay
 from src.interfaces.campus_clone.cli.requests.switch import SwitchFlow
 from src.interfaces.campus_clone.cli.validation import ChoiceValidator, SelectionValidationError
-from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import CampusScope
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import (
+    CampusScope,
+    DeviceChoices,
+    DeviceSurvey,
+)
 from src.interfaces.campus_clone.domain.device_selection import DeviceRequest, DeviceSelector
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, LabPreview, PreviewError
@@ -177,10 +182,9 @@ class InventoryConsole:
         protected = CampusConsole.ask("Protected prefixes, including management, transit, and inherited routes: ")
         return FabricPool.optional(components, pool, protected)
 
-    def compare(self, flow: SwitchFlow, scope: CampusScope) -> None:
+    def _choices(self, survey: DeviceSurvey) -> DeviceChoices:
         """Refuse to reinterpret an earlier choice against a changed list."""
-        print("Reading all device types at the source and lab sites.")
-        survey = flow.inventory(scope)
+        scope = survey.scope
         selection = DeviceSelectionCli(self, DeviceSelector().resolve).run(scope.source.site_id, survey.source)
         if not selection.device_ids:
             raise PreviewError(selection.reason)
@@ -188,18 +192,36 @@ class InventoryConsole:
         if not components.components:
             raise PreviewError(components.reason)
         pool = self._pool(components.components)
+        request = DeviceRequest(scope.source.site_id, selection.device_ids, ())
+        return DeviceChoices(request, components.components, pool)
+
+    def compare(self, flow: SwitchFlow, scope: CampusScope) -> SwitchDisplay | None:
+        """Repeat the selected comparison before requesting an independent administrator review."""
+        print("Reading all device types at the source and lab sites.")
+        survey = flow.inventory(scope)
+        choices = self._choices(survey)
         print("Checking both site inventories again.")
         if flow.inventory(scope) != survey:
             raise PreviewError("The device inventory changed. Select the sites and devices again.")
-        request = DeviceRequest(scope.source.site_id, selection.device_ids, ())
-        if "networks" in components.components:
+        if "networks" in choices.components:
             print("Reading both organization network lists. Checking routing references and conflicts.")
-        if pool:
+        if choices.pool:
             print("Checking lab EVPN pools, switch and gateway subnets, and router IDs before allocation.")
-        if {"switch_templates", "gateway_templates"}.intersection(components.components):
+        if {"switch_templates", "gateway_templates"}.intersection(choices.components):
             print("Reading direct and derived template IDs at both sites.")
-        for line in flow.compare(survey, request, components.components, pool):
+        lines, plan = flow.compare(survey, choices)
+        for line in lines:
             print(line.encode("ascii", "backslashreplace").decode("ascii"))
+        if plan is None:
+            return None
+        print(f"Review only the unattached {plan.label}. Devices, networks, and EVPN remain unchanged.")
+        name = CampusConsole.ask("Enter a new lab- name for a separate review or - to finish: ")
+        if name == "-":
+            return None
+        print("Checking both inventories, the selected settings, and the address map again.")
+        if flow.inventory(scope) != survey or flow.compare(survey, choices) != (lines, plan):
+            raise PreviewError("The comparison changed. Select the sites and devices again.")
+        return flow.selected_review(plan, name)
 
 
 class SwitchConsole:
@@ -222,13 +244,8 @@ class SwitchConsole:
         return CampusScope(msp, first, second)
 
     @staticmethod
-    def run(directory: PreviewDirectory, operation: str, *, dry_run: bool) -> None:
-        """Show the verified proposal before approval. A status read never prepares a submission."""
-        flow = SwitchFlow(directory.service, directory.token)
-        sites = SwitchConsole.select(flow, directory)
-        if operation == "devices":
-            InventoryConsole().compare(flow, sites)
-            return
+    def _direct(flow: SwitchFlow, sites: CampusScope, operation: str) -> SwitchDisplay | str:
+        """Keep a direct template review or result lookup independent of a device comparison."""
         family = "gateway" if operation in ("gateway", "gateway-result") else "switch"
         label = "switch and gateway" if operation == "pair" else family
         name = CampusConsole.ask(f"Lab {label} template name (starts with lab-): ")
@@ -241,7 +258,20 @@ class SwitchConsole:
             )
             scope = SwitchRequest(scope.msp, scope.source, scope.destination, scope.name, allocation, family=family)
             print(f"Reading the source {label} settings. Checking lab networks, assignments, and template names.")
-        result = flow.inspect(scope, paired=operation == "pair")
+        return flow.inspect(scope, paired=operation == "pair")
+
+    @staticmethod
+    def run(directory: PreviewDirectory, operation: str, *, dry_run: bool) -> None:
+        """Use the same exact decision prompt for all paths to an administrator review."""
+        flow = SwitchFlow(directory.service, directory.token)
+        sites = SwitchConsole.select(flow, directory)
+        result: SwitchDisplay | str | None
+        if operation == "devices":
+            result = InventoryConsole().compare(flow, sites)
+        else:
+            result = SwitchConsole._direct(flow, sites, operation)
+        if result is None:
+            return
         if isinstance(result, str):
             print(result)
             return

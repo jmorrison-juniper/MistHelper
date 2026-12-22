@@ -9,15 +9,20 @@ from typing import Protocol, runtime_checkable
 
 from src.interfaces.campus_clone.cli.requests.component_selection import ComponentSelectionCli
 from src.interfaces.campus_clone.cli.requests.directory import Choices, DirectoryPage
-from src.interfaces.campus_clone.cli.requests.review import SwitchDisplay
+from src.interfaces.campus_clone.cli.requests.review import SelectedPlan, SwitchDisplay
 from src.interfaces.campus_clone.cli.validation import ChoiceValidator
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.fabric import FabricReport, FabricSettings
-from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import CampusScope, DeviceSurvey
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import (
+    CampusScope,
+    DeviceChoices,
+    DeviceSurvey,
+)
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.templates import TemplatePrefixes, TemplateReport
 from src.interfaces.campus_clone.discovery.site.devices.rules.field_rules import FieldRules
-from src.interfaces.campus_clone.domain.device_selection import Device, DeviceRequest, DeviceSelector
+from src.interfaces.campus_clone.domain.device_selection import Device, DeviceSelector
 from src.interfaces.campus_clone.domain.selection import SiteScope
-from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, PreviewError
+from src.interfaces.campus_clone.planning.addressing.placement.preview import PreviewError
+from src.interfaces.campus_clone.planning.composition import AssignedTemplate
 from src.interfaces.campus_clone.planning.composition.networks import NetworkReport
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows
 from src.mist.access.auth.operator.worker.campus.staging.commands import Decision, SwitchCommand
@@ -175,35 +180,92 @@ class SwitchFlow:
         lab = self._devices(scope.msp, scope.destination)
         return DeviceSurvey(scope, source, lab)
 
-    def compare(
-        self, survey: DeviceSurvey, request: DeviceRequest, components: tuple[str, ...], pool: FabricPool | None
-    ) -> tuple[str, ...]:
+    def compare(self, survey: DeviceSurvey, choices: DeviceChoices) -> tuple[tuple[str, ...], SelectedPlan | None]:
         """Validate the choices before requesting any additional private observations."""
+        components = choices.components
         labels = dict(ComponentSelectionCli.CATEGORIES)
-        counts = survey.report(request, components, labels)
+        counts = survey.report(choices.request, components, labels)
         scope = survey.scope
         counts = (*counts, *self._unavailable(components, labels))
+        templates, references = self._selected_templates(scope, components, choices.pool is not None)
         networks = None
         if "networks" in components:
             networks, observations = self._networks(scope)
             counts = (*counts, *observations)
-        if "fabric_topology" in components:
-            selected = DeviceSelector().resolve(request, survey.source)
-            production = self._fabric(survey, "Source", pool is not None)
-            destination = self._fabric(survey, "Lab", pool is not None)
-            counts = (*counts, *production.compare(destination, selected))
-            if pool and networks:
-                counts = (
-                    *counts,
-                    *FabricSettings(production, destination, self._template_prefixes(scope)).preview(
-                        selected, networks, pool
-                    ),
-                )
-        if not {"switch_templates", "gateway_templates"}.intersection(components):
-            return counts
+        if "fabric_topology" not in components:
+            return (*counts, *references), None
+        fabric, plan = self._fabric_plan(survey, choices, networks, templates)
+        return (*counts, *fabric, *references), plan
+
+    def _fabric_plan(
+        self,
+        survey: DeviceSurvey,
+        choices: DeviceChoices,
+        networks: tuple[NetworkReport, NetworkReport] | None,
+        templates: tuple[AssignedTemplate, ...],
+    ) -> tuple[tuple[str, ...], SelectedPlan | None]:
+        """Offer only the complete selected template set from one verified topology."""
+        selected = DeviceSelector().resolve(choices.request, survey.source)
+        pool = choices.pool
+        production = self._fabric(survey, "Source", pool is not None)
+        destination = self._fabric(survey, "Lab", pool is not None)
+        counts = production.compare(destination, selected)
+        if not pool or not networks:
+            return counts, None
+        settings = FabricSettings(production, destination, self._template_prefixes(survey.scope), templates)
+        preview, lines = settings.preview(selected, networks, pool)
+        if not templates:
+            return (*counts, *lines), None
+        plan = SelectedPlan(survey.scope, pool, preview, templates)
+        if not plan.supported(selected):
+            reason = "For review, select matching source device types and a standalone gateway if applicable."
+            return (*counts, *lines, reason), None
+        return (*counts, *lines), plan
+
+    def selected_review(self, plan: SelectedPlan, name: str) -> SwitchDisplay:
+        """Cancel any worker reference that would change the displayed allocation or template."""
+        result = self.inspect(plan.request(name), paired=len(plan.templates) == 2)
+        if isinstance(result, str):
+            raise PreviewError("The selected templates require a new review.")
+        if not plan.matches(result.review, result.gateway):
+            LOGGER.error("The template review differs from the selected fabric preview.")
+            self.decide(result.reference, "")
+            raise PreviewError("The template or address map changed. Repeat the device comparison.")
+        return result
+
+    def _selected_templates(
+        self, scope: CampusScope, components: tuple[str, ...], planning: bool
+    ) -> tuple[tuple[AssignedTemplate, ...], tuple[str, ...]]:
+        """Read selected settings only for a translation, never for a comparison of identifiers."""
+        families = tuple(kind for kind in ("switch", "gateway") if f"{kind}_templates" in components)
+        if not families:
+            return (), ()
         source = self._templates(scope.msp, scope.source, "Source")
         lab = self._templates(scope.msp, scope.destination, "Lab")
-        return (*counts, *source, *lab, "These IDs do not establish inheritance order or complete settings.")
+        lines = (
+            *source.lines("Source"),
+            *lab.lines("Lab"),
+            "These IDs do not establish inheritance order or complete settings.",
+        )
+        if not planning:
+            return (), lines
+        templates = tuple(self._assigned(scope, source, family) for family in families)
+        return templates, lines
+
+    def _assigned(self, scope: CampusScope, evidence: TemplateReport, family: str) -> AssignedTemplate:
+        """Do not include a template that differs from the original source comparison."""
+        site = scope.source
+        args = {"msp_id": scope.msp, "org_id": site.org_id, "site_id": site.site_id}
+        message: dict[str, object] = {"op": "campus", "name": f"{family}_plan", "args": args}
+        CampusRequest.parse(message)
+        reply = self._send(message)
+        try:
+            return evidence.assigned(reply, site, family)
+        except (ValueError, TypeError, RecursionError):
+            LOGGER.error("Cannot verify the selected %s template.", family)
+        raise PreviewError(
+            f"Cannot translate the assigned {family} template. Check access, inheritance, and supported fields."
+        )
 
     @staticmethod
     def _unavailable(components: tuple[str, ...], labels: dict[str, str]) -> tuple[str, ...]:
@@ -265,14 +327,14 @@ class SwitchFlow:
         LOGGER.debug("Checked %d distinct lab template prefixes.", len(result.prefixes))
         return result.prefixes
 
-    def _templates(self, msp: str, site: SiteScope, side: str) -> tuple[str, ...]:
+    def _templates(self, msp: str, site: SiteScope, side: str) -> TemplateReport:
         """Do not release either site's references if the other read fails."""
         scope = {"msp_id": msp, "org_id": site.org_id, "site_id": site.site_id}
         message: dict[str, object] = {"op": "campus", "name": "templates", "args": scope}
         CampusRequest.parse(message)
         reply = self._send(message)
         try:
-            return TemplateReport.parse(reply).lines(side)
+            return TemplateReport.parse(reply)
         except (ValueError, TypeError, RecursionError):
             LOGGER.error("Cannot verify the %s template evidence.", side)
             raise PreviewError(f"{side} template references are unavailable. Check the site and MSP access.") from None

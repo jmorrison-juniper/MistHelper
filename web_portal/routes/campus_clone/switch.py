@@ -58,7 +58,7 @@ class SwitchForm:
         """Accept only the listed fields, including exactly one CSRF token and login proof."""
         form = request.form
         step = form["switch"]
-        if step in ("devices", "compare"):
+        if step in ("devices", "compare", "selected_review"):
             InventoryForm.validate(step)
             return step
         orgs = {"msp", "source_org", "destination_org"}
@@ -90,8 +90,9 @@ class SwitchForm:
     def submit(cls, flow: SwitchFlow, step: str) -> SwitchPage:
         """Never send a browser-supplied template body or operator identifier to the worker."""
         form = request.form
-        if step in ("devices", "compare"):
-            return SwitchPage(inventory=InventoryForm.submit(flow, step))
+        if step in ("devices", "compare", "selected_review"):
+            page = InventoryForm.submit(flow, step)
+            return SwitchPage(review=page) if isinstance(page, SwitchDisplay) else SwitchPage(inventory=page)
         if step == "msps":
             return SwitchPage(choices=flow.choices())
         if step == "organizations":

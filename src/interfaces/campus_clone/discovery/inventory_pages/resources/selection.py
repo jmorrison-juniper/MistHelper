@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from src.interfaces.campus_clone.discovery.site.devices.rules.field_rules import FieldRules
 from src.interfaces.campus_clone.domain.device_selection import Device, DeviceRequest, DeviceSelector
 from src.interfaces.campus_clone.domain.selection import SelectionRules, SiteScope
-from src.interfaces.campus_clone.planning.addressing.placement.preview import PreviewError
+from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, PreviewError
 
 LOGGER = logging.getLogger(__name__)
 
@@ -31,6 +31,15 @@ class CampusScope:
             for key in (self.msp, site.org_id, site.site_id):
                 if FieldRules.require_uuid("campus identifier", key).lower() != key:
                     raise ValueError("Use lowercase campus identifiers.")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class DeviceChoices:
+    """Preserve the exact device and component choices across a second comparison."""
+
+    request: DeviceRequest
+    components: tuple[str, ...]
+    pool: FabricPool | None
 
 
 @dataclass(frozen=True, slots=True, repr=False)

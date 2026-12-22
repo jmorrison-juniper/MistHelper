@@ -23,6 +23,7 @@ from src.interfaces.campus_clone.discovery.site.template_references import (
     SiteTemplateReferences,
 )
 from src.interfaces.campus_clone.domain.selection import SiteScope
+from src.interfaces.campus_clone.planning.composition import AssignedTemplate
 from src.interfaces.campus_clone.planning.composition.templates import TemplateFields
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
@@ -102,7 +103,7 @@ class LabTemplates:
         return settings
 
     @staticmethod
-    def _records(
+    def records(
         session: APISession, scope: SiteScope, assignment: SiteTemplateReference
     ) -> tuple[tuple[str, dict[str, object]], ...]:
         """Keep the two derived endpoints separate. A router assignment is not a gateway assignment."""
@@ -145,7 +146,7 @@ class LabTemplates:
         switch = assignment.field_name == "networktemplate_id"
         evidence = []
         prefixes: set[str] = set()
-        for key, row in cls._records(session, scope, assignment):
+        for key, row in cls.records(session, scope, assignment):
             if verify() != assignment:
                 raise AccessDenied
             settings = cls.settings(row, Record.template(session, scope, key, switch=switch), switch)
@@ -194,6 +195,40 @@ class TemplateReads:
 
     session: APISession
     sites: Callable[[str, str], CampusRows]
+
+    def project(self, request: CampusRequest) -> dict[str, object]:
+        """Only explicit source plan commands may return supported settings."""
+        if request.name == "templates":
+            return self.read(request).reply()
+        if request.name == "template_prefixes":
+            return self.template_prefixes(request)
+        if request.name not in ("switch_plan", "gateway_plan"):
+            raise AccessDenied
+        try:
+            return self._assigned(request)
+        except (TypeError, RecursionError):
+            LOGGER.error("Invalid nested template settings.")
+        raise ValueError("Cannot project the assigned template.")
+
+    def _assigned(self, request: CampusRequest) -> dict[str, object]:
+        """Reject inherited ambiguity and changed assignments before returning a fixed projection."""
+        msp, organization, site = request.scope
+        scope = SiteScope(organization, site)
+        switch = request.name == "switch_plan"
+        field = "networktemplate_id" if switch else "gatewaytemplate_id"
+        initial = self._references(msp, organization, site)
+        assignment = next(item for item in initial.references if item.field_name == field)
+        identifier = CampusRequest.identifier(assignment.template_id)
+        rows = LabTemplates.records(self.session, scope, assignment)
+        if len(rows) != 1 or rows[0][0] != identifier or self._references(msp, organization, site) != initial:
+            raise AccessDenied
+        settings = Record.settings(Record.template(self.session, scope, identifier, switch=switch))
+        Record.check_derived(rows[0][1], settings)
+        collection = "network_templates" if switch else "gateway_templates"
+        plan = AssignedTemplate.checked(identifier, collection, settings)
+        if self._references(msp, organization, site) != initial:
+            raise AccessDenied
+        return request.site_report({"id": identifier, "collection": collection, "settings": plan.record()})
 
     def template_prefixes(self, request: CampusRequest) -> dict[str, object]:
         """Release only the validated lab prefixes under the selected MSP grant."""

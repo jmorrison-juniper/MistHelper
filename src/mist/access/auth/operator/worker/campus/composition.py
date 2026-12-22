@@ -154,9 +154,8 @@ class CampusReads:
             return scope.organizations(request.scope[0]).reply()
         if request.name == "sites":
             return scope.sites(request.scope[0], request.scope[1]).reply()
-        if request.name in {"templates", "template_prefixes"}:
-            reader = TemplateReads(self._session, scope.sites)
-            return reader.read(request).reply() if request.name == "templates" else reader.template_prefixes(request)
+        if request.name in {"templates", "template_prefixes", "switch_plan", "gateway_plan"}:
+            return TemplateReads(self._session, scope.sites).project(request)
         if request.name == "networks":
             return scope.networks(request)
         if request.name in {"devices", "fabric", "fabric_plan"}:

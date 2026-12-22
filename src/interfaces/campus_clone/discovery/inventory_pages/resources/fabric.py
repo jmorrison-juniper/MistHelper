@@ -10,7 +10,8 @@ from dataclasses import dataclass
 from src.interfaces.campus_clone.discovery.evpn.schemas.checks.switch import SwitchFieldRules
 from src.interfaces.campus_clone.discovery.evpn.schemas.foundation.limits import MAX_SWITCHES
 from src.interfaces.campus_clone.domain.device_selection import Device
-from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, PreviewError
+from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, LabPreview, PreviewError
+from src.interfaces.campus_clone.planning.composition import AssignedTemplate
 from src.interfaces.campus_clone.planning.composition.networks import NetworkReport
 from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsSchema
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows
@@ -128,6 +129,7 @@ class FabricSettings:
     source: FabricReport
     lab: FabricReport
     template_prefixes: frozenset[str]
+    templates: tuple[AssignedTemplate, ...] = ()
 
     @staticmethod
     def parse(raw: object, expected: set[str]) -> tuple[tuple[str, bytes], ...]:
@@ -169,25 +171,26 @@ class FabricSettings:
 
     def preview(
         self, selected: tuple[Device, ...], networks: tuple[NetworkReport, NetworkReport], pool: FabricPool
-    ) -> tuple[str, ...]:
-        """Show a read-only projection, not an executable or complete copy of the source."""
+    ) -> tuple[LabPreview, tuple[str, ...]]:
+        """Keep the address map separate from the display text for a later comparison."""
         topology = self.selected_topology(selected)
         options = self._decode(dict(self.source.options).get(topology))
         excluded = set(self.template_prefixes)
         for _, settings in self.lab.options:
             excluded.update(EvpnOptionsSchema.protected_prefixes(self._decode(settings)))
         try:
-            result = pool.translate(options, networks, excluded)
+            result = pool.translate(options, networks, excluded, self.templates)
         except PreviewError:
             raise
         except ValueError:
             raise PreviewError("Check the lab pool, source address ranges, and network dependencies.") from None
-        return (
+        return result, (
             f"Address preview for source topology {topology}. No write is available.",
             f"Lab pool: {pool.pool}. Operator protections: {pool.protected}.",
             f"Distinct lab switch and gateway template prefixes checked: {len(self.template_prefixes)}.",
             *(f"Prefix: {source} -> {target}" for source, target in result.prefixes),
-            "Only explicit EVPN options and referenced network address settings follow.",
+            f"Translated source templates: {len(self.templates)}. Only supported assigned settings appear.",
+            "Template routing does not establish device overrides or verify a dual-router deployment.",
             "Check site use, shared names, management routes, transit routes, and inherited settings separately.",
             result.routing,
         )

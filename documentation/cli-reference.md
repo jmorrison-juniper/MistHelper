@@ -70,7 +70,7 @@ The worker checks up to five site EVPN topologies per site. It does not read org
 The report shows `none` when Mist reports that role. It shows `unavailable` when the worker cannot match a switch.
 Neither value counts as an assigned role. Unmatched members are topology entries without a matching site switch.
 If either read fails or the switch list changes, repeat the comparison. The report does not assign devices.
-The report does not copy settings or authorize a change. The template procedure is separate.
+The report does not copy settings or authorize a change.
 
 Select **Networks** (component `5`) to compare both organization inventories before translation.
 The worker verifies the MSP and site before each page and after the last page.
@@ -87,6 +87,18 @@ The preview excludes known lab switch and gateway template subnets and explicit 
 If the worker cannot verify those subnets, the preview stops. Use `-` to compare without a pool.
 The preview follows explicit virtual switch references and routing references. It does not translate unrelated organization networks.
 See [the address example and limits](wiki/Campus-Fabric-Preview.md#address-example).
+
+To include both assigned templates in the address preview, select source switches and gateways. Enter `1,3,4,5`.
+Component `3` selects switch templates. Component `4` selects gateway templates.
+The preview uses one map for EVPN, reachable networks, and the selected templates.
+The preview translates supported template routing policies and LAN BGP peers. It preserves BFD settings.
+It does not read device overrides. Without a pool, the comparison shows template IDs only.
+
+To finish after the preview, enter `-` at the name prompt.
+For a separate review, enter a new name that starts with `lab-`.
+The CLI repeats the comparison and checks the proposed templates against the address map.
+If the comparison changes, repeat the selection. If you use `--dry-run`, the CLI cancels after the review.
+Only `CONFIRM` after the review permits creation. The worker creates only the reviewed unattached templates.
 
 If you select switch or gateway templates, the report shows four template families at both sites.
 It lists direct and derived IDs separately for gateway, switch, router, and site templates.

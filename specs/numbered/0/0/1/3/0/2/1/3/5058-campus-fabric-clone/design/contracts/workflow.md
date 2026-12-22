@@ -279,4 +279,19 @@ The worker returns both checked bodies with one `pair-` reference. Both clients 
 `auto` combines explicit subnets from both templates. It shares exact matches across templates only.
 Reject duplicate claims within a template and partial overlaps. Verify the combined list from both reversed bodies.
 An unknown switch result stops the pair. A definite rejection permits the independently verified gateway.
+
+### Selected template preview
+
+The read commands `switch_plan` and `gateway_plan` require the selected MSP, organization, and site.
+Each reply includes `complete: false`, both owner IDs, the verified template ID, its collection, and supported settings.
+The worker checks access before each derived or detail request and after the last response.
+The client verifies the direct and derived IDs. Both interfaces show one translated document without a decision reference.
+
+### Review from a comparison
+
+`selected_review` accepts the original selections, pool, protections, inventory proof, comparison proof, and a new lab name.
+The portal binds the comparison proof to the login, scope, refreshed inventories, choices, and complete comparison.
+Neither client accepts a replacement family, address map, template body, or approval in this step.
+The existing review command receives the ordered source ranges and original pool inputs.
+Only the template bodies can enter the decision. Devices, organization networks, and the EVPN topology remain read-only.
 Never create a service, attach a device, or modify an existing template in this workflow.
