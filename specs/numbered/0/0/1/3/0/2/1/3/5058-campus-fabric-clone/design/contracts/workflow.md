@@ -96,6 +96,10 @@ After a restart, the operator needs no address inputs to check a result. A resul
 
 ### Direct lab assignments
 
+After the new template detail GET, check both derived lists at the selected lab site.
+Compare the protected networks, topology, and management addresses with the review.
+If a comparison fails, retain the reservation and report an unknown result. Skip the next action in the pair.
+
 Check the switch and gateway fields on each lab site page. A missing field does not establish the absence of an assignment.
 Compare the selected detail with each explicit list value. Reject a reference outside the requested template collection.
 If a site assignment changes before submission, block the action. After submission, keep an unknown result and the reservation.

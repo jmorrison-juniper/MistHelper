@@ -265,6 +265,10 @@ Keep only the referenced device network names and subnets in the routing evidenc
 Require the exact translated network name and subnet in the reachable fabric. Do not infer an inherited interface.
 Reject an invalid pair before the report. Repeat both projections before each selected template submission.
 
+For T092, verify ownership and collection membership before the independent template read.
+Compare the lab evidence after that read. Keep the final site and administrator checks.
+Reuse the same reads. Do not repeat a submission or attempt a rollback.
+
 For T091, pass one typed device query to the reader and a bound validation method to the page loop.
 Keep explicit SDK keywords. Use the same access field checks for network snapshots and previews.
 Separate complete inventory traversal from traversal of selected roots. Preserve cycles and missing references.

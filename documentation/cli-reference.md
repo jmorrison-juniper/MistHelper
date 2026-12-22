@@ -149,7 +149,8 @@ An explicit null means no direct assignment. Neither count proves inherited use 
 The worker also compares reported switch and gateway assignments across lab sites.
 It checks each reported ID of the requested type against the lab template list.
 A change before submission blocks the action. A change during verification leaves the result unknown.
-If the result is unknown, inspect the lab assignments. Do not submit again.
+After the independent template read, the worker checks inherited templates and protected addresses at the selected lab site.
+If the result is unknown, inspect the lab assignments and addresses. Do not submit again.
 If an assignment changes, start a new review. A replacement site can change the result without changing the count.
 
 If you select switch or gateway templates, the report shows four template families at both sites.
