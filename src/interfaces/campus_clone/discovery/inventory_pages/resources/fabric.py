@@ -193,6 +193,7 @@ class FabricSettings:
             "Protect dynamic and unreported routes separately. The check cannot verify live connectivity.",
             *(f"Prefix: {source} -> {target}" for source, target in result.prefixes),
             f"Translated source templates: {len(self.templates)}. Only supported assigned settings appear.",
+            f"Application services: {sum(len(item.services) for item in self.templates)}. Gateway templates only.",
             "Template routing does not establish device overrides or verify a dual-router deployment.",
             "Check site use, shared names, management routes, transit routes, and inherited settings separately.",
             result.routing,

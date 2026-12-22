@@ -261,6 +261,17 @@ Return only `ok`, `complete: false`, `org_id`, `site_id`, and distinct canonical
 Reject a missing or invalid reply. Never interpret failed discovery as an empty list.
 Read access suffices for a preview. Staging still requires the selected MSP administrator grant.
 
+### Gateway application dependencies
+
+Include `services` in each template plan reply. Use an empty list for a template without service references.
+Only a gateway template with service policies requires an organization service read.
+Use `listOrgServices` for the verified source organization. Require one complete page of at most 1000 entries.
+Validate each owner and identifier. Reject duplicate identifiers and ambiguous names.
+Keep only exact referenced names in first-use order. Remove server identifiers and timestamps.
+Require exactly the referenced services on both sides of the private channel. Verify all tenants against gateway networks.
+Keep application and category names unchanged. Translate custom subnets only within the existing source map.
+Reject unresolved groups, implicit actions, and unsupported fields. Never submit a dependent template from this preview.
+
 ### Automatic switch source prefixes
 
 Only `campus_switch` review accepts `auto` in `allocation.sources`. Keep the original request in the review.

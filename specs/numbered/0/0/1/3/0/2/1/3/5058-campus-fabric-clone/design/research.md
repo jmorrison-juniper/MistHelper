@@ -56,6 +56,12 @@ The GET paths, operation names, summaries, and descriptions mention service grou
 They do not establish a separate lookup for service groups, path preferences, or router templates.
 Keep these dependencies unresolved. Do not substitute a gateway template or a single service.
 
+The gateway template has inline `service_policies`, not organization policy IDs.
+The `listOrgServices` response uses `ServicesArray`. Each element contains a `service` definition.
+For a preview, resolve exact service names against this list. Do not expand service groups or infer group membership.
+The schema also permits user tenants. Only explicit matches to local gateway networks enter the preview.
+The service and tenant names alone do not prove the absence of a group or user with the same name.
+
 The SDK checks `next` in an object or computes a continuation from `X-Page-Total`, `X-Page-Limit`, and `X-Page-Page`.
 An absent continuation alone does not prove that the reader received all records.
 Check page counts, ownership, and duplicate identifiers. Separate GET requests do not form an atomic snapshot.

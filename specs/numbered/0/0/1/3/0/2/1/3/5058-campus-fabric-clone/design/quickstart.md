@@ -49,6 +49,15 @@ It rejects unknown fields and does not establish a safe destination or authorize
 6. Confirm that the source receives no writes in every test.
 7. For a live change, verify the specific lab target and require exact `CONFIRM` after review.
 
+### Check application services
+
+1. Use the synthetic gateway with the `tools`, `office`, and `voice` services.
+2. Select the switch and gateway with components `1,4,5,7`.
+3. Use the pool `172.20.0.0/22` and protect `172.20.0.0/24`.
+4. Verify the `tools` match `172.20.1.64/26` and the deny rule before the allow rule.
+5. Check that the report omits unrelated services and offers no creation.
+6. Remove `tools` from the simulated source organization. Verify that neither interface shows a partial plan.
+
 ### Check lab management exclusions
 
 1. In the synthetic lab, configure `172.20.1.77/24` on the out-of-band switch interface.

@@ -31,6 +31,13 @@ The preview includes supported template routing policies, BGP peers, and BFD set
 If the templates and reachable networks share a subnet, they share one lab range.
 An overlap with an EVPN infrastructure range stops the preview.
 
+For application policies, select **Gateway templates**, **Application policies**, **Fabric topology**, and **Networks** with a lab pool.
+The preview resolves the service names in the assigned gateway template, even without a separate application selection.
+It preserves policy order, actions, application names, and categories.
+For example, a custom match of `10.0.0.64/26` becomes `172.20.1.64/26` when `10.0.0.0/24` maps to `172.20.1.0/24`.
+Missing services, ambiguous names, unsupported settings, and unmapped ranges stop translation.
+The worker does not verify lab services. A template that requires services has no creation button.
+
 Select a source device of each requested template type. For a gateway review, the assigned template must have type `standalone`.
 Enter a new `lab-` name below the comparison. Select the review button for the selected templates.
 The portal repeats the comparison and checks the settings and map again. If they change, repeat the selection.

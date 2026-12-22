@@ -352,6 +352,34 @@ def test_lab_management_moves_fabric_map(
     switch_cloud.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize("case", ["translated", "unmapped", "missing", "private", "tenant"])
+def test_selected_gateway_services(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str
+) -> None:
+    """Show a complete ordered policy preview, never a partial approval."""
+    client, _ = operator_client
+    switch_cloud.application_policy()
+    if case == "unmapped":
+        switch_cloud.services[2]["addresses"] = ["192.0.2.0/24"]
+    if case == "missing":
+        switch_cloud.services.pop(0)
+    if case == "private":
+        switch_cloud.services[2]["description"] = "PRIVATE-MARKER"
+    if case == "tenant":
+        switch_cloud.gateway["service_policies"][0]["tenants"] = ["unknown"]
+    fields = selected_fields(client)
+    fields["component"] = ["fabric_topology", "networks", "gateway_templates", "application_policies"]
+    response = client.post(PAGE, data=fields)
+    if case == "translated":
+        assert response.status_code == 200 and b"172.20.1.64/26" in response.data
+        assert b"office365" in response.data and b"Media" in response.data
+        assert b"Application services: 3." in response.data and b"10.0.0.64/26" not in response.data
+    else:
+        assert response.status_code == 422 and b"campus-device-report" not in response.data
+    assert b"PRIVATE-MARKER" not in response.data and b"campus-selected-review" not in response.data
+    switch_cloud.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("case", ["routing", "infrastructure", "overlap", "private", "missing"])
 def test_selected_routing_preview(
     operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str

@@ -42,6 +42,7 @@ class CampusTransport:
         }
         self.gateways: list[dict[str, object]] = []
         self.lab_gateways: list[dict[str, object]] = []
+        self.services: list[dict[str, object]] = []
         self.networks: list[dict[str, object]] = []
         self.source_networks: list[dict[str, object]] = [
             {
@@ -72,6 +73,19 @@ class CampusTransport:
         self.members = [{"mac": "0200000000ab", "role": "border"}, {"mac": "0200000000cc", "role": "access"}]
         self.lab_fabric: list[dict[str, object]] = []
         self.paths: list[str] = []
+
+    def application_policy(self) -> None:
+        """Use explicit service dependencies and one unrelated private record."""
+        self.gateway["service_policies"] = [
+            {"name": "first", "action": "deny", "services": ["tools", "office"], "tenants": ["users"]},
+            {"name": "last", "action": "allow", "services": ["voice", "tools"], "tenants": ["users"]},
+        ]
+        self.services = [
+            {"org_id": PROD, "id": FLOOR, "name": "office", "type": "apps", "apps": ["office365"]},
+            {"org_id": PROD, "id": OTHER, "name": "voice", "type": "app_categories", "app_categories": ["Media"]},
+            {"org_id": PROD, "id": NEW, "name": "tools", "type": "custom", "addresses": ["10.0.0.64/26"]},
+            {"org_id": PROD, "id": WEST, "name": "unrelated", "description": "PRIVATE-MARKER"},
+        ]
 
     def _sites(self) -> dict[str, object]:
         """Return site data for only the two selected organizations."""
@@ -119,6 +133,7 @@ class CampusTransport:
             GATEWAYS: self.gateways,
             **{f"{GATEWAYS}/{row['id']}": row for row in self.gateways},
             f"/api/v1/orgs/{PROD}/networks": self.source_networks,
+            f"/api/v1/orgs/{PROD}/services": self.services,
             LAB_NETWORKS: self.networks,
             **{f"{DESTINATION}/{row['id']}": row for row in self.target},
         }

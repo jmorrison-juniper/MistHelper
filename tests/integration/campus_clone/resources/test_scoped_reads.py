@@ -138,6 +138,89 @@ def test_read_only_lab_prefixes(inherited_lab: cloud.CampusTransport, caplog: py
     inherited_lab.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "case",
+    [
+        "valid",
+        "revoked",
+        "foreign",
+        "ambiguous",
+        "duplicate",
+        "page",
+        "continuation",
+        "truncated",
+        "assignment",
+        "derived",
+        "detail",
+        "proxy",
+        "400",
+        "401",
+        "403",
+        "404",
+        "429",
+        "503",
+    ],
+)
+def test_assigned_service_scope(
+    inherited_lab: cloud.CampusTransport, case: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Read only required matches in policy order and withhold data after a failed GET or grant change."""
+    lab = inherited_lab
+    lab.application_policy()
+    if case == "foreign":
+        lab.services[0]["org_id"] = cloud.LAB
+    if case == "ambiguous":
+        lab.services[-1]["name"] = "TOOLS"
+    if case == "duplicate":
+        lab.services[-1]["id"] = lab.services[0]["id"]
+
+    service_path = f"/api/v1/orgs/{cloud.PROD}/services"
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Damage only the fenced service request."""
+        response = lab.read(uri, query)
+        if service_path in lab.paths and case == "assignment" and uri == f"/api/v1/sites/{cloud.WEST}":
+            response.data["gatewaytemplate_id"] = cloud.NEW
+        if service_path in lab.paths and case == "derived" and uri.endswith("/gatewaytemplates/derived"):
+            response.data[0]["id"] = cloud.NEW
+        if service_path in lab.paths and case == "detail" and uri.endswith(f"/gatewaytemplates/{cloud.OTHER}"):
+            response.data["service_policies"][0]["action"] = "allow"
+        if uri.endswith("/services"):
+            assert uri == service_path
+            assert int(query["limit"]) == 1000 and int(query["page"]) == 1
+            if case == "revoked":
+                lab.grant["msp_id"] = cloud.OTHER
+            if case == "page":
+                response.headers = {}
+            if case == "continuation":
+                response.next = "another-page"
+            if case == "truncated":
+                response.headers["X-Page-Total"] = "5"
+            if case == "proxy":
+                response.proxy_error = True
+            if case.isdecimal():
+                response.status_code = int(case)
+        return response
+
+    lab.session.mist_get.side_effect = read
+    args = {"msp_id": cloud.MSP, "org_id": cloud.PROD, "site_id": cloud.WEST}
+    with caplog.at_level(logging.DEBUG):
+        reply = CampusReads(lab.session, lab.identity).run({"op": "campus", "name": "gateway_plan", "args": args})
+    assert lab.paths.count(service_path) == 1
+    if case == "valid":
+        assert reply["services"] == [
+            {"name": "tools", "type": "custom", "addresses": ["10.0.0.64/26"]},
+            {"name": "office", "type": "apps", "apps": ["office365"]},
+            {"name": "voice", "type": "app_categories", "app_categories": ["Media"]},
+        ]
+        assert reply["settings"]["service_policies"] == lab.gateway["service_policies"]
+    else:
+        assert reply["ok"] is False and "services" not in reply and "settings" not in reply
+    assert "PRIVATE-MARKER" not in str(reply) and "PRIVATE-MARKER" not in caplog.text
+    assert "office365" not in caplog.text and "10.0.0.64" not in caplog.text
+    lab.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("case", ["success", "revoked", "unsupported", "foreign", "contradiction"])
 def test_source_template_plan(
     inherited_lab: cloud.CampusTransport, case: str, caplog: pytest.LogCaptureFixture

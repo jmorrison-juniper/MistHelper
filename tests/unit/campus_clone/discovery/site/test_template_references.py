@@ -52,6 +52,32 @@ def references() -> list[dict[str, object]]:
     ]
 
 
+@pytest.mark.parametrize("case", ["extra", "omitted", "invalid", "order", "unrelated", "duplicate"])
+def test_gateway_plan_rejects_inconsistent_services(references: list[dict[str, object]], case: str) -> None:
+    """The client must reject a partial or substituted service list even after a successful read."""
+    references[0]["derived_ids"] = [GATEWAY]
+    report = TemplateReport.parse({"ok": True, "complete": False, "rows": references})
+    rule = {"name": "office", "action": "allow", "tenants": ["users"], "services": ["one", "two"]}
+    settings = {"name": "wan", "networks": [{"name": "users", "subnet": "10.0.0.0/24"}], "service_policies": [rule]}
+    services = [{"name": name, "type": "apps", "apps": ["app"]} for name in ("one", "two")]
+    envelope = {"ok": True, "complete": False, "org_id": ORG, "site_id": SITE, "id": GATEWAY}
+    reply = {**envelope, "collection": "gateway_templates", "settings": settings, "services": services}
+    if case == "extra":
+        services.append({"name": "three", "type": "apps", "apps": ["extra"]})
+    if case == "omitted":
+        del reply["services"]
+    if case == "invalid":
+        services[1]["description"] = "private"
+    if case == "order":
+        services.reverse()
+    if case == "unrelated":
+        services[0]["name"] = "other"
+    if case == "duplicate":
+        services[1]["name"] = "one"
+    with pytest.raises(ValueError):
+        report.assigned(reply, SiteScope(ORG, SITE), "gateway")
+
+
 def test_template_report_distinguishes_unavailable_and_empty(
     references: list[dict[str, object]], caplog: pytest.LogCaptureFixture
 ) -> None:

@@ -39,6 +39,8 @@ folder = Path(sys.argv[1])
 cloud = CampusTransport()
 if sys.argv[2:] == ["lost-switch"]:
     cloud.session.mist_post.side_effect = TimeoutError("private")
+if sys.argv[2:] == ["applications"]:
+    cloud.application_policy()
 cloud.session.get_cloud.return_value = "api.mist.com"
 worker.login_operator_session = Mock(return_value=SimpleNamespace(reason=worker.REASON_AUTHENTICATED))
 owner = "S-1-5-21-1"
@@ -219,6 +221,33 @@ def test_lost_worker(tmp_path: Path, loss: str) -> None:
     assert service.status(token) == {"signed_in": False}
     client.request.assert_called_once_with("test-worker", message, 150.0)
     client.close.assert_called_once()
+
+
+def test_cli_gateway_services(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Show ordered rules and the translated subnet without offering an incomplete review."""
+
+    def client(identifier: str, _email: str, directory: Path) -> WorkerClient:
+        """Use a network-blocked child with the source service dependencies."""
+        command = [sys.executable, "-c", CHILD, str(directory), "applications"]
+        return WorkerClient(identifier, command=command, export_directory=directory)
+
+    service = OperatorSessionService(OperatorSessionStore(), client, tmp_path)
+    hosts = [entry["host"] for entry in OperatorCloudCatalog.choices()]
+    login = [str(hosts.index(workers.PINNED_CLOUD_HOST) + 1), "operator@example.invalid"]
+    choices = ["devices", "1", "1", "2", "1", "1", "1,type:gateway", "1,4,5,7", "172.20.0.0/22", "172.20.0.0/24"]
+    with (
+        patch.object(CampusConsole, "service", return_value=service),
+        patch("getpass.getpass", side_effect=[workers.GOOD_PASSWORD, ""]),
+        patch("builtins.input", side_effect=[*login, *choices]),
+        patch.object(InputUtils, "_terminal_line") as terminal,
+    ):
+        status = main()
+        output = capsys.readouterr().out
+        terminal.assert_not_called()
+    assert status == 0 and "Application services: 3." in output
+    assert output.index('"action": "deny"') < output.index('"action": "allow"')
+    assert "172.20.1.64/26" in output and "10.0.0.64/26" not in output
+    assert "Lab services are not verified." in output and "PRIVATE-MARKER" not in output
 
 
 @pytest.mark.parametrize("choice", ["1,type:gateway", "q"])

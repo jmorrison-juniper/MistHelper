@@ -119,6 +119,9 @@ The optional `templates` object keeps switch network maps and gateway network li
 It resolves BGP and neighbor references against each template's own `routing_policies`.
 It translates IPv4 or IPv6 custom service subnets and preserves named applications and categories.
 Each ordered gateway service rule requires an explicit action, supplied services, and local network tenants.
+For an assigned gateway, `AssignedTemplate.services` holds canonical JSON records in first-reference order.
+`ServiceDependencies` checks the same list in the private worker and in the client.
+The service list contains no server IDs or timestamps. The preview does not authorize service creation.
 The preview rejects unsupported commands, unresolved variables, service groups, and source resource identifiers.
 It cannot determine template inheritance, shared resource usage, or compatibility with a destination device.
 It rejects duplicate JSON keys, unsupported fields, and any address outside the supplied source prefixes.

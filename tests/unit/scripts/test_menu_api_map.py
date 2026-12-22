@@ -497,6 +497,7 @@ def test_private_worker_map_only_creates_unattached_templates() -> None:
     assert "listMspOrgs" in section and "listSiteNetworkTemplatesDerived" in section
     assert "listSiteGatewayTemplatesDerived" in section and "listSiteSiteTemplatesDerived" in section
     assert "listSiteDevices" in section
+    assert "listOrgServices" in section
     assert "listSiteEvpnTopologies" in section and "getSiteEvpnTopology" in section
 
 

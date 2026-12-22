@@ -229,8 +229,8 @@ class SwitchFlow:
         labels = dict(ComponentSelectionCli.CATEGORIES)
         counts = survey.report(choices.request, components, labels)
         scope = survey.scope
-        counts = (*counts, *self._unavailable(components, labels))
         templates, references = self._selected_templates(scope, components, choices.pool is not None)
+        counts = (*counts, *self._unavailable(components, labels, templates))
         networks = None
         if "networks" in components:
             networks, observations = self._networks(scope)
@@ -265,6 +265,8 @@ class SwitchFlow:
         preview, lines = settings.preview(selected, networks, pool)
         if not templates:
             return (*counts, *lines), None
+        if any(item.services for item in templates):
+            return (*counts, *lines, "Preview only. Lab services are not verified."), None
         plan = SelectedPlan(survey.scope, pool, preview, templates)
         if not plan.supported(selected):
             reason = "For review, select matching source device types and a standalone gateway if applicable."
@@ -317,9 +319,13 @@ class SwitchFlow:
         )
 
     @staticmethod
-    def _unavailable(components: tuple[str, ...], labels: dict[str, str]) -> tuple[str, ...]:
+    def _unavailable(
+        components: tuple[str, ...], labels: dict[str, str], templates: tuple[AssignedTemplate, ...]
+    ) -> tuple[str, ...]:
         """Do not treat a requested component label as a verified inventory."""
         supported = {"fabric_topology", "switch_templates", "gateway_templates", "networks"}
+        if any(item.services for item in templates):
+            supported.add("application_policies")
         return tuple(
             f"Settings unavailable in this comparison: {labels[key]}" for key in components if key not in supported
         )
