@@ -23,6 +23,7 @@ from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection i
     SelectedDevices,
 )
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.templates import (
+    LabPrefixes,
     LabServices,
     SitePrefixes,
     TemplateReport,
@@ -268,13 +269,12 @@ class SwitchFlow:
         counts = production.compare(destination, selected)
         if not pool or not networks:
             return counts, None
-        settings = FabricSettings(
-            production,
-            destination,
+        exclusions = LabPrefixes(
             self._lab_prefixes(survey.scope, "template_prefixes"),
-            templates,
             self._lab_prefixes(survey.scope, "management_prefixes"),
+            self._lab_prefixes(survey.scope, "organization_prefixes"),
         )
+        settings = FabricSettings(production, destination, exclusions, templates)
         lines, plan = self._translated(survey, selection, settings, networks)
         return (*counts, *lines), plan
 
@@ -470,6 +470,8 @@ class SwitchFlow:
             result = SitePrefixes.parse(reply, site)
         except (ValueError, TypeError, RecursionError):
             LOGGER.error("Cannot verify the lab address exclusions for %s.", name)
+            if name == "organization_prefixes":
+                raise PreviewError("Check the lab organization EVPN pools and MSP access.") from None
             if name == "management_prefixes":
                 raise PreviewError(
                     "Check lab interface addresses, masks, static routes, owners, and MSP access."

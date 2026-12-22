@@ -14,7 +14,7 @@ from mistapi.api.v1.sites.gatewaytemplates import listSiteGatewayTemplatesDerive
 from mistapi.api.v1.sites.networktemplates import listSiteNetworkTemplatesDerived
 from mistapi.api.v1.sites.sites import getSiteInfo
 
-from src.interfaces.campus_clone.discovery.evpn.site import SiteFabric
+from src.interfaces.campus_clone.discovery.evpn.site import FabricPools
 from src.interfaces.campus_clone.discovery.inventory_pages.composition import NetworkInventoryComposition
 from src.interfaces.campus_clone.discovery.site.derived_templates import DerivedTemplateDiscovery, DerivedTemplatePage
 from src.interfaces.campus_clone.discovery.site.site_ownership import VerifiedSite
@@ -194,7 +194,7 @@ class Inventory:
         return "matching" if hashlib.sha256(settings.encode()).hexdigest() == fingerprint else "different"
 
     def lab_evidence(self, request: SwitchRequest, assignment: SiteTemplateReferences) -> LabEvidence:
-        """Require administrator access before each site topology request and after the final response."""
+        """Require administrator access for site and organization topology reads."""
         scope = request.destination
         reads = ScopeReads(self.session, self.grants)
 
@@ -212,7 +212,7 @@ class Inventory:
 
         networks = LabNetworks.read(self.session, self.grants, request)
         templates, gateways = LabTemplates.pair(self.session, scope, assignment, refresh)
-        fabric = SiteFabric.read(self.session, verify, require_paging=True)
+        fabric = FabricPools.laboratory(self.session, verify)
         management = reads.management((request.msp, scope.org_id, scope.site_id), admin=True)
         prefixes = fabric.protected_prefixes().union(
             networks.exclusions, templates.prefixes, gateways.prefixes, management

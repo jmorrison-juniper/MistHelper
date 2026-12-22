@@ -74,6 +74,7 @@ class CampusTransport:
         }
         self.members = [{"mac": "0200000000ab", "role": "border"}, {"mac": "0200000000cc", "role": "access"}]
         self.lab_fabric: list[dict[str, object]] = []
+        self.organization_fabric: list[dict[str, object]] = []
         self.paths: list[str] = []
 
     def dual_routers(self) -> None:
@@ -138,6 +139,8 @@ class CampusTransport:
                 "evpn_options": self.options,
             },
             f"/api/v1/sites/{EAST}/evpn_topologies": self.lab_fabric,
+            f"/api/v1/orgs/{LAB}/evpn_topologies": self.organization_fabric,
+            **{f"/api/v1/orgs/{LAB}/evpn_topologies/{row['id']}": row for row in self.organization_fabric},
             **{f"/api/v1/sites/{EAST}/evpn_topologies/{row['id']}": row for row in self.lab_fabric},
             f"/api/v1/sites/{WEST}/gatewaytemplates/derived": [{"id": OTHER, "org_id": PROD}],
             f"/api/v1/sites/{EAST}/gatewaytemplates/derived": self.lab_gateways,
@@ -150,6 +153,8 @@ class CampusTransport:
     def read(self, uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
         """Refuse any path outside the selected MSP and both sites."""
         self.paths.append(uri)
+        if uri == f"/api/v1/orgs/{LAB}/evpn_topologies":
+            assert query == {"for_site": "false", "limit": "6", "page": "1"}
         profile = {"id": self.identity.mist_user_id, "email": self.identity.email, "privileges": [self.grant]}
         rows = {
             "/api/v1/self": profile,

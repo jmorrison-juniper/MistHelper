@@ -47,9 +47,74 @@ class EvpnOptionsProjector:
         except EvpnOptionsError:
             LOGGER.error("EVPN options cannot be used for a preview.")  # Do not log response content
             return EvpnOptionsProjection("unsupported", None)  # Preserve other valid topology information
-        encoded = json.dumps(validated, ensure_ascii=True, separators=(",", ":")).encode("ascii")  # Freeze the copy
+        encoded = json.dumps(validated, sort_keys=True, separators=(",", ":")).encode("ascii")  # Ignore key order.
         LOGGER.debug("Validated EVPN options for an incomplete preview.")  # Do not report the configuration
         return EvpnOptionsProjection("available", encoded)  # This projection cannot authorize a write
+
+    @staticmethod
+    def settings(options: EvpnOptionsProjection) -> dict[str, object]:
+        """Reject missing evidence instead of using an empty configuration with default pools."""
+        if options.status != "available" or options.configuration is None:
+            raise ValueError("Cannot verify the EVPN address pools.")
+        settings: dict[str, object] = json.loads(options.configuration)
+        return settings
+
+
+class TopologyResponses:
+    """Apply the same completeness and ownership checks to both EVPN collections."""
+
+    @staticmethod
+    def complete(response: object, count: int) -> None:
+        """Do not follow a continuation or accept missing transport evidence."""
+        if getattr(response, "proxy_error", None) is not False or getattr(response, "next", False) not in (None, ""):
+            raise ValueError("The EVPN response is incomplete.")
+        DerivedTemplatePage.require_single(response, count)
+
+    @classmethod
+    def scopes(cls, response: object, org_id: str, require_paging: bool) -> tuple[EvpnTopologyScope, ...]:
+        """Reject a sixth row, incomplete totals, or ambiguous topology identifiers."""
+        summaries = TopologyListValidator().validate_page(response, org_id, 1, 6)
+        cls.complete(response, len(summaries))
+        if len(summaries) > 5:
+            raise ValueError("The EVPN list exceeds five topologies.")
+        if require_paging and not DerivedTemplatePage.has_metadata(getattr(response, "headers", None)):
+            raise ValueError("Cannot verify the lab EVPN topology count.")
+        scopes = tuple(EvpnTopologyScope.from_summary(item, org_id) for item in summaries)
+        if len({item.topology_id.lower() for item in scopes}) != len(scopes):
+            raise ValueError("An EVPN identifier occurs more than once.")
+        return scopes
+
+    @classmethod
+    def detail(cls, response: object, scope: EvpnTopologyScope) -> EvpnTopologyDetail:
+        """Require the exact identity and scope that the list supplied."""
+        cls.complete(response, 1)
+        return TopologyDetailValidator(EvpnOptionsProjector.project).validate(response, scope)
+
+
+class OrganizationTopologyReads:
+    """Use only organization GETs for explicitly organization-wide topologies."""
+
+    @staticmethod
+    def scopes(session: APISession, org_id: str) -> tuple[EvpnTopologyScope, ...]:
+        """A Boolean false would omit the SDK filter and request both scopes."""
+        LOGGER.info("Reading organization EVPN topology identifiers.")
+        response = org_evpn_api.listOrgEvpnTopologies(session, org_id, for_site="false", limit=6, page=1)
+        scopes = TopologyResponses.scopes(response, org_id, True)
+        if any(scope.for_site for scope in scopes):
+            raise ValueError("The organization EVPN list contains a site topology.")
+        LOGGER.debug("Read %d organization EVPN identifiers.", len(scopes))
+        return scopes
+
+    @staticmethod
+    def detail(session: APISession, org_id: str, scope: EvpnTopologyScope) -> EvpnTopologyDetail:
+        """Reject any scope change before using the organization detail endpoint."""
+        if scope.for_site or scope.org_id != org_id:
+            raise ValueError("The EVPN topology does not belong to the selected organization.")
+        LOGGER.info("Reading the selected organization EVPN topology.")
+        response = org_evpn_api.getOrgEvpnTopology(session, org_id, scope.topology_id)
+        detail = TopologyResponses.detail(response, scope)
+        LOGGER.debug("Read %d organization EVPN members.", len(detail.switches))
+        return detail
 
 
 class SiteTopologyReads:
@@ -60,15 +125,7 @@ class SiteTopologyReads:
         """Request one extra row so a full page cannot masquerade as five complete records."""
         LOGGER.info("Reading site EVPN topology identifiers.")
         response = site_evpn_api.listSiteEvpnTopologies(session, site.site_id, limit=6, page=1)
-        summaries = TopologyListValidator().validate_page(response, site.org_id, 1, 6)
-        if response.proxy_error is not False or response.next not in (None, "") or len(summaries) > 5:
-            raise ValueError("The site EVPN list is incomplete or exceeds five topologies.")
-        DerivedTemplatePage.require_single(response, len(summaries))
-        if require_paging and not DerivedTemplatePage.has_metadata(response.headers):
-            raise ValueError("Cannot verify the lab EVPN topology count.")
-        scopes = tuple(EvpnTopologyScope.from_summary(item, site.org_id) for item in summaries)
-        if len({item.topology_id.lower() for item in scopes}) != len(scopes):
-            raise ValueError("A site EVPN identifier occurs more than once.")
+        scopes = TopologyResponses.scopes(response, site.org_id, require_paging)
         LOGGER.debug("Read %d site EVPN identifiers.", len(scopes))
         return scopes
 
@@ -81,10 +138,7 @@ class SiteTopologyReads:
             raise ValueError("The EVPN topology does not belong to the selected site.")
         LOGGER.info("Reading the selected site EVPN membership.")
         response = site_evpn_api.getSiteEvpnTopology(session, site.site_id, scope.topology_id)
-        if response.proxy_error is not False or response.next not in (None, ""):
-            raise ValueError("The EVPN detail is incomplete.")
-        DerivedTemplatePage.require_single(response, 1)
-        detail = TopologyDetailValidator(EvpnOptionsProjector.project).validate(response, scope)
+        detail = TopologyResponses.detail(response, scope)
         LOGGER.debug("Read %d site EVPN members.", len(detail.switches))
         return detail
 

@@ -204,6 +204,13 @@ not prove how the server handles concurrent requests.
 
 An existing destination site or device may need a write to attach a fabric. Such a write conflicts with the requested prohibition on modifying existing resources. A safe create-only attachment must be proven before that path is enabled.
 
+## Destination organization EVPN scope
+
+The Mist SDK sends `for_site` only for a nonempty value. Pass the string `false`, not a Boolean.
+The OpenAPI list operation distinguishes `any`, `true`, and `false`. An organization topology must not name a site.
+Use `getOrgEvpnTopology` only for an explicit organization scope. Never retry a failed read at another endpoint.
+The separate site read remains necessary for site membership. Neither read proves active routing or connectivity.
+
 ## Template routing instances
 
 The Mist OpenAPI `network_template` and `gateway_template` schemas reference `vrf_config.enabled` as a Boolean.

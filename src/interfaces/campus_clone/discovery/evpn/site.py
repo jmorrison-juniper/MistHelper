@@ -1,6 +1,5 @@
 """Resolve site EVPN membership without releasing switch addresses or configuration."""
 
-import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -13,7 +12,7 @@ from src.interfaces.campus_clone.discovery.site.devices.schema.records import De
 from src.interfaces.campus_clone.discovery.site.site_ownership import VerifiedSite
 from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsSchema
 
-from .factory import SiteTopologyReads
+from .factory import EvpnOptionsProjector, OrganizationTopologyReads, SiteTopologyReads
 from .schemas.checks.mac import MacRules
 from .schemas.records.dependencies import MemberLinks
 from .schemas.records.topology import EvpnTopologyDetail
@@ -101,22 +100,6 @@ class SiteFabric:
             raise ValueError("The EVPN site changed.")
         return cls(site.site_id, tuple(details))
 
-    def protected_prefixes(self) -> set[str]:
-        """Protect reported pools and possible defaults without changing the source settings."""
-        prefixes: set[str] = set()
-        for options in self.options().values():
-            prefixes.update(EvpnOptionsSchema.protected_prefixes(options))
-        return prefixes
-
-    def options(self) -> dict[str, dict[str, object]]:
-        """Exclude raw responses and private member addresses from an address preview."""
-        result = {}
-        for detail in self.details:
-            if detail.options.status != "available" or detail.options.configuration is None:
-                raise ValueError("Cannot verify the site EVPN address pools.")
-            result[detail.topology_id.lower()] = json.loads(detail.options.configuration)
-        return result
-
     def project(self, inventory: DeviceInventoryResult, index: SwitchIndex) -> dict[str, object]:
         """Match exact normalized addresses only. A missing address cannot establish a role."""
         LOGGER.info("Checking site switches against EVPN membership.")
@@ -137,3 +120,48 @@ class SiteFabric:
             "unmatched": len(roles),
             "rows": rows,
         }
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class FabricPools:
+    """Protect addresses across scopes without mixing organization members into site roles."""
+
+    details: tuple[EvpnTopologyDetail, ...]
+
+    @classmethod
+    def organization(cls, session: APISession, verify: Callable[[], VerifiedSite]) -> FabricPools:
+        """Recheck the selected site and grant before each GET and before releasing evidence."""
+        site = verify()
+        scopes = OrganizationTopologyReads.scopes(session, site.org_id)
+        details = []
+        for scope in scopes:
+            if verify() != site:
+                raise ValueError("The lab EVPN scope changed.")
+            details.append(OrganizationTopologyReads.detail(session, site.org_id, scope))
+        if verify() != site:
+            raise ValueError("The lab EVPN scope changed.")
+        return cls(tuple(details))
+
+    @classmethod
+    def laboratory(cls, session: APISession, verify: Callable[[], VerifiedSite]) -> FabricPools:
+        """Keep both sets of private records for preflight and independent verification."""
+        site = SiteFabric.read(session, verify, require_paging=True)
+        organization = cls.organization(session, verify)
+        return cls(site.details + organization.details)
+
+    def protected_prefixes(self) -> set[str]:
+        """Protect reported pools and possible defaults without changing the source settings."""
+        prefixes: set[str] = set()
+        for options in self.options().values():
+            prefixes.update(EvpnOptionsSchema.protected_prefixes(options))
+        return prefixes
+
+    def options(self) -> dict[str, dict[str, object]]:
+        """Exclude raw responses and private member addresses from an address preview."""
+        result = {}
+        for detail in self.details:
+            key = detail.topology_id.lower()
+            if key in result:
+                raise ValueError("An EVPN identifier occurs in both scopes.")
+            result[key] = EvpnOptionsProjector.settings(detail.options)
+        return result

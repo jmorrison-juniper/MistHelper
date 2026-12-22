@@ -308,6 +308,14 @@ Reject empty, duplicate, overlapping, mixed-family, or excessive lists. Retain t
 The client repeats the allocation and reverses the proposed body. Require the resulting source blocks to match the displayed list.
 Repeat source discovery before the single submission. A changed mapping or template invalidates the approval.
 
+### Organization EVPN exclusions
+
+The `organization_prefixes` command uses the selected MSP, lab organization, and site. It returns the site prefix envelope.
+Require one complete page with a verified total and at most five unique organization topologies.
+Reject site entries, missing scope flags on list records, other owners, continuations, and unsupported options.
+Verify access before each GET and after the last GET. During creation checks, require administrator access each time.
+Protect reported ranges and possible defaults. A change outside the pool also invalidates the private review.
+
 ### Template routing instances
 
 Accept only an explicit Boolean `enabled` in `vrf_config` when present.
