@@ -203,6 +203,9 @@ Check both site identifiers, exclusions, translations, and exact settings. To st
 Check the direct source site count for each template. It includes the selected site.
 The review counts other sites with a missing assignment field separately. An explicit null is not a missing field.
 The site list does not show inherited use at other sites.
+The worker checks reported direct switch and gateway assignments across the lab organization.
+A missing field does not prove that a lab site uses no template.
+If an assignment changes during verification, the result stays unknown. Do not submit again.
 If a site assignment changes, repeat the review even if the counts stay the same.
 
 To proceed, type `CONFIRM`. Select **Create one unattached template** or **Create two unattached templates**.

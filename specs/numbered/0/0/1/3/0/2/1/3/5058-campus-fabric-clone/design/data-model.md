@@ -280,6 +280,12 @@ The worker creates the evidence and blocked attempt rows together. A deferred ga
 An active reservation takes precedence over a later blocked attempt. Existing records without evidence retain their original status.
 Only a transition from `blocked` to `unknown` can reserve a name. A lookup never releases a reservation.
 
+## Direct lab assignment evidence
+
+`LabAssignments` holds the selected site detail and a private set of site IDs with switch and gateway references.
+Field names separate the two families. Missing, null, and present states remain distinct.
+The set ignores row order and site names. Neither the review nor the result database contains the set.
+
 ## Shared source template evidence
 
 The worker keeps one immutable set of site identifiers and reference states for each source template family.

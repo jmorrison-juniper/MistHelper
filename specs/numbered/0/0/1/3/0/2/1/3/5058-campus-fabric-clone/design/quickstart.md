@@ -81,6 +81,14 @@ It rejects unknown fields and does not establish a safe destination or authorize
 7. Add another lab service named `TOOLS`. Verify `Lab service tools: ambiguous.`
 8. Remove `tools` from the simulated source organization. Verify that neither interface shows a partial plan.
 
+### Check lab site assignments
+
+1. Add another synthetic lab site with an existing switch template.
+2. Reverse the site order. Verify that the review remains valid.
+3. Replace one site before confirmation. Verify that the worker sends no POST.
+4. Assign the new switch template to another site in the simulated POST response.
+5. Verify an unknown switch result, a skipped gateway, and a persistent reservation.
+
 ### Check shared source templates
 
 1. Use synthetic source sites with a shared switch template and a separate gateway template.

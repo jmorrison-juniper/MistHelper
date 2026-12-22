@@ -147,12 +147,28 @@ class SourceSnapshot:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class LabAssignments:
+    """Bind both families to the same lab site pages without exporting other site IDs."""
+
+    selected: SiteTemplateReferences
+    listed: frozenset[tuple[str, SiteTemplateReference]]
+
+    def require_membership(self, family: str, inventory: tuple[tuple[str, str], ...]) -> None:
+        """Reject a dangling reference that could match the ID of a new template."""
+        key = "networktemplate_id" if family == "switch" else "gatewaytemplate_id"
+        identifiers = dict(inventory)
+        for _, reference in self.listed:
+            if reference.field_name == key and reference.template_id and reference.template_id not in identifiers:
+                raise ValueError("A direct lab assignment is absent from the template list.")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class Snapshot:
     """Keep inventory and original source evidence private, separate from the operator display."""
 
     review: SwitchReview
     source: SourceSnapshot
     inventory: tuple[tuple[str, str], ...]
-    assignment: SiteTemplateReferences
+    assignment: LabAssignments
     lab: LabEvidence
     peer_prefixes: tuple[str, ...]

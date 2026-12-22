@@ -35,6 +35,7 @@ from src.mist.access.auth.operator.worker.campus.grants import OperatorGrants
 from src.mist.access.auth.operator.worker.campus.schema import AccessDenied, CampusRequest
 from src.mist.access.auth.operator.worker.campus.staging.schema import (
     Allocation,
+    LabAssignments,
     LabEvidence,
     Snapshot,
     SourceSnapshot,
@@ -165,12 +166,12 @@ class Inventory:
     grants: OperatorGrants
 
     def site(
-        self, msp: str, scope: SiteScope, assignments: DirectAssignments | None = None
+        self, msp: str, scope: SiteScope, *assignments: DirectAssignments
     ) -> tuple[tuple[str, str], SiteTemplateReferences]:
         """Require both list membership and a matching site detail."""
         reads = ScopeReads(self.session, self.grants)
         organization = Record.name(dict(reads.organizations(msp).entries).get(scope.org_id))
-        rows = reads.sites(msp, scope.org_id, assignments)
+        rows = reads.sites(msp, scope.org_id, *assignments)
         site = Record.name(dict(rows.entries).get(scope.site_id))
         LOGGER.info("Checking the site owner and template assignments.")
         data = Record.detail(getSiteInfo(self.session, scope.site_id))
@@ -223,7 +224,18 @@ class Inventory:
         settings = json.dumps(Record.settings(detail), sort_keys=True, allow_nan=False)
         return "matching" if hashlib.sha256(settings.encode()).hexdigest() == fingerprint else "different"
 
-    def lab_evidence(self, request: SwitchRequest, assignment: SiteTemplateReferences) -> LabEvidence:
+    def lab_sites(self, request: SwitchRequest) -> tuple[tuple[str, str], LabAssignments]:
+        """Capture both direct references from each authorized lab site page."""
+        switches = DirectAssignments("networktemplate_id")
+        gateways = DirectAssignments("gatewaytemplate_id")
+        labels, selected = self.site(request.msp, request.destination, switches, gateways)
+        self.grants.current(admin_msp=request.msp)
+        switches.selected(selected)
+        gateways.selected(selected)
+        listed = frozenset(switches.entries.items()).union(gateways.entries.items())
+        return labels, LabAssignments(selected, listed)
+
+    def lab_evidence(self, request: SwitchRequest, assignment: LabAssignments) -> LabEvidence:
         """Require administrator access for site and organization topology reads."""
         scope = request.destination
         reads = ScopeReads(self.session, self.grants)
@@ -236,14 +248,16 @@ class Inventory:
 
         def refresh() -> SiteTemplateReferences:
             """A read-only grant cannot authorize staging even if both assignments still match."""
-            current = self.site(request.msp, scope)[1]
-            self.grants.current(admin_msp=request.msp)
-            return current
+            current = self.lab_sites(request)[1]
+            if current != assignment:
+                raise AccessDenied
+            return current.selected
 
         networks = LabNetworks.read(self.session, self.grants, request)
-        templates, gateways = LabTemplates.pair(self.session, scope, assignment, refresh)
+        templates, gateways = LabTemplates.pair(self.session, scope, assignment.selected, refresh)
         fabric = FabricPools.laboratory(self.session, verify)
         management = reads.management((request.msp, scope.org_id, scope.site_id), admin=True)
+        refresh()  # Detect changes during the topology and management reads.
         prefixes = fabric.protected_prefixes().union(
             networks.exclusions, templates.prefixes, gateways.prefixes, management
         )
@@ -266,6 +280,7 @@ class Inventory:
         preview = LabNetworks.preview(inputs, lab.exclusions)
         body = self.translate(source.original, request, preview)
         inventory = self.targets(request)
+        assignment.require_membership(request.family, inventory)
         lab.require_membership(request.family, inventory)
         TemplateChecks.destination(request.family, request.name, inventory)
         review = SwitchReview(
@@ -275,10 +290,9 @@ class Inventory:
 
     def _review_target(
         self, request: SwitchRequest, require_free: Callable[[SwitchRequest], None]
-    ) -> tuple[tuple[str, str], SiteTemplateReferences]:
+    ) -> tuple[tuple[str, str], LabAssignments]:
         """Check authority and prior submissions before releasing a source diagnostic."""
-        target = self.site(request.msp, request.destination)
-        self.grants.current(admin_msp=request.msp)
+        target = self.lab_sites(request)
         require_free(request)
         return target
 

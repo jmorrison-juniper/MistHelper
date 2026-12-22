@@ -102,29 +102,36 @@ class DirectAssignments:
         page = HeaderRules.read_metadata(response)
         rows = getattr(response, "data", None)
         if getattr(response, "proxy_error", None) is not False:
-            raise SiteTemplateReferenceError("Cannot verify the source site list.")
+            raise SiteTemplateReferenceError("Cannot verify the site list.")
         if page.page * page.limit >= page.total and getattr(response, "next", None) not in (None, ""):
-            raise SiteTemplateReferenceError("The final source site page has a continuation.")
+            raise SiteTemplateReferenceError("The final site page has a continuation.")
         if not isinstance(rows, list) or len(rows) > DiscoveryBounds().page_size:
             raise SiteTemplateReferenceError("Invalid assignment page size.")
         return rows
 
     def capture(self, response: object) -> None:
         """Hold only reference states until the caller verifies the complete inventory."""
-        LOGGER.info("Checking a source site assignment page.")
+        LOGGER.info("Checking a site assignment page.")
         rows = self._page(response)
         projector = SiteTemplateReferenceProjector()
         for row in rows:
             if not isinstance(row, dict) or "error" in row or not isinstance(row.get("id"), str):
-                raise SiteTemplateReferenceError("Invalid source site assignment.")
+                raise SiteTemplateReferenceError("Invalid site assignment.")
             self.entries[row["id"].lower()] = projector.reference(row, self.key)
-        LOGGER.debug("Checked %d source site assignments.", len(rows))
+        LOGGER.debug("Checked %d site assignments.", len(rows))
 
-    def verify(self, site: SiteTemplateReferences) -> str:
-        """Require detail evidence when the site list omits the selected assignment."""
+    def selected(self, site: SiteTemplateReferences) -> SiteTemplateReference:
+        """Use the detail when the list omits a field, but never override an explicit value."""
         direct = next(item for item in site.references if item.field_name == self.key)
         listed = self.entries.get(site.site_id)
-        if direct.template_id is None or listed is None or (listed.state != "missing" and listed != direct):
+        if listed is None or (listed.state != "missing" and listed != direct):
+            raise SiteTemplateReferenceError("Check the site assignment and site list.")
+        return direct
+
+    def verify(self, site: SiteTemplateReferences) -> str:
+        """Only a direct source assignment can identify the template to copy."""
+        direct = self.selected(site)
+        if direct.template_id is None:
             raise SiteTemplateReferenceError("Check the direct source assignment and site list.")
         return direct.template_id
 

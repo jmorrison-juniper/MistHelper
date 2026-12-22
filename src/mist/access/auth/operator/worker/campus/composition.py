@@ -52,7 +52,7 @@ class ScopeReads:
         result = MspOrgDiscoveryComposition().discovery().discover(self._session, msp)
         return CampusRows(tuple((org.org_id.lower(), org.name) for org in result.orgs))
 
-    def sites(self, msp: str, organization: str, assignments: DirectAssignments | None = None) -> CampusRows:
+    def sites(self, msp: str, organization: str, *assignments: DirectAssignments) -> CampusRows:
         """Require a current MSP membership check before each organization GET."""
 
         def page_read(
@@ -64,8 +64,8 @@ class ScopeReads:
             if organization not in dict(self.organizations(msp).entries):
                 raise AccessDenied
             response = listOrgSites(mist_session, org_id, limit=limit, page=page)
-            if assignments is not None:
-                assignments.capture(response)  # Only staging needs the private reference fields.
+            for family in assignments:
+                family.capture(response)  # Both lab families must describe the same page.
             return response
 
         result = SiteDiscoveryComposition(page_read).discovery().discover(self._session, organization)

@@ -94,6 +94,13 @@ A new review invalidates the old reference. Each confirmation attempt consumes t
 Never put a reference in a URL or a log. Discard it when the operator session ends.
 After a restart, the operator needs no address inputs to check a result. A result never authorizes another submission.
 
+### Direct lab assignments
+
+Check the switch and gateway fields on each lab site page. A missing field does not establish the absence of an assignment.
+Compare the selected detail with each explicit list value. Reject a reference outside the requested template collection.
+If a site assignment changes before submission, block the action. After submission, keep an unknown result and the reservation.
+Do not send another site identity to either interface.
+
 ### Shared source templates
 
 Each review has a `source_template` object with `identity` (identifier and name) and `usage` (two integers).

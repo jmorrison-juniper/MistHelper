@@ -145,6 +145,11 @@ Only `CONFIRM` after the review permits creation. The worker creates only the re
 The review counts source sites with a direct assignment to each template. The count includes the selected site.
 The second count shows other sites where the site list omits the assignment field.
 An explicit null means no direct assignment. Neither count proves inherited use at other sites.
+
+The worker also compares reported switch and gateway assignments across lab sites.
+It checks each reported ID of the requested type against the lab template list.
+A change before submission blocks the action. A change during verification leaves the result unknown.
+If the result is unknown, inspect the lab assignments. Do not submit again.
 If an assignment changes, start a new review. A replacement site can change the result without changing the count.
 
 If you select switch or gateway templates, the report shows four template families at both sites.

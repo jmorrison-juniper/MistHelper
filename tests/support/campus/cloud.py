@@ -58,6 +58,7 @@ class CampusTransport:
             {"id": FLOOR, "org_id": PROD, "name": "voice", "routed_for_networks": ["users", "transit"]},
         ]
         self.source_sites: list[dict[str, object]] = [{"id": WEST, "org_id": PROD, "name": "West"}]
+        self.lab_sites: list[dict[str, object]] = [{"id": EAST, "org_id": LAB, "name": "East"}]
         self.lab_site = {"id": EAST, "org_id": LAB}
         self.lab_settings: dict[str, object] = {"site_id": EAST, "org_id": LAB}
         self.derived = [{"id": FLOOR, "org_id": PROD}]
@@ -125,7 +126,7 @@ class CampusTransport:
         """Return site data for only the two selected organizations."""
         return {
             f"/api/v1/orgs/{PROD}/sites": self.source_sites,
-            f"/api/v1/orgs/{LAB}/sites": [{"id": EAST, "org_id": LAB, "name": "East"}],
+            f"/api/v1/orgs/{LAB}/sites": self.lab_sites,
             f"/api/v1/sites/{WEST}": {
                 "id": WEST,
                 "org_id": PROD,
