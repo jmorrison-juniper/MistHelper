@@ -226,6 +226,11 @@ For T071, read the two selected source gateways with `listSiteDevices` and the e
 Use the device fields separately from the assigned template. Do not infer inheritance or combine policies across routers.
 Require an explicit router ID and named LAN sessions on each device. Keep device settings out of creation commands.
 Use only verified network names and the existing address map. Do not derive address pools from peers.
+
+For T072, bind the source comparison to the allocation in a selected review.
+Use canonical fingerprints of the validated device, network, and fabric reports. Include both gateway identifiers and routing evidence only for a requested pair.
+The worker repeats the fixed source reads before review and before each action. It checks the destination name last.
+The first successful action must survive a later change. Direct template reviews do not imply a fabric comparison.
 An exact match does not resolve group or user ambiguity. Keep service-dependent templates read-only.
 Refuse missing or unsupported options. Treat changes after submission as an unknown outcome.
 

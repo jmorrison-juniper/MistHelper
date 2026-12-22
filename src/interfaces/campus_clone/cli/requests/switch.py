@@ -29,6 +29,7 @@ from src.interfaces.campus_clone.discovery.inventory_pages.resources.templates i
 )
 from src.interfaces.campus_clone.discovery.site.devices.rules.field_rules import FieldRules
 from src.interfaces.campus_clone.domain.device_selection import Device
+from src.interfaces.campus_clone.domain.plan.source import RouterEvidence, SourceEvidence
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import LabPreview, PreviewError
 from src.interfaces.campus_clone.planning.composition import AssignedTemplate
@@ -68,7 +69,7 @@ class SwitchOutcome:
     MESSAGES = {
         "created": "Created and verified one unattached template. No site or device changed.",
         "failed": "Mist rejected the request. Check the account and settings before a new review.",
-        "blocked": "The review expired or a check failed. Check the lab and start a new review.",
+        "blocked": "The review expired or a check failed. Check the source and lab before a new review.",
         "unknown": UNKNOWN,
         "canceled": "Canceled the review. No template was submitted.",
     }
@@ -273,28 +274,52 @@ class SwitchFlow:
             templates,
             self._lab_prefixes(survey.scope, "management_prefixes"),
         )
-        preview, lines = settings.preview(selected, networks, pool)
-        if selection.device_routing:
-            lines = (*lines, *self._router_lines(survey.scope, selection.gateways, preview))
-        if not templates:
-            return (*counts, *lines), None
-        if any(item.services for item in templates):
-            return (*counts, *lines, *self._service_lines(survey.scope, preview.routing)), None
-        plan = SelectedPlan(survey.scope, pool, preview, templates)
-        if not plan.supported(selected):
-            reason = "For review, select matching source device types and a standalone gateway if applicable."
-            return (*counts, *lines, reason), None
+        lines, plan = self._translated(survey, selection, settings, networks)
         return (*counts, *lines), plan
 
-    def _router_lines(self, scope: CampusScope, routers: tuple[Device, ...], preview: LabPreview) -> tuple[str, ...]:
+    def _translated(
+        self,
+        survey: DeviceSurvey,
+        selection: SelectedDevices,
+        settings: FabricSettings,
+        networks: tuple[NetworkReport, NetworkReport],
+    ) -> tuple[tuple[str, ...], SelectedPlan | None]:
+        """Only a translated plan with the original source evidence can enter review."""
+        pool = selection.choices.pool
+        if pool is None:
+            raise PreviewError("Supply a lab pool for the fabric map.")
+        preview, lines = settings.preview(selection.selected, networks, pool)
+        routing, pair = self._router_lines(survey.scope, selection, preview)
+        lines = (*lines, *routing)
+        if not settings.templates:
+            return lines, None
+        if any(item.services for item in settings.templates):
+            return (*lines, *self._service_lines(survey.scope, preview.routing)), None
+        evidence = SourceEvidence(
+            survey.source_fingerprint(), networks[0].fingerprint, settings.source.fingerprint, pair
+        )
+        plan = SelectedPlan(survey.scope, pool, preview, settings.templates, evidence)
+        if not plan.supported(selection.selected):
+            reason = "For review, select matching source device types and a standalone gateway if applicable."
+            return (*lines, reason), None
+        return lines, plan
+
+    def _router_lines(
+        self, scope: CampusScope, selection: SelectedDevices, preview: LabPreview
+    ) -> tuple[tuple[str, ...], RouterEvidence | None]:
         """Do not request settings for other gateways or display either half of an invalid pair."""
+        if not selection.device_routing:
+            return (), None
+        routers = selection.gateways
         site = scope.source
         args = {"msp_id": scope.msp, "org_id": site.org_id, "site_id": site.site_id}
         args.update(first=routers[0].identifier, second=routers[1].identifier)
         message: dict[str, object] = {"op": "campus", "name": "router_plan", "args": args}
         try:
             CampusRequest.parse(message)
-            return DeviceRouting(site, routers).lines(self._send(message), preview)
+            reply = self._send(message)
+            lines = DeviceRouting(site, routers).lines(reply, preview)
+            return lines, RouterEvidence(args["first"], args["second"], SourceEvidence.fingerprint(reply))
         except PreviewError:
             raise
         except (ValueError, TypeError, RecursionError):
@@ -485,6 +510,8 @@ class SwitchFlow:
             return SavedTemplate.describe(scope, reply)
         if reply == {"ok": False, "reason": "switch_reserved"}:
             raise PreviewError("A previous submission reserves this name. Check the saved result and the lab.")
+        if scope.allocation.evidence is not None and reply == {"ok": False, "reason": "switch_unavailable"}:
+            raise PreviewError("Cannot verify the selected source or lab settings. Repeat the device comparison.")
         if paired and reply == {"ok": False, "reason": "switch_unavailable"}:
             raise PreviewError(
                 "Check both source assignments, the standalone gateway, and both lab names. "

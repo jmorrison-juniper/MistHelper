@@ -69,6 +69,8 @@ description: "Tasks for the campus fabric clone"
 - [X] T045 [US2] Validate private switch review replies for both interfaces in `src/interfaces/campus_clone/cli/requests/review.py`. Add exact terminal input to `src/foundation/support/utils/input_utils.py`. Test malformed replies, cancellation, automation, and one submission.
 - [X] T046 [US2] Implement the protected portal switch review in `web_portal/routes/campus_clone/`. Test MSP and site choices, review, exact confirmation, cancellation, result lookup, and expired sessions in `tests/e2e/web_portal/test_campus_clone.py`. Do not offer the flow without authenticated campus dispatch.
 
+- [X] T072 [US2] Bind a selected review to source devices, networks, EVPN roles and options, and requested gateway routing. Repeat these reads before review and each submission. Test changes before and between actions.
+
 ## Phase 5: User Story 3 - Translate a campus fabric
 
 - [X] T064 [US3] Include selected switch and gateway templates in the discovered EVPN preview. Verify assignment, private field limits, one address map, embedded routing, and zero writes.

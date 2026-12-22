@@ -328,6 +328,8 @@ def test_cli_selected_review(
         assert main(dry_run=dry_run) == 0
     output = capsys.readouterr().out
     assert output.count("Prefix: 10.1.0.0/24 -> 172.20.2.0/24") == 2
+    assert "Before each creation, the worker checks source devices, networks, and EVPN again." in output
+    assert "Source prefixes: selected fabric comparison." in output
     assert "Create one unattached switch template: lab-floor" in output
     if dry_run:
         terminal.assert_not_called()

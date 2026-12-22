@@ -8,6 +8,7 @@ from ipaddress import ip_network
 from src.foundation.support.utils.input_utils import InputUtils
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import CampusScope
 from src.interfaces.campus_clone.domain.device_selection import Device
+from src.interfaces.campus_clone.domain.plan.source import SourceEvidence
 from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, LabPreview, PreviewError
 from src.interfaces.campus_clone.planning.composition import AssignedTemplate, GatewayPairComposition
 from src.interfaces.campus_clone.planning.composition.templates import TemplateFields, TemplateSubnets
@@ -33,6 +34,7 @@ class SelectedPlan:
     pool: FabricPool
     preview: LabPreview
     templates: tuple[AssignedTemplate, ...]
+    evidence: SourceEvidence
 
     def supported(self, devices: tuple[Device, ...]) -> bool:
         """Never substitute another family or silently omit a selected template."""
@@ -56,7 +58,7 @@ class SelectedPlan:
         """Include the infrastructure ranges so the worker cannot reuse a proposed fabric address."""
         scope = self.scope
         sources = ",".join(source for source, _ in self.preview.prefixes)
-        inputs = Allocation(sources, self.pool.pool, self.pool.protected)
+        inputs = Allocation(sources, self.pool.pool, self.pool.protected, self.evidence)
         family = "switch" if self.templates[0].collection == "network_templates" else "gateway"
         return SwitchRequest(scope.msp, scope.source, scope.destination, name, inputs, family=family)
 
@@ -208,6 +210,8 @@ class SwitchDisplay:
         source, target = request.source, request.destination
         assigned = "assigned switch and gateway templates" if self.gateway else f"assigned {request.family} template"
         origin = assigned if request.allocation.sources == "auto" else "manual"
+        if request.allocation.evidence is not None:
+            origin = "selected fabric comparison"
         return (
             f"MSP: {request.msp}",
             f"Source: {review.source[0]} ({source.org_id}) / {review.source[1]} ({source.site_id})",
@@ -216,6 +220,7 @@ class SwitchDisplay:
             f"Create one unattached {request.family} template: {request.name}",
             "The source is read-only. No existing site, device, or template will change.",
             f"Source prefixes: {origin}.",
+            *self._source_checks(request.allocation.evidence),
             f"Lab pool: {request.allocation.pool}",
             f"Operator protections: {request.allocation.protected}",
             "The lab check covers organization networks, switch and gateway template subnets, and site EVPN pools.",
@@ -225,6 +230,17 @@ class SwitchDisplay:
             *(f"Prefix: {original} -> {lab}" for original, lab in review.prefixes),
             "Exact settings:",
             review.body,
+        )
+
+    @staticmethod
+    def _source_checks(evidence: SourceEvidence | None) -> tuple[str, ...]:
+        """Distinguish a selected review from direct template staging."""
+        if evidence is None:
+            return ()
+        checks = "EVPN, and both gateway routing reports" if evidence.router_plan else "and EVPN"
+        return (
+            f"Before each creation, the worker checks source devices, networks, {checks} again.",
+            "If a source check fails, repeat the comparison. Any verified template remains in the lab.",
         )
 
     def lines(self) -> tuple[str, ...]:

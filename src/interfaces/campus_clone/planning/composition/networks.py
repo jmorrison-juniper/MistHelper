@@ -9,6 +9,7 @@ from ipaddress import IPv4Network, IPv6Network, ip_network
 from unicodedata import normalize
 
 from src.interfaces.campus_clone.discovery.site.devices.rules.field_rules import FieldRules
+from src.interfaces.campus_clone.domain.plan.source import SourceEvidence
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields
 from src.interfaces.campus_clone.planning.routing.schema import NetworkDependencyResolver
@@ -92,6 +93,7 @@ class NetworkReport:
 
     rows: tuple[NetworkObservation, ...]
     blocked: tuple[str, ...]
+    fingerprint: str
 
     @classmethod
     def parse(cls, reply: dict[str, object], scope: SiteScope) -> NetworkReport:
@@ -105,7 +107,7 @@ class NetworkReport:
         keys = {item.identifier for item in rows}.union(identifiers)
         if len(keys) != len(raw) + len(blocked) or len({item.key for item in rows}) != len(rows):
             raise ValueError("The network inventory is ambiguous.")
-        return cls(rows, identifiers)
+        return cls(rows, identifiers, SourceEvidence.fingerprint(reply))
 
     @staticmethod
     def _scope(reply: dict[str, object], scope: SiteScope) -> None:

@@ -341,5 +341,12 @@ The client verifies the direct and derived IDs. Both interfaces show one transla
 The portal binds the comparison proof to the login, scope, refreshed inventories, choices, and complete comparison.
 Neither client accepts a replacement family, address map, template body, or approval in this step.
 The existing review command receives the ordered source ranges and original pool inputs.
+The allocation also carries `evidence`. Direct template requests use `null`.
+Selected requests carry fingerprints for `devices`, `networks`, and `fabric_plan`.
+For `router_plan`, include the two distinct source IDs and the fingerprint of the ordered reply. Otherwise use `null`.
+The worker constructs each GET from the authenticated scope. It accepts no path or replacement settings.
+Reject a device page with a proxy error, an unexpected continuation on the last page, or a conflicting organization ID.
+Repeat the reads before review and before each submission. Reject changed or unavailable evidence before reserving a name.
+Keep the last GET for the destination name check. Never include these fingerprints in operator output or saved results.
 Only the template bodies can enter the decision. Devices, organization networks, and the EVPN topology remain read-only.
 Never create a service, attach a device, or modify an existing template in this workflow.

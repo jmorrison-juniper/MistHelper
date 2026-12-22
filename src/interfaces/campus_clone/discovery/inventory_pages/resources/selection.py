@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from src.interfaces.campus_clone.discovery.site.devices.rules.field_rules import FieldRules
 from src.interfaces.campus_clone.domain.device_selection import Device, DeviceRequest, DeviceSelector
+from src.interfaces.campus_clone.domain.plan.source import SourceEvidence
 from src.interfaces.campus_clone.domain.selection import SelectionRules, SiteScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, PreviewError
 
@@ -86,6 +87,11 @@ class DeviceSurvey:
     def types(self) -> tuple[str, ...]:
         """Offer only types present at the source site."""
         return tuple(sorted({device.device_type for device in self.source}))
+
+    def source_fingerprint(self) -> str:
+        """Match the exact private inventory, including devices selected by type."""
+        rows = [{"id": item.identifier, "type": item.device_type, "model": item.model} for item in self.source]
+        return SourceEvidence.fingerprint({"ok": True, "rows": rows})
 
     def report(self, selection: SelectedDevices, labels: dict[str, str]) -> tuple[str, ...]:
         """Compare quantities only. A count cannot prove that the lab hardware is suitable."""

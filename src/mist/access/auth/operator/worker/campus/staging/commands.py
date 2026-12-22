@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass
 from threading import Lock
 from typing import Any
 
+from src.interfaces.campus_clone.domain.plan.source import SourceEvidence
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.mist.access.auth.operator.worker.campus.schema import CampusRows
 from src.mist.access.auth.operator.worker.campus.staging import READ_ERRORS, STORE_ERRORS, SwitchStaging
@@ -89,7 +90,10 @@ class SwitchCommand:
         target = SiteScope(**cls.fields(args["destination"], {"org_id", "site_id"}))
         if name == "result":
             return SwitchScope(args["msp"], source, target, args["name"], family=args["family"])
-        allocation = Allocation(**cls.fields(args["allocation"], {"sources", "pool", "protected"}))
+        inputs = cls.fields(args["allocation"], {"sources", "pool", "protected", "evidence"})
+        allocation = Allocation(
+            inputs["sources"], inputs["pool"], inputs["protected"], SourceEvidence.parse(inputs["evidence"])
+        )
         request = SwitchRequest(args["msp"], source, target, args["name"], allocation, family=args["family"])
         return PairRequest(request) if name == "pair_review" else request
 

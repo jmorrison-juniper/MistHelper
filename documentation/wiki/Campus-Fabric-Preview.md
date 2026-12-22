@@ -53,6 +53,9 @@ A template that requires services has no creation button, even if all service se
 Select a source device of each requested template type. For a gateway review, the assigned template must have type `standalone`.
 Enter a new `lab-` name below the comparison. Select the review button for the selected templates.
 The portal repeats the comparison and checks the settings and map again. If they change, repeat the selection.
+Before each creation, the worker checks the source device list, organization networks, site EVPN, and any selected gateway routing again.
+If a source check fails, the worker blocks that creation. It keeps any template that it already created.
+Check both saved results before you repeat the comparison.
 Review the exact settings before you type `CONFIRM`. To stop without a change, select **Cancel review**.
 This action creates only unattached templates. It does not create organization networks, attach devices, or deploy the topology.
 

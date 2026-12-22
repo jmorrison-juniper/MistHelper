@@ -542,6 +542,127 @@ def test_review_selected_templates(
     switch_cloud.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "case",
+    [
+        "unchanged",
+        "device",
+        "network",
+        "role",
+        "underlay",
+        "policy",
+        "between",
+        "device-proxy",
+        "fabric-next",
+        "device-owner",
+        "router-owner",
+        "router-bfd",
+        "removed",
+        "revoked",
+        "expired",
+    ],
+)
+def test_source_after_review(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Change the source only after the browser receives its single-use approval form."""
+    client, _ = operator_client
+    switch_cloud.dual_routers()
+    fields = selected_fields(client)
+    fields["component"].append("routing")
+    page = client.post(PAGE, data=fields)
+    proof = re.findall(rb'name="selection_proof" value="([^"]+)"', page.data)[0].decode()
+    fields.update(switch="selected_review", name="lab-floor", selection_proof=proof)
+    review = client.post(PAGE, data=fields)
+    assert review.status_code == 200 and b"Create two unattached templates" in review.data
+    assert b"EVPN, and both gateway routing reports again." in review.data
+    decision = form_proofs(review.data)
+    for key in ("reference", "review_proof"):
+        decision[key] = re.findall(rf'name="{key}" value="([^"]+)"'.encode(), review.data)[0].decode()
+    change_source(switch_cloud, case)
+    if case == "expired":
+        expire_during_source_read(switch_cloud, monkeypatch)
+    response = client.post(PAGE, data={**decision, "switch": "apply", "answer": "CONFIRM"})
+    expected = {"unchanged": 2, "between": 1}.get(case, 0)
+    assert response.status_code == 200 and switch_cloud.session.mist_post.call_count == expected
+    assert response.data.count(b"Created and verified") == expected
+    assert (b"Gateway: Skipped" in response.data) == (expected == 0)
+    assert client.post(PAGE, data={**decision, "switch": "apply", "answer": "CONFIRM"}).status_code == 422
+    assert switch_cloud.session.mist_post.call_count == expected
+
+
+def expire_during_source_read(cloud: staging.Cloud, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cross the review deadline during the new source preflight, not during the lab read."""
+    clock = Mock(return_value=0.0)
+    monkeypatch.setattr("src.mist.access.auth.operator.worker.campus.staging.monotonic", clock)
+
+    def read(uri: str, query: dict[str, str] | None = None) -> object:
+        """Expire the review when the source network list returns."""
+        if uri == f"/api/v1/orgs/{staging.PROD}/networks":
+            clock.return_value = float("inf")
+        return cloud.read(uri, query)
+
+    cloud.session.mist_get.side_effect = read
+
+
+def change_device_read(cloud: staging.Cloud, case: str) -> None:
+    """Keep the returned device values identical while invalidating one source page."""
+    path = f"/api/v1/sites/{staging.WEST}/devices"
+    start = cloud.paths.count(path)
+
+    def read(uri: str, query: dict[str, str] | None = None) -> object:
+        """Fail only the first inventory or the subsequent switch role lookup."""
+        response = cloud.read(uri, query)
+        if uri == path:
+            number = cloud.paths.count(path) - start
+            if case == "device-proxy" and number == 1:
+                response.proxy_error = True
+            if case == "fabric-next" and number == 2:
+                response.next = "unexpected"
+        return response
+
+    cloud.session.mist_get.side_effect = read
+
+
+def change_devices(cloud: staging.Cloud, case: str) -> None:
+    """Check owner, authorization, routing, and membership changes separately."""
+    devices = cloud.devices[staging.WEST]
+    if case in ("device-proxy", "fabric-next"):
+        change_device_read(cloud, case)
+    elif case in ("device-owner", "router-owner"):
+        devices[0 if case == "device-owner" else 1]["org_id"] = staging.LAB
+    elif case == "router-bfd":
+        devices[1]["bgp_config"]["inside"]["bfd_multiplier"] = 5
+    elif case == "removed":
+        devices.pop()
+    elif case == "revoked":
+        cloud.grant["role"] = "read"
+
+
+def change_source(cloud: staging.Cloud, case: str) -> None:
+    """Keep template bodies and destination inventories unchanged during source drift."""
+    change_devices(cloud, case)
+    if case == "device":
+        cloud.devices[staging.WEST][1]["model"] = "SSR130"
+    if case == "network":
+        cloud.source_networks[0]["gateway"] = "10.0.0.23"
+    if case == "role":
+        cloud.members[0]["role"] = "access"
+    if case == "underlay":
+        cloud.options["underlay"]["as_base"] = 64514
+    if case == "policy":
+        cloud.devices[staging.WEST][2]["routing_policies"]["edge"]["terms"][0]["actions"]["accept"] = True
+    if case == "between":
+
+        def create(uri: str, body: dict[str, object]) -> object:
+            """Keep the first successful submission but change source evidence before the second."""
+            result = cloud.create(uri, body)
+            cloud.members[0]["role"] = "access"
+            return result
+
+        cloud.session.mist_post.side_effect = create
+
+
 def change_during_review(cloud: staging.Cloud) -> None:
     """Change the gateway after the fresh comparison, before the administrator review."""
     path = f"/api/v1/orgs/{staging.PROD}/gatewaytemplates/{staging.OTHER}"

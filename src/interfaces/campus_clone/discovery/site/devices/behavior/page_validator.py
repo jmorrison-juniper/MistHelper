@@ -73,6 +73,16 @@ class DevicePageValidator:
 class ConfigurationPage(DevicePageValidator):
     """Require explicit transport success and a final page for configuration reads."""
 
+    def __init__(self, organization: str) -> None:
+        """Bind every device page to the organization that owns the verified site."""
+        self.organization = organization
+
+    def parse_entry(self, entry: object, site_id: str, position: int) -> DeviceRecord:
+        """A device may omit its owner but must not contradict the verified site."""
+        if not isinstance(entry, Mapping) or entry.get("org_id", self.organization) != self.organization:
+            raise SiteDeviceInventoryError("The device inventory names a different organization.")
+        return super().parse_entry(entry, site_id, position)
+
     def validate_page(self, response: object, site_id: str, page_number: int, page_size: int) -> PageResult:
         """Do not use device settings from a proxy error or an incomplete page."""
         if getattr(response, "proxy_error", None) is not False:
@@ -88,7 +98,7 @@ class RouterIndex(ConfigurationPage):
 
     def __init__(self, organization: str, identifiers: tuple[str, ...]) -> None:
         """Never select a gateway by its position in the site inventory."""
-        self.organization = organization
+        super().__init__(organization)
         self.identifiers = identifiers
         self.rows: dict[str, dict[str, object]] = {}
 
@@ -117,13 +127,13 @@ class ManagementIndex(ConfigurationPage):
 
     def __init__(self, organization: str) -> None:
         """Limit evidence to one inventory read for one organization."""
-        self.organization = organization
+        super().__init__(organization)
         self.prefixes: set[str] = set()
 
     def parse_entry(self, entry: object, site_id: str, position: int) -> DeviceRecord:
         """Project the same validated row without retaining the original configuration."""
         record = super().parse_entry(entry, site_id, position)
-        if not isinstance(entry, Mapping) or entry.get("org_id", self.organization) != self.organization:
-            raise SiteDeviceInventoryError("The management inventory names a different organization.")
+        if not isinstance(entry, Mapping):
+            raise SiteDeviceInventoryError("The management settings require a device record.")
         self.prefixes.update(ManagementRanges.collect(entry))
         return record

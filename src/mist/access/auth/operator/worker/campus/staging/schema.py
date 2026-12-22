@@ -7,6 +7,7 @@ from typing import ClassVar
 from src.interfaces.campus_clone.discovery.evpn.schemas.records.topology import EvpnTopologyDetail
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import CampusScope
 from src.interfaces.campus_clone.discovery.site.template_references import SiteTemplateReferences
+from src.interfaces.campus_clone.domain.plan.source import SourceEvidence
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -16,9 +17,12 @@ class Allocation:
     sources: str
     pool: str
     protected: str
+    evidence: SourceEvidence | None = None
 
     def __post_init__(self) -> None:
         """Reject malformed fields before reading either organization."""
+        if self.evidence is not None and (not isinstance(self.evidence, SourceEvidence) or self.sources == "auto"):
+            raise ValueError("A selected review requires the original fabric ranges.")
         for text in (self.sources, self.pool, self.protected):
             if not isinstance(text, str) or not 1 <= len(text) <= 8192 or not text.isprintable():
                 raise ValueError("Invalid address field.")

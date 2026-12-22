@@ -999,6 +999,40 @@ def test_invalid_wire_scope_precedes_discovery(change: str, tmp_path: Path) -> N
     cloud.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"networks": None},
+        {"fabric_plan": True},
+        {"router_plan": {}},
+        {"router_plan": {"first": FLOOR, "second": OTHER, "fingerprint": "A" * 64}},
+        {"router_plan": {"first": FLOOR, "second": FLOOR, "fingerprint": "a" * 64}},
+        {"router_plan": {"first": "private", "second": OTHER, "fingerprint": "a" * 64}},
+        {"path": "private"},
+        {"auto": True},
+        {},
+    ],
+    ids=["null", "type", "partial", "uppercase", "same", "invalid", "extra", "auto", "stale"],
+)
+def test_selected_source_contract(tmp_path: Path, change: dict[str, object], caplog: pytest.LogCaptureFixture) -> None:
+    """Malformed evidence cannot start discovery. Valid but stale evidence cannot produce an approval."""
+    cloud = Cloud(tmp_path)
+    args = asdict(REQUEST)
+    digest = "a" * 64
+    evidence = {"devices": digest, "networks": digest, "fabric_plan": digest, "router_plan": None}
+    if "auto" in change:
+        args["allocation"]["sources"] = "auto"
+    else:
+        evidence.update(change)
+    args["allocation"]["evidence"] = evidence
+    reply = exchange(SwitchCommands(cloud.staging), "review", **args)
+    reason = "invalid_switch_request" if change else "switch_unavailable"
+    assert reply == {"ok": False, "reason": reason}
+    assert bool(cloud.paths) == (not change)
+    assert digest not in caplog.text and "private" not in caplog.text
+    cloud.session.mist_post.assert_not_called()
+
+
 def test_closed_review_rejects_all_commands(tmp_path: Path) -> None:
     """An ended login must not retain a usable reference or allow new discovery."""
     cloud = Cloud(tmp_path)
