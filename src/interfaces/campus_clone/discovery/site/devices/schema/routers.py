@@ -85,3 +85,14 @@ class RouterPair:
     def rows(self) -> list[dict[str, object]]:
         """Give each consumer an independent copy of the validated settings."""
         return [json.loads(record) for record in self.records]
+
+    def secondary_prefixes(self) -> tuple[str, ...]:
+        """Share one range across the pair without inferring a prefix from a peer address."""
+        prefixes = {
+            str(block)
+            for row in self.rows()
+            if "ip_configs" in row
+            for interface in GatewayInterface.read(row)
+            for block in interface.additional()
+        }
+        return tuple(sorted(prefixes))

@@ -124,7 +124,9 @@ Include all other management and transit routes in the protected prefixes.
 If a peer needs another subnet, enter the complete source list instead.
 For a gateway, check the router ID, network gateways, LAN BGP peers, BFD settings, and routing policies.
 Check the translated `ip_configs` addresses against each named gateway network.
-Each static address keeps its offset and mask. Secondary IPv4 addresses must use the same subnet as the primary address.
+Each static address keeps its offset and mask. Secondary IPv4 addresses can use separate subnets.
+Use `auto` or include each complete secondary subnet in the source list. The review keeps the original address order.
+The address map includes explicit secondary subnets from both selected routers. The worker does not change the routers.
 An unknown network, a different mask, or a dynamic template interface stops the review.
 The worker rejects unsupported settings. It does not copy a router template or create application services.
 

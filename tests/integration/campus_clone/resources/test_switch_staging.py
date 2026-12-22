@@ -129,6 +129,91 @@ def test_gateway_template_interfaces(tmp_path: Path, ipv6: bool) -> None:
     assert cloud.gateway["ip_configs"] == {"users": source}
 
 
+@pytest.mark.parametrize("change", ["none", "source", "destination"])
+def test_gateway_secondary_subnets(tmp_path: Path, change: str) -> None:
+    """Allocate one additional subnet, preserve host order, and verify both sides of the POST."""
+    cloud = Cloud(tmp_path)
+    hosts = ["10.2.0.18/26", "10.0.0.8/24", "10.2.0.17/26"]
+    settings = {"type": "static", "ip": "10.0.0.7", "netmask": "24", "secondary_ips": hosts}
+    cloud.gateway["ip_configs"] = {"users": settings}
+    request = replace(REQUEST, family="gateway", allocation=replace(POOL, sources="auto"))
+    commands = SwitchCommands(cloud.staging)
+    display = SwitchDisplay.parse(request, exchange(commands, "review", **asdict(request)))
+    body = json.loads(display.review.body)
+    assert body["ip_configs"]["users"]["secondary_ips"] == ["172.20.2.18/26", "172.20.1.8/24", "172.20.2.17/26"]
+    assert display.review.prefixes == (("10.0.0.0/24", "172.20.1.0/24"), ("10.2.0.0/26", "172.20.2.0/26"))
+    if change == "source":
+        hosts.reverse()
+    if change == "destination":
+        cloud.session.mist_post.side_effect = changed_secondary(cloud)
+    result = commands.run(display.decision(display.reference, "CONFIRM"))
+    expected = {"none": "created", "source": "blocked", "destination": "unknown"}[change]
+    assert result == {"ok": True, "status": expected}
+    assert Cloud(tmp_path).staging.result(request) == expected
+    if change == "source":
+        cloud.session.mist_post.assert_not_called()
+    else:
+        cloud.session.mist_post.assert_called_once_with(uri=GATEWAYS, body=body)
+
+
+def changed_secondary(cloud: Cloud) -> Callable[[str, dict[str, object]], SimpleNamespace]:
+    """Change only the secondary order in the independent response."""
+
+    def create(uri: str, body: dict[str, object]) -> SimpleNamespace:
+        """Keep the submitted document separate from the returned gateway."""
+        reply = cloud.create(uri, body)
+        settings = json.loads(json.dumps(body["ip_configs"]))
+        settings["users"]["secondary_ips"].reverse()
+        cloud.gateways[-1]["ip_configs"] = settings
+        return reply
+
+    return create
+
+
+@pytest.mark.parametrize("sources", ["10.0.0.0/24", "10.0.0.0/24,10.2.0.0/27"])
+def test_gateway_secondary_requires_full_map(tmp_path: Path, sources: str) -> None:
+    """A mapping that covers the host but not its complete subnet cannot authorize creation."""
+    cloud = Cloud(tmp_path)
+    interface = {"type": "static", "ip": "10.0.0.7", "netmask": "24", "secondary_ips": ["10.2.0.17/26"]}
+    cloud.gateway["ip_configs"] = {"users": interface}
+    request = replace(REQUEST, family="gateway", allocation=replace(POOL, sources=sources))
+    with pytest.raises(ValueError, match="Check the MSP"):
+        cloud.staging.prepare(request)
+    cloud.session.mist_post.assert_not_called()
+
+
+def test_reverse_review_rejects_missing_secondary_claim(tmp_path: Path) -> None:
+    """An automatic review must explain every allocation through its translated template."""
+    cloud = Cloud(tmp_path)
+    settings = {"type": "static", "ip": "10.0.0.7", "netmask": "24", "secondary_ips": ["10.2.0.17/26"]}
+    cloud.gateway["ip_configs"] = {"users": settings}
+    request = replace(REQUEST, family="gateway", allocation=replace(POOL, sources="auto"))
+    reply = exchange(SwitchCommands(cloud.staging), "review", **asdict(request))
+    document = json.loads(reply["review"]["body"])
+    document["ip_configs"]["users"]["secondary_ips"] = []
+    reply["review"]["body"] = json.dumps(document, sort_keys=True)
+    with pytest.raises(PreviewError, match="Cannot verify the gateway review"):
+        SwitchDisplay.parse(request, reply)
+    cloud.session.mist_post.assert_not_called()
+
+
+def test_lab_secondary_excludes_subnet(tmp_path: Path) -> None:
+    """An inherited secondary address reserves the complete range until submission."""
+    cloud = Cloud(tmp_path)
+    cloud.lab_gateways.append({"id": FLOOR, "org_id": LAB})
+    hosts = ["172.20.1.29/26"]
+    interface = {"type": "static", "ip": "192.0.2.1", "netmask": "24", "secondary_ips": hosts}
+    networks = [{"name": "transit", "subnet": "192.0.2.0/24"}]
+    detail = {"id": FLOOR, "org_id": LAB, "name": "edge", "networks": networks, "ip_configs": {"transit": interface}}
+    cloud.gateways.append(detail)
+    review = cloud.staging.prepare(REQUEST)
+    assert "172.20.1.0/26" in review.exclusions
+    assert review.prefixes == ((POOL.sources, "172.20.2.0/24"),)
+    hosts.append("172.20.2.29/26")
+    assert cloud.staging.apply(review, "CONFIRM") == "blocked"
+    cloud.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("after", [False, True])
 def test_gateway_interface_evidence(tmp_path: Path, after: bool) -> None:
     """A changed address inside the same subnet blocks submission or leaves an uncertain result."""

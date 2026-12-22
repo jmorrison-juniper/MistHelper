@@ -316,7 +316,9 @@ For `gateway`, require one direct `gatewaytemplate_id` and one matching derived 
 Require explicit `standalone` type. Reject external service references, missing network or policy definitions, unresolved addresses, and unsupported settings.
 Allow `ip_configs` only for explicit local template networks. Require one static address family per interface.
 Reject ambiguous network names, different masks, missing subnets, duplicate addresses, and unsupported settings.
-Keep up to 256 distinct `secondary_ips` entries in their source order within the same IPv4 subnet.
+Keep up to 256 distinct `secondary_ips` entries per interface in source order. Require canonical IPv4 host and prefix notation.
+Map each distinct additional subnet once. Reject missing mappings, conflicting masks, and partial overlaps.
+Do not assign the same subnet to two different interfaces on one gateway.
 Verify the same named subnet during reverse translation. The submitted body must match the independent detail response.
 Read the destination gateway and switch assignments and their derived addresses. Protect explicit gateway router IDs as individual hosts.
 The last GET lists the target family. Require a complete page, a free name, and unchanged evidence.

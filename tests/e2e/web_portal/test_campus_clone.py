@@ -540,7 +540,7 @@ def test_review_selected_templates(
 ) -> None:
     """Bind the report to the exact choice and reject drift even during the new worker review."""
     client, _ = operator_client
-    interface = {"type": "static", "ip": "10.0.0.7", "netmask": "/24"}
+    interface = {"type": "static", "ip": "10.0.0.7", "netmask": "/24", "secondary_ips": ["10.2.0.17/26"]}
     if case in ("pair", "interface"):
         switch_cloud.gateway["ip_configs"] = {"users": interface}
     fields = selected_fields(client)
@@ -569,6 +569,7 @@ def test_review_selected_templates(
         assert response.status_code == 200 and b"Create two unattached templates" in response.data
         assert b"Prefix: 10.1.0.0/24 -&gt; 172.20.2.0/24" in response.data
         assert b"172.20.1.7" in response.data and b"10.0.0.7" not in response.data
+        assert b"172.20.3.17/26" in response.data and b"10.2.0.17/26" not in response.data
     else:
         assert response.status_code == (400 if case == "mixed" else 422)
         assert b"campus-switch-apply" not in response.data

@@ -55,6 +55,7 @@
   <p>For a saved result, leave the address fields empty. Use the same account, sites, and template name.</p>
   <p>For a review, supply all three fields. Use one address family and separate prefixes with commas.</p>
   <p>In Source prefixes, enter <code>auto</code> to use the explicit subnets from the assigned template.
+    This includes each secondary gateway IPv4 subnet.
     If a peer or policy needs another range, enter the full source list instead.</p>
   {% for key, label in [("sources", "Source prefixes"), ("pool", "Lab pool"), ("protected", "Protected lab prefixes, including management and transit routes")] %}
   <label class="form-label" for="campus-switch-{{ key }}">{{ label }}</label>

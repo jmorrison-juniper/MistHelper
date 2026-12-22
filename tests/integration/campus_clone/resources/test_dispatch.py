@@ -49,7 +49,7 @@ if sys.argv[2:] == ["routers"]:
         cloud.devices[WEST][index]["ip_configs"] = {
             "users": {
                 "type": "static", "ip": f"10.0.0.6{index}", "netmask": "/24",
-                "secondary_ips": [f"10.0.0.7{index}/24"]
+                "secondary_ips": [f"10.0.0.7{index}/24", f"10.2.0.1{index}/26"]
             }
         }
     cloud.devices[EAST][0]["other_ip_configs"] = {"private-transit": {"ip": "172.20.1.77", "netmask": "/24"}}
@@ -248,7 +248,7 @@ def test_cli_gateway_services(tmp_path: Path, capsys: pytest.CaptureFixture[str]
     service = OperatorSessionService(OperatorSessionStore(), client, tmp_path)
     hosts = [entry["host"] for entry in OperatorCloudCatalog.choices()]
     login = [str(hosts.index(workers.PINNED_CLOUD_HOST) + 1), "operator@example.invalid"]
-    choices = ["devices", "1", "1", "2", "1", "1", "1,type:gateway", components, "172.20.0.0/22", "172.20.0.0/24"]
+    choices = ["devices", "1", "1", "2", "1", "1", "1,type:gateway", components, "172.20.0.0/21", "172.20.0.0/24"]
     with (
         patch.object(CampusConsole, "service", return_value=service),
         patch("getpass.getpass", side_effect=[workers.GOOD_PASSWORD, ""]),
@@ -269,6 +269,7 @@ def test_cli_gateway_services(tmp_path: Path, capsys: pytest.CaptureFixture[str]
         assert "172.20.2.64/26" in output and "172.20.2.17" in output
         assert "172.20.2.61" in output and "172.20.2.62" in output
         assert "172.20.2.71/24" in output and "172.20.2.72/24" in output and "10.0.0.71" not in output
+        assert "172.20.4.11/26" in output and "172.20.4.12/26" in output and "10.2.0.11" not in output
         return
     assert "Application services: 3." in output
     assert '"ip": "172.20.1.7"' in output and '"ip": "10.0.0.7"' not in output

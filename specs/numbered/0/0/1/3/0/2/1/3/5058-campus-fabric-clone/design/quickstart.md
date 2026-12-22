@@ -84,8 +84,8 @@ It rejects unknown fields and does not establish a safe destination or authorize
 ### Check static gateway interfaces
 
 1. Use a synthetic standalone gateway template with network `users` and subnet `10.0.0.0/24`.
-2. Set `ip_configs.users` to `{"type":"static","ip":"10.0.0.7","netmask":"/24","secondary_ips":["10.0.0.8/24"]}`.
-3. Map the network to `172.20.1.0/24`. Verify `172.20.1.7` and `172.20.1.8/24` in the review.
+2. Set `ip_configs.users` to `{"type":"static","ip":"10.0.0.7","netmask":"/24","secondary_ips":["10.2.0.17/26","10.0.0.8/24"]}`.
+3. Use `auto` with pool `172.20.0.0/22` and protection `172.20.0.0/24`. Verify `172.20.1.7` and the ordered list `["172.20.2.17/26","172.20.1.8/24"]`.
 4. Change the source host after review. Verify that the worker sends no POST.
 5. In a new simulated run, change the host in the destination response after submission.
 6. Verify that the saved result remains unknown after a restart.

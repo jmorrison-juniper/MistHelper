@@ -4,8 +4,10 @@ import logging
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from ipaddress import IPv4Network, IPv6Network, ip_network
+from itertools import pairwise
 
 from src.interfaces.campus_clone.domain.addressing.address_translation import AddressTranslation
+from src.interfaces.campus_clone.domain.addressing.secondary import SecondaryAddresses
 from src.interfaces.campus_clone.planning.composition.devices import DevicePairs
 from src.interfaces.campus_clone.planning.composition.names import TemplateNames
 from src.interfaces.campus_clone.planning.composition.services import ApplicationServices, NamedRecords
@@ -23,6 +25,16 @@ type NamedSettings = dict[str, Settings]
 
 class TemplateSubnets:
     """Build a deterministic address list without hiding duplicate claims in one template."""
+
+    @staticmethod
+    def check_secondary(additional: list[IPv4Network], networks: NamedSettings) -> None:
+        """Check adjacent sorted ranges for partial overlaps and reuse by another interface."""
+        if not additional:
+            return
+        named = (NetworkFields.network(row["subnet"], 4) for row in networks.values() if "subnet" in row)
+        blocks = [item for item in named if isinstance(item, IPv4Network)]
+        if any(left.overlaps(right) for left, right in pairwise(sorted(blocks + additional))):
+            raise ValueError("The gateway interface subnets overlap.")
 
     @staticmethod
     def ordered(ranges: Iterable[IPv4Network | IPv6Network]) -> tuple[str, ...]:
@@ -53,7 +65,7 @@ class GatewayInterface:
     prefix: IPv4Network | IPv6Network
     address: str
     mask: str
-    secondary: tuple[str, ...] | None
+    secondary: SecondaryAddresses | None
 
     @classmethod
     def read(cls, record: Settings) -> tuple[GatewayInterface, ...]:
@@ -64,7 +76,10 @@ class GatewayInterface:
             raise ValueError("Check the gateway interface network names.")
         if len({TemplateNames.key(name) for name in networks}) != len(networks):
             raise ValueError("The gateway interface network names are ambiguous.")
-        return tuple(cls._parse(name, value, networks[name]) for name, value in entries.items())
+        interfaces = tuple(cls._parse(name, value, networks[name]) for name, value in entries.items())
+        additional = [block for item in interfaces for block in item.additional()]
+        TemplateSubnets.check_secondary(additional, networks)
+        return interfaces
 
     @classmethod
     def _parse(cls, name: str, value: object, network: Settings) -> GatewayInterface:
@@ -83,7 +98,7 @@ class GatewayInterface:
         mask = cls._mask(value["netmask" + suffix], prefix)
         if address not in prefix:
             raise ValueError("The gateway interface does not match its network.")
-        secondary = cls._secondary(value, prefix, str(address))
+        secondary = SecondaryAddresses.optional(value, str(address))
         return cls(name, prefix, str(address), mask, secondary)
 
     @staticmethod
@@ -96,31 +111,17 @@ class GatewayInterface:
             raise ValueError("The interface mask differs from its network.")
         return mask
 
-    @staticmethod
-    def _secondary(value: Settings, prefix: IPv4Network | IPv6Network, primary: str) -> tuple[str, ...] | None:
-        """Preserve order and distinguish an omitted list from an empty list."""
-        if "secondary_ips" not in value:
-            return None
-        entries = value["secondary_ips"]
-        if not isinstance(entries, list) or len(entries) > 256:
-            raise ValueError("Check the secondary gateway address list.")
-        hosts: list[str] = []
-        for entry in entries:
-            if not isinstance(entry, str):
-                raise ValueError("Check the secondary gateway address.")
-            host, _, length = entry.partition("/")
-            if length != str(prefix.prefixlen) or NetworkFields.address(host, 4) not in prefix:
-                raise ValueError("The secondary gateway address does not match its network.")
-            if host == primary or host in hosts:
-                raise ValueError("A gateway interface address occurs twice.")
-            hosts.append(host)
-        return tuple(hosts)
+    def additional(self) -> set[IPv4Network]:
+        """Do not count the named primary subnet a second time."""
+        if self.secondary is None:
+            return set()
+        return {block for block in self.secondary.networks() if block != self.prefix}
 
-    def translate(self, network: Settings) -> Settings:
+    def translate(self, network: Settings, subnet: Callable[[str], str]) -> Settings:
         """Preserve offsets using the validated translated network of this interface."""
         suffix = "6" if self.prefix.version == 6 else ""
         target = NetworkFields.network(network.get("subnet" + suffix), self.prefix.version)
-        if network.get("name") != self.name or self.prefix.overlaps(target):
+        if network.get("name") != self.name or self.prefix.overlaps(target) or str(target) != subnet(str(self.prefix)):
             raise ValueError("Check the translated gateway interface network.")
         translate = AddressTranslation(str(self.prefix), str(target)).translate_address
         result: Settings = {
@@ -129,7 +130,7 @@ class GatewayInterface:
             "netmask" + suffix: self.mask,
         }
         if self.secondary is not None:
-            result["secondary_ips"] = [f"{translate(host)}/{target.prefixlen}" for host in self.secondary]
+            result["secondary_ips"] = self.secondary.translate(subnet)
         return result
 
 
@@ -177,6 +178,9 @@ class TemplateFields:
         for item in cls.networks(record, switch):
             network = NetworkFields.validate(item)
             prefixes.extend(ip_network(str(network[key])) for key in ("subnet", "subnet6") if key in network)
+        if not switch and "ip_configs" in record:
+            for interface in GatewayInterface.read(record):
+                prefixes.extend(interface.additional())
         LOGGER.debug("Checked %d explicit template subnets.", len(prefixes))
         return TemplateSubnets.ordered(prefixes)
 
@@ -246,8 +250,8 @@ class TemplatePlanner:
         self._network_settings(result, networks, switch, interfaces, services)
         return result
 
-    @staticmethod
     def _network_settings(
+        self,
         result: Settings,
         networks: list[Settings],
         switch: bool,
@@ -257,7 +261,7 @@ class TemplatePlanner:
         """Resolve address and service references only against this template's translated networks."""
         if "ip_configs" in result:
             targets = NamedRecords.index(networks)
-            result["ip_configs"] = {item.name: item.translate(targets[item.name]) for item in interfaces}
+            result["ip_configs"] = {item.name: item.translate(targets[item.name], self.subnet) for item in interfaces}
         if "service_policies" in result:
             names = {str(row["name"]) for row in networks}
             result["service_policies"] = ApplicationServices.policies(result["service_policies"], services, names)

@@ -2,8 +2,9 @@
 
 import re
 from collections.abc import Mapping
-from ipaddress import IPv4Interface, IPv4Network, IPv6Network
+from ipaddress import IPv4Network, IPv6Network
 
+from src.interfaces.campus_clone.domain.addressing.secondary import SecondaryAddresses
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
 
@@ -54,11 +55,11 @@ class NamedInterfaces:
             for name, settings in interfaces.items():
                 if not NetworkReferenceNames.label(name) or not isinstance(settings, dict):
                     raise ValueError("Check the lab network interface.")
-                prefixes.update(cls._ranges(settings, kind))
+                prefixes.update(cls.ranges(settings, kind))
         return prefixes
 
     @classmethod
-    def _ranges(cls, settings: dict[str, object], kind: str) -> set[str]:
+    def ranges(cls, settings: dict[str, object], kind: str) -> set[str]:
         """Never invent a missing static mask from an interface name."""
         option = "evpn_anycast" if kind == "switch" else "secondary_ips"
         if settings.keys() - cls.FIELDS - {option}:
@@ -67,25 +68,8 @@ class NamedInterfaces:
             raise ValueError("Check the switch anycast setting.")
         prefixes = InterfaceRanges.collect(settings, ipv6=True)
         if "secondary_ips" in settings:
-            prefixes.update(cls.secondary(settings["secondary_ips"]))
-        return prefixes
-
-    @staticmethod
-    def secondary(values: object) -> set[str]:
-        """Require an explicit IPv4 host and prefix length, not an implicit host route."""
-        if not isinstance(values, list) or len(values) > 256:
-            raise ValueError("Check the secondary gateway addresses.")
-        prefixes: set[str] = set()
-        for value in values:
-            if not isinstance(value, str) or not 3 <= len(value) <= 18:
-                raise ValueError("Check the secondary gateway address.")
-            try:
-                interface = IPv4Interface(value)
-            except ValueError:
-                raise ValueError("Check the secondary gateway prefix.") from None
-            if str(interface) != value:
-                raise ValueError("Use a canonical IPv4 address and prefix length.")
-            prefixes.add(str(interface.network))
+            secondary = SecondaryAddresses.read(settings["secondary_ips"])
+            prefixes.update(map(str, secondary.networks()))
         return prefixes
 
 
