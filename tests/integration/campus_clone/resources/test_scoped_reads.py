@@ -19,6 +19,65 @@ PROFILE = {"id": USER, "email": IDENTITY.email, "privileges": [{"scope": "msp", 
 SCOPE = {"msp_id": MSP, "org_id": ORG, "site_id": SITE}
 
 
+@pytest.fixture
+def inherited_lab() -> cloud.CampusTransport:
+    """Model a read-only operator with an inherited dual-stack switch network."""
+    lab = cloud.CampusTransport()
+    lab.grant["role"] = "read"
+    lab.lab_derived.append({"id": cloud.OTHER, "org_id": cloud.LAB})
+    networks = {"private-vlan": {"vlan_id": 20, "subnet": "172.20.1.128/25", "subnet6": "fd00:0:0:1::/64"}}
+    lab.target.append({"id": cloud.OTHER, "org_id": cloud.LAB, "name": "hidden-lab", "networks": networks})
+    return lab
+
+
+def test_read_only_lab_prefixes(inherited_lab: cloud.CampusTransport, caplog: pytest.LogCaptureFixture) -> None:
+    """Do not release template identities, network names, VLANs, or settings with the prefixes."""
+    args = {"msp_id": cloud.MSP, "org_id": cloud.LAB, "site_id": cloud.EAST}
+    reads = CampusReads(inherited_lab.session, inherited_lab.identity)
+    with caplog.at_level(logging.DEBUG):
+        reply = reads.run({"op": "campus", "name": "switch_prefixes", "args": args})
+    assert reply == {
+        "ok": True,
+        "complete": False,
+        "org_id": cloud.LAB,
+        "site_id": cloud.EAST,
+        "prefixes": ["172.20.1.128/25", "fd00:0:0:1::/64"],
+    }
+    assert all(text not in caplog.text for text in ("hidden-lab", "private-vlan", "172.20.1.128", cloud.OTHER))
+    assert inherited_lab.paths[-1] == f"/api/v1/sites/{cloud.EAST}"
+    inherited_lab.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ["revoked", "late", "assignment", "contradiction", "unsupported", "foreign"])
+def test_discard_lab_prefixes_on_change(inherited_lab: cloud.CampusTransport, case: str) -> None:
+    """No partial protection may survive a changed owner, grant, assignment, or derived record."""
+    lab = inherited_lab
+    detail = f"{cloud.DESTINATION}/{cloud.OTHER}"
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Change the synthetic cloud between the verified reads."""
+        response = lab.read(uri, query)
+        if (case == "revoked" and uri == cloud.LAB_DERIVED) or (case == "late" and uri == detail):
+            lab.grant["msp_id"] = cloud.OTHER
+        if case == "assignment" and uri == detail:
+            lab.lab_site["networktemplate_id"] = cloud.OTHER
+        return response
+
+    if case == "contradiction":
+        lab.lab_derived[0]["networks"] = {}
+    if case == "unsupported":
+        lab.target[0]["switch_mgmt"] = {}
+    if case == "foreign":
+        lab.target[0]["org_id"] = cloud.PROD
+    lab.session.mist_get.side_effect = read
+    args = {"msp_id": cloud.MSP, "org_id": cloud.LAB, "site_id": cloud.EAST}
+    reply = CampusReads(lab.session, lab.identity).run({"op": "campus", "name": "switch_prefixes", "args": args})
+    denied = case not in {"contradiction", "unsupported"}
+    assert reply == {"ok": False, "reason": "campus_access_denied" if denied else "campus_read_failed"}
+    assert (detail in lab.paths) == (case != "revoked")
+    lab.session.mist_post.assert_not_called()
+
+
 def test_network_projection_releases_only_comparison_fields(caplog: pytest.LogCaptureFixture) -> None:
     """Keep unrelated settings private and explain why a record cannot enter the comparison."""
     source = cloud.CampusTransport()

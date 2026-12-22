@@ -211,6 +211,8 @@ The settings include reported gateways and routing references. They exclude acce
 
 Only a `fabric_plan` request adds validated options for each listed topology to `FabricReport`.
 `FabricSettings` requires the selected switches to share one assigned topology.
+`SwitchPrefixes` binds a set of canonical lab switch subnets to the checked organization and site at the worker boundary.
+`LabTemplates` retains the records for staging. Only distinct prefixes and scope evidence enter the address preview.
 `FabricPool` holds the lab pool and operator protections. It uses reachable network settings and explicit EVPN prefixes.
 The result is a read-only `LabPreview`. It contains no approval, template reservation, or device assignment.
 

@@ -192,6 +192,8 @@ class InventoryConsole:
         request = DeviceRequest(scope.source.site_id, selection.device_ids, ())
         if "networks" in components.components:
             print("Reading both organization network lists. Checking routing references and conflicts.")
+        if pool:
+            print("Checking the lab site EVPN pools and direct and inherited switch networks before allocation.")
         if {"switch_templates", "gateway_templates"}.intersection(components.components):
             print("Reading direct and derived template IDs at both sites.")
         for line in flow.compare(survey, request, components.components, pool):

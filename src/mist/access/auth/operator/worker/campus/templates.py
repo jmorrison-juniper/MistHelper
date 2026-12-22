@@ -1,10 +1,12 @@
 """Compare explicit site references with derived template IDs inside the private worker."""
 
+import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 
 from mistapi import APISession
+from mistapi.api.v1.orgs.networktemplates import getOrgNetworkTemplate
 from mistapi.api.v1.sites.gatewaytemplates import listSiteGatewayTemplatesDerived
 from mistapi.api.v1.sites.networktemplates import listSiteNetworkTemplatesDerived
 from mistapi.api.v1.sites.sites import getSiteInfo
@@ -15,12 +17,106 @@ from src.interfaces.campus_clone.discovery.site.derived_templates import (
     DerivedTemplateInventory,
 )
 from src.interfaces.campus_clone.discovery.site.template_references import (
+    SiteTemplateReference,
     SiteTemplateReferenceProjector,
     SiteTemplateReferences,
 )
+from src.interfaces.campus_clone.domain.selection import SiteScope
+from src.interfaces.campus_clone.planning.composition.templates import TemplateFields
+from src.interfaces.campus_clone.planning.routing.network import NetworkFields
+from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
 from src.mist.access.auth.operator.worker.campus.schema import AccessDenied, CampusRequest, CampusRows
 
 LOGGER = logging.getLogger(__name__)
+
+
+class Record:
+    """Validate switch template evidence before either preview or creation."""
+
+    @staticmethod
+    def detail(response: object) -> dict[str, object]:
+        """Require a single successful object with no continuation."""
+        if getattr(response, "status_code", None) != 200 or getattr(response, "proxy_error", None) is not False:
+            raise ValueError("The template operation did not return a verified response.")
+        data = getattr(response, "data", None)
+        if not isinstance(data, dict) or "error" in data or getattr(response, "next", None):
+            raise ValueError("The template operation returned an invalid record.")
+        return data
+
+    @staticmethod
+    def name(value: object) -> str:
+        """Do not display an unnamed organization, site, or template for confirmation."""
+        if not isinstance(value, str) or not NetworkReferenceNames.label(value):
+            raise ValueError("A campus name is missing or invalid.")
+        return value
+
+    @staticmethod
+    def settings(data: dict[str, object]) -> dict[str, object]:
+        """Remove only server identity and timestamps. The planner must check every other field."""
+        metadata = {"id", "org_id", "created_time", "modified_time"}
+        return {key: value for key, value in data.items() if key not in metadata}
+
+    @classmethod
+    def check_derived(cls, derived: dict[str, object], settings: dict[str, object]) -> str:
+        """Accept a partial projection only if each supplied setting matches the organization record."""
+        supplied = cls.settings(derived)
+        supplied.pop("site_id", None)  # The derived reader already checked the site owner.
+        expected = json.dumps(settings, sort_keys=True, allow_nan=False)
+        if json.dumps({**settings, **supplied}, sort_keys=True, allow_nan=False) != expected:
+            raise ValueError("The derived switch template differs from its organization record.")
+        return json.dumps(supplied, sort_keys=True, allow_nan=False)
+
+    @classmethod
+    def template(cls, session: APISession, scope: SiteScope, identifier: str) -> dict[str, object]:
+        """Bind the returned template to the requested organization and identifier."""
+        LOGGER.info("Reading the selected switch template.")
+        data = cls.detail(getOrgNetworkTemplate(session, scope.org_id, identifier))
+        if data.get("org_id") != scope.org_id or data.get("id") != identifier:
+            raise AccessDenied
+        LOGGER.debug("Verified the switch template owner and identifier.")
+        return data
+
+
+@dataclass(frozen=True, repr=False)
+class LabTemplates:
+    """Keep the full records private even when a preview needs both address families."""
+
+    evidence: tuple[tuple[str, str, str], ...]
+    prefixes: frozenset[str]
+
+    @staticmethod
+    def settings(derived: dict[str, object], detail: dict[str, object]) -> dict[str, object]:
+        """Accept only network settings whose address use the lab planner can verify."""
+        settings = Record.settings(detail)
+        if set(settings) != {"name", "networks"}:
+            raise ValueError("The lab switch template has unsupported settings.")
+        TemplateFields.validate(settings, switch=True)
+        Record.check_derived(derived, settings)
+        return settings
+
+    @classmethod
+    def read(cls, session: APISession, scope: SiteScope, verify: Callable[[], SiteTemplateReference]) -> LabTemplates:
+        """Require the caller's original grant and assignment before each read and after the last one."""
+        assignment = verify()
+        LOGGER.info("Checking the destination switch template assignments.")
+        response = listSiteNetworkTemplatesDerived(session, scope.site_id)
+        identifiers = DerivedTemplateDiscovery.validate_response(response, scope.site_id, scope.org_id)
+        if len(identifiers) > 5 or (assignment.template_id and assignment.template_id not in identifiers):
+            raise ValueError("Cannot verify all destination switch templates.")
+        evidence = []
+        prefixes: set[str] = set()
+        for key, row in zip(identifiers, response.data, strict=True):
+            if verify() != assignment:
+                raise AccessDenied
+            settings = cls.settings(row, Record.template(session, scope, key))
+            for item in TemplateFields.networks(settings, switch=True):
+                network = NetworkFields.validate(item)
+                prefixes.update(str(network[field]) for field in ("subnet", "subnet6") if field in network)
+            evidence.append((key, Record.name(settings["name"]), json.dumps(settings, sort_keys=True, allow_nan=False)))
+        if verify() != assignment:
+            raise AccessDenied
+        LOGGER.debug("Checked %d destination switch templates.", len(evidence))
+        return cls(tuple(evidence), frozenset(prefixes))
 
 
 @dataclass(frozen=True, repr=False)
@@ -58,6 +154,18 @@ class TemplateReads:
 
     session: APISession
     sites: Callable[[str, str], CampusRows]
+
+    def switch_prefixes(self, request: CampusRequest) -> dict[str, object]:
+        """Release only the validated lab prefixes under the selected MSP grant."""
+        msp, organization, site = request.scope
+
+        def verify() -> SiteTemplateReference:
+            """Bind the direct assignment to fresh ownership evidence."""
+            refs = self._references(msp, organization, site)
+            return next(item for item in refs.references if item.field_name == "networktemplate_id")
+
+        records = LabTemplates.read(self.session, SiteScope(organization, site), verify)
+        return request.site_report({"prefixes": sorted(records.prefixes)})
 
     def read(self, request: CampusRequest) -> TemplateEvidence:
         """Discard all three lists if an assignment or parent grant changes."""

@@ -13,7 +13,7 @@ from src.interfaces.campus_clone.cli.requests.review import SwitchDisplay
 from src.interfaces.campus_clone.cli.validation import ChoiceValidator
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.fabric import FabricReport, FabricSettings
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import CampusScope, DeviceSurvey
-from src.interfaces.campus_clone.discovery.inventory_pages.resources.templates import TemplateReport
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.templates import SwitchPrefixes, TemplateReport
 from src.interfaces.campus_clone.discovery.site.devices.rules.field_rules import FieldRules
 from src.interfaces.campus_clone.domain.device_selection import Device, DeviceRequest, DeviceSelector
 from src.interfaces.campus_clone.domain.selection import SiteScope
@@ -171,7 +171,12 @@ class SwitchFlow:
             destination = self._fabric(survey, "Lab", pool is not None)
             counts = (*counts, *production.compare(destination, selected))
             if pool and networks:
-                counts = (*counts, *FabricSettings(production, destination).preview(selected, networks, pool))
+                counts = (
+                    *counts,
+                    *FabricSettings(production, destination, self._switch_prefixes(scope)).preview(
+                        selected, networks, pool
+                    ),
+                )
         if not {"switch_templates", "gateway_templates"}.intersection(components):
             return counts
         source = self._templates(scope.msp, scope.source, "Source")
@@ -221,6 +226,22 @@ class SwitchFlow:
             ) from None
         LOGGER.debug("Checked %d %s site topologies.", report.count, side)
         return report
+
+    def _switch_prefixes(self, scope: CampusScope) -> frozenset[str]:
+        """Require verified lab protections even if the operator did not select template comparison."""
+        site = scope.destination
+        args = {"msp_id": scope.msp, "org_id": site.org_id, "site_id": site.site_id}
+        message: dict[str, object] = {"op": "campus", "name": "switch_prefixes", "args": args}
+        CampusRequest.parse(message)
+        LOGGER.info("Checking direct and inherited lab switch networks.")
+        reply = self._send(message)
+        try:
+            result = SwitchPrefixes.parse(reply, site)
+        except (ValueError, TypeError, RecursionError):
+            LOGGER.error("Cannot verify the lab switch networks.")
+            raise PreviewError("Check lab switch template assignments, network settings, and MSP access.") from None
+        LOGGER.debug("Checked %d distinct lab switch subnets.", len(result.prefixes))
+        return result.prefixes
 
     def _templates(self, msp: str, site: SiteScope, side: str) -> tuple[str, ...]:
         """Do not release either site's references if the other read fails."""

@@ -242,3 +242,10 @@ Each selected switch must have one known role on the same topology. Require at l
 Reject blocked inventory records, unresolved reachable references, duplicate source ranges, and mixed address families.
 Retain explicit routing references. Do not copy unrelated organization networks. Do not infer site use from a name alone.
 Show the translated address fields, not an executable plan. The session gains no approval or reservation.
+
+For a pool request only, read `switch_prefixes` for the selected lab MSP, organization, and site.
+Require a current direct assignment check before the derived list, before each detail, and after the last read.
+Require any direct ID in the derived list. Verify at most five organization records and reject conflicting settings.
+Return only `ok`, `complete: false`, `org_id`, `site_id`, and distinct canonical `prefixes`.
+Reject a missing or invalid reply. Never interpret failed discovery as an empty list.
+Read access suffices for a preview. Staging still requires the selected MSP administrator grant.

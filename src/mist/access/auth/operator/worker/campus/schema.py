@@ -27,6 +27,7 @@ class CampusRequest:
         "fabric": ("msp_id", "org_id", "site_id"),
         "fabric_plan": ("msp_id", "org_id", "site_id"),
         "networks": ("msp_id", "org_id", "site_id"),
+        "switch_prefixes": ("msp_id", "org_id", "site_id"),
         "templates": ("msp_id", "org_id", "site_id"),
     }
 
@@ -47,6 +48,11 @@ class CampusRequest:
     def identifier(value: object) -> str:
         """Accept only UUID text that cannot change a request path."""
         return IdentifierRules().uuid(value, "campus identifier").lower()
+
+    def site_report(self, fields: dict[str, object]) -> dict[str, object]:
+        """Bind private observations to the original site without claiming complete configuration."""
+        _, organization, site = self.scope
+        return CampusRows.bounded({**fields, "ok": True, "complete": False, "org_id": organization, "site_id": site})
 
 
 @dataclass(frozen=True, repr=False)
