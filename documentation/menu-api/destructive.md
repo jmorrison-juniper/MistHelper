@@ -31,7 +31,7 @@ flowchart LR
     root --> f_orgs_ssr["orgs/ssr<br/>4 menu options"]
     root --> f_sites_sites["sites/sites<br/>4 menu options"]
     root --> f_orgs_orgs["orgs/orgs<br/>3 menu options"]
-    root --> more["32 more families"]
+    root --> more["33 more families"]
 ```
 
 ## Menu 154
@@ -1187,30 +1187,32 @@ flowchart LR
 - Title: Preview campus fabric settings or create an unattached lab switch or gateway template
 - Handler: `lambda dry_run=None: _preview_campus_addresses(dry_run)`
 - Shared helpers: [`InputUtils`](README.md#inpututils)
-- Endpoints: 18
+- Endpoints: 20
 
 ```mermaid
 flowchart LR
     menu["Menu 310: Preview<br/>campus fabric<br/>settings or cre..."]
     menu --> c1["SwitchConsole"]
     c1 --> e1["GET<br/>/api/v1/msps<br/>/{msp_id}/orgs"]
-    c1 --> e2["GET<br/>/api/v1/orgs<br/>/{org_id}<br/>/gatewaytemplates"]
-    c1 --> e3["POST<br/>/api/v1/orgs<br/>/{org_id}<br/>/gatewaytemplates"]
-    c1 --> e4["GET<br/>/api/v1/orgs<br/>/{org_id}<br/>/gatewaytemplates<br/>/{gatewaytemplate_id}"]
-    c1 --> e5["GET<br/>/api/v1/orgs<br/>/{org_id}/networks"]
-    c1 --> e6["GET<br/>/api/v1/orgs<br/>/{org_id}<br/>/networktemplates"]
-    c1 --> e7["POST<br/>/api/v1/orgs<br/>/{org_id}<br/>/networktemplates"]
-    c1 --> e8["GET<br/>/api/v1/orgs<br/>/{org_id}<br/>/networktemplates<br/>/{networktemplate_id}"]
-    c1 --> e9["GET<br/>/api/v1/orgs<br/>/{org_id}/services"]
-    c1 --> e10["GET<br/>/api/v1/orgs<br/>/{org_id}/sites"]
-    c1 --> e11["GET<br/>/api/v1/self"]
-    c1 --> e12["GET<br/>/api/v1/sites<br/>/{site_id}"]
-    menu --> more["6 more endpoints in<br/>the table"]
+    c1 --> e2["GET<br/>/api/v1/orgs<br/>/{org_id}<br/>/evpn_topologies"]
+    c1 --> e3["GET<br/>/api/v1/orgs<br/>/{org_id}<br/>/evpn_topologies<br/>/{evpn_topology_id}"]
+    c1 --> e4["GET<br/>/api/v1/orgs<br/>/{org_id}<br/>/gatewaytemplates"]
+    c1 --> e5["POST<br/>/api/v1/orgs<br/>/{org_id}<br/>/gatewaytemplates"]
+    c1 --> e6["GET<br/>/api/v1/orgs<br/>/{org_id}<br/>/gatewaytemplates<br/>/{gatewaytemplate_id}"]
+    c1 --> e7["GET<br/>/api/v1/orgs<br/>/{org_id}/networks"]
+    c1 --> e8["GET<br/>/api/v1/orgs<br/>/{org_id}<br/>/networktemplates"]
+    c1 --> e9["POST<br/>/api/v1/orgs<br/>/{org_id}<br/>/networktemplates"]
+    c1 --> e10["GET<br/>/api/v1/orgs<br/>/{org_id}<br/>/networktemplates<br/>/{networktemplate_id}"]
+    c1 --> e11["GET<br/>/api/v1/orgs<br/>/{org_id}/services"]
+    c1 --> e12["GET<br/>/api/v1/orgs<br/>/{org_id}/sites"]
+    menu --> more["8 more endpoints in<br/>the table"]
 ```
 
 | Method | Path | SDK function | Called from | Found by |
 | - | - | - | - | - |
 | GET | `/api/v1/msps/{msp_id}/orgs` | [`msps.orgs.listMspOrgs`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/msps/orgs/list-msp-orgs) | [`SwitchConsole.run`](../../src/interfaces/campus_clone/cli/__main__.py) | Curated |
+| GET | `/api/v1/orgs/{org_id}/evpn_topologies` | [`orgs.evpn_topologies.listOrgEvpnTopologies`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/orgs/evpn-topologies/list-org-evpn-topologies) | [`SwitchConsole.run`](../../src/interfaces/campus_clone/cli/__main__.py) | Curated |
+| GET | `/api/v1/orgs/{org_id}/evpn_topologies/{evpn_topology_id}` | [`orgs.evpn_topologies.getOrgEvpnTopology`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/orgs/evpn-topologies/get-org-evpn-topology) | [`SwitchConsole.run`](../../src/interfaces/campus_clone/cli/__main__.py) | Curated |
 | GET | `/api/v1/orgs/{org_id}/gatewaytemplates` | [`orgs.gatewaytemplates.listOrgGatewayTemplates`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/orgs/gateway-templates/list-org-gateway-templates) | [`SwitchConsole.run`](../../src/interfaces/campus_clone/cli/__main__.py) | Curated |
 | POST | `/api/v1/orgs/{org_id}/gatewaytemplates` | [`orgs.gatewaytemplates.createOrgGatewayTemplate`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/orgs/gateway-templates/create-org-gateway-template) | [`SwitchConsole.run`](../../src/interfaces/campus_clone/cli/__main__.py) | Curated |
 | GET | `/api/v1/orgs/{org_id}/gatewaytemplates/{gatewaytemplate_id}` | [`orgs.gatewaytemplates.getOrgGatewayTemplate`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/orgs/gateway-templates/get-org-gateway-template) | [`SwitchConsole.run`](../../src/interfaces/campus_clone/cli/__main__.py) | Curated |

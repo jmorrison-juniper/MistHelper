@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from src.interfaces.campus_clone.discovery.evpn.schemas.checks.switch import SwitchFieldRules
 from src.interfaces.campus_clone.discovery.evpn.schemas.foundation.limits import MAX_SWITCHES
 from src.interfaces.campus_clone.discovery.evpn.schemas.records.dependencies import FabricDependencies
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.templates import LabPrefixes
 from src.interfaces.campus_clone.discovery.site.devices.behavior.switch_interfaces import SwitchInterfaces
 from src.interfaces.campus_clone.discovery.site.devices.schema.routers import RouterPair
 from src.interfaces.campus_clone.domain.device_selection import Device
@@ -243,9 +244,8 @@ class FabricSettings:
 
     source: FabricReport
     lab: FabricReport
-    template_prefixes: frozenset[str]
+    exclusions: LabPrefixes
     templates: tuple[AssignedTemplate, ...] = ()
-    management_prefixes: frozenset[str] = frozenset()
 
     @staticmethod
     def parse(raw: object, expected: set[str]) -> tuple[tuple[str, bytes], ...]:
@@ -285,7 +285,7 @@ class FabricSettings:
         """Keep the address map separate from the display text for a later comparison."""
         topology = self.selected_topology(selected)
         options = FabricEvidence.decode(dict(self.source.options).get(topology))
-        excluded = set(self.template_prefixes.union(self.management_prefixes))
+        excluded = self.exclusions.combined()
         for _, settings in self.lab.options:
             excluded.update(EvpnOptionsSchema.protected_prefixes(FabricEvidence.decode(settings)))
         try:
@@ -303,8 +303,7 @@ class FabricSettings:
             f"Address preview for source topology {topology}. No write is available.",
             *self.source.dependencies.lines(topology, selected),
             f"Lab pool: {pool.pool}. Operator protections: {pool.protected}.",
-            f"Distinct lab switch and gateway template prefixes checked: {len(self.template_prefixes)}.",
-            f"Lab device interface and static route prefixes checked: {len(self.management_prefixes)}.",
+            *self.exclusions.lines(),
             "Protect dynamic and unreported routes separately. The check cannot verify live connectivity.",
             *(f"Prefix: {source} -> {target}" for source, target in result.prefixes),
             f"Translated source templates: {len(self.templates)}. Only supported assigned settings appear.",

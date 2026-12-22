@@ -265,6 +265,11 @@ Keep only the referenced device network names and subnets in the routing evidenc
 Require the exact translated network name and subnet in the reachable fabric. Do not infer an inherited interface.
 Reject an invalid pair before the report. Repeat both projections before each selected template submission.
 
+For T084, read organization EVPN pools separately from site membership.
+Reuse the topology scope, page checks, detail validator, and protection rules. Return only distinct ranges to the comparison.
+Retain the private details for creation checks. Test owner changes, paging failures, altered settings, and independent verification.
+Keep the destination template list as the last read before submission.
+
 For T083, keep VRF membership in a separate immutable network schema.
 Reuse the static route parser for switch instances. Exclude each lab route and next hop before allocation.
 Test ordered gateway membership, switch translation, malformed references, drift, and independent verification.

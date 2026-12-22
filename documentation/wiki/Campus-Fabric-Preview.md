@@ -117,7 +117,10 @@ With no other overlapping exclusions, the preview gives these results.
 | Underlay | `10.1.0.0/24` | `172.20.2.0/24` |
 
 The preview follows routing references from the selected topology. It excludes unrelated networks from the translated settings.
-The allocator protects reported lab organization subnets, lab site EVPN pools, possible lab EVPN defaults, and your protected prefixes.
+The allocator protects reported lab organization subnets, organization and site EVPN pools, possible EVPN defaults, and your protected prefixes.
+The comparison shows the number of distinct organization EVPN prefixes. It does not reveal organization topology names or members.
+The worker checks up to five organization topologies and five topologies at the selected lab site.
+If either list is incomplete or larger, the worker refuses allocation. Protect routes from other sites separately.
 It also excludes direct and inherited lab switch and gateway template subnets, even without a template comparison.
 The worker checks up to five templates of each type. Each explicit gateway router ID protects one host address.
 For example, an inherited `172.20.1.128/25` blocks the entire `172.20.1.0/24` allocation.
@@ -154,7 +157,7 @@ Enter `auto` to combine both subnet lists. Each shared subnet receives one lab r
 The review rejects partial overlaps and duplicate subnets within one template.
 Check both source identifiers and both sets of exact settings before approval.
 Each review uses its own allocation. Do not assume that its addresses match the topology preview.
-The worker excludes known lab switch and gateway subnets, gateway router IDs, organization networks, and site EVPN pools.
+The worker excludes known lab switch and gateway subnets, gateway router IDs, organization networks, and organization and site EVPN pools.
 Include all other management and transit routes in the protected prefixes.
 If a peer needs another subnet, enter the complete source list instead.
 For a switch, check the native network, voice network, and ordered trunk list under `port_usages`.

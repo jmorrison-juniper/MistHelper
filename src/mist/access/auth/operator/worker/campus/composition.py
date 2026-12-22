@@ -9,7 +9,7 @@ from mistapi.api.v1.sites.devices import listSiteDevices
 from mistapi.api.v1.sites.sites import getSiteInfo
 from requests import RequestException
 
-from src.interfaces.campus_clone.discovery.evpn.site import SiteFabric, SwitchIndex
+from src.interfaces.campus_clone.discovery.evpn.site import FabricPools, SiteFabric, SwitchIndex
 from src.interfaces.campus_clone.discovery.inventory_pages.composition import NetworkInventoryComposition
 from src.interfaces.campus_clone.discovery.msp_orgs.composition import MspOrgDiscoveryComposition
 from src.interfaces.campus_clone.discovery.site.devices.behavior.inventory import (
@@ -144,7 +144,10 @@ class ScopeReads:
             return self.routers(request)
         if request.name == "management_prefixes":
             return request.site_report({"prefixes": sorted(self.management(request.scope, admin=False))})
-        _, organization, site = request.scope
+        msp, organization, site = request.scope
+        if request.name == "organization_prefixes":
+            pools = FabricPools.organization(self._session, lambda: self.verify_site(msp, organization, site))
+            return request.site_report({"prefixes": sorted(pools.protected_prefixes())})
         page_read = self._device_reader(request.scope, admin=False)
         if request.name in {"fabric", "fabric_plan", "fabric_interfaces"}:
             return self._fabric(request, page_read)
@@ -166,7 +169,7 @@ class ScopeReads:
         )
         reply = fabric.project(result, index)
         if planning:
-            reply["options"] = fabric.options()
+            reply["options"] = FabricPools(fabric.details).options()
             reply["dependencies"] = index.dependencies(fabric.details)
         if request.switches:
             reply["interfaces"] = index.interfaces.verified(reply["rows"])
@@ -222,6 +225,7 @@ class CampusReads:
             "fabric_plan",
             "fabric_interfaces",
             "management_prefixes",
+            "organization_prefixes",
             "router_plan",
         }:
             return scope.devices(request)

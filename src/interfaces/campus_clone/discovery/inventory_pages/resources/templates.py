@@ -52,6 +52,27 @@ class LabServices:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class LabPrefixes:
+    """Keep the three private exclusion sources distinct for the comparison report."""
+
+    templates: frozenset[str]
+    management: frozenset[str]
+    organization: frozenset[str]
+
+    def combined(self) -> set[str]:
+        """Return a new exclusion set so the caller can include the selected site's pools."""
+        return set(self.templates.union(self.management, self.organization))
+
+    def lines(self) -> tuple[str, ...]:
+        """Show coverage without disclosing the private network names."""
+        return (
+            f"Distinct lab switch and gateway template prefixes checked: {len(self.templates)}.",
+            f"Lab device interface and static route prefixes checked: {len(self.management)}.",
+            f"Lab organization EVPN prefixes checked: {len(self.organization)}.",
+        )
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class SitePrefixes:
     """Accept only a successful prefix report for the requested lab."""
 

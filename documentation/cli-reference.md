@@ -66,7 +66,9 @@ If a device model changes during selection, read both inventories again.
 Lab counts do not prove availability, model compatibility, or connectivity.
 
 Select **Fabric topology** to compare the selected source switch roles with the lab switch roles.
-The worker checks up to five site EVPN topologies per site. It does not read organization-wide topologies.
+The worker checks up to five site EVPN topologies per site for switch roles.
+For address allocation, it also checks up to five organization EVPN topologies in the lab.
+The organization check protects address pools only. It does not assign site roles.
 The report shows `none` when Mist reports that role. It shows `unavailable` when the worker cannot match a switch.
 Neither value counts as an assigned role. Unmatched members are topology entries without a matching site switch.
 If either read fails or the switch list changes, repeat the comparison. The report does not assign devices.
@@ -212,7 +214,9 @@ The worker compares each supplied derived setting with the source organization t
 If the settings disagree or the source evidence changes, the worker stops without a submission.
 The worker checks destination organization networks and up to five lab site templates of each type.
 It excludes switch and gateway subnets and explicit gateway router IDs. Unsupported lab template settings block creation.
-It also checks up to five lab site EVPN topologies. It excludes overlapping underlay, loopback, and router ID pools.
+It excludes overlapping underlay, loopback, and router ID pools from the lab organization and the selected site.
+Each list must have a verified total of five or fewer. Missing details or unsupported options prevent review.
+The worker checks both lists and their details before and after each creation. It does not inspect other sites.
 The exclusions include possible Mist defaults, even when Mist reports a different range.
 If Mist omits the page totals or topology options, the worker refuses the review.
 If the evidence changes before submission, the worker blocks creation. A change during verification gives an unknown result.

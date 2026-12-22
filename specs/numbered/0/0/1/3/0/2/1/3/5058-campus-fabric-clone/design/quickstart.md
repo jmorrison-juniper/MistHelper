@@ -81,6 +81,12 @@ It rejects unknown fields and does not establish a safe destination or authorize
 7. Add another lab service named `TOOLS`. Verify `Lab service tools: ambiguous.`
 8. Remove `tools` from the simulated source organization. Verify that neither interface shows a partial plan.
 
+### Check organization EVPN pools
+
+Use a synthetic lab organization topology with `172.20.1.0/24` as its underlay. Leave the lab site topology list empty.
+With the example pool, verify that the users gateway moves to `172.20.2.9`.
+Change the organization topology after review. Verify that the worker does not submit a request.
+
 ### Check template routing instances
 
 Use the synthetic `users` network in the switch instance `users` and the gateway instance `blue`.

@@ -280,6 +280,12 @@ The worker creates the evidence and blocked attempt rows together. A deferred ga
 An active reservation takes precedence over a later blocked attempt. Existing records without evidence retain their original status.
 Only a transition from `blocked` to `unknown` can reserve a name. A lookup never releases a reservation.
 
+## Organization EVPN exclusions
+
+The private worker retains immutable organization topology details beside the lab site details in `LabEvidence`.
+Each detail identifies its scope. The comparison receives a separate set of organization prefixes without names or members.
+The operator must still protect unreported routes and other sites.
+
 ## Template routing instances
 
 `RoutingInstances` retains the optional Boolean and a separate ordered sequence of instance names, network names, and `StaticRoutes` records.

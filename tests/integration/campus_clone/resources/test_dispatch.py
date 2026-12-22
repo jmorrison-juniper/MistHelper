@@ -32,7 +32,7 @@ from unittest.mock import Mock
 out, sys.stdout = sys.stdout, sys.stderr
 from tests.unit.mist_access_auth_operator.worker.fake_mist_http import install_network_block
 install_network_block()
-from tests.support.campus.cloud import EAST, PROD, WEST, CampusTransport
+from tests.support.campus.cloud import EAST, LAB, OTHER, PROD, WEST, CampusTransport
 from src.operations.execution.firmware_policy.recovery.backup import BackupAccess
 from src.mist.access.auth.operator.worker import worker
 folder = Path(sys.argv[1])
@@ -40,6 +40,10 @@ cloud = CampusTransport()
 if sys.argv[2:] == ["invalid-profile"]:
     cloud.detail["port_usages"] = {"private-marker": {"mode": "dynamic"}}
 if sys.argv[2:] == ["profiles"]:
+    cloud.organization_fabric.append({
+        "id": OTHER, "org_id": LAB, "for_site": False, "switches": [], "name": "private-lab-core",
+        "evpn_options": {"underlay": {"subnet": "172.20.2.0/24"}},
+    })
     cloud.devices[WEST][0].update(
         org_id=PROD, networks={"users": {"subnet": "10.0.0.0/24", "vlan_id": 40}},
         other_ip_configs={"users": {"type": "static", "ip": "10.0.0.17", "evpn_anycast": True}},
@@ -324,6 +328,7 @@ def test_cli_device_request(tmp_path: Path, capsys: pytest.CaptureFixture[str], 
         assert "Source organization networks: 2 supported, 0 blocked." in output
         assert "Distinct lab switch and gateway template prefixes checked: 0." in output
         assert "Lab device interface and static route prefixes checked: 0." in output
+        assert "Lab organization EVPN prefixes checked: 0." in output
         assert "Source routing reference: voice -> users" in output
         assert "Source unresolved network: transit" in output
         assert "10.0.0.0/24 -> 172.20.1.0/24" in output and "10.1.0.0/24 -> 172.20.2.0/24" in output
@@ -387,7 +392,8 @@ def test_cli_selected_review(
     ):
         assert main(dry_run=dry_run) == 0
     output = capsys.readouterr().out
-    assert output.count("Prefix: 10.1.0.0/24 -> 172.20.2.0/24") == 2
+    assert output.count("Prefix: 10.1.0.0/24 -> 172.20.3.0/24") == 2
+    assert "private-lab-core" not in output and "Lab organization EVPN prefixes checked:" in output
     assert "Before each creation, the worker checks source devices, networks, and EVPN again." in output
     assert "Source prefixes: selected fabric comparison." in output
     assert ("172.20.1.17" in output and '"evpn_anycast": true' in output) == (not dry_run)

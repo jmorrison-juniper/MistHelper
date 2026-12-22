@@ -499,6 +499,7 @@ def test_private_worker_map_only_creates_unattached_templates() -> None:
     assert "listSiteDevices" in section
     assert "listOrgServices" in section
     assert "listSiteEvpnTopologies" in section and "getSiteEvpnTopology" in section
+    assert "listOrgEvpnTopologies" in section and "getOrgEvpnTopology" in section
 
 
 def test_sdk_index_load_stops_on_malformed_json(tmp_path: Path) -> None:

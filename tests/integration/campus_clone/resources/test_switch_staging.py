@@ -1682,6 +1682,105 @@ def test_lab_template_change_invalidates_snapshot(inherited: Cloud, after: bool)
 
 
 @pytest.fixture
+def organization_fabric(tmp_path: Path) -> Cloud:
+    """Place an independent fabric outside the lab site's topology list."""
+    cloud = Cloud(tmp_path)
+    cloud.organization_fabric.append(
+        {"id": OTHER, "org_id": LAB, "for_site": False, "switches": [], "evpn_options": {}, "name": "private-core"}
+    )
+    return cloud
+
+
+@pytest.mark.parametrize("after", [False, True])
+def test_organization_fabric_drift(organization_fabric: Cloud, after: bool) -> None:
+    """A changed organization topology invalidates the result even outside the selected pool."""
+    cloud = organization_fabric
+    allocation = Allocation(POOL.sources, "172.16.192.0/22", POOL.protected)
+    review = cloud.staging.prepare(replace(REQUEST, allocation=allocation))
+    assert review.prefixes == ((POOL.sources, "172.16.193.0/24"),)
+    assert "private-core" not in json.dumps(asdict(review))
+    cloud.expected_switch = json.loads(review.body)
+
+    def create(uri: str, body: dict[str, object]) -> SimpleNamespace:
+        """Change a private range after the last successful preflight."""
+        cloud.organization_fabric[0]["evpn_options"] = {"underlay": {"subnet": "192.0.2.0/24"}}
+        return cloud.create(uri, body)
+
+    if after:
+        cloud.session.mist_post.side_effect = create
+    else:
+        cloud.organization_fabric.clear()
+    assert cloud.staging.apply(review, "CONFIRM") == ("unknown" if after else "blocked")
+    assert cloud.session.mist_post.call_count == int(after)
+
+
+@pytest.mark.parametrize(
+    "case", ["site", "foreign", "missing", "duplicate", "paging", "revoked", "detail", "options", "denied", "lost"]
+)
+def test_invalid_organization_fabric(organization_fabric: Cloud, case: str) -> None:
+    """Never infer a free lab range from incomplete organization evidence."""
+    cloud = organization_fabric
+    item = cloud.organization_fabric[0]
+    if case == "missing":
+        item.pop("for_site")
+    if case == "duplicate":
+        cloud.organization_fabric.append(dict(item))
+    if case == "options":
+        item.pop("evpn_options")
+    if case == "site":
+        item.update(for_site=True, site_id=EAST)
+    if case == "foreign":
+        item["org_id"] = PROD
+    cloud.session.mist_get.side_effect = invalid_organization_reply(cloud, case)
+    result = exchange(SwitchCommands(cloud.staging), "review", **asdict(REQUEST))
+    assert result == {"ok": False, "reason": "switch_unavailable"}
+    cloud.session.mist_post.assert_not_called()
+    if case not in ("detail", "options", "denied", "lost"):
+        assert f"/api/v1/orgs/{LAB}/evpn_topologies/{OTHER}" not in cloud.paths
+
+
+def invalid_organization_reply(cloud: Cloud, case: str) -> Callable[..., SimpleNamespace]:
+    """Introduce a permission, paging, or scope change at the actual SDK boundary."""
+    collection = f"/api/v1/orgs/{LAB}/evpn_topologies"
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Leave the valid site list intact so only the organization read can fail."""
+        reply = cloud.read(uri, query)
+        if uri == collection and case == "paging":
+            reply.headers = {}
+        if uri == collection and case == "revoked":
+            cloud.grant["role"] = "read"
+        if uri == f"{collection}/{OTHER}" and case == "detail":
+            reply.data = {**reply.data, "site_id": EAST}
+        if uri == f"{collection}/{OTHER}" and case == "denied":
+            reply.status_code = 403
+        if uri == f"{collection}/{OTHER}" and case == "lost":
+            cloud.grant["role"] = "read"
+        return reply
+
+    return read
+
+
+@pytest.mark.parametrize("count", [5, 6])
+def test_organization_fabric_bound(organization_fabric: Cloud, count: int) -> None:
+    """Read every detail up to the bound and reject the sixth row before the first detail."""
+    cloud = organization_fabric
+    original = cloud.organization_fabric[0]
+    cloud.organization_fabric.extend(dict(original, id=str(UUID(int=index))) for index in range(50, 49 + count))
+    cloud.organization_fabric[-1]["evpn_options"] = {"auto_loopback_subnet": "172.20.1.0/24"}
+    collection = f"/api/v1/orgs/{LAB}/evpn_topologies/"
+    if count == 5:
+        assert cloud.staging.prepare(REQUEST).prefixes == ((POOL.sources, "172.20.2.0/24"),)
+        assert sum(path.startswith(collection) for path in cloud.paths) == 5
+    else:
+        reply = exchange(SwitchCommands(cloud.staging), "review", **asdict(REQUEST))
+        assert reply == {"ok": False, "reason": "switch_unavailable"}
+        assert collection.rstrip("/") in cloud.paths
+        assert not any(path.startswith(collection) for path in cloud.paths)
+    cloud.session.mist_post.assert_not_called()
+
+
+@pytest.fixture
 def site_fabric(tmp_path: Path) -> Cloud:
     """Keep the lab fabric separate from the source and the new template."""
     cloud = Cloud(tmp_path)

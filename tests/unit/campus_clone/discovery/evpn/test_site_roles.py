@@ -11,6 +11,7 @@ from src.interfaces.campus_clone.discovery.inventory_pages.resources.fabric impo
     FabricReport,
     FabricSettings,
 )
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.templates import LabPrefixes
 from src.interfaces.campus_clone.domain.device_selection import Device
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, PreviewError
@@ -125,7 +126,8 @@ def test_inherited_ipv6_intersection_excludes_the_whole_allocation() -> None:
     )
     source = FabricReport.parse(reply, SITE, DEVICES, planning=True)
     lab = replace(source, options=())
-    pair = FabricSettings(source, lab, frozenset({"fd00:0:0:1::/80", "172.20.0.0/16"}))
+    exclusions = LabPrefixes(frozenset({"fd00:0:0:1::/80", "172.20.0.0/16"}), frozenset(), frozenset())
+    pair = FabricSettings(source, lab, exclusions)
     empty = NetworkReport((), (), "0" * 64)
     preview, lines = pair.preview(DEVICES[:1], (empty, empty), FabricPool("fd00::/62", "fd00::/64"))
     assert ("2001:db8:1::/64", "fd00:0:0:2::/64") in preview.prefixes
@@ -192,7 +194,7 @@ def test_unverified_selection_has_no_address_plan(selected: tuple[Device, ...]) 
     reply = dict(evidence(), options={FABRIC: {}}, dependencies=dependencies())
     source = FabricReport.parse(reply, SITE, DEVICES, planning=True)
     with pytest.raises(PreviewError, match="verified site EVPN roles"):
-        FabricSettings(source, source, frozenset()).selected_topology(selected)
+        FabricSettings(source, source, LabPrefixes(frozenset(), frozenset(), frozenset())).selected_topology(selected)
 
 
 def test_two_assigned_fabrics_cannot_share_a_pool() -> None:
@@ -205,7 +207,7 @@ def test_two_assigned_fabrics_cannot_share_a_pool() -> None:
     assert isinstance(rows, list)
     rows[1].update(topology_id=SECOND, role="border")
     source = FabricReport.parse(reply, SITE, DEVICES, planning=True)
-    settings = FabricSettings(source, source, frozenset())
+    settings = FabricSettings(source, source, LabPrefixes(frozenset(), frozenset(), frozenset()))
     assert settings.selected_topology(DEVICES[1:2]) == SECOND
     with pytest.raises(PreviewError, match="one source site topology"):
         settings.selected_topology(DEVICES[:2])
@@ -219,7 +221,7 @@ def test_empty_body_and_malformed_json_stop_topology_preview(body: bytes, side: 
     valid = FabricReport.parse(reply, SITE, DEVICES, planning=True)
     damaged = replace(valid, options=((FABRIC, body),))
     sides = (damaged, valid) if side == "source" else (valid, damaged)
-    pair = FabricSettings(*sides, frozenset())
+    pair = FabricSettings(*sides, LabPrefixes(frozenset(), frozenset(), frozenset()))
     empty = NetworkReport((), (), "0" * 64)
     with pytest.raises(PreviewError, match="EVPN settings") as failure:
         pair.preview(DEVICES[:1], (empty, empty), FabricPool("172.20.0.0/22", "172.20.0.0/24"))
