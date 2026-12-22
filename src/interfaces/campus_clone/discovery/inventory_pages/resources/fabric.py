@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections import Counter
 from dataclasses import dataclass
 
@@ -13,6 +14,8 @@ from src.interfaces.campus_clone.planning.addressing.placement.preview import Fa
 from src.interfaces.campus_clone.planning.composition.networks import NetworkReport
 from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsSchema
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows
+
+LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -153,15 +156,25 @@ class FabricSettings:
             raise PreviewError("Select switches from one source site topology.")
         return topology
 
+    @staticmethod
+    def _decode(settings: bytes | None) -> dict[str, object]:
+        """Keep damaged private JSON out of the operator error and its exception context."""
+        if settings is not None:
+            try:
+                return EvpnOptionsSchema.validate(json.loads(settings), "options")
+            except (ValueError, RecursionError):
+                LOGGER.error("Cannot verify the saved site EVPN settings.")
+        raise PreviewError("Read both sites again. The EVPN settings are missing or invalid.")
+
     def preview(
         self, selected: tuple[Device, ...], networks: tuple[NetworkReport, NetworkReport], pool: FabricPool
     ) -> tuple[str, ...]:
         """Show a read-only projection, not an executable or complete copy of the source."""
         topology = self.selected_topology(selected)
-        options = json.loads(dict(self.source.options)[topology])
+        options = self._decode(dict(self.source.options).get(topology))
         excluded: set[str] = set()
         for _, settings in self.lab.options:
-            excluded.update(EvpnOptionsSchema.protected_prefixes(json.loads(settings)))
+            excluded.update(EvpnOptionsSchema.protected_prefixes(self._decode(settings)))
         try:
             result = pool.translate(options, networks, excluded)
         except PreviewError:

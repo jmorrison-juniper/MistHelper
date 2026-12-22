@@ -2,6 +2,7 @@
 
 import json
 from copy import deepcopy
+from dataclasses import replace
 
 import pytest
 
@@ -91,6 +92,22 @@ def test_comparison_alone_does_not_authorize_a_pool(component: str) -> None:
     assert FabricPool.optional((component,), "", "") is None
     with pytest.raises(PreviewError, match="Fabric topology and Networks"):
         FabricPool.optional((component,), "172.20.0.0/22", "172.20.0.0/24")
+
+
+@pytest.mark.parametrize("body", [b"", b'{"name":"users",'], ids=["empty", "truncated"])
+def test_empty_body_and_malformed_json_stop_network_report(body: bytes) -> None:
+    """Neither comparison nor allocation can treat a damaged record as a network without references."""
+    scope = SiteScope(cloud.PROD, cloud.WEST)
+    source = NetworkReport.parse(dict(network_reply(), blocked=[]), scope)
+    damaged = replace(source, rows=(replace(source.rows[0], settings=body),))
+    lab = NetworkReport((), ())
+    with pytest.raises(json.JSONDecodeError) as error:
+        damaged.compare(lab)
+    assert error.value.pos == len(body)
+    pool = FabricPool("fd00::/62", "fd00::/64")
+    with pytest.raises(json.JSONDecodeError) as failed:
+        pool.translate({"vs_instances": {"blue": {"networks": ["users"]}}}, (damaged, lab), set())
+    assert failed.value.pos == len(body)
 
 
 def test_dependency_preview_traverses_references_without_authorizing_writes() -> None:

@@ -1,12 +1,15 @@
 """Check the private fabric projection before either interface displays its contents."""
 
+import json
+from dataclasses import replace
 from uuid import UUID
 
 import pytest
 
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.fabric import FabricReport, FabricSettings
 from src.interfaces.campus_clone.domain.device_selection import Device
-from src.interfaces.campus_clone.planning.addressing.placement.preview import PreviewError
+from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, PreviewError
+from src.interfaces.campus_clone.planning.composition.networks import NetworkReport
 
 SITE, FABRIC, FIRST, SECOND, THIRD = (str(UUID(int=index)) for index in range(1, 6))
 DEVICES = (Device(FIRST, "switch", SITE, "EX4400"), Device(SECOND, "switch", SITE), Device(THIRD, "switch", SITE))
@@ -100,3 +103,17 @@ def test_two_assigned_fabrics_cannot_share_a_pool() -> None:
     assert settings.selected_topology(DEVICES[1:2]) == SECOND
     with pytest.raises(PreviewError, match="one source site topology"):
         settings.selected_topology(DEVICES[:2])
+
+
+@pytest.mark.parametrize("body", [b"", b'{"underlay":'], ids=["empty", "truncated"])
+@pytest.mark.parametrize("side", ["source", "lab"])
+def test_empty_body_and_malformed_json_stop_topology_preview(body: bytes, side: str) -> None:
+    """A damaged source or lab snapshot must not expose a parser error or imply a free pool."""
+    reply = dict(evidence(), options={FABRIC: {"auto_loopback_subnet": "10.0.0.0/24"}})
+    valid = FabricReport.parse(reply, SITE, DEVICES, planning=True)
+    damaged = replace(valid, options=((FABRIC, body),))
+    pair = FabricSettings(damaged, valid) if side == "source" else FabricSettings(valid, damaged)
+    empty = NetworkReport((), ())
+    with pytest.raises(PreviewError, match="EVPN settings") as failure:
+        pair.preview(DEVICES[:1], (empty, empty), FabricPool("172.20.0.0/22", "172.20.0.0/24"))
+    assert not isinstance(failure.value.__context__, json.JSONDecodeError)
