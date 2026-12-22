@@ -1,4 +1,4 @@
-"""Bind device choices to the two inventories that the operator reviewed."""
+"""Bind device choices to the source and lab inventories that the operator reviewed."""
 
 from __future__ import annotations
 

@@ -1,5 +1,12 @@
 """Keep selected-MSP discovery and a single switch review inside one operator worker."""
 
+__lazy_modules__ = (  # Keep optional campus discovery and creation outside the shared login deadline.
+    "src.mist.access.auth.operator.worker.campus.composition",
+    "src.mist.access.auth.operator.worker.campus.schema",
+    "src.mist.access.auth.operator.worker.campus.staging",
+    "src.mist.access.auth.operator.worker.campus.staging.commands",
+)
+
 import logging
 from pathlib import Path
 from typing import TypeGuard

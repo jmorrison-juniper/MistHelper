@@ -1,0 +1,88 @@
+"""Exercise real worker commands against a fixed set of synthetic SDK responses."""
+
+from types import SimpleNamespace
+from unittest.mock import Mock
+from uuid import UUID
+
+import requests
+from mistapi import APISession
+
+from src.mist.access.auth.operator.identity.identity import OperatorIdentity
+
+USER, MSP, PROD, WEST, LAB, EAST, FLOOR, NEW, OTHER = (str(UUID(int=index)) for index in range(1, 10))
+DESTINATION = f"/api/v1/orgs/{LAB}/networktemplates"
+LAB_NETWORKS = f"/api/v1/orgs/{LAB}/networks"
+LAB_DERIVED = f"/api/v1/sites/{EAST}/networktemplates/derived"
+TRANSLATED = {"name": "lab-floor", "networks": {"users": {"vlan_id": 40, "subnet": "172.20.1.0/24"}}}
+
+
+class CampusTransport:
+    """Keep a separate inventory for each private worker without constructing a second planner."""
+
+    def __init__(self) -> None:
+        """Use the real SDK functions and replace only their transport."""
+        self.session = Mock(spec=APISession)
+        self.session._session = requests.Session()
+        self.session._MAX_429_RETRIES = 3
+        self.session.mist_get.side_effect = self.read
+        self.session.mist_post.side_effect = self.create
+        self.identity = OperatorIdentity(USER, "operator@example.invalid", {}, True)
+        self.grant = {"scope": "msp", "msp_id": MSP, "role": "admin"}
+        self.detail = {"id": FLOOR, "org_id": PROD, "name": "floor"}
+        self.detail["networks"] = {"users": {"vlan_id": 40, "subnet": "10.0.0.0/24"}}
+        self.target: list[dict[str, object]] = []
+        self.networks: list[dict[str, object]] = []
+        self.lab_site = {"id": EAST, "org_id": LAB}
+        self.derived = [{"id": FLOOR, "org_id": PROD}]
+        self.lab_derived: list[dict[str, object]] = []
+        self.devices = {
+            WEST: [{"id": FLOOR, "site_id": WEST, "type": "switch"}, {"id": OTHER, "site_id": WEST, "type": "gateway"}],
+            EAST: [{"id": NEW, "site_id": EAST, "type": "switch"}],
+        }
+        self.paths: list[str] = []
+
+    def _sites(self) -> dict[str, object]:
+        """Return site data for only the two selected organizations."""
+        return {
+            f"/api/v1/orgs/{PROD}/sites": [{"id": WEST, "org_id": PROD, "name": "West"}],
+            f"/api/v1/orgs/{LAB}/sites": [{"id": EAST, "org_id": LAB, "name": "East"}],
+            f"/api/v1/sites/{WEST}": {"id": WEST, "org_id": PROD, "networktemplate_id": FLOOR},
+            f"/api/v1/sites/{EAST}": self.lab_site,
+            **{f"/api/v1/sites/{site}/devices": devices for site, devices in self.devices.items()},
+            f"/api/v1/sites/{WEST}/gatewaytemplates/derived": [{"id": OTHER, "org_id": PROD}],
+            f"/api/v1/sites/{EAST}/gatewaytemplates/derived": [],
+            f"/api/v1/sites/{WEST}/sitetemplates/derived": [],
+            f"/api/v1/sites/{EAST}/sitetemplates/derived": [{"id": NEW, "org_id": LAB}],
+            f"/api/v1/sites/{WEST}/networktemplates/derived": self.derived,
+            LAB_DERIVED: self.lab_derived,
+        }
+
+    def read(self, uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Refuse any path outside the selected MSP and both sites."""
+        self.paths.append(uri)
+        profile = {"id": self.identity.mist_user_id, "email": self.identity.email, "privileges": [self.grant]}
+        rows = {
+            "/api/v1/self": profile,
+            f"/api/v1/msps/{MSP}/orgs": [
+                {"id": PROD, "msp_id": MSP, "name": "Production"},
+                {"id": LAB, "msp_id": MSP, "name": "Test"},
+            ],
+            **self._sites(),
+            f"/api/v1/orgs/{PROD}/networktemplates/{FLOOR}": self.detail,
+            DESTINATION: self.target,
+            LAB_NETWORKS: self.networks,
+            **{f"{DESTINATION}/{row['id']}": row for row in self.target},
+        }
+        data = rows[uri]
+        total = len(data) if isinstance(data, list) else 1
+        headers = {"X-Page-Page": "1", "X-Page-Limit": (query or {}).get("limit", "100"), "X-Page-Total": str(total)}
+        return SimpleNamespace(status_code=200, proxy_error=False, headers=headers, data=data, next=None)
+
+    def create(self, uri: str, body: dict[str, object]) -> SimpleNamespace:
+        """Prove that a single POST uses the translated body and never attaches a device."""
+        assert self.paths[-1] == uri == DESTINATION
+        assert self.session._MAX_429_RETRIES == self.session._session.max_redirects == 0
+        assert body == TRANSLATED
+        row = {"org_id": LAB, "id": NEW, **body}
+        self.target.append(row)
+        return SimpleNamespace(status_code=200, proxy_error=False, data=row, next=None)

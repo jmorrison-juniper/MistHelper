@@ -492,6 +492,7 @@ def test_private_worker_map_only_creates_switch_templates() -> None:
     writes = [line for line in section.splitlines() if line.startswith(("| POST", "| PUT", "| DELETE", "| PATCH"))]
     assert len(writes) == 1 and "createOrgNetworkTemplate" in writes[0]
     assert "listMspOrgs" in section and "listSiteNetworkTemplatesDerived" in section
+    assert "listSiteGatewayTemplatesDerived" in section and "listSiteSiteTemplatesDerived" in section
     assert "listSiteDevices" in section
 
 

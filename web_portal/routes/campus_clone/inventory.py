@@ -8,9 +8,9 @@ from flask import current_app, request
 
 from src.interfaces.campus_clone.cli.requests.component_selection import ComponentSelectionCli
 from src.interfaces.campus_clone.cli.requests.switch import SwitchFlow
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import CampusScope, DeviceSurvey
 from src.interfaces.campus_clone.domain.device_selection import DeviceRequest, DeviceSelectionError
 from src.interfaces.campus_clone.domain.selection import SiteScope
-from src.interfaces.campus_clone.inventory.selection import CampusScope, DeviceSurvey
 from src.interfaces.campus_clone.planning.addressing.placement.preview import PreviewError
 
 
@@ -70,7 +70,7 @@ class InventoryForm:
             raise PreviewError("The sites or device inventories changed. Select both sites again.")
         choices = DeviceRequest(source.site_id, tuple(form.getlist("device")), tuple(form.getlist("device_type")))
         try:
-            report = survey.report(choices, tuple(form.getlist("component")), dict(InventoryPage.categories))
+            report = flow.compare(survey, choices, tuple(form.getlist("component")), dict(InventoryPage.categories))
         except DeviceSelectionError:
             raise PreviewError("Select listed source devices or types without duplicate choices.") from None
         return InventoryPage(survey, proof, report)

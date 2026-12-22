@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = (  # The operator worker imports license commands before login, but only CSV requests need these.
+    "src.operations.exporting.export.data_exporter",
+    "web_portal.services.data_browser",
+)
+
 import logging
 import re
 from datetime import UTC, datetime

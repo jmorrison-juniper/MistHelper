@@ -62,6 +62,13 @@ The report counts each selected device once and shows shortages by type.
 Lab counts do not prove availability, model compatibility, or connectivity.
 The report does not copy settings or authorize a change. The switch template procedure is separate.
 
+If you select switch or gateway templates, the report shows four template families at both sites.
+It lists direct and derived IDs separately for gateway, switch, router, and site templates.
+`missing` means the site response omitted the field. `null` means Mist returned an explicit null.
+`none` means the derived list was empty. `unavailable` means the worker cannot verify derived router IDs.
+The report identifies direct IDs absent from a derived list. The list does not show inheritance order.
+If either site read fails, check your MSP access before you repeat the comparison.
+
 ### Copy one switch template
 
 For a review without creation, run `python MistHelper.py --menu 310 --dry-run`.
@@ -77,6 +84,8 @@ The standalone module also accepts `--dry-run`. A dry run discards the review wi
 8. To create one unattached template, type `CONFIRM` at the terminal. Any other answer cancels the review.
 
 The source site must have one direct switch template that agrees with its derived template.
+The worker compares each supplied derived setting with the source organization template before review and before creation.
+If the settings disagree or the source evidence changes, the worker stops without a submission.
 The worker checks destination organization networks and supported switch templates at the lab site.
 It refuses unsupported settings, unverified ownership, name conflicts, and changes to the reviewed inventory.
 The review expires five minutes after the first check starts. The operation does not assign a template or change existing resources.
