@@ -25,8 +25,10 @@
   <label class="form-label" for="campus-switch-answer">Type CONFIRM to create {{ "both templates" if switch.review.gateway else "this template" }}. Any other answer cancels the review.</label>
   <input class="form-control mb-3" id="campus-switch-answer" data-testid="campus-switch-answer"
          name="answer" maxlength="128" spellcheck="false" autocapitalize="off">
-  <button class="btn btn-secondary" type="submit" name="switch" value="cancel" data-testid="campus-switch-cancel">Cancel review</button>
-  <button class="btn btn-danger" type="submit" name="switch" value="apply" data-testid="campus-switch-apply">{{ "Create two unattached templates" if switch.review.gateway else "Create one unattached template" }}</button>
+  <button class="btn btn-secondary" type="submit" name="switch" value="cancel" data-testid="campus-switch-cancel"
+          data-progress="{{ switch.review.progress('cancel') }}">Cancel review</button>
+  <button class="btn btn-danger" type="submit" name="switch" value="apply" data-testid="campus-switch-apply"
+          data-progress="{{ switch.review.progress('apply') }}">{{ "Create two unattached templates" if switch.review.gateway else "Create one unattached template" }}</button>
   {% elif not switch.msp %}
   {{ select_choice("msp", "MSP that manages both organizations", switch.choices) }}
   <button class="btn btn-primary" type="submit" name="switch" value="organizations" data-testid="campus-switch-organizations">Read organizations</button>

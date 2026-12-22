@@ -358,3 +358,11 @@ Each value must contain only `via` with one canonical next hop of the same famil
 Keep a default destination unchanged. Map each other destination and each next hop through the existing allocation.
 Reject names, variables, unmapped addresses, collisions, and unsupported route options. Never remove an unsupported field to permit creation.
 The private worker checks both device route maps before release. A device route change invalidates the original selected review.
+
+## Pending requests
+
+Show the request before the operator waits. Do not report creation until verification succeeds.
+Only the apply button with exact `CONFIRM` shows a pending creation check. All other review decisions cancel.
+Keep the named button in the first request. Block further submissions from the page while the request is pending.
+Remove pending details when the login expires. Never reactivate a submitted decision from browser history.
+After an interruption, read the saved result for each family. Do not repeat the submission.

@@ -855,6 +855,68 @@ def review_login(flask_app: Flask, monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
         service.close(opened.token)
 
 
+@pytest.mark.parametrize("decision", [("apply", "CONFIRM"), ("apply", " CONFIRM"), ("cancel", "CONFIRM")])
+def test_pending_decision(page: Page, campus_server: str, review_login: str, decision: tuple[str, str]) -> None:
+    """Inspect the pending page before navigation without submitting a real decision."""
+    action, answer = decision
+    page.context.add_cookies([{"name": SESSION_COOKIE_NAME, "value": review_login, "url": campus_server}])
+    page.goto(campus_server + PAGE)
+    page.get_by_test_id("campus-switch-start").click()
+    select_switch_scope(page, family="pair")
+    page.get_by_test_id("campus-switch-answer").fill(answer)
+    form = page.get_by_test_id("campus-switch-form")
+    decisions = form.evaluate(
+        """(form, action) => {
+          const button = form.querySelector(`[value="${action}"]`);
+          const submit = () => form.dispatchEvent(new SubmitEvent("submit", {
+            submitter: button, bubbles: true, cancelable: true
+          }));
+          return [submit(), submit(), new FormData(form, button).get("switch")];
+        }""",
+        action,
+    )
+    assert decisions == [True, False, action]
+    message = page.get_by_test_id("campus-progress")
+    confirmed = decision == ("apply", "CONFIRM")
+    expected = "The switch runs first." if confirmed else "Canceling the review without a creation request."
+    expect(message).to_contain_text(expected)
+    expect(message).not_to_contain_text("lab-floor")
+    if confirmed:
+        page.evaluate('window.dispatchEvent(new PageTransitionEvent("pageshow", {persisted: true}))')
+    else:
+        page.evaluate('document.dispatchEvent(new Event("misthelper:operator-session-ended"))')
+    expect(message).to_have_count(0)
+    expect(form).to_have_count(0)
+
+
+def test_pending_read_restores_controls(page: Page, campus_server: str, review_login: str) -> None:
+    """A restored read-only page needs a session check and usable controls."""
+    page.context.add_cookies([{"name": SESSION_COOKIE_NAME, "value": review_login, "url": campus_server}])
+    page.goto(campus_server + PAGE)
+    start = page.get_by_test_id("campus-switch-start")
+    expect(start).to_be_visible()
+    start.evaluate("""button => button.form.dispatchEvent(new SubmitEvent("submit", {
+          submitter: button, bubbles: true, cancelable: true
+        }))""")
+    message = page.get_by_test_id("campus-progress")
+    expect(message).to_contain_text("Checking MSP access for this login.")
+    expect(page.get_by_test_id("campus-form")).to_have_attribute("inert", "")
+    page.evaluate('window.dispatchEvent(new PageTransitionEvent("pagehide", {persisted: true}))')
+    expect(message).to_be_hidden()
+    page.evaluate('window.dispatchEvent(new PageTransitionEvent("pageshow", {persisted: true}))')
+    expect(start).to_be_visible()
+    expect(message).to_be_hidden()
+    start.click()
+    expect(page.get_by_test_id("campus-switch-msp")).to_be_visible()
+    select_sites(page)
+    lookup = page.get_by_test_id("campus-gateway-result")
+    lookup.evaluate("""button => button.form.dispatchEvent(new SubmitEvent("submit", {
+          submitter: button, bubbles: true, cancelable: true
+        }))""")
+    expect(message).to_contain_text("Reading the saved result.")
+    expect(message).not_to_contain_text("submission")
+
+
 @pytest.mark.parametrize("paired", [False, True])
 def test_switch_browser_review(page: Page, campus_server: str, review_login: str, paired: bool) -> None:
     """Exercise the production portal and worker pipe with synthetic Mist responses in the child."""

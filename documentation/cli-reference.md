@@ -198,6 +198,8 @@ It refuses unsupported settings, unverified ownership, name conflicts, and chang
 The review expires five minutes after the first check starts. The operation does not assign a template or change existing resources.
 
 Warning: Another client can create a conflict after the final check. This operation does not verify connectivity.
+The CLI reports the pending decision before it waits for the worker. For a pair, the switch runs first.
+Only the final result confirms creation. A dry run sends a cancellation instead of a creation request.
 If the result is unknown or the connection ends after confirmation, do not repeat the submission.
 Sign in again with the same account. Enter `result` for a switch or `gateway-result` for a gateway.
 The two template types have separate results, even for the same lab name.
