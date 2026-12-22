@@ -98,7 +98,9 @@ class LabTemplates:
     def settings(derived: dict[str, object], detail: dict[str, object], switch: bool) -> dict[str, object]:
         """Accept only network settings whose address use the lab planner can verify."""
         settings = Record.settings(detail)
-        allowed = {"name", "networks"} if switch else {"name", "networks", "type", "router_id", "ip_configs"}
+        allowed = (
+            {"name", "networks", "port_usages"} if switch else {"name", "networks", "type", "router_id", "ip_configs"}
+        )
         if "name" not in settings or set(settings) - allowed - StaticRoutes.FAMILIES.keys():
             raise ValueError("The lab template has unsupported settings.")
         TemplateFields.validate(settings, switch)

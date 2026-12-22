@@ -265,6 +265,11 @@ Keep only the referenced device network names and subnets in the routing evidenc
 Require the exact translated network name and subnet in the reachable fabric. Do not infer an inherited interface.
 Reject an invalid pair before the report. Repeat both projections before each selected template submission.
 
+For T080, validate the complete switch `port_usages` map before the private worker returns settings.
+Use the same schema for supplied settings, selected comparisons, direct reviews, and reverse verification.
+Keep local VLAN names, trunk order, and explicit Boolean settings. Do not assign ports or create an external dependency.
+Repeat the source check before creation. Compare the complete destination template with the approved body.
+
 For T078, project each site's reported EVPN uplinks, downlinks, and ESI-LAG links to topology-local member numbers.
 Keep the reported pod and EVPN ID. Distinguish selected switches, other members, and members without inventory matches.
 Do not infer reciprocal links, apply suggested links, or release a MAC address. Verify the member evidence before creation.

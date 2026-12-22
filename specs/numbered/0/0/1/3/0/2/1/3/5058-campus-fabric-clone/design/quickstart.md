@@ -81,6 +81,15 @@ It rejects unknown fields and does not establish a safe destination or authorize
 7. Add another lab service named `TOOLS`. Verify `Lab service tools: ambiguous.`
 8. Remove `tools` from the simulated source organization. Verify that neither interface shows a partial plan.
 
+### Check switch port profiles
+
+1. Use the synthetic switch template with `users` on VLAN 40 and `voice` on VLAN 60.
+2. Add `{"desk":{"mode":"access","port_network":"users","voip_network":"voice"},"floor-link":{"mode":"trunk","networks":["voice","users"]}}` as `port_usages`.
+3. Check the native and voice networks in the CLI and portal reviews.
+4. Verify that the simulated destination retains the trunk order and translated subnet.
+5. Change a source or inherited lab profile after review. Verify that the worker sends no POST.
+6. Reverse the trunk list only in the simulated destination detail. Verify that the result remains unknown.
+
 ### Check static gateway interfaces
 
 1. Use a synthetic standalone gateway template with network `users` and subnet `10.0.0.0/24`.

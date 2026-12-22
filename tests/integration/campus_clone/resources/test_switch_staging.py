@@ -76,6 +76,46 @@ class Cloud(CampusTransport):
         self.staging = SwitchStaging(self.session, self.identity, directory)
 
 
+@pytest.mark.parametrize("change", ["none", "source", "destination"])
+def test_switch_port_profiles(tmp_path: Path, change: str) -> None:
+    """Verify ordered VLAN references through the independent destination read."""
+    cloud = Cloud(tmp_path)
+    trunk = {"mode": "trunk", "networks": ["voice", "users"], "all_networks": False}
+    desk = {"mode": "access", "port_network": "users", "voip_network": "voice", "stp_edge": True}
+    profiles = {"desk": desk, "floor-link": trunk}
+    cloud.detail["networks"]["voice"] = {"vlan_id": 60}
+    cloud.detail["port_usages"] = profiles
+    networks = {**TRANSLATED["networks"], "voice": {"vlan_id": 60}}
+    cloud.expected_switch = {**TRANSLATED, "networks": networks, "port_usages": profiles}
+    commands = SwitchCommands(cloud.staging)
+    display = SwitchDisplay.parse(REQUEST, exchange(commands, "review", **asdict(REQUEST)))
+    body = json.loads(display.review.body)
+    assert body == cloud.expected_switch
+    if change == "source":
+        desk["stp_edge"] = False
+    if change == "destination":
+        cloud.session.mist_get.side_effect = changed_profile(cloud)
+    result = commands.run(display.decision(display.reference, "CONFIRM"))
+    expected = {"none": "created", "source": "blocked", "destination": "unknown"}[change]
+    assert result == {"ok": True, "status": expected}
+    assert Cloud(tmp_path).staging.result(REQUEST) == expected
+    assert cloud.session.mist_post.call_count == (0 if change == "source" else 1)
+
+
+def changed_profile(cloud: Cloud) -> Callable[..., SimpleNamespace]:
+    """Simulate a different profile only on the final organization detail GET."""
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Keep the submitted body and the collection response unchanged."""
+        reply = cloud.read(uri, query)
+        if uri == f"{DESTINATION}/{NEW}":
+            reply.data = json.loads(json.dumps(reply.data))
+            reply.data["port_usages"]["floor-link"]["networks"].reverse()
+        return reply
+
+    return read
+
+
 @pytest.mark.parametrize("family", ["switch", "gateway"])
 @pytest.mark.parametrize("ipv6", [False, True])
 def test_static_template_routes(tmp_path: Path, family: str, ipv6: bool) -> None:
@@ -1367,11 +1407,41 @@ def inherited(tmp_path: Path) -> Cloud:
     return cloud
 
 
+def test_inherited_port_profile_change(inherited: Cloud) -> None:
+    """A lab profile change invalidates approval even when its subnet stays the same."""
+    profile = {"mode": "trunk", "networks": ["transit"], "port_network": "transit"}
+    inherited.target[0]["port_usages"] = {"private-link": profile}
+    review = inherited.staging.prepare(REQUEST)
+    assert review.exclusions == ("172.20.1.0/24",)
+    assert "private-link" not in json.dumps(asdict(review))
+    profile["disabled"] = True
+    assert inherited.staging.apply(review, "CONFIRM") == "blocked"
+    inherited.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ["unresolved", "disagreement", "gateway"])
+def test_invalid_inherited_profile(inherited: Cloud, case: str) -> None:
+    """Reject unresolved VLANs, inconsistent derivation, and switch settings on a gateway."""
+    profiles = {"desk": {"mode": "access", "port_network": "users" if case == "unresolved" else "transit"}}
+    inherited.target[0]["port_usages"] = profiles
+    if case == "disagreement":
+        inherited.lab_derived[0]["port_usages"] = {}
+    if case == "gateway":
+        assigned = {"id": FLOOR, "org_id": LAB}
+        inherited.lab_gateways.append(assigned)
+        inherited.gateways.append({**assigned, "name": "edge", "port_usages": {}})
+    reply = exchange(SwitchCommands(inherited.staging), "review", **asdict(REQUEST))
+    assert reply == {"ok": False, "reason": "switch_unavailable"}
+    inherited.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("direct", [True, False])
 def test_lab_template_protection(inherited: Cloud, direct: bool) -> None:
     """Protect both kinds of assignment and combine them with the existing network exclusions."""
     if direct:
         inherited.lab_site["networktemplate_id"] = OTHER
+    else:
+        inherited.target[0]["port_usages"] = {}
     inherited.networks.append({"org_id": LAB, "id": WEST, "name": "lab", "subnet": "172.20.2.0/24"})
     expected = {"name": "lab-floor", "networks": {"users": {"vlan_id": 40, "subnet": "172.20.3.0/24"}}}
 

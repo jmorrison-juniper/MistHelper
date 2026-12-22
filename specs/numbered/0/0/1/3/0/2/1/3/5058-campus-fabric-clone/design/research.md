@@ -56,6 +56,11 @@ The GET paths, operation names, summaries, and descriptions mention service grou
 They do not establish a separate lookup for service groups, path preferences, or router templates.
 Keep these dependencies unresolved. Do not substitute a gateway template or a single service.
 
+The local OpenAPI `network_template.port_usages` references `switch_port_usages`, a map of `switch_port_usage` records.
+`port_network` names the native network. `networks` lists trunk members. `voip_network` requires a native network.
+`system_defined_port_usages` lists `ap`, `iot`, and `uplink`. The planner excludes these names and the dynamic and default profiles.
+`ui_evpntopo_id` refers to another resource. Do not copy that identifier or omit the field to force creation.
+
 The gateway template has inline `service_policies`, not organization policy IDs.
 The `listOrgServices` response uses `ServicesArray`. Each element contains a `service` definition.
 For a preview, resolve exact service names against this list. Do not expand service groups or infer group membership.

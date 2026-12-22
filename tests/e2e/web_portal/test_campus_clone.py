@@ -533,7 +533,7 @@ def test_comparison_without_review(
 
 
 @pytest.mark.parametrize(
-    "case", ["pair", "choices", "devices", "pool", "settings", "proof", "mixed", "drift", "interface"]
+    "case", ["pair", "choices", "devices", "pool", "settings", "proof", "mixed", "drift", "interface", "profile"]
 )
 def test_review_selected_templates(
     operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str
@@ -543,6 +543,8 @@ def test_review_selected_templates(
     interface = {"type": "static", "ip": "10.0.0.7", "netmask": "/24", "secondary_ips": ["10.2.0.17/26"]}
     if case in ("pair", "interface"):
         switch_cloud.gateway["ip_configs"] = {"users": interface}
+    if case in ("pair", "profile"):
+        switch_cloud.detail["port_usages"] = {"desk": {"mode": "access", "port_network": "users"}}
     fields = selected_fields(client)
     page = client.post(PAGE, data=fields)
     assert page.status_code == 200 and b"campus-selected-review" in page.data
@@ -558,6 +560,8 @@ def test_review_selected_templates(
         switch_cloud.gateway["router_id"] = "10.0.0.4"
     if case == "interface":
         interface["ip"] = "10.0.0.8"
+    if case == "profile":
+        switch_cloud.detail["port_usages"]["desk"]["disabled"] = True
     if case == "proof":
         fields["selection_proof"] = fields["inventory_proof"]
     if case == "mixed":
@@ -570,6 +574,7 @@ def test_review_selected_templates(
         assert b"Prefix: 10.1.0.0/24 -&gt; 172.20.2.0/24" in response.data
         assert b"172.20.1.7" in response.data and b"10.0.0.7" not in response.data
         assert b"172.20.3.17/26" in response.data and b"10.2.0.17/26" not in response.data
+        assert b"port_usages" in response.data and b"desk" in response.data
     else:
         assert response.status_code == (400 if case == "mixed" else 422)
         assert b"campus-switch-apply" not in response.data

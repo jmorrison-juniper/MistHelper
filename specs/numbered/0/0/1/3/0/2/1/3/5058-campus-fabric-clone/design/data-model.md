@@ -278,6 +278,8 @@ Only a transition from `blocked` to `unknown` can reserve a name. A lookup never
 
 `DeviceChoices` holds the original device request, component keys, and optional pool.
 `AssignedTemplate` keeps the source ID, collection, validated settings, and explicit ranges.
+`SwitchProfiles` checks profile names and local VLAN references before serialization.
+The template body retains the original map and each ordered trunk list. No separate profile ID enters the plan.
 `SelectedPlan` binds both sites, the pool, the complete preview, the ordered templates, and `SourceEvidence`.
 `SourceEvidence` contains fingerprints of the device inventory, organization networks, and site EVPN projection.
 Optional `RouterEvidence` adds two gateway IDs and the fingerprint of their ordered routing projection.
