@@ -129,17 +129,20 @@ class LabTemplates:
     prefixes: frozenset[str]
 
     @staticmethod
-    def settings(derived: dict[str, object], detail: dict[str, object], switch: bool) -> dict[str, object]:
+    def settings(
+        derived: dict[str, object], detail: dict[str, object], switch: bool
+    ) -> tuple[dict[str, object], set[str]]:
         """Accept only network settings whose address use the lab planner can verify."""
         settings = Record.settings(detail)
         allowed = (
             {"name", "networks", "port_usages"} if switch else {"name", "networks", "type", "router_id", "ip_configs"}
         )
+        allowed.update(("vrf_config", "vrf_instances"))
         if "name" not in settings or set(settings) - allowed - StaticRoutes.FAMILIES.keys():
             raise ValueError("The lab template has unsupported settings.")
-        TemplateFields.validate(settings, switch)
+        _, instances = TemplateFields.validate(settings, switch)
         Record.check_derived(derived, settings)
-        return settings
+        return settings, instances.exclusions() | StaticRoutes.read(settings).exclusions()
 
     @staticmethod
     def records(
@@ -188,9 +191,9 @@ class LabTemplates:
         for key, row in cls.records(session, scope, assignment):
             if verify() != assignment:
                 raise AccessDenied
-            settings = cls.settings(row, Record.template(session, scope, key, switch=switch), switch)
+            settings, routes = cls.settings(row, Record.template(session, scope, key, switch=switch), switch)
             prefixes.update(TemplateFields.prefixes(settings, switch=switch))
-            prefixes.update(StaticRoutes.read(settings).exclusions())
+            prefixes.update(routes)
             if "router_id" in settings:
                 prefixes.add(f"{NetworkFields.address(settings['router_id'], 4)}/32")
             evidence.append((key, Record.name(settings["name"]), json.dumps(settings, sort_keys=True, allow_nan=False)))

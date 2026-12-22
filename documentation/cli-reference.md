@@ -225,6 +225,21 @@ If a static interface lacks a mask, the check stops. It does not guess a mask fr
 IPv4 accepts a dotted netmask or a prefix length such as `24` or `/24`. AP IPv6 accepts a length such as `/64`.
 An incomplete static address, a conflicting mode, or an unresolved static management network stops allocation.
 
+#### Campus routing instances
+
+Check each virtual routing and forwarding (VRF) instance under `vrf_instances` before confirmation.
+Each instance lists its local networks in source order. Each network can belong to only one instance in the template.
+A switch instance key must name a member network. A gateway instance key names the instance.
+The worker preserves an explicit `vrf_config.enabled` value. It does not enable VRF when the setting is absent.
+The review accepts up to 256 instances. Ambiguous names or missing local networks stop the review.
+
+Switch instances can contain `extra_routes` and `extra_routes6` with a single `via` per route.
+The [static route rules](#campus-static-routes) also apply inside each instance.
+Include the source ranges for every specific destination and next hop. A route does not define an allocation range.
+The worker excludes specific destinations and next hops from inherited lab templates.
+It does not copy aggregate routes, multicast settings, or automatic loopback pools inside an instance.
+These fields stop the review. No template review changes a device or verifies forwarding.
+
 #### Campus static routes
 
 The preview and the new templates support `extra_routes` for IPv4 and `extra_routes6` for IPv6.

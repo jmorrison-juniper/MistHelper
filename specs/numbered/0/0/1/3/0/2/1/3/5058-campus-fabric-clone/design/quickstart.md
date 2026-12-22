@@ -81,6 +81,14 @@ It rejects unknown fields and does not establish a safe destination or authorize
 7. Add another lab service named `TOOLS`. Verify `Lab service tools: ambiguous.`
 8. Remove `tools` from the simulated source organization. Verify that neither interface shows a partial plan.
 
+### Check template routing instances
+
+Use the synthetic `users` network in the switch instance `users` and the gateway instance `blue`.
+For the switch default route, use `10.0.0.9` as the next hop.
+Check that the review preserves `0.0.0.0/0` and shows `172.20.1.9` with the example map.
+Change the source membership after review. Verify that the worker blocks submission.
+Repeat with an altered destination detail after submission. Verify an unknown result and no second submission.
+
 ### Check a selected switch interface
 
 1. Use the synthetic `users` network on VLAN 40 and the static switch address `10.0.0.17`.

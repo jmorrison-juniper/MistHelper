@@ -1,9 +1,10 @@
-"""Compare bounded organization network observations without inferring site assignments."""
+"""Keep organization network observations separate from local template routing instances."""
 
 from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from ipaddress import IPv4Network, IPv6Network, ip_network
 from unicodedata import normalize
@@ -11,11 +12,89 @@ from unicodedata import normalize
 from src.interfaces.campus_clone.discovery.site.devices.rules.field_rules import FieldRules
 from src.interfaces.campus_clone.domain.plan.source import SourceEvidence
 from src.interfaces.campus_clone.domain.selection import SiteScope
-from src.interfaces.campus_clone.planning.routing.network import NetworkFields
-from src.interfaces.campus_clone.planning.routing.schema import NetworkDependencyResolver
+from src.interfaces.campus_clone.planning.composition.names import TemplateNames
+from src.interfaces.campus_clone.planning.composition.services import NamedRecords
+from src.interfaces.campus_clone.planning.routing.network import NetworkFields, StaticRoutes
+from src.interfaces.campus_clone.planning.routing.schema import NetworkDependencyResolver, NetworkReferenceNames
 
 LOGGER = logging.getLogger(__name__)
 FIELDS = frozenset({"name", "vlan_id", "subnet", "gateway", "subnet6", "gateway6", "routed_for_networks"})
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class RoutingInstances:
+    """Keep each VRF's routes and ordered network references within one template."""
+
+    enabled: bool | None
+    entries: tuple[tuple[str, tuple[str, ...], StaticRoutes], ...] | None
+
+    @classmethod
+    def read(cls, record: dict[str, object], switch: bool) -> RoutingInstances:
+        """Preserve an omitted flag or map without applying a device default."""
+        enabled = None
+        if "vrf_config" in record:
+            config = record["vrf_config"]
+            if not isinstance(config, dict) or set(config) != {"enabled"} or not isinstance(config["enabled"], bool):
+                raise ValueError("Check the VRF enablement setting.")
+            enabled = config["enabled"]
+        if "vrf_instances" not in record:
+            return cls(enabled, None)
+        LOGGER.info("Checking template routing instances.")
+        instances = record["vrf_instances"]
+        if not isinstance(instances, dict):
+            raise ValueError("Check the VRF instance map.")
+        cls._unique(instances)
+        networks = record.get("networks", {})
+        local = networks if switch else NamedRecords.index(record.get("networks", []))
+        if not isinstance(local, dict):
+            raise ValueError("Check the local switch networks.")
+        cls._unique(local)
+        entries = cls._members(instances, set(local), switch)
+        LOGGER.debug("Checked %d template routing instances.", len(entries))
+        return cls(enabled, entries)
+
+    @staticmethod
+    def _unique(records: dict[str, object]) -> None:
+        """Reject ambiguous spellings without changing the names that Mist receives."""
+        if len(records) > 256 or not NetworkReferenceNames.network_labels(list(records)):
+            raise ValueError("Check the VRF names and network count.")
+        if len({TemplateNames.key(name) for name in records}) != len(records):
+            raise ValueError("Remove ambiguous VRF or network names.")
+
+    @staticmethod
+    def _members(
+        instances: dict[str, object], available: set[str], switch: bool
+    ) -> tuple[tuple[str, tuple[str, ...], StaticRoutes], ...]:
+        """Consume a local network once so two instances cannot claim the same membership."""
+        allowed = {"networks", *StaticRoutes.FAMILIES} if switch else {"networks"}
+        entries = []
+        for name, settings in instances.items():
+            if not isinstance(settings, dict) or set(settings) - allowed:
+                raise ValueError("Unsupported VRF instance settings.")
+            members = tuple(NamedRecords.names(settings.get("networks")))
+            if not available.issuperset(members) or (switch and name not in members):
+                raise ValueError("Check each local VRF network assignment.")
+            available.difference_update(members)
+            entries.append((name, members, StaticRoutes.read(settings)))
+        return tuple(entries)
+
+    def exclusions(self) -> set[str]:
+        """Protect lab route destinations and next hops, not the default selector."""
+        return {prefix for _, _, routes in self.entries or () for prefix in routes.exclusions()}
+
+    def translate(self, subnet: Callable[[str], str], host: Callable[[str], str]) -> dict[str, object]:
+        """Build fresh member lists and translate each instance with the reviewed map."""
+        result: dict[str, object] = {}
+        if self.enabled is not None:
+            result["vrf_config"] = {"enabled": self.enabled}
+        if self.entries is not None:
+            LOGGER.info("Translating template routing instances.")
+            result["vrf_instances"] = {
+                name: {"networks": list(members), **routes.translate(subnet, host)}
+                for name, members, routes in self.entries
+            }
+            LOGGER.debug("Translated %d template routing instances.", len(self.entries))
+        return result
 
 
 @dataclass(frozen=True, slots=True, repr=False)

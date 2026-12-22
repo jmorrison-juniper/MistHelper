@@ -47,6 +47,7 @@ if sys.argv[2:] == ["profiles"]:
     profiles = {"floor-link": {"mode": "trunk", "networks": ["users"]}}
     cloud.detail["port_usages"] = profiles
     cloud.expected_switch = {**cloud.expected_switch, "port_usages": profiles}
+    cloud.gateway["vrf_instances"] = {"lab-routing": {"networks": ["users"]}}
 if sys.argv[2:] == ["lost-switch"]:
     cloud.session.mist_post.side_effect = TimeoutError("private")
 if sys.argv[2:] == ["applications"]:
@@ -391,6 +392,7 @@ def test_cli_selected_review(
     assert "Source prefixes: selected fabric comparison." in output
     assert ("172.20.1.17" in output and '"evpn_anycast": true' in output) == (not dry_run)
     assert "10.0.0.17" not in output
+    assert ('"lab-routing"' in output) == (not dry_run)
     assert '"floor-link"' in output and '"networks": ["users"]' in output
     assert "Member 1: selected" in output and "Member 2: unmatched" in output
     assert "0200000000cc" not in output and "0200000000ab" not in output

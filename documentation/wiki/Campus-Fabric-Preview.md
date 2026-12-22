@@ -161,6 +161,11 @@ For a switch, check the native network, voice network, and ordered trunk list un
 Each network must belong to that template. A missing network or unsupported profile stops the review.
 The worker copies the profiles into the new template. It does not assign physical ports.
 
+For virtual routing and forwarding (VRF), check the enablement flag and the ordered networks under each `vrf_instances` entry.
+For a switch instance, check the translated route destinations and next hops.
+For example, a default route keeps `0.0.0.0/0`. Its next hop changes from `10.0.0.9` to `172.20.1.9` in the address example.
+See the [routing instance limits](../cli-reference.md#campus-routing-instances).
+
 For a gateway, check the router ID, network gateways, LAN BGP peers, BFD settings, and routing policies.
 Check the translated `ip_configs` addresses against each named gateway network.
 Each static address keeps its offset and mask. Secondary IPv4 addresses can use separate subnets.

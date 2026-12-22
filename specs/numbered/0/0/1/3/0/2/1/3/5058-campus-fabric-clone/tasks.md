@@ -96,6 +96,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T079 [US3] Map secondary gateway IPv4 subnets in templates and selected router reports. Verify inherited exclusions, reverse translation, source changes, and independent destination reads.
 - [X] T080 [US3] Preserve explicit switch access and trunk profiles in the template planner. Test local network references, both interfaces, source changes, and independent destination verification.
 - [X] T082 [US3] Translate selected static switch interfaces in the fabric comparison. Verify the device network, VLAN, subnet, mask, anycast state, and source changes before template creation. (#5519)
+- [X] T083 [US3] Preserve local VRF membership and translate switch VRF static routes in independent and paired template reviews. Protect inherited lab routes and verify creation. (#5527)
 - [X] T029 [US3] Report supported reference-design deviations without changing the source design in `src/interfaces/campus_clone/planning/`. Compare the explicit local AS, group hold time, and BFD multiplier for two IPv4 eBGP groups. Report absent evidence separately.
 
 ## Phase 6: User Story 4 - Inspect progress and results

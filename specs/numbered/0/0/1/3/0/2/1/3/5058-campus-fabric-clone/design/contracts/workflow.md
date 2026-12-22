@@ -308,6 +308,15 @@ Reject empty, duplicate, overlapping, mixed-family, or excessive lists. Retain t
 The client repeats the allocation and reverses the proposed body. Require the resulting source blocks to match the displayed list.
 Repeat source discovery before the single submission. A changed mapping or template invalidates the approval.
 
+### Template routing instances
+
+Accept only an explicit Boolean `enabled` in `vrf_config` when present.
+Accept up to 256 entries in `vrf_instances`. Require unique, unambiguous names and nonempty local membership in each entry.
+A switch key must name a member network. A gateway key names the instance.
+Reject repeated network assignments. Preserve the enablement value without inferring a default.
+Translate switch static routes with the same map as the template. Preserve default selectors and translate their next hops.
+Include membership and route settings in the source and lab checks and the final detail comparison.
+
 ### Selected switch interfaces
 
 `fabric_interfaces` requires the three site scope fields and `switches`, an array of 1 to 200 distinct canonical switch IDs.

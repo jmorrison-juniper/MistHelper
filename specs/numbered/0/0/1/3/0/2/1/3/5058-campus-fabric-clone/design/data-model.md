@@ -280,6 +280,12 @@ The worker creates the evidence and blocked attempt rows together. A deferred ga
 An active reservation takes precedence over a later blocked attempt. Existing records without evidence retain their original status.
 Only a transition from `blocked` to `unknown` can reserve a name. A lookup never releases a reservation.
 
+## Template routing instances
+
+`RoutingInstances` retains the optional Boolean and a separate ordered sequence of instance names, network names, and `StaticRoutes` records.
+Absent maps remain absent. Explicit empty maps remain empty. An instance cannot borrow a network from another template.
+Route destinations and next hops contribute exclusions in the lab. They do not define source allocation boundaries.
+
 ## Selected template review
 
 `SourceEvidence.switches` contains the ordered switch IDs for the interface comparison or an empty tuple.
