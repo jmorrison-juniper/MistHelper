@@ -128,6 +128,9 @@ The proposed users gateway then becomes `172.20.2.9`. The underlay becomes `172.
 The report counts distinct template prefixes across both address families. It does not show the lab template settings.
 **Lab device interface and static route prefixes checked** counts distinct interface subnets, specific route destinations, and next hops at the lab site.
 The check covers AP and switch management interfaces, switch out-of-band interfaces, and both gateway out-of-band interfaces.
+The prefix count includes explicit DNS and NTP addresses from the lab site and its devices.
+The worker protects management DNS addresses even when the global DNS list differs.
+If a server list contains a name instead of an IP address, the worker stops the allocation.
 It also covers explicit IPv4 and IPv6 subnets on additional switch interfaces and gateway network interfaces.
 Gateway secondary IPv4 addresses require a prefix length. The report omits the network names and interface settings.
 For example, `172.20.1.77` with mask `255.255.255.0` reserves `172.20.1.0/24`, not only one address.

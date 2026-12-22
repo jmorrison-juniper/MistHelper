@@ -96,6 +96,12 @@ After a restart, the operator needs no address inputs to check a result. A resul
 
 ### Lab management ranges
 
+Read `getSiteSetting` for the selected lab site with the same permission as the device pages.
+Require one successful response without a continuation and matching `site_id` and `org_id`.
+Reserve `dns_servers` and `ntp_servers` on the site and devices. Include management `dns` addresses.
+Reject unresolved server entries and lists above 256 entries. Release no partial inventory.
+Compare the complete protected set before and after each submission, including hosts outside the pool.
+
 Use `management_prefixes` with `msp_id`, `org_id`, and `site_id`. Check the grant before each page and after the last page.
 Return only the verified site scope, `ok=true`, `complete=false`, and sorted distinct `prefixes`.
 Read `ip_config` for access points and switches. Read `oob_ip_config` for switches and gateways, including gateway `node1`.

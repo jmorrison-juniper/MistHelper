@@ -58,6 +58,7 @@ class CampusTransport:
             {"id": FLOOR, "org_id": PROD, "name": "voice", "routed_for_networks": ["users", "transit"]},
         ]
         self.lab_site = {"id": EAST, "org_id": LAB}
+        self.lab_settings: dict[str, object] = {"site_id": EAST, "org_id": LAB}
         self.derived = [{"id": FLOOR, "org_id": PROD}]
         self.lab_derived: list[dict[str, object]] = []
         self.devices = {
@@ -131,6 +132,7 @@ class CampusTransport:
                 "gatewaytemplate_id": OTHER,
             },
             f"/api/v1/sites/{EAST}": self.lab_site,
+            f"/api/v1/sites/{EAST}/setting": self.lab_settings,
             **{f"/api/v1/sites/{site}/devices": devices for site, devices in self.devices.items()},
             f"/api/v1/sites/{WEST}/evpn_topologies": [self.fabric],
             f"/api/v1/sites/{WEST}/evpn_topologies/{OTHER}": {

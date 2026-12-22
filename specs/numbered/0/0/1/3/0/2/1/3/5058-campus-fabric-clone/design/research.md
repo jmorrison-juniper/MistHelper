@@ -206,6 +206,11 @@ An existing destination site or device may need a write to attach a fabric. Such
 
 ## DNS and NTP inheritance
 
+`getSiteSetting` reads `/api/v1/sites/{site_id}/setting`. The `site_setting` schema documents `org_id`, `site_id`, `dns_servers`, and `ntp_servers`.
+Use this operation instead of `getSiteSettingDerived`. The latter adds account data that the inventory does not need.
+The switch and gateway schemas document global DNS and NTP lists. The AP schema documents a global NTP list.
+Both `ap_ip_config` and `junos_ip_config` document `dns`. Protect both global and interface hosts, regardless of precedence.
+
 The Mist `network_template` and `gateway_template` schemas reference `dns_servers`, `dns_suffix`, and `ntp_servers` string arrays.
 Only the gateway template documents `dnsOverride` and `ntpOverride`. Both have Boolean defaults of false.
 The DNS schema gives precedence to interface settings. The NTP schema refers to site defaults.

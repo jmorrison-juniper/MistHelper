@@ -67,7 +67,7 @@ class LabPrefixes:
         """Show coverage without disclosing the private network names."""
         return (
             f"Distinct lab switch and gateway template prefixes checked: {len(self.templates)}.",
-            f"Lab device interface, route, and VRF prefixes checked: {len(self.management)}.",
+            f"Lab interface, route, VRF, DNS, and NTP prefixes checked: {len(self.management)}.",
             f"Lab organization EVPN prefixes checked: {len(self.organization)}.",
         )
 

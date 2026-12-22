@@ -25,8 +25,8 @@ flowchart LR
     root --> f_orgs_gatewaytemplates["orgs/gatewaytemplates<br/>13 menu options"]
     root --> f_orgs_inventory["orgs/inventory<br/>12 menu options"]
     root --> f_orgs_devices["orgs/devices<br/>7 menu options"]
+    root --> f_sites_setting["sites/setting<br/>7 menu options"]
     root --> f_orgs_deviceprofiles["orgs/deviceprofiles<br/>6 menu options"]
-    root --> f_sites_setting["sites/setting<br/>6 menu options"]
     root --> f_msps_orgs["msps/orgs<br/>5 menu options"]
     root --> f_orgs_ssr["orgs/ssr<br/>4 menu options"]
     root --> f_sites_sites["sites/sites<br/>4 menu options"]
@@ -1187,7 +1187,7 @@ flowchart LR
 - Title: Preview campus fabric settings or create an unattached lab switch or gateway template
 - Handler: `lambda dry_run=None: _preview_campus_addresses(dry_run)`
 - Shared helpers: [`InputUtils`](README.md#inpututils)
-- Endpoints: 20
+- Endpoints: 21
 
 ```mermaid
 flowchart LR
@@ -1205,7 +1205,7 @@ flowchart LR
     c1 --> e10["GET<br/>/api/v1/orgs<br/>/{org_id}<br/>/networktemplates<br/>/{networktemplate_id}"]
     c1 --> e11["GET<br/>/api/v1/orgs<br/>/{org_id}/services"]
     c1 --> e12["GET<br/>/api/v1/orgs<br/>/{org_id}/sites"]
-    menu --> more["8 more endpoints in<br/>the table"]
+    menu --> more["9 more endpoints in<br/>the table"]
 ```
 
 | Method | Path | SDK function | Called from | Found by |
@@ -1229,4 +1229,5 @@ flowchart LR
 | GET | `/api/v1/sites/{site_id}/evpn_topologies/{evpn_topology_id}` | [`sites.evpn_topologies.getSiteEvpnTopology`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/sites/evpn-topologies/get-site-evpn-topology) | [`SwitchConsole.run`](../../src/interfaces/campus_clone/cli/__main__.py) | Curated |
 | GET | `/api/v1/sites/{site_id}/gatewaytemplates/derived` | [`sites.gatewaytemplates.listSiteGatewayTemplatesDerived`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/sites/gateway-templates/list-site-gateway-templates-derived) | [`SwitchConsole.run`](../../src/interfaces/campus_clone/cli/__main__.py) | Curated |
 | GET | `/api/v1/sites/{site_id}/networktemplates/derived` | [`sites.networktemplates.listSiteNetworkTemplatesDerived`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/sites/network-templates/list-site-network-templates-derived) | [`SwitchConsole.run`](../../src/interfaces/campus_clone/cli/__main__.py) | Curated |
+| GET | `/api/v1/sites/{site_id}/setting` | [`sites.setting.getSiteSetting`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/sites/setting/get-site-setting) | [`SwitchConsole.run`](../../src/interfaces/campus_clone/cli/__main__.py) | Curated |
 | GET | `/api/v1/sites/{site_id}/sitetemplates/derived` | [`sites.sitetemplates.listSiteSiteTemplatesDerived`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/sites/site-templates/list-site-site-templates-derived) | [`SwitchConsole.run`](../../src/interfaces/campus_clone/cli/__main__.py) | Curated |

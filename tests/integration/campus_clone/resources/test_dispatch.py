@@ -40,6 +40,7 @@ cloud = CampusTransport()
 if sys.argv[2:] == ["invalid-profile"]:
     cloud.detail["port_usages"] = {"private-marker": {"mode": "dynamic"}}
 if sys.argv[2:] == ["profiles"]:
+    cloud.lab_settings.update(ntp_servers=["192.0.2.123"], notes="PRIVATE-SITE")
     cloud.organization_fabric.append({
         "id": OTHER, "org_id": LAB, "for_site": False, "switches": [], "name": "private-lab-core",
         "evpn_options": {"underlay": {"subnet": "172.20.2.0/24"}},
@@ -335,7 +336,7 @@ def test_cli_device_request(tmp_path: Path, capsys: pytest.CaptureFixture[str], 
         assert "Source site topologies: 1. Unmatched members: 1." in output
         assert "Source organization networks: 2 supported, 0 blocked." in output
         assert "Distinct lab switch and gateway template prefixes checked: 0." in output
-        assert "Lab device interface, route, and VRF prefixes checked: 0." in output
+        assert "Lab interface, route, VRF, DNS, and NTP prefixes checked: 0." in output
         assert "Lab organization EVPN prefixes checked: 0." in output
         assert "Source routing reference: voice -> users" in output
         assert "Source unresolved network: transit" in output
@@ -404,6 +405,8 @@ def test_cli_selected_review(
     assert output.count("Prefix: 10.2.0.0/26 -> 172.20.4.0/26") == 2
     assert '"evpn_auto_loopback_subnet": "172.20.4.0/26"' in output
     assert "172.20.1.53" in output and "10.0.0.53" not in output
+    assert "Lab interface, route, VRF, DNS, and NTP prefixes checked: 1." in output
+    assert "PRIVATE-SITE" not in output and "192.0.2.123" not in output
     assert "private-lab-core" not in output and "Lab organization EVPN prefixes checked:" in output
     assert "Before each creation, the worker checks source devices, networks, and EVPN again." in output
     assert "Source prefixes: selected fabric comparison." in output

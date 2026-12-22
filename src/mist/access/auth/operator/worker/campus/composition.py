@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from mistapi import APISession
 from mistapi.api.v1.orgs.sites import listOrgSites
 from mistapi.api.v1.sites.devices import listSiteDevices
+from mistapi.api.v1.sites.setting import getSiteSetting
 from mistapi.api.v1.sites.sites import getSiteInfo
 from requests import RequestException
 
@@ -21,6 +22,7 @@ from src.interfaces.campus_clone.discovery.site.devices.behavior.page_validator 
     ManagementIndex,
     RouterIndex,
 )
+from src.interfaces.campus_clone.discovery.site.devices.rules.management import ServerRanges
 from src.interfaces.campus_clone.discovery.site.devices.schema.inputs import DeviceInventoryBounds
 from src.interfaces.campus_clone.discovery.site.devices.schema.routers import RouterPair
 from src.interfaces.campus_clone.discovery.site.site_list.composition import SiteDiscoveryComposition
@@ -30,7 +32,7 @@ from src.mist.access.auth.operator.identity.errors import OperatorAuthentication
 from src.mist.access.auth.operator.identity.identity import OperatorIdentity
 from src.mist.access.auth.operator.worker.campus.grants import OperatorGrants
 from src.mist.access.auth.operator.worker.campus.schema import AccessDenied, CampusRequest, CampusRows, TemplateRefusal
-from src.mist.access.auth.operator.worker.campus.templates import TemplateReads
+from src.mist.access.auth.operator.worker.campus.templates import Record, TemplateReads
 
 LOGGER = logging.getLogger(__name__)
 
@@ -113,14 +115,26 @@ class ScopeReads:
         return page_read
 
     def management(self, scope: tuple[str, ...], *, admin: bool) -> frozenset[str]:
-        """Release no partial ranges if the last device page or permission check fails."""
+        """Require current access on both sides of the site settings read."""
         msp, organization, site = scope
+
+        def authorize() -> None:
+            """A device page does not prove that the operator still holds the selected grant."""
+            self.verify_site(msp, organization, site)
+            if admin:
+                self._grants.current(admin_msp=msp)
+
         index = ManagementIndex(organization)
         reader = SiteDeviceInventory(self._device_reader(scope, admin=admin), index)
         reader.discover(self._session, site, DeviceInventoryBounds())
-        self.verify_site(msp, organization, site)
-        if admin:
-            self._grants.current(admin_msp=msp)
+        authorize()
+        LOGGER.info("Checking the lab site DNS and NTP addresses.")
+        settings = Record.detail(getSiteSetting(self._session, site))
+        if settings.get("site_id") != site or settings.get("org_id") != organization:
+            raise AccessDenied
+        index.prefixes.update(ServerRanges.collect(settings))
+        authorize()
+        LOGGER.debug("Checked %d distinct lab management and server ranges.", len(index.prefixes))
         return frozenset(index.prefixes)
 
     def routers(self, request: CampusRequest) -> dict[str, object]:

@@ -240,6 +240,10 @@ For example, `10.0.0.53` becomes `172.20.1.53` when `10.0.0.0/24` maps to `172.2
 With `auto`, a server outside the selected ranges prevents review. The worker does not guess a network from one host.
 Each list accepts up to 256 entries. Unresolved variables, server names, and invalid search domains prevent review.
 The worker protects each inherited lab server address. The review does not verify service availability or effective device settings.
+The worker also reads the selected lab site settings and all device pages.
+It protects explicit site and device DNS and NTP hosts, including management DNS addresses.
+If a lab server list contains a name or an invalid address, the worker stops the allocation.
+The worker checks the complete host set again before and after creation, including addresses outside the pool.
 
 #### Campus routing instances
 
