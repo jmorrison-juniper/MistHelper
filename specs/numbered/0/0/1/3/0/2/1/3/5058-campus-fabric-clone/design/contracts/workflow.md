@@ -345,7 +345,13 @@ Validate each owner and identifier. Reject duplicate identifiers and ambiguous n
 Keep only exact referenced names in first-use order. Remove server identifiers and timestamps.
 Require exactly the referenced services on both sides of the private channel.
 Resolve each tenant against one gateway network name or one explicit tenant on a local network.
-Keep service policies in the comparison only. Verify each tenant address in the gateway template before and after creation.
+Keep service policies in the comparison unless the operator selects exactly `1,4,5,7` and requests `policy_review`.
+Require the selected gateway IDs, source evidence, and the fingerprint of all translated service definitions in reference order.
+Check each selected ID against the current source gateway inventory before review and before submission.
+Require one exact organization and derived record per name in each scope. Reject changed IDs, incomplete pages, and different settings.
+Repeat these checks before the one template submission and after the independent detail read. A late mismatch leaves the result unknown.
+Show the translated service definitions before `CONFIRM`. Never submit these definitions or attach the template.
+Verify each tenant address in the gateway template before and after creation.
 Keep a missing custom service `specs` list absent. If present, preserve the ordered list and each explicit port string.
 Treat a different protocol, port, or list order as a different lab service. Never display the lab definition.
 Keep device tenants separate from template tenants. Require a static interface of the matching family on the same source network.

@@ -203,6 +203,19 @@ class CampusTransport:
             {"org_id": PROD, "id": WEST, "name": "unrelated", "description": "PRIVATE-MARKER"},
         ]
 
+    def matched_services(self) -> None:
+        """Give the lab independent service identities and a translated custom rule."""
+        self.application_policy()
+        self.services[2]["specs"] = [{"protocol": "tcp", "port_range": "8080,8443"}]
+        self.lab_services = [
+            {**row, "org_id": LAB, "id": str(UUID(int=300 + index))} for index, row in enumerate(self.services[:3])
+        ]
+        self.lab_services[2]["addresses"] = ["172.20.1.64/26"]
+        self.derived_services = {
+            WEST: [{**row, "site_id": WEST} for row in self.services[:3]],
+            EAST: [{**row, "site_id": EAST} for row in self.lab_services],
+        }
+
     def _sites(self) -> dict[str, object]:
         """Return site data for only the two selected organizations."""
         return {
@@ -234,6 +247,11 @@ class CampusTransport:
     def read(self, uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
         """Refuse any path outside the selected MSP and both sites."""
         self.paths.append(uri)
+        if uri.endswith("/services/derived"):
+            site = uri.split("/")[4]
+            assert site in (WEST, EAST) and query == {"resolve": "True"}
+            data = self.derived_services[site]
+            return SimpleNamespace(status_code=200, proxy_error=False, headers={}, data=data, next=None)
         if uri == PROFILES:
             assert query and query["type"] in ("ap", "gateway", "switch")
             self.profile_reads.append(query["type"])

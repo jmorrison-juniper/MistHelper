@@ -8,6 +8,7 @@ from collections.abc import Callable
 from mistapi import APISession
 from mistapi.api.v1.orgs import networks as network_api
 from mistapi.api.v1.orgs.services import listOrgServices
+from mistapi.api.v1.sites.services import listSiteServicesDerived
 
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.network import NetworkInventory
 from src.interfaces.campus_clone.discovery.site.derived_templates import DerivedTemplateDiscovery, DerivedTemplatePage
@@ -46,15 +47,29 @@ class NetworkInventoryComposition:
         identifiers = DerivedTemplateDiscovery.validate_response(response, scope.site_id, scope.org_id)
         if not DerivedTemplatePage.has_metadata(response.headers) or len(identifiers) > 1000:
             raise ValueError("The organization service list lacks complete page evidence.")
+        LOGGER.debug("Read %d organization service records.", len(identifiers))
+        return self._index(response.data, names)
+
+    def derived_services(self, scope: SiteScope, names: tuple[str, ...]) -> dict[str, list[dict[str, object]]]:
+        """Check the selected site's resolved services independently of the organization list."""
+        LOGGER.info("Checking derived services for %d gateway references.", len(names))
+        response = listSiteServicesDerived(self._session, scope.site_id, resolve=True)
+        identifiers = DerivedTemplateDiscovery.validate_response(response, scope.site_id, scope.org_id)
+        LOGGER.debug("Read %d derived service records.", len(identifiers))
+        return self._index(response.data, names)
+
+    @staticmethod
+    def _index(rows: list[dict[str, object]], names: tuple[str, ...]) -> dict[str, list[dict[str, object]]]:
+        """Keep spelling collisions visible in both independent inventories."""
         index: dict[str, list[dict[str, object]]] = {TemplateNames.key(name): [] for name in names}
-        for row in response.data:
+        for row in rows:
             name = row.get("name")
             if not isinstance(name, str) or not NetworkReferenceNames.label(name):
                 raise ValueError("An organization service has an invalid name.")
             key = TemplateNames.key(name)
             if key in index:
                 index[key].append(row)
-        LOGGER.debug("Checked %d service names in %d records.", len(index), len(identifiers))
+        LOGGER.debug("Checked %d service names in %d records.", len(index), len(rows))
         return index
 
     def discovery(self, authorize: Callable[[str], None] | None = None) -> NetworkInventory:

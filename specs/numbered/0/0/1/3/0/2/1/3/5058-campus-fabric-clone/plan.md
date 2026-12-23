@@ -235,6 +235,10 @@ Resolve local names for comparison only. A name does not prove external service 
 For T125, validate each custom service rule before the worker releases it. Keep the original strings in the translated comparison.
 For T126, include only the tenants of verified static interface networks in the private router report.
 Use the matching translated fabric parent for each gateway. Build a separate network list for each profile.
+For T128, require components `1,4,5,7` and a separate gateway review with the translated service fingerprint.
+Compare each organization service with its derived record before review, before creation, and after creation.
+Keep both sets of service IDs private. Stop on a changed ID or definition. Never attach the template.
+
 For T127, share the immutable tenant address schema across organization networks, templates, and devices.
 Verify the namespace after network selection. Compare translated device and organization maps before either profile can enter a review.
 Use the existing service fingerprint for the complete match list. Do not change the approval rules.

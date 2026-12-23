@@ -93,6 +93,8 @@ if sys.argv[2:] in (["profiles"], ["dual-profile"]):
     cloud.source_gateways = [{**cloud.gateway, "site_id": WEST}]
 if sys.argv[2:] == ["lost-switch"]:
     cloud.session.mist_post.side_effect = TimeoutError("private")
+if sys.argv[2:] == ["inline"]:
+    cloud.matched_services()
 if sys.argv[2:] == ["applications"]:
     cloud.application_policy()
     cloud.gateway["networks"][0]["tenants"] = {"printers": {"addresses": ["10.0.0.112"]}}
@@ -414,6 +416,30 @@ def test_cli_gateway_services(tmp_path: Path, capsys: pytest.CaptureFixture[str]
     assert "172.20.1.64/26" in output and "10.0.0.64/26" not in output
     assert "Lab service tools: missing." in output and "PRIVATE-MARKER" not in output
     assert "No service or template will change." in output
+
+
+def policy_client(identifier: str, _email: str, directory: Path) -> WorkerClient:
+    """Use the same isolated transport for the selected gateway and both service lists."""
+    command = [sys.executable, "-c", CHILD, str(directory), "inline"]
+    return WorkerClient(identifier, command=command, export_directory=directory)
+
+
+@pytest.mark.parametrize("answer", ["CONFIRM", "confirm", "dry"])
+def test_cli_inline_policy(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: str) -> None:
+    """Review translated service definitions in the real worker without attaching a template."""
+    service = OperatorSessionService(OperatorSessionStore(), policy_client, tmp_path)
+    with (
+        patch.object(CampusConsole, "service", return_value=service),
+        patch("getpass.getpass", side_effect=[workers.GOOD_PASSWORD, ""]),
+        patch("builtins.input", side_effect=selected_prompts("1,4,5,7", dual_stack=False)),
+        patch.object(InputUtils, "_terminal_line", return_value=answer) as terminal,
+    ):
+        assert main(dry_run=answer == "dry") == 0
+    output = capsys.readouterr().out
+    assert "Verified service references only" in output and "PRIVATE-MARKER" not in output
+    assert output.count("172.20.1.64/26") >= 2 and "10.0.0.64/26" not in output
+    assert terminal.call_count == int(answer != "dry")
+    assert ("Created and verified one unattached template" in output) == (answer == "CONFIRM")
 
 
 @pytest.mark.parametrize("answer", ["CONFIRM", "confirm"])

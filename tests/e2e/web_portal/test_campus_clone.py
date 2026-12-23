@@ -3,6 +3,7 @@
 import json
 import re
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from threading import Thread
 from types import SimpleNamespace
@@ -24,6 +25,7 @@ from tests.integration.campus_clone.resources.test_dispatch import (
     build_client,
     dual_profile_client,
     mapping_client,
+    policy_client,
     private_client,
     router_client,
 )
@@ -945,6 +947,84 @@ def check_independent_decision(client: FlaskClient, cloud: staging.Cloud, fields
     else:
         assert b"Canceled" in response.data
         cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "case", ["created", "cancel", "omitted", "foreign", "alias", "missing", "source", "lab", "late"]
+)
+def test_inline_policy_review(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str
+) -> None:
+    """Never infer authority from a comparison or from a matching service name alone."""
+    client, _ = operator_client
+    switch_cloud.matched_services()
+    fields = selected_fields(client)
+    fields["component"] = ["fabric_topology", "networks", "gateway_templates"]
+    if case != "omitted":
+        fields["component"].append("application_policies")
+    page = client.post(PAGE, data=fields)
+    assert page.status_code == 200 and b"campus-selected-site" not in page.data
+    if case == "omitted":
+        assert b"campus-selected-review" not in page.data
+        switch_cloud.session.mist_post.assert_not_called()
+        return
+    assert b"campus-selected-review" in page.data
+    fields.update(switch="selected_review", name="lab-floor")
+    fields["selection_proof"] = re.findall(rb'name="selection_proof" value="([^"]+)"', page.data)[0].decode()
+    check_inline_review(client, switch_cloud, fields, case)
+
+
+def check_inline_review(client: FlaskClient, cloud: staging.Cloud, fields: dict[str, object], case: str) -> None:
+    """Require exact scope and unique matches even after the signed comparison."""
+    lab = cloud.derived_services[staging.EAST]
+    if case == "foreign":
+        lab[0]["site_id"] = staging.WEST
+    if case == "alias":
+        lab.append({**lab[0], "name": "OFFICE", "id": staging.FLOOR})
+    if case == "missing":
+        cloud.derived_services[staging.WEST].pop()
+    review = client.post(PAGE, data=fields)
+    cloud.session.mist_post.assert_not_called()
+    if case in ("foreign", "alias", "missing"):
+        assert review.status_code == 422 and b"campus-switch-apply" not in review.data
+        return
+    assert review.status_code == 200 and b"Verified service references only" in review.data
+    assert b"172.20.1.64/26" in review.data and b"8080,8443" in review.data
+    assert b"10.0.0.64/26" not in review.data and lab[0]["id"].encode() not in review.data
+    assert review.data.index(b"deny") < review.data.index(b"allow")
+    check_inline_submission(client, cloud, review.data, case)
+
+
+def check_inline_submission(client: FlaskClient, cloud: staging.Cloud, review: bytes, case: str) -> None:
+    """Distinguish an identity change before confirmation from drift after the one submission."""
+    fields = form_proofs(client.get(PAGE).data)
+    for key in ("reference", "review_proof"):
+        fields[key] = re.findall(rf'name="{key}" value="([^"]+)"'.encode(), review)[0].decode()
+    if case == "source":
+        cloud.services[0]["id"] = cloud.derived_services[staging.WEST][0]["id"] = staging.USER
+    if case == "lab":
+        cloud.lab_services[1]["id"] = cloud.derived_services[staging.EAST][1]["id"] = staging.USER
+    if case == "late":
+        cloud.session.mist_post.side_effect = lambda uri, body: change_service_after_create(cloud, uri, body)
+    answer = "confirm" if case == "cancel" else "CONFIRM"
+    result = client.post(PAGE, data={**fields, "switch": "apply", "answer": answer})
+    assert result.status_code == 200
+    assert (b"Created and verified one unattached template" in result.data) == (case == "created")
+    if case in ("late", "created"):
+        body = {**staging.EDGE_BODY, "service_policies": cloud.gateway["service_policies"]}
+        cloud.session.mist_post.assert_called_once_with(uri=staging.GATEWAYS, body=body)
+        assert cloud.staging.result(replace(staging.REQUEST, family="gateway")) == (
+            "unknown" if case == "late" else "created"
+        )
+    else:
+        cloud.session.mist_post.assert_not_called()
+
+
+def change_service_after_create(cloud: staging.Cloud, uri: str, body: dict[str, object]) -> object:
+    """Change only the derived service after the template exists."""
+    result = cloud.create(uri, body)
+    cloud.derived_services[staging.EAST][2]["addresses"] = ["172.20.1.128/26"]
+    return result
 
 
 @pytest.mark.parametrize("case", ["translated", "unmapped", "missing", "private", "tenant"])
@@ -2055,6 +2135,32 @@ def test_gateway_profile_browser(page: Page, campus_server: str, review_login: s
     expect(page.get_by_test_id("campus-switch-status")).to_contain_text(f"Profile {last}: Created and verified")
     for suffix in (("1", "2", "3") if combined else ("1", "2")):
         check_browser_profile(page, "lab-edge-" + suffix)
+
+
+@pytest.mark.parametrize("review_login", [policy_client], indirect=True)
+def test_inline_policy_browser(page: Page, campus_server: str, review_login: str) -> None:
+    """Exercise the separate application decision with a real worker login and Chromium."""
+    page.context.add_cookies([{"name": SESSION_COOKIE_NAME, "value": review_login, "url": campus_server}])
+    page.goto(campus_server + PAGE)
+    page.get_by_test_id("campus-switch-start").click()
+    select_sites(page)
+    page.get_by_test_id("campus-devices").click()
+    page.get_by_test_id("campus-device-" + staging.FLOOR).check()
+    page.get_by_test_id("campus-type-gateway").check()
+    for component in ("fabric_topology", "networks", "gateway_templates", "application_policies"):
+        page.get_by_test_id("campus-component-" + component).check()
+    page.get_by_test_id("campus-fabric-pool").fill(staging.POOL.pool)
+    page.get_by_test_id("campus-fabric-protected").fill(staging.POOL.protected)
+    page.get_by_test_id("campus-compare").click()
+    page.get_by_test_id("campus-selected-name").fill("lab-edge")
+    page.get_by_test_id("campus-selected-review").click()
+    review = page.get_by_test_id("campus-switch-review")
+    expect(review).to_contain_text("Verified service references only")
+    expect(review).to_contain_text("172.20.1.64/26")
+    expect(review).not_to_contain_text("10.0.0.64/26")
+    page.get_by_test_id("campus-switch-answer").fill("CONFIRM")
+    page.get_by_test_id("campus-switch-apply").click()
+    expect(page.get_by_test_id("campus-switch-status")).to_contain_text("Created and verified one unattached template")
 
 
 @pytest.mark.parametrize("review_login", [router_client], indirect=True)

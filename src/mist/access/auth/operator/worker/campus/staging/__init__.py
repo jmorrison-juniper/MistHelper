@@ -18,7 +18,7 @@ from src.mist.access.auth.operator.identity.identity import OperatorIdentity
 from src.mist.access.auth.operator.worker.campus.grants import OperatorGrants
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, TemplateRefusal
 from src.mist.access.auth.operator.worker.campus.staging.history import ReservedTemplate, SwitchHistory
-from src.mist.access.auth.operator.worker.campus.staging.inventory import Inventory
+from src.mist.access.auth.operator.worker.campus.staging.inventory import Inventory, PolicyBindings
 from src.mist.access.auth.operator.worker.campus.staging.inventory.generation import BuildResult
 from src.mist.access.auth.operator.worker.campus.staging.inventory.generation.build import BuildInventory, BuildReview
 from src.mist.access.auth.operator.worker.campus.staging.inventory.profile_schema import ProfileReview
@@ -30,6 +30,7 @@ from src.mist.access.auth.operator.worker.campus.staging.inventory.site import S
 from src.mist.access.auth.operator.worker.campus.staging.schema import (
     BuildRequest,
     PairedReview,
+    PolicyRequest,
     ProfileRequest,
     SiteProfileRequest,
     SiteReview,
@@ -526,3 +527,8 @@ class SwitchStaging:
         detail = Record.template(self._inventory.session, request.destination, identifier, switch=switch)
         if json.dumps(Record.settings(detail), sort_keys=True, allow_nan=False) != review.body:
             raise ValueError("The new template settings do not match the review.")
+        if isinstance(request, PolicyRequest):
+            source = self._inventory.source(request)
+            bindings = PolicyBindings.read(self._inventory, request, Record.settings(source.original))
+            if source.snapshot() != pending.source or bindings.records != pending.service_evidence:
+                raise ValueError("The source gateway or its service references changed during creation.")

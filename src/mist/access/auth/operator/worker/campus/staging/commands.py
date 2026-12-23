@@ -18,6 +18,7 @@ from src.mist.access.auth.operator.worker.campus.staging.schema import (
     Allocation,
     BuildRequest,
     PairedReview,
+    PolicyRequest,
     ProfileRequest,
     SiteProfileRequest,
     SiteReview,
@@ -113,9 +114,11 @@ class SwitchCommand:
     def _resource(cls, name: str, args: dict[str, Any]) -> SwitchScope | PairRequest:
         """Keep the common resource and saved result fields separate from build inputs."""
         profiles = {"profile_review": ProfileRequest, "site_profiles_review": SiteProfileRequest}
-        if name not in ("review", "pair_review", "site_review", *profiles, "result"):
+        if name not in ("review", "policy_review", "pair_review", "site_review", *profiles, "result"):
             raise ValueError("Unknown switch command.")
         fields = {"msp", "source", "destination", "name", "family"}
+        if name == "policy_review":
+            fields.update(("service_digest", "gateways"))
         if name in profiles:
             fields.update(("topology", "members"))
         cls.fields(args, fields if name == "result" else fields | {"allocation"})
@@ -136,6 +139,17 @@ class SwitchCommand:
                 allocation,
                 args["topology"],
                 SwitchIds.required(args["members"]),
+                family=args["family"],
+            )
+        if name == "policy_review":
+            return PolicyRequest(
+                args["msp"],
+                source,
+                target,
+                args["name"],
+                allocation,
+                args["service_digest"],
+                SwitchIds.required(args["gateways"]),
                 family=args["family"],
             )
         request = SwitchRequest(args["msp"], source, target, args["name"], allocation, family=args["family"])

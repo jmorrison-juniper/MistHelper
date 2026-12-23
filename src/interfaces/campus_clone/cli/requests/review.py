@@ -16,6 +16,7 @@ from src.interfaces.campus_clone.planning.addressing.placement.preview import (
     PreviewError,
 )
 from src.interfaces.campus_clone.planning.composition import AssignedTemplate, GatewayPairComposition
+from src.interfaces.campus_clone.planning.composition.services import ServiceDependencies, ServiceMatches
 from src.interfaces.campus_clone.planning.composition.templates import TemplateFields, TemplatePlanner, TemplateSubnets
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows
@@ -25,6 +26,8 @@ from src.mist.access.auth.operator.worker.campus.staging.inventory.profile_schem
 from src.mist.access.auth.operator.worker.campus.staging.schema import (
     Allocation,
     PairedReview,
+    PolicyRequest,
+    PolicyReview,
     ProfileRequest,
     SiteProfileRequest,
     SiteReview,
@@ -115,6 +118,30 @@ class SelectedPlan:
         return True
 
 
+@dataclass(frozen=True, slots=True, repr=False, kw_only=True)
+class PolicyPlan(SelectedPlan):
+    """Keep the explicit gateway selection separate from site and paired decisions."""
+
+    gateways: tuple[str, ...]
+
+    @classmethod
+    def select(cls, plan: SelectedPlan, devices: tuple[Device, ...]) -> PolicyPlan:
+        """Bind the source gateways after the operator selects the four policy components."""
+        gateways = tuple(device.identifier for device in devices if device.device_type == "gateway")
+        if not gateways or len(plan.templates) != 1 or plan.templates[0].collection != "gateway_templates":
+            raise PreviewError("Select a gateway and its assigned template.")
+        return cls(plan.scope, plan.pool, plan.preview, plan.templates, plan.evidence, gateways=gateways)
+
+    def request(self, name: str) -> PolicyRequest:
+        """Bind the translated service order to the same address map as the template."""
+        base = SelectedPlan.request(self, name)
+        services = json.loads(self.preview.routing)["templates"]["services"]
+        digest = ServiceMatches.fingerprint({"services": services})
+        return PolicyRequest(
+            base.msp, base.source, base.destination, name, base.allocation, digest, self.gateways, family=base.family
+        )
+
+
 class ReviewFields:
     """Validate the returned labels, exclusions, and translated template settings."""
 
@@ -161,7 +188,10 @@ class ReviewFields:
         """Require each translated address to map back to a reviewed source block."""
         request, text = review.request, review.body
         record = ReviewFields.record(request, text)
-        document = json.dumps({"templates": {request.collection: [record]}}, allow_nan=False)
+        templates = {request.collection: [record]}
+        if isinstance(review, PolicyReview):
+            templates["services"] = [json.loads(text) for text in review.services]
+        document = json.dumps({"templates": templates}, allow_nan=False)
         reverse = GatewayPairComposition(tuple((lab, source) for source, lab in review.prefixes))
         original = reverse.preview(document)
         if request.allocation.sources == "auto":
@@ -240,7 +270,8 @@ class SwitchDisplay:
     @staticmethod
     def verify_template(request: SwitchRequest, raw: object) -> SwitchReview:
         """Do not trust supplied address pairs, source identifiers, or translated addresses."""
-        data = SwitchCommand.fields(raw, {field.name for field in fields(SwitchReview)})
+        schema = PolicyReview if isinstance(request, PolicyRequest) else SwitchReview
+        data = SwitchCommand.fields(raw, {field.name for field in fields(schema)})
         if json.dumps(data["request"], sort_keys=True, allow_nan=False) != json.dumps(asdict(request), sort_keys=True):
             raise ValueError("The template scope changed.")
         origin = SwitchCommand.fields(data["source_template"], {"identity", "usage", "derived_only"})
@@ -254,7 +285,7 @@ class SwitchDisplay:
         body = data["body"]
         if not isinstance(body, str):
             raise ValueError("Missing template settings.")
-        return SwitchReview(
+        common = (
             request,
             ReviewFields.pair(data["source"]),
             ReviewFields.pair(data["destination"]),
@@ -263,6 +294,22 @@ class SwitchDisplay:
             body,
             tuple(exclusions),
         )
+        if isinstance(request, PolicyRequest):
+            return PolicyReview(*common, SwitchDisplay._services(request, body, data["services"]))
+        return SwitchReview(*common)
+
+    @staticmethod
+    def _services(request: PolicyRequest, body: str, raw: object) -> tuple[str, ...]:
+        """Verify the exact translated dependencies before either client displays the review."""
+        if not isinstance(raw, list) or not 1 <= len(raw) <= 256 or not all(isinstance(text, str) for text in raw):
+            raise ValueError("Missing translated service settings.")
+        records = [json.loads(text) for text in raw]
+        if ServiceMatches.fingerprint({"services": records}) != request.service_digest:
+            raise ValueError("The translated service proposal changed.")
+        checked = ServiceDependencies.checked(ReviewFields.record(request, body), records)
+        if checked != tuple(raw):
+            raise ValueError("The service settings are not canonical.")
+        return checked
 
     def _scope_lines(self) -> tuple[str, ...]:
         """Show both owners and each proposed body before the single decision."""
@@ -323,6 +370,14 @@ class SwitchDisplay:
     def settings(self) -> tuple[str, ...]:
         """Share the site settings with a larger decision without duplicating its warning."""
         lines = self._scope_lines()
+        if isinstance(self.review, PolicyReview):
+            return (
+                *lines,
+                "Verified service references only. No service will change. The inline policies remain inactive.",
+                "The checks do not verify service groups or user tenants. Do not attach this template without review.",
+                "Translated source service definitions:",
+                *self.review.services,
+            )
         if self.gateway_blocked:
             lines = (self.BLOCKED_GATEWAY, *lines)
         if self.gateway is None:

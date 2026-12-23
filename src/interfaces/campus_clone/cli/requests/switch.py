@@ -12,6 +12,7 @@ from src.interfaces.campus_clone.cli.requests.device_selection import DeviceMap
 from src.interfaces.campus_clone.cli.requests.directory import Choices, DirectoryPage
 from src.interfaces.campus_clone.cli.requests.review import (
     BuildDisplay,
+    PolicyPlan,
     ProfileDisplay,
     ProfilePlan,
     SelectedPlan,
@@ -50,7 +51,12 @@ from src.mist.access.auth.operator.worker.campus.staging.commands import Decisio
 from src.mist.access.auth.operator.worker.campus.staging.inventory.generation import BuildResult
 from src.mist.access.auth.operator.worker.campus.staging.inventory.generation.report import BuildReport
 from src.mist.access.auth.operator.worker.campus.staging.inventory.profile_schema import ProfileDevices
-from src.mist.access.auth.operator.worker.campus.staging.schema import BuildRequest, SwitchRequest, SwitchScope
+from src.mist.access.auth.operator.worker.campus.staging.schema import (
+    BuildRequest,
+    PolicyRequest,
+    SwitchRequest,
+    SwitchScope,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -602,10 +608,12 @@ class SwitchFlow:
                 return lines, plan
             reason = "For review, select matching source device types and a standalone gateway if applicable."
             return (*lines, reason), None
-        report = self._service_lines(plan.scope, plan.preview.routing)
-        switch = None
-        if complete and supported and "application_policies" in selection.choices.components:
-            switch = plan.independent_switch()
+        services = self._service_report(plan.scope, plan.preview.routing)
+        eligible = complete and supported and "application_policies" in selection.choices.components
+        if eligible and services.permits_review(selection.choices.components):
+            return (*lines, *services.lines(review=True)), PolicyPlan.select(plan, selection.selected)
+        report = services.lines()
+        switch = plan.independent_switch() if eligible else None
         if switch is None:
             return (*lines, *report, "No service or template will change."), None
         LOGGER.info("Offering a separate switch review. The gateway service dependencies remain unresolved.")
@@ -633,7 +641,7 @@ class SwitchFlow:
             LOGGER.error("Cannot verify the selected gateway routing settings.")
         raise PreviewError("Check both gateway router IDs, LAN peers, static routes, policies, and address ranges.")
 
-    def _service_lines(self, scope: CampusScope, routing: str) -> tuple[str, ...]:
+    def _service_report(self, scope: CampusScope, routing: str) -> LabServices:
         """Compare only dependencies of the translated gateway, never the raw source subnet."""
         site = scope.destination
         matches = ServiceMatches.proposed(routing)
@@ -641,7 +649,7 @@ class SwitchFlow:
         message: dict[str, object] = {"op": "campus", "name": "service_check", "args": args}
         try:
             CampusRequest.parse(message)
-            return LabServices.parse(self._send(message), site, matches).lines()
+            return LabServices.parse(self._send(message), site, matches)
         except PreviewError:
             raise
         except (ValueError, TypeError, RecursionError):
@@ -846,21 +854,24 @@ class SwitchFlow:
         return DirectoryPage(selected, tuple(self.choices(msp_id=msp, org_id=item.scope_id) for item in selected))
 
     @staticmethod
-    def _operation(scope: SwitchScope, paired: bool) -> str:
+    def _operation(scope: SwitchScope, paired: bool, new_site: bool) -> str:
         """A paired request must supply a complete switch allocation, not a result scope."""
         if paired:
             if not isinstance(scope, SwitchRequest) or scope.family != "switch":
                 raise PreviewError("Use the switch request for a paired review.")
-            return "pair_review"
+            return "site_review" if new_site else "pair_review"
+        if isinstance(scope, PolicyRequest):
+            return "policy_review"
         return "review" if isinstance(scope, SwitchRequest) else "result"
 
     def inspect(self, scope: SwitchScope, *, paired: bool = False, new_site: bool = False) -> SwitchDisplay | str:
         """Only a complete allocation can request a new review. A result never authorizes a submission."""
         paired = paired or new_site
-        operation = self._operation(scope, paired)
-        if new_site:
-            operation = "site_review"
-        reply = self._send({"op": "campus_switch", "name": operation, "args": asdict(scope)})
+        operation = self._operation(scope, paired, new_site)
+        args = asdict(scope)
+        if isinstance(scope, PolicyRequest):
+            args["gateways"] = list(scope.gateways)  # The parent validates the array before JSON serialization.
+        reply = self._send({"op": "campus_switch", "name": operation, "args": args})
         if scope.family == "build":
             return SwitchOutcome.build("result", reply).text
         if not isinstance(scope, SwitchRequest):
@@ -889,7 +900,7 @@ class SwitchFlow:
         if scope.family == "gateway":
             raise PreviewError(
                 "Cannot verify the gateway review. Check the MSP grant, standalone template assignment, and lab name. "
-                "Check the pool, subnets, and routing references. External services are preview only."
+                "Check the pool, subnets, and routing references. For service references, use devices and 1,4,5,7."
             )
         raise PreviewError("Cannot verify the switch review. Start a new review.")
 

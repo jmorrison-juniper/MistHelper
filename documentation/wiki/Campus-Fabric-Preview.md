@@ -183,7 +183,15 @@ Check the order of custom service protocols and ports. A different port or rule 
 `matching` means the settings match exactly. `different` means the same name has different settings.
 `ambiguous` means a spelling conflict or multiple matches. `missing` means the lab has no matching name.
 The comparison cannot rule out service groups or user tenants with the same names.
-A template that requires services has no creation button, even if all service settings match.
+
+**Store inline policies without activation.** Select a source gateway and only the four components above.
+If each service shows `matching`, enter a new `lab-` name. Select **Review selected gateway template**.
+The worker compares each organization service with its site record. The ID and complete settings must match within each organization.
+Check the rule order, local tenants, translated source addresses, protocols, and ports before you type `CONFIRM`.
+This decision creates only an unattached standalone gateway template. It does not create services, link organization policies, or change traffic.
+Before submission, a changed service ID or definition blocks creation. After submission, a failed check leaves the result unknown.
+Use **Check gateway result** with the same name. A matching template alone does not verify its dependencies.
+Caution: Do not attach the template without an independent policy review. A name conflict can change traffic handling.
 
 For a separate switch review, select a switch and a gateway.
 Select **Fabric topology**, **Networks**, **Switch templates**, **Gateway templates**, and **Application policies**.

@@ -27,6 +27,7 @@ from src.interfaces.campus_clone.domain.plan.source import SourceEvidence
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import LabInputs, LabPreview
 from src.interfaces.campus_clone.planning.composition.names import TemplateNames
+from src.interfaces.campus_clone.planning.composition.services import ServiceDependencies, ServiceMatches
 from src.interfaces.campus_clone.planning.composition.templates import TemplateFields, TemplatePlanner, TemplateSubnets
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields
 from src.mist.access.auth.operator.worker.campus.composition import ScopeReads
@@ -37,6 +38,8 @@ from src.mist.access.auth.operator.worker.campus.staging.schema import (
     BuildRequest,
     LabAssignments,
     LabEvidence,
+    PolicyRequest,
+    PolicyReview,
     ProfileRequest,
     Snapshot,
     SourceSnapshot,
@@ -164,6 +167,65 @@ class SourceTemplate:
 
 
 @dataclass(frozen=True, repr=False)
+class PolicyBindings:
+    """Keep the ID and canonical definition of each referenced service private."""
+
+    records: tuple[tuple[str, str], ...]
+
+    @classmethod
+    def read(cls, inventory: Inventory, request: PolicyRequest, settings: dict[str, object]) -> PolicyBindings:
+        """Require the organization and derived views to agree in both scopes."""
+        names = ServiceDependencies.references(settings)
+        if not names:
+            raise ValueError("The selected gateway has no service dependencies.")
+        LOGGER.info("Checking %d policy references in both organizations and sites.", len(names))
+        services = NetworkInventoryComposition(inventory.session)
+        records = []
+        for scope in (request.source, request.destination):
+            inventory.site(request.msp, scope)
+            inventory.grants.current(admin_msp=request.msp)
+            rows = services.services(scope, names)
+            inventory.grants.current(admin_msp=request.msp)
+            derived = services.derived_services(scope, names)
+            for name, row in zip(names, rows, strict=True):
+                records.append(cls._verified(row, derived[TemplateNames.key(name)]))
+            inventory.site(request.msp, scope)
+            inventory.grants.current(admin_msp=request.msp)
+        LOGGER.debug("Verified %d organization and derived service pairs.", len(records))
+        return cls(tuple(records))
+
+    @staticmethod
+    def _verified(row: dict[str, object], candidates: list[dict[str, object]]) -> tuple[str, str]:
+        """A name match cannot substitute for an exact ID and complete derived definition."""
+        identifier = CampusRequest.identifier(row.get("id"))
+        if len(candidates) != 1 or candidates[0].get("id") != identifier or "site_id" in row:
+            raise ValueError("The organization and derived service identities differ.")
+        settings = Record.settings(row)
+        Record.check_derived(candidates[0], settings, complete=True)
+        return identifier, json.dumps(settings, sort_keys=True, allow_nan=False)
+
+    def translate(
+        self, settings: dict[str, object], request: PolicyRequest, preview: LabPreview
+    ) -> tuple[str, tuple[str, ...]]:
+        """Use only source settings to produce the body. Never submit a service definition."""
+        LOGGER.info("Comparing translated gateway policy references with the lab.")
+        split = len(self.records) // 2
+        services = [json.loads(text) for _, text in self.records[:split]]
+        ServiceDependencies.checked(settings, services)
+        document = {request.collection: [{**settings, "name": request.name}], "services": services}
+        routing = preview.with_routing(json.dumps({"templates": document}, allow_nan=False)).routing
+        result = json.loads(routing)["templates"]
+        body = result[request.collection][0]
+        translated = ServiceDependencies.checked(body, result["services"])
+        if translated != tuple(text for _, text in self.records[split:]):
+            raise ValueError("The translated service does not match the lab.")
+        if request.service_digest != ServiceMatches.fingerprint({"services": result["services"]}):
+            raise ValueError("The reviewed service definitions changed.")
+        LOGGER.debug("Verified %d translated service definitions.", len(translated))
+        return json.dumps(body, sort_keys=True, allow_nan=False), translated
+
+
+@dataclass(frozen=True, repr=False)
 class Inventory:
     """Read the selected MSP and validate both site owners before using their resources."""
 
@@ -287,15 +349,26 @@ class Inventory:
         inputs, peer_prefixes = source.allocation(peer)
         lab = self.lab_evidence(request, assignment)
         preview = LabNetworks.preview(inputs, lab.exclusions)
-        body = self.translate(source.original, request, preview)
+        review, bindings = self._review(source, destination, preview, lab)
         inventory = self.targets(request)
         assignment.require_membership(request.family, inventory)
         lab.require_membership(request.family, inventory)
         TemplateChecks.destination(request.family, request.name, inventory)
-        review = SwitchReview(
-            request, source.source, destination, source.origin(), preview.prefixes, body, lab.exclusions
-        )
-        return Snapshot(review, source.snapshot(), inventory, assignment, lab, peer_prefixes)
+        return Snapshot(review, source.snapshot(), inventory, assignment, lab, peer_prefixes, bindings.records)
+
+    def _review(
+        self, source: SourceTemplate, destination: tuple[str, str], preview: LabPreview, lab: LabEvidence
+    ) -> tuple[SwitchReview, PolicyBindings]:
+        """Only the separate selected application decision can include external dependencies."""
+        request = source.request
+        common = (request, source.source, destination, source.origin(), preview.prefixes)
+        if isinstance(request, PolicyRequest):
+            settings = Record.settings(source.original)
+            bindings = PolicyBindings.read(self, request, settings)
+            body, services = bindings.translate(settings, request, preview)
+            return PolicyReview(*common, body, lab.exclusions, services), bindings
+        body = self.translate(source.original, request, preview)
+        return SwitchReview(*common, body, lab.exclusions), PolicyBindings(())
 
     def _review_target(
         self, request: SwitchRequest, require_free: Callable[[SwitchRequest], None]
@@ -324,6 +397,8 @@ class Inventory:
             verified[command.name] = read(command)
             if SourceEvidence.fingerprint(verified[command.name]) != expected:
                 raise ValueError("The source comparison changed.")
+        if isinstance(request, PolicyRequest):
+            request.check_devices(verified["devices"].get("rows"))
         pair = evidence.router_plan
         if pair is not None:
             routers = CampusRequest("router_plan", (*scope, pair.first, pair.second))

@@ -141,6 +141,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T125 [US3] Preserve custom service protocol and port matches in both comparisons. Test malformed settings, ordered rules, changed lab ports, and privacy. (#5645)
 - [X] T126 [US3] Translate local static interface tenants separately for each gateway profile. Check both clients, both families, evidence changes, and independent verification. (#5648)
 - [X] T127 [US3] Preserve immutable organization network tenant evidence. Verify translation, lab privacy, drift, and agreement with each device profile. (#5649)
+- [X] T128 [US2] Check organization and derived service identities. Preserve ordered inline policies in a separate unattached gateway review. Test both interfaces, drift, rejection, and recovery. (#5656)
 - [X] T029 [US3] Report supported reference-design deviations without changing the source design in `src/interfaces/campus_clone/planning/`. Compare the explicit local AS, group hold time, and BFD multiplier for two IPv4 eBGP groups. Report absent evidence separately.
 
 ## Phase 6: User Story 4 - Inspect progress and results
