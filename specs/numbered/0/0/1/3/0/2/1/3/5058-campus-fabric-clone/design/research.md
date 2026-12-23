@@ -1,5 +1,13 @@
 # Research: Campus Fabric Clone
 
+## Inline application options
+
+The Mist OpenAPI `service` schema associates `app_subcategories` with `app_categories`.
+The `service_policy` schema uses `local_routing` for access within the same VRF.
+The `service_policy_appqoe` schema defines `enabled` as a Boolean with a default of false.
+Do not insert that default. A missing field and an explicit false value give different evidence.
+These options need no additional organization identifier. A linked organization policy still needs separate verification.
+
 ## Paired policy storage
 
 Two independent decisions can allocate different lab ranges when the switch adds a source prefix.

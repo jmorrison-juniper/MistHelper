@@ -7,6 +7,7 @@ import json
 import logging
 import re
 from collections.abc import Callable
+from copy import deepcopy
 from dataclasses import dataclass
 from ipaddress import IPv4Address, IPv6Address
 from itertools import pairwise
@@ -225,6 +226,9 @@ class ApplicationServices:
         if mode == "custom" and "specs" in record:
             ApplicationServices.ProtocolRules.check(record["specs"])
             required.add("specs")
+        if mode == "app_categories" and "app_subcategories" in record:
+            NamedRecords.names(record["app_subcategories"])
+            required.add("app_subcategories")
         if set(record) != required:
             raise ValueError("Unsupported application service settings.")
         values = record[field]
@@ -247,11 +251,20 @@ class ApplicationServices:
         field, values = cls.validate(record)
         if field == "addresses":
             values = [GatewayPolicyPlanner.translate(item, subnet) for item in values]
-        result = {**record, field: values}
-        rules = record.get("specs")
-        if isinstance(rules, list):
-            result["specs"] = [rule.copy() for rule in rules]  # Keep the comparison independent of the input.
-        return result
+        return deepcopy({**record, field: values})  # Isolate all ordered matches from later inventory changes.
+
+    @staticmethod
+    def _rule_options(policy: dict[str, object]) -> None:
+        """Accept explicit choices without inferring defaults or copying organization references."""
+        required = {"name", "action", "services", "tenants"}
+        if set(policy) - {"local_routing", "appqoe"} != required or policy["action"] not in ("allow", "deny"):
+            raise ValueError("Unsupported service policy settings.")
+        if "local_routing" in policy and not isinstance(policy["local_routing"], bool):
+            raise ValueError("Check the local routing flag in the service policy.")
+        if "appqoe" in policy:
+            quality = policy["appqoe"]
+            if not isinstance(quality, dict) or set(quality) != {"enabled"} or not isinstance(quality["enabled"], bool):
+                raise ValueError("Check the application QoE flag in the service policy.")
 
     @staticmethod
     def policies(records: object, services: set[str], networks: set[str]) -> list[dict[str, object]]:
@@ -259,14 +272,13 @@ class ApplicationServices:
         LOGGER.info("Checking service policy references against supplied services and networks.")
         policies = NamedRecords.index(records)
         for policy in policies.values():
-            if set(policy) != {"name", "action", "services", "tenants"} or policy["action"] not in ("allow", "deny"):
-                raise ValueError("Unsupported service policy settings.")
+            ApplicationServices._rule_options(policy)
             if not services.issuperset(NamedRecords.names(policy["services"])):
                 raise TemplateReferenceError("Supply each service that a gateway template policy references.")
             if not networks.issuperset(NamedRecords.names(policy["tenants"])):
                 raise TemplateReferenceError("Supply each policy tenant as a network in the same gateway template.")
         LOGGER.debug("Checked %d service policies in input order.", len(policies))
-        return list(policies.values())
+        return deepcopy(list(policies.values()))
 
 
 class ServiceDependencies:

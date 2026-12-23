@@ -439,6 +439,8 @@ def test_cli_inline_policy(tmp_path: Path, capsys: pytest.CaptureFixture[str], a
         assert main(dry_run=answer == "dry") == 0
     output = capsys.readouterr().out
     assert "Verified service references only" in output and "PRIVATE-MARKER" not in output
+    assert '"app_subcategories": ["Video", "Audio"]' in output
+    assert '"local_routing": false' in output and '"appqoe": {"enabled": true}' in output
     assert output.count("172.20.1.64/26") >= 2 and "10.0.0.64/26" not in output
     assert terminal.call_count == int(answer != "dry")
     if paired:

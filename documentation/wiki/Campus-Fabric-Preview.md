@@ -176,6 +176,9 @@ For example, `10.0.0.9` and `10.0.0.64/26` become `172.20.1.9` and `172.20.1.64/
 The comparison accepts a local network name or a unique tenant name from that network.
 An address change after review stops creation. A change in the returned settings leaves the result unknown.
 It preserves policy order, actions, application names, and categories.
+Check the subcategory order in each category service. A change to that order prevents a match.
+In the gateway rules, `local_routing` controls access within the same VRF. `appqoe.enabled` controls application quality of experience.
+The review distinguishes an explicit false value from an absent option. Neither option activates a policy during creation.
 For example, a custom match of `10.0.0.64/26` becomes `172.20.1.64/26` when `10.0.0.0/24` maps to `172.20.1.0/24`.
 Missing source services, ambiguous source names, unsupported settings, and unmapped ranges stop translation.
 The worker compares each translated service with the lab service list. It does not display lab settings.

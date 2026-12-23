@@ -2163,6 +2163,9 @@ def test_inline_policy_browser(page: Page, campus_server: str, review_login: str
     expect(review).to_contain_text("172.20.1.64/26")
     expect(review).not_to_contain_text("10.0.0.64/26")
     assert re.findall(r'"action": "([^"]+)"', review.inner_text()) == ["deny", "allow"]
+    assert re.findall(r'"local_routing": (true|false)', review.inner_text()) == ["false", "true"]
+    assert re.findall(r'"appqoe": \{"enabled": (true|false)\}', review.inner_text()) == ["true", "false"]
+    expect(review).to_contain_text('"app_subcategories": ["Video", "Audio"]')
     check_policy_creation(page, paired)
 
 

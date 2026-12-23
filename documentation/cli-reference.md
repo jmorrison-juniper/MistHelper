@@ -247,6 +247,9 @@ Use `profile-result` for each numbered name. Use `result`, `gateway-result`, and
 For gateway application policies, select `1,4,5,7` and supply the pool and protected prefixes.
 The preview includes services that the assigned gateway template references, even if you omit component `7`.
 It preserves rule order, explicit allow and deny actions, application names, and application categories.
+Check the order of application subcategories in the service definitions.
+Check each rule for explicit access within the same VRF (`local_routing`) and application quality of experience (`appqoe`).
+The worker keeps explicit false values and does not insert missing options.
 It translates each custom service subnet inside the address map. An unmapped subnet stops the preview.
 The worker requires one complete source service list of up to 1000 entries and at most 256 referenced services.
 The preview does not include unrelated organization policies or services.
@@ -620,6 +623,8 @@ The result excludes the supplied lab lists. If you omit `destination_names`, the
 Warning: Another client can use a proposed name after the check. The preview does not reserve names or write to Mist.
 
 For gateway application policies, supply `services` with `custom` subnets, `apps`, or `app_categories`.
+Only `app_categories` accepts `app_subcategories`, such as `["Video", "Audio"]`. Use one to 256 distinct names.
+An inline rule can include `"local_routing": false` and `"appqoe": {"enabled": true}`. Use Boolean values, not numbers or strings.
 Custom services can include an ordered `specs` list, such as `[{"protocol":"tcp","port_range":"8080,8443"},{"protocol":"udp","port_range":"5000-5010"}]`.
 Use `https`, `tcp`, `udp`, `icmp`, `gre`, `any`, or a protocol number from `:1` through `:254`.
 Only TCP and UDP accept ports. Use distinct ports from 1 through 65535 or inclusive ranges without overlap.
