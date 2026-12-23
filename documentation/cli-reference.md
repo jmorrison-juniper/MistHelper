@@ -85,6 +85,12 @@ The build rejects virtual switch instances and enabled in-band management or pro
 The request excludes ports, member overrides, tenant networks, application policies, and device assignments.
 Mist generates member addresses. The worker compares these addresses with reported source offsets, not with physical cabling.
 
+Check **Direct fabric port roles** for each switch pair. The worker compares explicit EVPN uplinks, downlinks, and aggregate ports by port name.
+It checks the aggregate index, usage name, and ESI-LAG flag. It does not compare inherited settings, cable connections, or profile contents.
+`matching` and `different` describe only these direct roles. `none reported` means both explicit maps lack these roles.
+`unavailable` means a device omitted the map. `unsupported` identifies a map the worker cannot compare, such as a port range.
+The generation result excludes this comparison. If a device changes after review, request a new review.
+
 The worker repeats the checks before and after one lab request with `overwrite=false`.
 The `--dry-run` option discards the review without this request. The `map` command still uses reads only.
 `generated` means the infrastructure comparison matched. `different` means Mist returned different settings or member addresses.

@@ -1961,7 +1961,7 @@ def build_inputs(cloud: Cloud) -> dict[str, object]:
 
 
 @pytest.mark.parametrize(
-    "case", ["success", "wrong", "cancel", "role", "model", "mac", "lab", "expired", "pod-name", "grant"]
+    "case", ["success", "wrong", "cancel", "role", "model", "mac", "lab", "expired", "pod-name", "grant", "port"]
 )
 def test_evpn_build(tmp_path: Path, case: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """Only the unchanged, confirmed infrastructure may reach the destination SDK."""
@@ -1970,6 +1970,8 @@ def test_evpn_build(tmp_path: Path, case: str, monkeypatch: pytest.MonkeyPatch) 
     reply = exchange(commands, "build_review", **build_inputs(cloud))
     assert reply["ok"] is True and reply["reference"].startswith("build-")
     assert [row["device"] for row in reply["build"]["switches"]] == [USER, NEW]
+    assert reply["build"]["port_roles"] == {NEW: "matching", USER: "different"}
+    assert "PRIVATE-PORT" not in json.dumps(reply) and "xe-0/0/41" not in json.dumps(reply)
     assert "02000000" not in json.dumps(reply)
     change_build(cloud, case, monkeypatch)
     args = {"reference": reply["reference"], "answer": "confirm" if case == "wrong" else "CONFIRM"}
@@ -1987,6 +1989,8 @@ def change_build(cloud: Cloud, case: str, monkeypatch: pytest.MonkeyPatch) -> No
     """Change one observed field after review, without changing the submitted identifiers."""
     if case == "role":
         cloud.members[1]["role"] = "core"
+    if case == "port":
+        cloud.devices[EAST][0]["port_config"]["xe-0/0/41"]["usage"] = "evpn_downlink"
     if case == "pod-name":
         cloud.fabric["pod_names"]["1"] = "Changed"
     if case == "grant":
@@ -2119,7 +2123,10 @@ def test_evpn_build_reservation_race(tmp_path: Path) -> None:
         assert sorted(workers.map(claim, [USER, OTHER])) == ["blocked", "reserved"]
 
 
-@pytest.mark.parametrize("case", ["peer", "member", "private", "model", "reference", "pool", "routing", "tenant"])
+@pytest.mark.parametrize(
+    "case",
+    ["peer", "member", "private", "model", "reference", "pool", "routing", "tenant", "missing", "foreign", "text"],
+)
 def test_evpn_build_report_limits(tmp_path: Path, case: str) -> None:
     """A changed review may not expose a private address or authorize a different generation."""
     cloud = Cloud(tmp_path)
@@ -2131,6 +2138,9 @@ def test_evpn_build_report_limits(tmp_path: Path, case: str) -> None:
     assert BuildDisplay.parse(report, reply).reference == reply["reference"]
     data = reply["build"]
     changes = {
+        "missing": lambda: data["port_roles"].pop(USER),
+        "foreign": lambda: data["port_roles"].update({FLOOR: "matching"}),
+        "text": lambda: data["port_roles"].update({USER: "PRIVATE-PORT"}),
         "peer": lambda: data["switches"][0].update(downlinks=[USER]),
         "member": lambda: data["switches"][1].update(device=USER),
         "private": lambda: data["switches"][1].update(mac="020000000012"),

@@ -48,6 +48,10 @@ Leave the device, type, and component checkboxes empty.
 Enter a lab pool and protected prefixes for each address family.
 Map 2 to 100 switches from one complete topology. Enter a new `lab-` name.
 Select **Review EVPN generation**. Check both sites, the switches, the translated pools, and the links.
+Check **Direct fabric port roles** for each switch pair. For example, a direct uplink instead of a downlink gives `different`.
+`matching` compares direct routed and aggregate roles only. It does not prove that cables or inherited settings match.
+`none reported` means both maps lack fabric roles. `unavailable` means a map is absent. `unsupported` includes port ranges and dynamic usage.
+The generation result excludes this comparison. The worker never assigns ports.
 To request a comparison, type `CONFIRM` and select **Generate without storage**.
 This action requests `overwrite=false`. It does not activate EVPN or verify connectivity.
 

@@ -37,8 +37,8 @@ description: "Tasks for the campus fabric clone"
 - [X] T052 [US1] Resolve site EVPN roles for selected switches in the private worker. Compare both sites without exposing MAC addresses. Refuse ambiguous members and changed device evidence.
 - [X] T053 [US1] Protect reported lab site EVPN pools and documented defaults during switch template review. Repeat the checks before and after submission. Test both address families and changed evidence.
 - [X] T054 [US1] Compare organization networks for the selected sites. Show name, VLAN, and prefix conflicts, routing references, unsupported records, and unimplemented component choices in both interfaces.
-- [ ] T014 [US1] Implement source and destination inventory and dependency collection in `src/interfaces/campus_clone/discovery/`.
-- [ ] T015 [US1] Implement read-only plan construction in `src/interfaces/campus_clone/planning/`.
+- [X] T014 [US1] Implement source and destination inventory and dependency collection in `src/interfaces/campus_clone/discovery/`. See `test_scoped_reads.py` for scope, pages, and inheritance.
+- [X] T015 [US1] Implement read-only plan construction in `src/interfaces/campus_clone/planning/`. See `test_source_template_plan` and `test_derived_only_plan` in `test_scoped_reads.py`.
 - [X] T043 [US1] Select two organizations and their sites for the manual preview in `src/interfaces/campus_clone/cli/requests/directory.py` and `web_portal/routes/campus_clone/`. Test fresh membership, expiry, cancellation, and both displays.
 - [X] T016 [US1] Integrate the destructive menu entry in `MistHelper.py` and `src/foundation/support/utils/operation_registry.py`. Preserve `--dry-run` for a review without submission.
 - [X] T017 [US1] Implement protected portal review in `web_portal/routes/campus_clone/` and its private templates. Preserve the destructive gate.
@@ -51,7 +51,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T019 [P] [US2] Test conflicts, concurrent actors, unknown outcomes, and dependency failures in `tests/integration/campus_clone/test_execution.py`.
 - [X] T020 [US2] Implement single-use approval in `src/mist/access/auth/operator/worker/campus/staging/commands.py`. Reject replay, expiry, and changed evidence.
 - [X] T021 [US2] Implement scoped execution and per-action evidence in `src/mist/access/auth/operator/worker/campus/staging/`. Preserve uncertain reservations after restart.
-- [ ] T022 [US2] Implement destination operations in the private worker. Refuse known conflicts, disclose the concurrent write risk, submit once, and verify each result.
+- [X] T022 [US2] Implement destination operations in the private worker. Refuse known conflicts, disclose the concurrent write risk, submit once, and verify each result. See `test_site_profiles`, `test_policy_pair_execution`, and `test_evpn_build_recovery` in `test_switch_staging.py`. T004 still excludes attachment to existing resources.
 - [X] T038 [US2] Test and implement one unattached switch template under `src/mist/access/auth/operator/worker/campus/staging/`. Bind the translated settings to both sites and fresh inventory.
 - [X] T057 [US2] Derive source prefixes from the verified switch template on explicit request. Follow [data-model.md](design/data-model.md) for `Allocation.sources`. Test review, dry run, confirmation, source changes, and malformed mappings.
 - [X] T058 [US2] Stage one standalone gateway template through the private worker. Test LAN BGP, BFD, policies, both lab template families, isolated history, and single submission.
@@ -84,7 +84,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T027 [US3] Implement address planning and conflict checks in `src/interfaces/campus_clone/planning/addressing/`.
 - [X] T055 [US3] Preview one selected site topology with its referenced organization networks. Reuse the address planner and exclude observed lab prefixes. Exercise both clients without a write.
 - [X] T056 [US3] Exclude direct and inherited lab switch subnets from the discovered preview. Test access changes, contradictory records, both address families, and pool exhaustion.
-- [ ] T028 [US3] Implement verified fabric, template, network, routing, and policy transformations in `src/interfaces/campus_clone/planning/`. Follow [data-model.md](design/data-model.md) for `internal_access.enabled` and `templates.device_pairs`.
+- [X] T028 [US3] Implement verified fabric, template, network, routing, and policy transformations in `src/interfaces/campus_clone/planning/`. Follow [data-model.md](design/data-model.md) for `internal_access.enabled` and `templates.device_pairs`. See `test_fabric_mapping.py`, `test_dual_stack_selected_review`, and `test_linked_policy_creation`.
 - [X] T068 [US3] Exclude explicit lab device management subnets from the fabric preview and template reviews. Reject incomplete static settings and repeat the checks before and after creation.
 - [X] T069 [US3] Resolve the assigned gateway policies against source organization services. Follow [data-model.md](design/data-model.md) for `AssignedTemplate.services`. Translate supported custom ranges in the shared map. Test access loss, ambiguous names, failures, order, privacy, and both interfaces.
 - [X] T070 [US3] Compare translated service definitions with current lab services. Report each missing, different, ambiguous, or matching dependency. Reject partial or stale evidence. Never expose lab settings or authorize a write.
@@ -149,6 +149,8 @@ description: "Tasks for the campus fabric clone"
 - [X] T132 [US2] Resolve `service_policy.servicepolicy_id` per [data-model.md](design/data-model.md). Verify both scopes and both interfaces. Preserve the lab link and recovery fingerprint. (#5669)
 - [X] T133 [US3] Compare `service.client_limit_down`, `service.client_limit_up`, `service.service_limit_down`, `service.service_limit_up`, `service.sle_enabled`, `service.ssr_relaxed_tcp_state_enforcement`, and `service.failover_policy` per [data-model.md](design/data-model.md). Verify both interfaces and changed laboratory settings. (#5674)
 
+- [X] T134 [US3] Compare `device_switch.port_config` and validate `build.port_roles` per [data-model.md](design/data-model.md). Verify both reviews, pair order, private data, and late changes. (#5676)
+
 ## Phase 6: User Story 4 - Inspect progress and results
 
 **Independent test**: Interrupt a simulated job and verify that both interfaces show completed and unknown actions.
@@ -166,6 +168,9 @@ description: "Tasks for the campus fabric clone"
 
 - [X] T033 Update `README.md`, relevant `documentation/` pages, generated wiki references, and `changelog.d/` for the supported behavior and limits. (#5668)
 - [ ] T034 Run focused unit, integration, contract, and browser tests and the applicable local gates from `.github/copilot-instructions.md`.
+- [ ] T135 Verify the private MSP login, both inventories, inherited dependencies, and the translated plan against an authorized source and lab. Record only sanitized results. (#5058)
+- [ ] T136 Establish independent proof of new, run-owned lab devices and isolated management connectivity before persistent EVPN or profile deployment. Never modify an existing device. Require a separate approved contract before enabling activation. (#5065)
+- [ ] T137 Verify effective service groups, user tenants, and policy overrides against an authoritative Mist contract before supporting those dependencies. Do not infer equivalence from names. (#5058)
 - [X] T035 Run the Spec Kit consistency analysis against `spec.md`, `plan.md`, and `tasks.md`. Check the field citations and the scope of policy storage. (#5672)
 - [ ] T036 Commit the verified feature, push the branch, and inspect remote CI. Require a reviewed lab target and exact confirmation for each live change.
 - [ ] T130 Require all checks and human approval. After the squash merge, verify the main image revision, deployment health, and public wiki against the merged commit.

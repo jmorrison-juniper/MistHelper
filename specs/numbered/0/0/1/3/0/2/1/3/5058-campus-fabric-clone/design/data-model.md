@@ -215,6 +215,16 @@ Each action contains a new name, `type: switch`, `networks`, and `other_ip_confi
 Key both maps by the exact local network name. Retain the VLAN and the translated subnet for each configured static family.
 Keep the ordered source IDs outside the submitted body. Use a separate reservation for each name.
 
+## Direct fabric port roles
+
+The optional `device_switch.port_config` contains at most 256 direct selectors for this comparison.
+Use literal `ge`, `xe`, or `et` ports with three numeric components. Do not expand ranges or dynamic usage.
+Each component has one to three decimal digits. Usage names have 1 to 128 ASCII letters, digits, underscores, periods, or hyphens.
+An aggregate requires a nonnegative integer index. Reject Boolean indices, non-Boolean flags, and combined aggregate and routed roles.
+Compare routed EVPN usage and explicit aggregates by selector, usage, aggregate index, and ESI-LAG flag.
+The `build.port_roles` map requires one status per selected lab ID: `matching`, `different`, `none reported`, `unavailable`, or `unsupported`.
+Only two explicit maps without fabric roles give `none reported`. An absent field gives `unavailable`. Unsupported evidence takes priority.
+
 ## Inventory device map
 
 `DeviceMap` holds an ordered tuple of source and lab device pairs from a `DeviceSurvey`.

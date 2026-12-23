@@ -293,6 +293,9 @@ The worker must reconstruct the same network set before profile creation. A miss
 The private `router_plan` contains the only accepted device BGP and policy references. Never join policies by name across routers.
 
 `build_review` accepts the MSP, both site scopes, a lab name, pools, protected prefixes, and two ordered switch ID lists.
+Compare direct routed and aggregate roles by pair. Return only the status for each lab ID. Reject missing, extra, or invalid results.
+The status does not cover inherited assignments or cabling. A difference does not prevent a comparison without storage.
+If either device changes after review, refuse generation. Never submit port data.
 Only a single-use `build-` reference and exact `CONFIRM` can authorize generation. The worker sets `overwrite` to Boolean false.
 Do not submit member observations, assignments, template settings, tenant networks, or ports. The operator must see this limit before approval.
 Use `generated` or `different` only after a fresh lab check. Unverified responses and changed inventories leave the reservation uncertain.

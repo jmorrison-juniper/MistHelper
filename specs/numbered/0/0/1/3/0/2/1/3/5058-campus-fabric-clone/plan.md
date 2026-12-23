@@ -254,6 +254,10 @@ For T133, validate service limits, failover choices, and flags in the same servi
 Use the existing translated service evidence, not new template fields. Check both review modes with a changed lab record.
 Reject unknown settings, nonliteral values, and Boolean numbers in integer fields. Preserve missing values.
 
+For T134, project direct port roles from the existing private device reads. Compare each pair in operator order.
+Return one status per lab device ID. Verify the complete set before either interface displays the review.
+Keep the original device fingerprints for late changes. Do not alter the generation request or the saved result.
+
 For T129, require `1,3,4,5,7` for a separate pair with inline policies. Verify the selected switches and gateways.
 Derive the gateway request from the one switch scope. Keep the same service evidence and address map through both submissions.
 Reject a site or profile request. Keep the independent switch option for unresolved lab service matches.
