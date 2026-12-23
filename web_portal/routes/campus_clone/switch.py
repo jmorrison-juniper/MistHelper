@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from flask import current_app, request
 
 from src.interfaces.campus_clone.cli.requests.directory import Choices, DirectoryPage
-from src.interfaces.campus_clone.cli.requests.review import SwitchDisplay
+from src.interfaces.campus_clone.cli.requests.review import ProfileDisplay, SwitchDisplay
 from src.interfaces.campus_clone.cli.requests.switch import CampusService, SwitchFlow
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.portals.licensing_comparison.export.operator_access.operator_routes import OperatorPortalRuntime
@@ -24,7 +24,7 @@ class SwitchPage:
     msp: str = ""
     choices: Choices = ()
     directory: DirectoryPage | None = None
-    review: SwitchDisplay | None = None
+    review: SwitchDisplay | ProfileDisplay | None = None
     result: str = ""
     inventory: InventoryPage | None = None
 
@@ -58,7 +58,7 @@ class SwitchForm:
         """Accept only the listed fields, including exactly one CSRF token and login proof."""
         form = request.form
         step = form["switch"]
-        if step in ("devices", "compare", "selected_review", "selected_site_review"):
+        if step in ("devices", "compare", "selected_review", "selected_site_review", "profile_review"):
             InventoryForm.validate(step)
             return step
         orgs = {"msp", "source_org", "destination_org"}
@@ -75,12 +75,15 @@ class SwitchForm:
             "pair_review": scope | address,
             "site_review": scope | address,
             "site_result": scope,
+            "profile_result": scope,
             "gateway_result": scope,
             "cancel": decision,
             "apply": decision,
         }
         keys = set(form)
-        if step in ("result", "gateway_result", "site_result") and all(form.get(key) == "" for key in address):
+        if step in ("result", "gateway_result", "site_result", "profile_result") and all(
+            form.get(key) == "" for key in address
+        ):
             keys -= address  # A browser submits the empty allocation controls with a result lookup.
         if step not in fields or keys != fields[step] | {"csrf_token", "campus_binding", "switch"}:
             raise ValueError("Invalid switch form.")
@@ -92,9 +95,9 @@ class SwitchForm:
     def submit(cls, flow: SwitchFlow, step: str) -> SwitchPage:
         """Never send a browser-supplied template body or operator identifier to the worker."""
         form = request.form
-        if step in ("devices", "compare", "selected_review", "selected_site_review"):
+        if step in ("devices", "compare", "selected_review", "selected_site_review", "profile_review"):
             page = InventoryForm.submit(flow, step)
-            return SwitchPage(review=page) if isinstance(page, SwitchDisplay) else SwitchPage(inventory=page)
+            return SwitchPage(inventory=page) if isinstance(page, InventoryPage) else SwitchPage(review=page)
         if step == "msps":
             return SwitchPage(choices=flow.choices())
         if step == "organizations":
@@ -113,8 +116,8 @@ class SwitchForm:
         source = SiteScope(form["source_org"], form["source_site"])
         lab = SiteScope(form["destination_org"], form["destination_site"])
         family = "gateway" if step in ("gateway_review", "gateway_result") else "switch"
-        if step == "site_result":
-            family = "site"
+        if step in ("site_result", "profile_result"):
+            family = step.removesuffix("_result")
         scope = SwitchScope(form["msp"], source, lab, form["name"], family=family)
         if step in ("review", "gateway_review", "pair_review", "site_review"):
             inputs = Allocation(form["sources"], form["pool"], form["protected"])

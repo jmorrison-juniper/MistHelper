@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass, fields, replace
 
 from src.foundation.support.utils.input_utils import InputUtils
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import CampusScope
+from src.interfaces.campus_clone.discovery.site.devices.schema.routers import RouterPair
 from src.interfaces.campus_clone.discovery.site.template_references import DirectAssignments
 from src.interfaces.campus_clone.domain.device_selection import Device
 from src.interfaces.campus_clone.domain.plan.source import SourceEvidence
@@ -20,9 +21,11 @@ from src.interfaces.campus_clone.planning.composition.templates import TemplateF
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows
 from src.mist.access.auth.operator.worker.campus.staging.commands import Decision, SwitchCommand
+from src.mist.access.auth.operator.worker.campus.staging.inventory.profile_schema import ProfileReview
 from src.mist.access.auth.operator.worker.campus.staging.schema import (
     Allocation,
     PairedReview,
+    ProfileRequest,
     SiteReview,
     SwitchRequest,
     SwitchReview,
@@ -205,7 +208,8 @@ class SwitchDisplay:
             if envelope["ok"] is not True or envelope["warning"] != warning:
                 raise ValueError("The template review is incomplete.")
             reference = Decision.parse("cancel", {"reference": envelope["reference"]}).reference
-            if reference.startswith("site-") != new_site or reference.startswith("pair-") != (paired and not new_site):
+            prefix = "site-" if new_site else "pair-" if paired else ""
+            if reference[:-64] != prefix:
                 raise ValueError("The review size changed.")
             review = cls._verified(request, envelope["review"])
             gateway = cls._verified(replace(request, family="gateway"), envelope["gateway"]) if paired else None
@@ -374,3 +378,93 @@ class SwitchDisplay:
         if answer != "CONFIRM":
             return {"op": "campus_switch", "name": "cancel", "args": {"reference": reference}}
         return {"op": "campus_switch", "name": "apply", "args": {"reference": reference, "answer": answer}}
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ProfilePlan:
+    """Keep the ordered routing comparison separate from any template decision."""
+
+    scope: CampusScope
+    pool: FabricPool
+    preview: LabPreview
+    evidence: SourceEvidence
+    topology: str
+    members: tuple[str, ...]
+    routers: RouterPair
+    label = "gateway profiles"
+    site_eligible = False
+
+    def request(self, name: str) -> ProfileRequest:
+        """Send evidence and allocation inputs instead of destination settings."""
+        sources = ",".join(source for source, _ in self.preview.prefixes)
+        inputs = Allocation(sources, self.pool.pool, self.pool.protected, self.evidence)
+        site = self.scope
+        return ProfileRequest(
+            site.msp, site.source, site.destination, name, inputs, self.topology, self.members, family="profile"
+        )
+
+    def verify(self, request: ProfileRequest, reply: dict[str, object]) -> ProfileReview:
+        """Reproduce both canonical bodies before exposing any private worker response."""
+        CampusRows.bounded(reply)
+        envelope = SwitchCommand.fields(reply, {"ok", "reference", "profiles", "warning"})
+        if envelope["ok"] is not True or envelope["warning"] != ProfileReview.warning:
+            raise ValueError("Missing profile warning.")
+        value = SwitchCommand.fields(envelope["profiles"], {"request", "source", "destination", "prefixes", "bodies"})
+        source = ReviewFields.pair(value["source"])
+        lab = ReviewFields.pair(value["destination"])
+        actions = ProfileReview.translate(request, self.routers, self.preview)
+        expected = ProfileReview(request, source, lab, self.preview.prefixes, actions)
+        if json.dumps(value, sort_keys=True, allow_nan=False) != json.dumps(expected.public(), sort_keys=True):
+            raise ValueError("The gateway profile comparison changed.")
+        return expected
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ProfileDisplay:
+    """Present both unattached profiles with the one decision that can create them."""
+
+    reference: str
+    review: ProfileReview
+
+    def lines(self) -> tuple[str, ...]:
+        """Pair each new name with its source device before the operator confirms."""
+        review = self.review
+        scope = review.request
+        inputs = scope.allocation
+        lines = [
+            f"MSP: {scope.msp}",
+            f"Source: {review.source[0]} ({scope.source.org_id}) / {review.source[1]} ({scope.source.site_id})",
+            f"Lab: {review.destination[0]} ({scope.destination.org_id}) / "
+            f"{review.destination[1]} ({scope.destination.site_id})",
+            f"Source topology: {scope.topology}. Lab pool: {inputs.pool}. Operator protections: {inputs.protected}.",
+            *(f"Prefix: {source} -> {target}" for source, target in review.prefixes),
+        ]
+        evidence = inputs.evidence
+        if not evidence or not evidence.router_plan:
+            raise PreviewError("Repeat the two-gateway comparison.")
+        pair = evidence.router_plan
+        for device, action in zip((pair.first, pair.second), review.actions, strict=True):
+            lines.append(f"Source gateway {device} -> new unattached gateway profile {action.request.name}")
+            lines.append(json.dumps(json.loads(action.body), indent=2))
+        return (*lines, review.warning)
+
+    @staticmethod
+    def progress(operation: str) -> str:
+        """Distinguish cancellation from a pending two-profile decision."""
+        if operation == "cancel":
+            return "Canceling the review without a creation request."
+        return (
+            "Checking both sites and all profile names before each submission. "
+            "An unknown first result stops the second request. Check both saved results before another review."
+        )
+
+    def terminal(self, *, dry_run: bool = False) -> dict[str, object]:
+        """Discard a dry run without reading an answer."""
+        for line in self.lines():
+            print(line.encode("ascii", "backslashreplace").decode("ascii"))
+        if dry_run:
+            print("Dry run. The worker will discard both profiles without a submission.")
+            return SwitchDisplay.decision(self.reference, "")
+        prompt = "Type CONFIRM to create both unattached gateway profiles: "
+        answer = InputUtils.safe_input(prompt, context="campus", exact_terminal=True)
+        return SwitchDisplay.decision(self.reference, answer)

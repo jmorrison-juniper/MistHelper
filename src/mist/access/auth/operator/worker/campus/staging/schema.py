@@ -8,7 +8,7 @@ from typing import ClassVar
 from src.interfaces.campus_clone.discovery.evpn.schemas.records.topology import EvpnTopologyDetail
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import CampusScope
 from src.interfaces.campus_clone.discovery.site.template_references import SiteTemplateReference, SiteTemplateReferences
-from src.interfaces.campus_clone.domain.plan.source import SourceEvidence
+from src.interfaces.campus_clone.domain.plan.source import SourceEvidence, SwitchIds
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -39,16 +39,16 @@ class SwitchScope(CampusScope):
     def __post_init__(self) -> None:
         """Require two different organizations and sites before building any SDK path."""
         CampusScope.__post_init__(self)  # A slotted dataclass replaces its class during decoration.
-        if self.family not in ("switch", "gateway", "site"):
-            raise ValueError("Select a switch, gateway, or site result.")
+        if self.family not in ("switch", "gateway", "site", "profile"):
+            raise ValueError("Select a switch, gateway, site, or profile result.")
         if not isinstance(self.name, str) or not re.fullmatch(r"lab-[A-Za-z0-9][A-Za-z0-9_-]{0,58}", self.name):
             raise ValueError("Use a new lab- template name.")
 
     @property
     def collection(self) -> str:
         """Use the same document section for translation and independent display checks."""
-        if self.family == "site":
-            raise ValueError("A site is not a template collection.")
+        if self.family not in ("switch", "gateway"):
+            raise ValueError("This resource is not a template collection.")
         return "network_templates" if self.family == "switch" else "gateway_templates"
 
 
@@ -61,8 +61,42 @@ class SwitchRequest(SwitchScope):
     def __post_init__(self) -> None:
         """Verify both sites before accepting the allocation for translation."""
         SwitchScope.__post_init__(self)  # A slotted dataclass replaces its class during decoration.
-        if self.family == "site" or not isinstance(self.allocation, Allocation):
+        if self.family not in ("switch", "gateway") or not isinstance(self.allocation, Allocation):
             raise ValueError("Supply the lab address inputs.")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ProfileRequest(SwitchScope):
+    """Require a verified router comparison and room for two separate name suffixes."""
+
+    allocation: Allocation
+    topology: str
+    members: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        """Refuse template requests and incomplete source evidence before any API call."""
+        SwitchScope.__post_init__(self)
+        if self.family != "profile" or len(self.name) > 61 or not isinstance(self.allocation, Allocation):
+            raise ValueError("Use a lab- profile base name with at most 61 characters.")
+        evidence = self.allocation.evidence
+        if evidence is None or evidence.router_plan is None or evidence.switches:
+            raise ValueError("Select both gateways and the routing comparison.")
+        SwitchIds.required([self.topology])
+        if not self.members or SwitchIds.parse(self.members) != self.members:
+            raise ValueError("Supply an immutable switch selection.")
+
+    def targets(self) -> tuple[SwitchScope, SwitchScope]:
+        """Reserve each full profile name independently of sites and templates."""
+        first = SwitchScope(self.msp, self.source, self.destination, self.name + "-1", family="profile")
+        return first, replace(first, name=self.name + "-2")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ProfileAction:
+    """Keep a canonical gateway body and its own reservation together."""
+
+    request: SwitchScope
+    body: str
 
 
 @dataclass(frozen=True, slots=True, repr=False)

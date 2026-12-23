@@ -19,9 +19,15 @@ from src.mist.access.auth.operator.worker.campus.grants import OperatorGrants
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, TemplateRefusal
 from src.mist.access.auth.operator.worker.campus.staging.history import ReservedTemplate, SwitchHistory
 from src.mist.access.auth.operator.worker.campus.staging.inventory import Inventory
+from src.mist.access.auth.operator.worker.campus.staging.inventory.profile_schema import ProfileReview
+from src.mist.access.auth.operator.worker.campus.staging.inventory.profiles import (
+    ProfileInventory,
+    ProfileRun,
+)
 from src.mist.access.auth.operator.worker.campus.staging.inventory.site import SiteDirectory, SiteRun
 from src.mist.access.auth.operator.worker.campus.staging.schema import (
     PairedReview,
+    ProfileRequest,
     SiteReview,
     Snapshot,
     SwitchRequest,
@@ -44,7 +50,7 @@ class SwitchStaging:
         """Never accept a replacement session or a caller-supplied write body."""
         self._inventory = Inventory(session, OperatorGrants(session, operator))
         self._lock = Lock()
-        self._pending: Snapshot | None = None
+        self._pending: Snapshot | ProfileRun | None = None
         self._gateway: Snapshot | None = None
         self._site: SiteRun | None = None
         self._deadline = 0.0
@@ -74,7 +80,7 @@ class SwitchStaging:
         with self._lock, SettingsRequestGuard(self._inventory.session):
             self._authorize_result(request)
             fingerprint = self._history.fingerprint(request)
-            if request.family == "site" or not fingerprint:
+            if request.family in ("site", "profile") or not fingerprint:
                 return "unavailable"
             LOGGER.info("Checking the current lab template for an uncertain submission.")
             try:
@@ -116,6 +122,60 @@ class SwitchStaging:
             self._pending, self._gateway = first, second
             return pair
 
+    def prepare_profiles(self, request: ProfileRequest) -> ProfileReview:
+        """Bind the independent router settings to one fresh decision and deadline."""
+        with self._lock, SettingsRequestGuard(self._inventory.session):
+            self._pending = self._gateway = self._site = None
+            self._deadline = monotonic() + 300
+            for scope in request.targets():
+                self._history.require_free(scope)
+            run = ProfileRun.prepare(ProfileInventory(self._inventory, request))
+            if monotonic() >= self._deadline:
+                raise ValueError("The gateway profile review expired.")
+            self._pending = run
+            return run.comparison[0]
+
+    def apply_profiles(self, review: ProfileReview, answer: object) -> dict[str, str]:
+        """Consume the pair once. Refuse a second request after an uncertain first result."""
+        with self._lock:
+            run = self._pending
+            self._pending = self._gateway = self._site = None
+            results = {"first": "blocked", "second": "skipped"}
+            if not isinstance(run, ProfileRun) or run.comparison[0] is not review or not self._confirmed(answer):
+                return results
+            try:
+                first, second = self._history.begin(*review.actions)
+            except STORE_ERRORS + (ValueError,) as error:
+                LOGGER.error("Cannot record the gateway profile actions: %s.", type(error).__name__)
+                return results
+            results["first"] = self._profile_result(run, first)
+            if results["first"] in ("created", "failed"):
+                try:
+                    self._history.activate(second)
+                except STORE_ERRORS + (ValueError,) as error:
+                    LOGGER.error("Cannot start the second profile: %s.", type(error).__name__)
+                    return results
+                run.review = review.actions[1]
+                results["second"] = self._profile_result(run, second)
+            return results
+
+    def _profile_result(self, run: ProfileRun, attempt: str) -> str:
+        """Repeat both grant and collision checks before each independent submission."""
+        try:
+            with SettingsRequestGuard(self._inventory.session, write=True):
+                transport = self._transport()
+                if monotonic() >= self._deadline:
+                    raise ValueError("The gateway profile review expired.")
+                self._history.require_free(run.review.request)
+                if run.review is run.comparison[0].actions[0]:
+                    self._history.require_free(run.comparison[0].actions[1].request)
+                run.check()
+                self._history.reserve(run.review, attempt)
+                return self._submit(run, transport, attempt)
+        except READ_ERRORS + STORE_ERRORS as error:
+            LOGGER.error("The gateway profile preflight stopped with %s.", type(error).__name__)
+            return "blocked"
+
     def _start(self, request: SwitchRequest) -> None:
         """Keep the age of the first observation as the limit for both actions."""
         self._pending = self._gateway = None
@@ -152,7 +212,7 @@ class SwitchStaging:
             pending = self._pending if self._gateway is None else None
             self._pending = self._gateway = None
             self._site = None
-            if pending is None or pending.review is not review or not self._confirmed(answer):
+            if not isinstance(pending, Snapshot) or pending.review is not review or not self._confirmed(answer):
                 LOGGER.error("The template review or confirmation did not match.")
                 return "blocked"
             try:
@@ -171,7 +231,7 @@ class SwitchStaging:
             if isinstance(pair, SiteReview):
                 blocked["site"] = "skipped"
             try:
-                if first is None or second is None or not self._confirmed(answer):
+                if not isinstance(first, Snapshot) or second is None or not self._confirmed(answer):
                     return blocked
                 if first.review is not pair.switch or second.review is not pair.gateway:
                     return blocked
@@ -276,7 +336,7 @@ class SwitchStaging:
         OrgUpgradeService.check_write_session(session)
         return transport
 
-    def _submit(self, pending: Snapshot | SiteRun, transport: Session, attempt: str) -> str:
+    def _submit(self, pending: Snapshot | SiteRun | ProfileRun, transport: Session, attempt: str) -> str:
         """After the commit, keep uncertainty if a separate read cannot verify the reservation."""
         try:
             if self._history.result(pending.review.request) != "unknown":
@@ -284,7 +344,7 @@ class SwitchStaging:
             if monotonic() >= self._deadline:
                 self._history.finish(attempt, "blocked")
                 return "blocked"
-            result = pending.create(transport) if isinstance(pending, SiteRun) else self._create(pending, transport)
+            result = self._create(pending, transport) if isinstance(pending, Snapshot) else pending.create(transport)
             self._history.finish(attempt, result)
             return result
         except READ_ERRORS + STORE_ERRORS as error:

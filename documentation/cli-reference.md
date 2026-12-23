@@ -127,6 +127,23 @@ The preview uses the fabric map for peers and policy prefixes. It does not merge
 Missing local policies, unknown network references, and addresses outside the map stop the routing preview.
 The separate MX example comparison does not change settings. The worker never writes to either gateway.
 
+**Create two unattached gateway profiles.** Use an MSP administrator login and select `devices`.
+Select at least one switch on one topology and exactly two gateways. Select only `1,5,6,8`.
+Supply one pool and protected prefixes per address family. To finish after the report, enter `-`.
+Otherwise, enter a `lab-` base name of at most 61 characters.
+The worker adds `-1` and `-2` in the displayed gateway order.
+Check both source IDs, the lab, the address map, and both profiles before you type `CONFIRM`.
+With `--dry-run`, the worker discards the review without a submission.
+
+The worker checks AP, switch, and gateway names before each submission. Each list must fit one page of 1,000 profiles.
+The gateway page must have space for both profiles. Each profile keeps its own policies and translated Layer 3 network dependencies.
+The worker does not create organization networks, copy access rules, assign devices, or verify active routing.
+
+Warning: Another client can create a conflict after the last check. A successful profile remains if the other action fails.
+After a definite first rejection, the worker can still create the second profile.
+An uncertain first result stops the second submission. Do not retry an uncertain submission.
+For each saved result, select `profile-result` with the original scopes and the full name, such as `lab-edge-2`.
+
 For gateway application policies, select `1,4,5,7` and supply the pool and protected prefixes.
 The preview includes services that the assigned gateway template references, even if you omit component `7`.
 It preserves rule order, explicit allow and deny actions, application names, and application categories.

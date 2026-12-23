@@ -7,7 +7,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from src.mist.access.auth.operator.worker.campus.staging.schema import SiteReview, SwitchReview, SwitchScope
+from src.mist.access.auth.operator.worker.campus.staging.schema import (
+    ProfileAction,
+    SiteReview,
+    SwitchReview,
+    SwitchScope,
+)
 from src.mist.access.auth.operator.worker.campus.staging.storage import ResultStorage
 
 LOGGER = logging.getLogger(__name__)
@@ -44,7 +49,7 @@ class SwitchHistory:
         if record is not None:
             raise ReservedTemplate("Check the destination for a previous or uncertain creation before another review.")
 
-    def begin(self, *reviews: SwitchReview | SiteReview) -> tuple[str, ...]:
+    def begin(self, *reviews: SwitchReview | SiteReview | ProfileAction) -> tuple[str, ...]:
         """Record every confirmed action before a failed check or interruption can hide it."""
         attempts = tuple(str(uuid4()) for _ in reviews)
         LOGGER.info("Recording %d confirmed campus actions.", len(reviews))
@@ -71,11 +76,11 @@ class SwitchHistory:
         if saved != attempt:
             raise ValueError("Cannot verify the deferred campus action.")
 
-    def reserve(self, review: SwitchReview | SiteReview, attempt: str) -> None:
+    def reserve(self, review: SwitchReview | SiteReview | ProfileAction, attempt: str) -> None:
         """Persist uncertainty first so an interruption cannot permit an automatic retry."""
         request = review.request
         resource, owner = self._keys(request)
-        LOGGER.info("Reserving one %s template submission.", request.family)
+        LOGGER.info("Reserving one %s submission.", request.family)
         fingerprint = hashlib.sha256(review.body.encode()).hexdigest()
         saved = self._storage.execute(
             "UPDATE attempts SET status = 'unknown', changed = ? "
@@ -86,7 +91,7 @@ class SwitchHistory:
         )
         if saved != attempt:
             raise ValueError("Cannot verify the template reservation.")
-        LOGGER.debug("Recorded one %s template reservation.", request.family)
+        LOGGER.debug("Recorded one %s reservation.", request.family)
 
     def finish(self, attempt: str, status: str) -> None:
         """Keep an uncertain record unless the worker verifies a final result."""

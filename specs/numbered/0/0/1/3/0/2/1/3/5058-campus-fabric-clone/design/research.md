@@ -214,6 +214,14 @@ The site derived endpoints do not establish precedence between records.
 Require one record and compare its complete settings with the organization detail when no direct assignment exists.
 This verifies a template copy, not the effective configuration of a device.
 
+## Gateway device profiles
+
+Gateway matching rules cannot carry separate router IDs or BGP policies. The Mist gateway profile schema supports both.
+The SDK defaults to AP profiles. Request AP, switch, and gateway lists separately before each creation.
+The device and profile schemas share the BGP, interface, network, and routing policy fields.
+Use only translated Layer 3 network fields for local routing dependencies. This does not copy organization access controls.
+Profile assignment requires a different operation. Do not call it.
+
 ## New site associations
 
 The Mist `createOrgSite` request permits `name`, `networktemplate_id`, and `gatewaytemplate_id` together.

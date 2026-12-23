@@ -335,6 +335,8 @@ def test_cli_gateway_services(tmp_path: Path, capsys: pytest.CaptureFixture[str]
     hosts = [entry["host"] for entry in OperatorCloudCatalog.choices()]
     login = [str(hosts.index(workers.PINNED_CLOUD_HOST) + 1), "operator@example.invalid"]
     choices = ["devices", "1", "1", "2", "1", "1", "1,type:gateway", components, "172.20.0.0/21", "172.20.0.0/24"]
+    if mode == "routers":
+        choices.append("-")  # Keep the read-only exit independent of profile creation.
     with (
         patch.object(CampusConsole, "service", return_value=service),
         patch("getpass.getpass", side_effect=[workers.GOOD_PASSWORD, ""]),
@@ -524,6 +526,34 @@ def test_cli_selected_review(
     else:
         terminal.assert_called_once()
         assert "Switch: Created and verified" in output and "Gateway: Created and verified" in output
+
+
+def router_client(identifier: str, _email: str, directory: Path) -> WorkerClient:
+    """Keep the two explicit gateway projections in the real worker."""
+    command = [sys.executable, "-c", CHILD, str(directory), "routers"]
+    return WorkerClient(identifier, command=command, export_directory=directory)
+
+
+@pytest.mark.parametrize("answer", ["CONFIRM", "confirm", "dry-run"])
+def test_cli_profiles(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: str) -> None:
+    """Recover the second router from a different login without an assignment request."""
+    service = OperatorSessionService(OperatorSessionStore(), router_client, tmp_path)
+    prompts = selected_prompts("1,5,6,8", dual_stack=False)
+    prompts[-3] = "172.20.0.0/21"
+    lookup = [*prompts[:2], "profile-result", "1", "1", "2", "1", "1", "lab-floor-2"]
+    with (
+        patch.object(CampusConsole, "service", return_value=service),
+        patch("getpass.getpass", side_effect=[workers.GOOD_PASSWORD, ""] * 2),
+        patch("builtins.input", side_effect=[*prompts, *lookup]),
+        patch.object(InputUtils, "_terminal_line", return_value=answer) as terminal,
+    ):
+        assert main(dry_run=answer == "dry-run") == 0
+        assert main() == 0
+    output = capsys.readouterr().out
+    assert terminal.call_count == int(answer != "dry-run")
+    assert "lab-floor-1" in output and "Saved profile result for lab-floor-2" in output
+    assert ("Created and verified" in output) == (answer == "CONFIRM")
+    assert "172.20.4.12/26" in output and "PRIVATE-DEVICE" not in output
 
 
 def test_cli_selected_site(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

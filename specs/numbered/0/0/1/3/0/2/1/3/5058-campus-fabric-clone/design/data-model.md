@@ -332,6 +332,12 @@ The private worker retains immutable organization topology details beside the la
 Each detail identifies its scope. The comparison receives a separate set of organization prefixes without names or members.
 The operator must still protect unreported routes and other sites.
 
+## Gateway profile pair
+
+Bind the base name, source topology, ordered gateway evidence, address inputs, and two sites to the login.
+Append `-1` and `-2` to the base name. Keep the two policy dictionaries separate even when their keys match.
+Use each complete name in the profile reservation namespace. Store only the fingerprint of each body and its private result.
+
 ## New lab site
 
 `SelectedPlan.site_eligible` requires an ordered switch and gateway pair without unresolved services.

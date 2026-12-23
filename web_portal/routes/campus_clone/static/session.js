@@ -20,6 +20,8 @@
       case "devices": return "Reading both device inventories.";
       case "compare": return "Checking both inventories and comparing the selected components.";
       case "selected_site_review": return "Repeating the comparison and checking the new site and both templates.";
+      case "profile_review": return "Checking both source routers, lab addresses, and all three profile lists.";
+      case "profile_result": return "Reading the saved gateway profile result without a submission.";
       case "selected_review": return "Repeating the comparison before the administrator review.";
       case "site_review": return "Checking the new site name and both templates. No creation request yet.";
       case "review":

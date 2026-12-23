@@ -485,14 +485,15 @@ def test_curated_rules_match_the_source_tree() -> None:
     assert set(curated.no_endpoint_reasons) <= menu_ids  # Each reason names a real menu option.
 
 
-def test_private_worker_map_only_creates_templates_and_sites() -> None:
-    """Limit writes to two template collections and a new site."""
+def test_private_worker_map_only_creates_templates_sites_and_profiles() -> None:
+    """Exclude any update, device assignment, or deletion from the operational workflow."""
     page = (REPO_ROOT / "documentation/menu-api/destructive.md").read_text(encoding="utf-8")
     section = page.split("## Menu 310\n", 1)[1].split("\n## ", 1)[0]
     writes = [line for line in section.splitlines() if line.startswith(("| POST", "| PUT", "| DELETE", "| PATCH"))]
-    assert len(writes) == 3 and all(line.startswith("| POST") for line in writes)
-    for method in ("createOrgNetworkTemplate", "createOrgGatewayTemplate", "createOrgSite"):
+    assert len(writes) == 4 and all(line.startswith("| POST") for line in writes)
+    for method in ("createOrgNetworkTemplate", "createOrgGatewayTemplate", "createOrgSite", "createOrgDeviceProfile"):
         assert sum(method in line for line in writes) == 1
+    assert "getOrgDeviceProfile" in section and "listOrgDeviceProfiles" in section
     assert "getOrgGatewayTemplate" in section and "listOrgGatewayTemplates" in section
     assert "listMspOrgs" in section and "listSiteNetworkTemplatesDerived" in section
     assert "listSiteGatewayTemplatesDerived" in section and "listSiteSiteTemplatesDerived" in section

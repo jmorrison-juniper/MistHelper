@@ -341,6 +341,19 @@ Repeat the comparison before review. Reject changes to either template, the serv
 Display the blocked gateway before the switch decision. Require exact `CONFIRM` for the single switch action.
 Do not submit services, policies, or the gateway. Do not convert an existing paired review to a switch review.
 
+### Gateway profiles
+
+`profile_review` accepts the scope, base name, topology, selected switch IDs, and allocation with source evidence.
+It accepts no device settings. Each switch must have a verified role in the selected topology.
+Send the switch IDs as a nonempty array. These IDs do not request switch interface settings.
+Check one complete page of at most 1,000 profiles for each type: AP, switch, and gateway.
+The gateway page must have space for both new profiles.
+Return both bodies and the address map with a `profiles-` reference. Consume it on the first decision.
+Only `CONFIRM` permits `createOrgDeviceProfile`. Verify both the returned record and the independent detail.
+Check the first verified profile again before the second submission. Reject a settings change even if the name and ID match.
+If evidence changes during verification, keep the result unknown. Skip the next submission.
+Check each saved result by its complete profile name. A lookup never submits a request.
+
 ### New lab site
 
 `site_review` uses the switch request and returns both template bodies with a distinct `site-` reference.

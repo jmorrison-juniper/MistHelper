@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass
 from flask import current_app, request
 
 from src.interfaces.campus_clone.cli.requests.component_selection import ComponentSelectionCli
-from src.interfaces.campus_clone.cli.requests.review import SelectedPlan, SwitchDisplay
+from src.interfaces.campus_clone.cli.requests.review import ProfileDisplay, ProfilePlan, SelectedPlan, SwitchDisplay
 from src.interfaces.campus_clone.cli.requests.switch import SwitchFlow
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import (
     CampusScope,
@@ -27,6 +27,7 @@ class ReviewOffer:
     label: str
     proof: str
     site_eligible: bool
+    profiles: bool
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -55,7 +56,7 @@ class InventoryForm:
             if all(form.get(key) == "" for key in empty):
                 fixed.update(empty)
             groups.clear()
-        elif step in ("selected_review", "selected_site_review"):
+        elif step in ("selected_review", "selected_site_review", "profile_review"):
             fixed.update(("inventory_proof", "selection_proof", "name", "fabric_pool", "fabric_protected"))
         else:
             fixed.add("inventory_proof")
@@ -77,7 +78,7 @@ class InventoryForm:
         return hmac.digest(key, data, "sha256").hex()
 
     @classmethod
-    def submit(cls, flow: SwitchFlow, step: str) -> InventoryPage | SwitchDisplay:
+    def submit(cls, flow: SwitchFlow, step: str) -> InventoryPage | SwitchDisplay | ProfileDisplay:
         """Repeat both reads on submission and compare the proof before resolving any type."""
         form = request.form
         source = SiteScope(form["source_org"], form["source_site"])
@@ -110,19 +111,25 @@ class InventoryForm:
 
     @classmethod
     def _review(
-        cls, flow: SwitchFlow, page: InventoryPage, choices: DeviceChoices, plan: SelectedPlan | None
-    ) -> InventoryPage | SwitchDisplay:
+        cls, flow: SwitchFlow, page: InventoryPage, choices: DeviceChoices, plan: SelectedPlan | ProfilePlan | None
+    ) -> InventoryPage | SwitchDisplay | ProfileDisplay:
         """Rebuild the exact signed proposal before requesting a fresh, single-use review."""
         if plan is None:
-            raise PreviewError("No selected template is available for review. Repeat the comparison.")
+            raise PreviewError("No selected settings are available for review. Repeat the comparison.")
         evidence: dict[str, object] = {"choices": asdict(choices), "report": page.report, "plan": asdict(plan)}
         evidence["site_eligible"] = plan.site_eligible
+        profiles = isinstance(plan, ProfilePlan)
+        evidence["profiles"] = profiles
         proof = cls._proof(flow, page.survey, evidence)
         if request.form["switch"] == "compare":
-            offer = ReviewOffer(choices, plan.label, proof, plan.site_eligible)
+            offer = ReviewOffer(choices, plan.label, proof, plan.site_eligible, profiles)
             return InventoryPage(page.survey, page.proof, page.report, offer)
         supplied = request.form["selection_proof"]
         if not supplied.isascii() or not hmac.compare_digest(supplied, proof):
             raise PreviewError("The selection or comparison changed. Repeat the device comparison.")
+        if profiles != (request.form["switch"] == "profile_review"):
+            raise PreviewError("The review type changed. Repeat the comparison.")
+        if isinstance(plan, ProfilePlan):
+            return flow.profile_review(plan, request.form["name"])
         new_site = request.form["switch"] == "selected_site_review"
         return flow.selected_review(plan, request.form["name"], new_site=new_site)

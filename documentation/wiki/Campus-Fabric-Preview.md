@@ -87,7 +87,18 @@ See the [static route rules](../cli-reference.md#campus-static-routes) for the s
 It uses the same map for router IDs, peers, and policy prefixes. It does not merge device settings with template defaults.
 For one external IPv4 LAN group per router, the report compares settings with the Juniper MX example.
 This comparison does not change the proposed settings. It cannot verify active routes or live peer state.
-If a local policy or a reachable network is missing, the preview stops. No device settings enter a creation request.
+If a local policy or a reachable network is missing, the preview stops.
+
+**Create two unattached gateway profiles.** Use an MSP administrator login. Select only the four components above.
+Enter a new `lab-` base name of at most 61 characters. Select **Review two unattached gateway profiles**.
+Check the source gateway for each `-1` and `-2` name. Check both organizations, both sites, and the translated settings.
+Type `CONFIRM` only for the displayed pair. To keep only the report, leave the review without confirmation.
+
+Warning: Another client can create a conflict after each check. One profile can succeed without the other.
+The worker checks all three profile types and verifies each creation separately. It does not assign a profile to a device.
+Each profile contains explicit routing and local Layer 3 network dependencies, not organization access policies.
+To read each saved result, select the same scopes and enter the full profile name, including its suffix.
+Leave the address fields empty. Select **Check profile result**. Do not retry an uncertain submission.
 
 For application policies, select **Gateway templates**, **Application policies**, **Fabric topology**, and **Networks** with a lab pool.
 The preview resolves the service names in the assigned gateway template, even without a separate application selection.
