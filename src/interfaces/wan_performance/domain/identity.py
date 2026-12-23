@@ -165,16 +165,19 @@ class PeerPathIdentity:
 
     @classmethod
     def from_stats_row(cls, row: Mapping[str, object], org_id: str) -> PeerPathIdentity:
-        """Build a full path key from the peer fields returned by organization stats."""
+        """Build a full path key from the fields every returned peer row carries.
+
+        The optional remote site is not part of the key, because the API does not guarantee it.
+        """
         gateway = GatewayIdentity.from_stats_row(row, org_id)  # Validate the gateway fields before the path fields.
-        path_fields = [row.get(name) for name in ("peer_site_id", "peer_port_id", "type")]  # Read the remote path.
+        path_fields = [row.get(name) for name in ("peer_port_id", "type")]  # Read the remote path fields.
         port_name = row.get("port_id")  # Local port that carries this peer path.
         peer_port_id = row.get("peer_port_id")  # Remote port of this peer path.
         peer_mac = row.get("peer_mac")  # Remote router MAC of this peer path.
-        required = (*path_fields, port_name, peer_port_id, peer_mac)  # Every field that the path identity needs.
+        required = (*path_fields, port_name, peer_mac)  # Every field that the path identity needs.
         if any(IdentityValidator.is_missing(value) for value in required):  # Exclude a row with a missing field.
             raise IdentityValidator.IncompleteRowError(  # Mark the row incomplete.
-                "WAN peer path requires peer_site_id, peer_port_id, type, port_id, and peer_mac."
+                "WAN peer path requires peer_port_id, type, port_id, and peer_mac."
             )
         if not all(isinstance(value, str) for value in path_fields):  # Reject malformed remote path values.
             raise ValueError("WAN peer path fields must be strings.")

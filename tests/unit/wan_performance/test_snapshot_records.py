@@ -8,7 +8,7 @@ import pytest
 from src.interfaces.wan_performance.collection.snapshot_records import SnapshotRates, SnapshotRecords, SnapshotStates
 from src.interfaces.wan_performance.domain.identity import CircuitIdentity, IdentityValidator, PeerPathIdentity
 from src.interfaces.wan_performance.domain.measurement import SampleMeasurement
-from src.interfaces.wan_performance.integration.record_codec import RecordCodec
+from src.interfaces.wan_performance.integration.record_codec import RecordCodec, SampleReplayPolicy
 
 
 def snapshot():
@@ -65,9 +65,9 @@ def test_snapshot_samples_keep_raw_scalars_and_full_identity():
 
 
 def incomplete_peer(data):
-    """Return the complete peer row without its remote site, as the live response can omit it."""
+    """Return the complete peer row without its path type, which the path identity requires."""
     row = dict(data["peers"][0])  # Copy the complete row so the source snapshot stays valid.
-    del row["peer_site_id"]  # Remove one required path field to model the incomplete row.
+    del row["type"]  # Remove one required path field to model the incomplete row.
     return row
 
 
@@ -100,10 +100,75 @@ def test_peer_identity_separates_missing_fields_from_a_foreign_organization():
     """Mark a missing peer path field as incomplete, while a row from another organization stays fatal."""
     row = dict(snapshot()["peers"][0])  # Start from the complete peer row in the synthetic snapshot.
     with pytest.raises(IdentityValidator.IncompleteRowError):  # Classify the missing field as an incomplete row.
-        PeerPathIdentity.from_stats_row({**row, "peer_site_id": None}, "org-one")
+        PeerPathIdentity.from_stats_row({**row, "peer_port_id": None}, "org-one")
     with pytest.raises(ValueError, match="organization") as foreign:  # Keep a foreign organization fatal.
         PeerPathIdentity.from_stats_row({**row, "org_id": "org-two"}, "org-one")
     assert not isinstance(foreign.value, IdentityValidator.IncompleteRowError)  # Never hide a tenant mismatch.
+
+
+def test_peer_row_from_the_observed_live_schema_forms_a_path_without_site_id():
+    """Key a VPN peer path from the fields that the live org response returns, without a remote site."""
+    row = {  # Model one row as the org-wide peer search returned it, without peer_site_id.
+        "org_id": "org-one",
+        "site_id": "site-one",
+        "mac": "aabbccddeeff",
+        "port_id": "ge-0/0/0",
+        "peer_mac": "11:22:33:44:55:66",
+        "peer_port_id": "ge-0/0/1",
+        "type": "ipsec",
+        "latency": 10,
+        "mos": 4.2,
+        "up": True,
+        "is_active": True,
+        "uptime": 3600,
+        "last_seen": 1704112440,
+    }
+    snapshot = {  # Wrap the row in a live snapshot with no port rows.
+        "org_id": "org-one",
+        "collected_at_utc": "2024-01-01T12:34:00+00:00",
+        "provenance": "live",
+        "ports": [],
+        "peers": [row],
+    }
+
+    identity = PeerPathIdentity.try_from_stats_row(row, "org-one")  # Form the path from the returned fields.
+    samples = SnapshotRecords.build_samples(snapshot)  # Build samples from the observed row shape.
+
+    assert identity == PeerPathIdentity.from_stats_row(row, "org-one")  # Keep the row instead of excluding it.
+    remote_site_row = {**row, "peer_site_id": "site-two"}  # Add the optional remote site as metadata only.
+    assert identity == PeerPathIdentity.from_stats_row(remote_site_row, "org-one")  # Ignore the site in the key.
+    assert SnapshotRecords.partition_peers(snapshot)[1] == 0  # Count no excluded peer row.
+    assert len(samples) == 1  # Publish the complete peer path as one sample.
+    assert isinstance(samples[0].identity, PeerPathIdentity)  # Keep the sample keyed by the peer path.
+
+
+def test_live_shaped_peer_rows_with_one_key_and_conflicting_metrics_still_fail_closed():
+    """Keep a conflict when two observed-shape rows share one path key and disagree on a metric."""
+    first = {  # One observed-shape peer row with the live path fields.
+        "org_id": "org-one",
+        "site_id": "site-one",
+        "mac": "aabbccddeeff",
+        "port_id": "ge-0/0/0",
+        "peer_mac": "11:22:33:44:55:66",
+        "peer_port_id": "ge-0/0/1",
+        "type": "ipsec",
+        "latency": 10,
+        "up": True,
+        "last_seen": 1704112440,
+    }
+    second = {**first, "latency": 99}  # The same path key and observation time, with a different latency.
+    snapshot = {  # Wrap both rows in one live snapshot with no port rows.
+        "org_id": "org-one",
+        "collected_at_utc": "2024-01-01T12:34:00+00:00",
+        "provenance": "live",
+        "ports": [],
+        "peers": [first, second],
+    }
+
+    with pytest.raises(SampleMeasurement.ConflictError) as conflict:  # Stop before any sample is published.
+        SampleReplayPolicy.unique(SnapshotRecords.build_samples(snapshot))
+
+    assert conflict.value.family == "VPN peer"  # Name the affected family without any identifier.
 
 
 def test_quality_sample_survives_when_no_rate_samples_exist():

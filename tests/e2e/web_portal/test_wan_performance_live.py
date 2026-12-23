@@ -93,7 +93,7 @@ def test_unknown_gateway_returns_not_found(client, live_service):
 
 def test_overview_states_excluded_incomplete_peer_rows(client, live_service):
     """Show the excluded VPN peer count instead of silently dropping the incomplete row."""
-    live_service.store.cached.return_value["peers"].append(  # Add a row without a remote site.
+    live_service.store.cached.return_value["peers"].append(  # Add a row without a path type.
         {
             "org_id": "org-one",
             "site_id": "site-one",
@@ -101,7 +101,6 @@ def test_overview_states_excluded_incomplete_peer_rows(client, live_service):
             "port_id": "ge-0/0/0",
             "peer_mac": "11:22:33:44:55:66",
             "peer_port_id": "ge-0/0/3",
-            "type": "ipsec",
         }
     )
     response = client.get("/wan-performance/live/")  # Render the cached overview without any live call.

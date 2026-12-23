@@ -83,7 +83,7 @@ def test_targeted_lookup_skips_a_row_without_a_complete_path():
     """Match the selected full path even when another returned row lacks its remote site."""
     session, admission = MagicMock(), MagicMock()
     incomplete = deepcopy(SOURCE_ROW)  # Copy the source row before removing a required field.
-    del incomplete["peer_site_id"]  # Model a returned row that cannot form a full path identity.
+    del incomplete["type"]  # Model a returned row that cannot form a full path identity.
     with patch(
         "src.interfaces.wan_performance.collection.peer_insights.searchOrgPeerPathStats",
         return_value=response([incomplete, deepcopy(SOURCE_ROW)], total=2),

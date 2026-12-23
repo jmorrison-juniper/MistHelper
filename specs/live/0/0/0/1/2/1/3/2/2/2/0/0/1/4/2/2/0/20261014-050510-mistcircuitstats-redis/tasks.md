@@ -119,7 +119,8 @@ description: "Implementation tasks for the MistCircuitStats Redis dashboard migr
 
 - [x] T034 [US2] Name the first disabled worker setting in the refresh status, without its value, in `src/interfaces/portals/wan_dashboard/services/worker.py`. Test the reason text, the complete-settings result, and the blueprint status in `tests/unit/wan_dashboard/test_worker.py`. (delivered: `src/interfaces/portals/wan_dashboard/services/worker.py`, `tests/unit/wan_dashboard/test_worker.py`)
 - [x] T035 [US2] Document the four worker settings with off defaults and the T004 gate in `deploy/.env.example`. Leave the interval and lease values unset until the T004 measurement. (delivered: `deploy/.env.example`)
-- [ ] T036 BLOCKED: Enable collection for the authorized local deployment. Requires T004 evidence or an explicit owner exception recorded in this record. This change sets no value. Blocked by T004 and T027.
+- [ ] T036 BLOCKED: Enable collection for the authorized local deployment. Requires T004 evidence or an explicit owner exception recorded in this record. This change sets no value. Blocked by T004 and T027. The VPN peer identity blocker is fixed by T037, so it no longer blocks this task.
+- [x] T037 Key VPN peer paths from the fields that the live organization response returns. The optional remote site is metadata and not part of the key. Conflicting metrics for one key still fail closed under issue #4681 decision D-2. Tracked by #5654. (delivered: `src/interfaces/wan_performance/domain/identity.py`; tests: `tests/unit/wan_performance/test_snapshot_records.py`, `tests/unit/wan_performance/test_peer_insights.py`, `tests/e2e/web_portal/test_wan_performance_live.py`)
 
 ## Dependencies and Execution Order
 
