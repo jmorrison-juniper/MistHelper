@@ -8,7 +8,7 @@ Keep `spec.md`, `plan.md`, `tasks.md`, and `analysis.md` at the feature root. Pl
 
 ## Summary
 
-Add a WAN Performance area to the existing MistHelper web portal. The area has four pages: overview, gateway, WAN port, and VPN peer. It also has a synthetic preview. Live data uses mistapi functions, bounded calls, the configured store, and `misthelper:wan:v1:` Redis keys. PR 4208 holds a draft of this work, but it is DIRTY and fails the five-child rule. This plan keeps main as the base and ports the reviewed parts of PR 4208.
+Add a WAN Performance area to the existing MistHelper web portal. The area has four pages: overview, gateway, WAN port, and VPN peer. Synthetic fixtures stay in automated tests and never appear on operator pages. Live data uses mistapi functions, bounded calls, the configured store, and `misthelper:wan:v1:` Redis keys. PR 4208 holds a draft of this work, but it is DIRTY and fails the five-child rule. This plan keeps main as the base and ports the reviewed parts of PR 4208.
 
 ## Technical Context
 
@@ -90,9 +90,8 @@ src/interfaces/wan_performance/
     admission/           (__init__, request_admission)
     refresh/             (__init__, background_refresh, refresh_store)
     storage/             (__init__, history_repository, sqlite_history, arango_history, record_codec)
-  presentation/          (__init__, live, offline, routes.py, templates)
+  presentation/          (__init__, live, routes.py, templates)
     live/                (__init__, live_routes, inspection)
-    offline/             (__init__, offline_preview)
 ```
 
 ## File-by-File Change Map
@@ -124,9 +123,9 @@ Action values: add, modify, move, or delete. The "Source" column gives the row i
 | add | `src/interfaces/wan_performance/integration/storage/arango_history.py` | ArangoDB adapter behind `DataExporter`. | R133 |
 | add | `src/interfaces/wan_performance/integration/storage/record_codec.py` | Record encoding for stored rows. | R133 |
 | add | `src/interfaces/wan_performance/collection/live_service.py` | Live service that combines snapshot, history, and admission. | R91 |
-| add | `src/interfaces/wan_performance/presentation/routes.py` | Synthetic preview blueprint at `/wan-performance/preview/`. Class-based page handlers. | R93 |
+| add | `src/interfaces/wan_performance/presentation/routes.py` | Blueprint for the live pages only. The synthetic preview blueprint was removed. | R93 |
 | add | `src/interfaces/wan_performance/presentation/live/live_routes.py` | Live blueprint at `/wan-performance/live/`. Class-based page handlers. | R92 |
-| add | `src/interfaces/wan_performance/presentation/offline/offline_preview.py` | Synthetic records with `data_origin` set to `synthetic`. | R94 |
+| move | `tests/unit/wan_performance/offline_preview_fixture.py` | Test-only synthetic fixture records with `data_origin` set to `synthetic`. Moved out of `src/` when the operator preview was removed. | R94 |
 | add | `src/interfaces/wan_performance/presentation/templates/wan_performance/overview.html` | Overview page with stable `data-testid` attributes. | R96 |
 | add | `src/interfaces/wan_performance/presentation/templates/wan_performance/live.html` | Live page template. | R95 |
 | add | `web_portal/static/css/wan_performance.css` | Page styles. | R104 |
@@ -145,7 +144,7 @@ Action values: add, modify, move, or delete. The "Source" column gives the row i
 | add | `tests/unit/wan_performance/integration/test_background_refresh.py` | Worker lease and stop behavior. | R90 |
 | add | `tests/unit/wan_performance/integration/test_history_repository.py` | Natural keys and configured store writes. | R133 |
 | add | `tests/e2e/web_portal/test_wan_performance_live.py` | Live browser journey. | R100 |
-| add | `tests/e2e/web_portal/test_wan_performance_offline.py` | Synthetic browser journey. | R101 |
+| add | `tests/e2e/web_portal/test_wan_performance_no_preview.py` | Negative checks that removed preview paths and synthetic archive controls stay absent. | R101 |
 | keep | `tests/e2e/web_portal/test_wan_dashboard_cache_only.py` | Existing WAN dashboard tests. Must still pass. | R77 |
 | keep | `tests/guardrails/test_src_public_symbol_preservation.py` | Public symbol guard. | R67 |
 | delete | `tests/unit/wan_dashboard/wan_performance/` | Eight main test files moved to `tests/unit/wan_performance/`. Delete only after the moved tests pass. | R78 |

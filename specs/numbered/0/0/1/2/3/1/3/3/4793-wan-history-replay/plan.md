@@ -8,7 +8,7 @@
 
 ## Summary
 
-The SQLite and Arango writers on the candidate branch already accept unchanged replays. This plan closes four gaps. The Arango writer does not verify its commit. A rollback error can hide the original error. One API response can overwrite a conflicting duplicate without a report. No committed test covers repeated API samples through the selected-port path. The plan adds no Mist request and no new module.
+The SQLite and Arango writers on the candidate branch already accept unchanged replays. This plan closes four gaps. The Arango writer does not verify its commit. A rollback error can hide the original error. One API response can overwrite a conflicting duplicate without a report. An existing test covers repeated selected-port samples in `test_gateway_insights.py`. The plan also validates stored sample payload types through the shared replay policy. It adds no Mist request and no new module.
 
 ## Technical Context
 
@@ -50,7 +50,7 @@ The SQLite and Arango writers on the candidate branch already accept unchanged r
 | Data directory | Pass | Tests use `tmp_path`. Product output stays in the existing SQLite file. |
 | Container security | Pass | No container, user, or volume changes. |
 | Zscaler and proxy | Pass | This change runs no local `podman push`. |
-| Testing | Pass | Seven new tests and ten existing tests cover the change. Tasks T001 to T012 name them. |
+| Testing | Pass | Eight new tests and ten existing tests cover the change. Tasks T001 to T014 name them. |
 | Security findings | Pass | No suppression comment is added. |
 | Documentation | Pass | `documentation/wan-performance.md` and `changelog.d/pr-4208.md` change in T013. |
 | Audience standard | Pass | The spec and the record use plain language (RC-13). |
@@ -94,11 +94,11 @@ specs/numbered/0/0/1/2/3/1/3/3/4793-wan-history-replay/
 | Path | Action | Change |
 |------|--------|--------|
 | `src/interfaces/wan_performance/integration/arango_history.py` | Modify | Verify the commit result in `ArangoHistory.upsert` (FR-007). Reuse `ArangoArchive._abort` in the rollback branch (FR-008). |
-| `src/interfaces/wan_performance/integration/record_codec.py` | Modify | Add the source time to the changed-data error text (FR-013). |
+| `src/interfaces/wan_performance/integration/record_codec.py` | Modify | Add the source time to the changed-data error text and validate stored payload types in the shared replay policy (FR-013, FR-002). |
 | `src/interfaces/wan_performance/collection/snapshot_records.py` | Modify | Reject two different values for one metric and timestamp in `SnapshotRates._rate_samples` (FR-009). |
-| `tests/unit/wan_performance/test_history_repository.py` | Modify | Add tests N1, N2, and N3. Return True from the mocked commit in three existing Arango tests (FR-002). |
+| `tests/unit/wan_performance/test_history_repository.py` | Modify | Add tests N1, N2, N3, and the invalid stored-payload regression. Return True from the mocked commit in three existing Arango tests (FR-002). |
 | `tests/unit/wan_performance/test_snapshot_records.py` | Modify | Add tests N4 and N5 (FR-009). |
-| `tests/unit/wan_performance/test_live_service.py` | Modify | Add tests N6 and N7 with real SQLite under `tmp_path` (FR-010, FR-012). |
+| `tests/unit/wan_performance/test_gateway_insights.py` | Verify | Confirm the existing repeated selected-port test stores six API samples once and keeps two poll samples distinct (FR-010, FR-012). |
 | `documentation/wan-performance.md` | Modify | State the rules of FR-004, FR-007, and FR-009 in the raw sample section (lines 437 to 443). Align the Arango commit sentence (line 46) (FR-014). |
 | `changelog.d/pr-4208.md` | Modify | Name the within-response rule in the #4793 sentence (line 19) (FR-014). |
 | `specs/numbered/0/0/1/2/3/1/3/3/4793-wan-history-replay/` | Add | This record. |
@@ -133,24 +133,26 @@ Constitution Principle I requires this table. Each row names an existing violati
 | `record_codec.py` holds five top-level classes, and the limit is five | `record_codec.py` | The module holds the existing codecs. | A new exception class becomes a sixth child. Decision D-6 defers it. | Open a follow-up issue. Move `SampleReplayPolicy` into a nested package. |
 | `ArangoHistory` holds five methods, and the limit is five | `arango_history.py` | The class holds the public history API. | A new method breaks the limit. | Covered by the first remediation action. |
 
+The Radon gate initially reported `ArangoHistory.upsert` at CC 11. Moving stored payload type validation into `SampleReplayPolicy.validate_existing` keeps the method at or below the limit of 10. The line-count debt remains separate.
+
 ## Dependencies
 
 - `python-arango==8.3.7` (RC-28). Its `commit_transaction` returns `bool` (RC-63).
 - The local gate tools in `requirements-dev.txt`, named in `.github/copilot-instructions.md` (RC-16).
-- The candidate branch of PR #4208. Its merge waits for the owner decision in Decision D-8.
+- The candidate branch of PR #4208. The owner approved merge after local and required remote checks pass. The current required pip-audit check fails on Pillow.
 - Issue #4200 stays open until the owner closes the feature scope.
 
 ## Risks and Mitigations
 
 | Risk | Effect | Mitigation |
 |------|--------|------------|
-| The candidate branch conflicts with `main`. GitHub reports `CONFLICTING`, and the branch is 52 commits behind. | The rebase stops, or a large conflict forces a restart. | Rebase first in T-PR. `AGENTS.md` says to abandon a branch when a conflict covers more than 20 lines. Stop and report instead. |
+| PR #4208 cannot merge. GitHub currently reports `MERGEABLE`, but the required pip-audit check fails on Pillow 13.0.0. | Branch protection blocks the merge. | Keep the user-approved merge conditional. Do not suppress the finding. Recheck mergeability and required checks before merge. |
 | A changed source value blocks a whole batch. | A refresh fails until the API sample leaves the window. | Decision D-2 keeps the rule. FR-013 names the source time in the error. Open a follow-up issue for operator handling. |
 | A live API response gives two values for one metric and timestamp. | `_rate_samples` rejects that response. | Decision D-3 keeps the rule. Identical duplicates still pass (test N5). |
 | A driver returns a value other than True from the commit. | A write fails after a successful commit. | The pin RC-28 and the upstream source RC-63 fix the return type. Test N1 covers the False case. |
 | Mocked Arango tests return a non-True commit. | Three existing tests fail. | Task T009 sets the commit mock to return True in those tests. |
-| The portal shows generic text for a conflict. | The operator cannot tell the cause from the page. | Unresolved item U-1 in `analysis.md`. Open a follow-up issue. |
-| The unfinished #4200 feature reaches `main`. | Users see incomplete WAN pages. | Decision D-8 requires owner approval before the merge. |
+| The portal shows generic text for a conflict. | The operator cannot tell the cause from the page. | Item U-1 in `analysis.md` was resolved by issue #5593. |
+| The unfinished #4200 feature reaches `main`. | Users see incomplete WAN pages. | The owner approved PR #4208 only after all required checks pass. Keep publication blocked while pip-audit fails. |
 | Structure debt grows. | Review effort rises. | Complexity Tracking names each touched violation with a remediation action. |
 
 ## Rollback Steps

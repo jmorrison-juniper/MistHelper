@@ -54,6 +54,7 @@ class WebPortalApp:
         WebPortalApp._register_context_processor(app)
         WebPortalApp._register_favicon_route(app)  # Answer the direct browser icon request.
         WebPortalApp._register_shutdown_hook(app)  # Wire teardown now, so every app built here shuts down cleanly.
+        WebPortalApp._start_wan_refresh_worker(app)
         InputInterceptor.install()
         return app
 
@@ -153,6 +154,10 @@ class WebPortalApp:
         from web_portal.services.event_bus import PortalEventBus
 
         app.config["APISESSION"] = apisession
+        if apisession is not None:
+            from src.foundation.support.refactors.initialize_mist_session import MistSessionConfigurator
+
+            MistSessionConfigurator.configure_shared_admission(apisession, org_id)
         app.config["MENU_ACTIONS"] = menu_actions
         app.config["ORG_ID"] = org_id
         data_dir = os.environ.get("DATA_DIR", "data")
@@ -187,6 +192,7 @@ class WebPortalApp:
         from src.interfaces.portals.wan_dashboard import (
             wan_dashboard_bp,  # Reuse the existing portal for read-only WAN data.
         )
+        from src.interfaces.wan_performance.presentation.routes import wan_performance_bp
         from src.mist.realtime.websocket_streams.web.blueprint.registry import (
             WebSocketBlueprint,  # Keep the existing live-stream route factory.
         )
@@ -205,12 +211,16 @@ class WebPortalApp:
         app.register_blueprint(settings_bp)  # Keep portal settings available.
         app.register_blueprint(licensing_comparison_bp)  # Add licensing comparison to the existing process.
         app.register_blueprint(wan_dashboard_bp)  # Add the WAN dashboard to the existing portal.
+        app.register_blueprint(wan_performance_bp)  # Add the WAN performance live pages to the existing portal.
         app.config["WAN_DASHBOARD_NAV_ENABLED"] = (
             "wan_dashboard.page" in app.view_functions
         )  # Render the navigation only when the dashboard route is registered.
         app.config["LICENSING_COMPARISON_NAV_ENABLED"] = (
             "licensing_comparison.comparison_page" in app.view_functions
         )  # Render the navigation only when the feature route is registered.
+        app.config["WAN_PERFORMANCE_NAV_ENABLED"] = (
+            "wan_performance.live.overview" in app.view_functions
+        )  # Render the navigation only when the live overview route is registered.
         WebPortalApp._register_webhook_blueprint(app)  # Keep the configured Mist webhook route.
         logger.debug("Registered web portal blueprints")  # Confirm that route registration completed.
 
@@ -289,10 +299,66 @@ class WebPortalApp:
             return
         logger.info("Shutting down the web portal")  # One INFO line at the start, an operator can see it begin.
         app.config[WebPortalApp.SHUTDOWN_DONE_CONFIG_KEY] = True  # Mark done first, so a second call returns above.
+        WebPortalApp._stop_wan_refresh_worker(app)
         WebPortalApp._stop_event_bus(app)
         WebPortalApp._stop_operation_executor(app)
         WebPortalApp._stop_websocket_sessions(app)  # Close live WebSocket streams before the process exits.
         logger.info("Web portal shutdown complete")  # One INFO line at the end, an operator can see a clean stop.
+
+    @staticmethod
+    def _start_wan_refresh_worker(app: Flask) -> None:
+        """Start one shared-admission worker only when the setting is true and the services exist."""
+        setting = os.environ.get("WAN_BACKGROUND_REFRESH", "false").strip().lower()  # Absent means off.
+        if setting == "false":  # The worker is off.
+            logger.info("WAN background refresh is disabled by configuration.")  # Explain why no worker starts.
+            return  # Start no worker.
+        if setting != "true":  # Reject any other value.
+            logger.error("WAN_BACKGROUND_REFRESH must be true or false.")  # Name the accepted values.
+            return  # Start no worker after an invalid value.
+        if app.config.get("APISESSION") is None:  # The worker needs the Mist session.
+            logger.info("WAN background refresh is disabled because no Mist session exists.")  # Explain the skip.
+            return  # Start no worker without a session.
+        from src.interfaces.wan_performance.background_refresh import (  # Load the worker after the gates pass.
+            WanBackgroundRefreshWorker,
+        )
+
+        service = WebPortalApp._get_wan_refresh_service(app)  # Resolve the shared services.
+        if service is None:  # The service gate already logged the cause.
+            return  # Start no worker without shared services.
+        worker = WanBackgroundRefreshWorker(service)  # Create the worker that runs the refresh loop.
+        app.config["WAN_BACKGROUND_REFRESH_WORKER"] = worker  # Keep a handle for shutdown.
+        logger.info("Start the WAN background refresh worker.")  # Log before the thread starts.
+        worker.start()  # Start the refresh thread after every gate passed.
+        logger.debug("WAN background refresh worker thread started.")  # Confirm the thread start.
+
+    @staticmethod
+    def _get_wan_refresh_service(app: Flask) -> Any | None:
+        """Return a live service only when the existing shared admission and history work."""
+        from src.interfaces.wan_performance.collection.request_admission import RequestLedger
+        from src.interfaces.wan_performance.presentation.live_routes import LivePages
+
+        try:
+            if not RequestLedger.enabled():
+                logger.info("WAN background refresh requires shared Redis admission.")
+                return None
+            with app.app_context():
+                service = LivePages.service()
+            if service.history is None:
+                logger.info("WAN background refresh requires the selected history store.")
+                return None
+            return service
+        except (ConnectionError, OSError, ValueError):
+            logger.exception("WAN background refresh could not initialize its existing portal services.")
+            return None
+
+    @staticmethod
+    def _stop_wan_refresh_worker(app: Flask) -> None:
+        """Stop the worker before other portal resources close."""
+        worker = app.config.get("WAN_BACKGROUND_REFRESH_WORKER")
+        if worker is None:
+            return
+        worker.stop()
+        logger.debug("WAN background refresh worker stopped.")
 
     @staticmethod
     def _stop_event_bus(app: Flask) -> None:

@@ -441,6 +441,7 @@ def test_setup_runtime_flags_standalone_disables_shared_admission(
 ) -> None:
     """A standalone CLI run disables both database and Redis admission settings."""
     monkeypatch.setenv("WAN_SHARED_ADMISSION", "true")  # Create a conflicting Redis-admission value.
+    monkeypatch.setenv("MISTHELPER_STANDALONE", "false")  # Register the flag so monkeypatch undoes the CLI write.
 
     class Args:
         standalone = True  # Request standalone mode.

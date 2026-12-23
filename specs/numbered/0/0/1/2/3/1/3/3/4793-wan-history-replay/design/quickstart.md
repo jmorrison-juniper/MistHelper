@@ -73,10 +73,10 @@ Expected result before T012: `test_rate_samples_reject_conflicting_duplicate_val
 ## Scenario 6: Selected-port refresh with API samples
 
 ```powershell
-python -m pytest tests/unit/wan_performance/test_live_service.py -q
+python -m pytest tests/unit/wan_performance/test_gateway_insights.py::test_repeated_selected_port_refresh_deduplicates_api_sample_times -q
 ```
 
-Expected result before Phase 3: both tests pass. The candidate code already keeps one row for each repeated API sample. These tests guard that behavior. Expected result after Phase 3: the file passes.
+Expected result before Phase 3 and after Phase 3: one test passes. It verifies six API samples remain unique and two poll observations remain distinct.
 
 ## Scenario 7: Local gates for the changed files
 

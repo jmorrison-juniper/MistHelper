@@ -23,10 +23,11 @@ The sample key is the identity natural key and `sampled_at_utc` in ISO 8601 UTC 
 | Event | Result | Error type | Error text |
 |-------|--------|------------|------------|
 | A stored sample returns with an equal source payload | The sample is skipped. The call returns None. | None | None |
+| An Arango stored sample payload is not a string | No row is written. | ValueError | `Stored WAN sample payload must be a string.` |
 | One batch holds two equal copies of a sample | One copy is written. | None | None |
-| One batch holds two different copies of a sample | No row is written. | ValueError | `WAN sample replay conflicts with stored source data for the same natural key at 2024-01-01T12:34:00+00:00.` |
-| A stored sample returns with a changed source payload | No row is written. The hourly records of the batch stay unchanged. | ValueError | Same text as above, with the time of the changed sample. |
-| One API response gives two values for one metric and timestamp | No write runs. | ValueError | `WAN API response gives two values for one metric and timestamp at 2024-01-01T12:34:00+00:00.` |
+| One batch holds two different copies of a sample | No row is written. | SampleMeasurement.ConflictError | `WAN sample replay conflicts with stored source data for the same natural key at 2024-01-01T12:34:00+00:00.` |
+| A stored sample returns with a changed source payload | No row is written. The hourly records of the batch stay unchanged. | SampleMeasurement.ConflictError | Same text as above, with the time of the changed sample. |
+| One API response gives two values for one metric and timestamp | No write runs. | SampleMeasurement.ConflictError | `WAN API response gives two values for one metric and timestamp at 2024-01-01T12:34:00+00:00.` |
 | Arango commit returns a value other than True | The writer attempts the rollback. The rollback result is logged. | ConnectionError | `WAN ArangoDB history transaction did not confirm its commit.` |
 | The Arango rollback fails after another error | The writer logs the rollback failure and raises the original error. | The original error type | The original error text |
 | SQLite write error | The transaction rolls back. The writer raises the original error. | sqlite3.Error or the original error type | The original error text |
@@ -48,4 +49,4 @@ The example times in the table are examples. The writer names the actual source 
 
 ## Portal Behavior
 
-The portal route keeps its current behavior in this change (Decision D-6). A store error, including a conflict, renders the generic message and status 503 (RC-43, RC-44).
+The portal routes for the overview and the port history refresh render a specific message for `SampleMeasurement.ConflictError`, with status 503 (Issue #5593). Other store errors keep the generic message and status 503 (RC-43, RC-44).

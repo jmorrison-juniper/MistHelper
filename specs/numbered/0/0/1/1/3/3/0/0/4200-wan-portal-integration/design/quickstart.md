@@ -45,7 +45,7 @@ python -m py_compile MistHelper.py
 python -m ruff check .
 python -m black --check .
 python -m pytest tests/unit/wan_performance/collection/test_snapshot_client.py
-python -m pytest tests/e2e/web_portal/test_wan_performance_offline.py
+python -m pytest tests/e2e/web_portal/test_wan_performance_no_preview.py
 python -m pytest tests/e2e/web_portal/test_wan_dashboard_cache_only.py
 python -m pytest tests/guardrails
 ```
@@ -60,7 +60,7 @@ Use the compose group. Publish no new port.
 .\scripts\compose.ps1 up -d --no-deps misthelper
 ```
 
-Open `http://127.0.0.1:8055/wan-performance/preview/` for the synthetic preview. Open `http://127.0.0.1:8055/wan-performance/live/` for the live overview. The live page shows "no data" when the Mist session is absent.
+Open `http://127.0.0.1:8055/wan-performance/live/` for the live overview. The live page shows "no data" when the Mist session is absent.
 
 ## 7. Remove the test container when the check ends
 

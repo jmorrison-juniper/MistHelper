@@ -41,6 +41,7 @@
 - Chosen: (b). The `/wan-dashboard` routes stay unchanged (FR-018, R79).
 - Reason: The issue requires synthetic data separate from live data. PR 4208 gates the nav on `wan_performance.overview` (R97), which is the synthetic route (R93), but links to `wan_performance.live.overview` (R98). The gate must test the live endpoint.
 - Risk: Bookmarks to PR 4208 synthetic URLs change.
+- Superseded: the synthetic preview route was removed. Live pages keep `/wan-performance/live/`.
 
 ### D-7 Historical storage path
 - Alternatives: (a) a new SQLite file (rejected: second application database). (b) Snowflake (rejected by the issue). (c) the configured store through `DataExporter.write_with_format_selection()` with natural keys.
@@ -62,6 +63,7 @@
 - Alternatives: (a) one route with a query flag. (b) a separate `/wan-performance/preview/` route, a visible banner, and `data_origin` set to `synthetic` on each record.
 - Chosen: (b). Reason: The issue requires that synthetic data never appear as live data. PR 4208 already uses a separate synthetic overview route (R93).
 - Risk: Tests must check the banner on each synthetic page.
+- Superseded: the operator preview was removed. Fixtures stay in automated tests and never appear on operator pages.
 
 ### D-11 PR 4208 reconciliation
 - Alternatives: (a) overwrite the 11 main files with PR 4208 versions (rejected: drops merged PR 4629 content, R06). (b) keep main content as the base and port PR 4208 changes in reviewed commits. (c) close PR 4208 and restart (rejected: discards preserved recovery branches, R04, R05).
