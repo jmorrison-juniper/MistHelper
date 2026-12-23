@@ -87,6 +87,17 @@ class CampusTransport:
         self.organization_fabric: list[dict[str, object]] = []
         self.paths: list[str] = []
 
+    def mapped_switches(self) -> None:
+        """Keep the same model on both sides so that only explicit pairs determine the link direction."""
+        model = {"type": "switch", "model": "EX4400-48P"}
+        self.devices[WEST][1] = {**model, "site_id": WEST, "id": OTHER, "mac": "0200000000cc"}
+        self.devices[EAST] = [
+            {**model, "site_id": EAST, "id": NEW, "mac": "020000000011"},
+            {**model, "site_id": EAST, "id": USER, "mac": "020000000012"},
+        ]
+        self.members[0].update(pod=2, evpn_id=7, downlinks=["0200000000cc"], esilaglinks=[])
+        self.members[1].update(uplinks=["0200000000ab"])
+
     def dual_routers(self) -> None:
         """Use identical names for different policies to detect cross-router substitution."""
         routers = []

@@ -214,6 +214,14 @@ The site derived endpoints do not establish precedence between records.
 Require one record and compare its complete settings with the organization detail when no direct assignment exists.
 This verifies a template copy, not the effective configuration of a device.
 
+## Device identity and EVPN membership
+
+The site role report alone cannot identify a lab switch without a MAC address.
+An organization topology can also include a site switch. The private worker checks both scopes for a map.
+The API numbers no peers in the inventory. The worker assigns peer numbers in the original topology order.
+The operator chooses the corresponding lab IDs. Model counts cannot establish that relationship.
+An absent membership does not establish available ports or authorize deployment.
+
 ## Gateway device profiles
 
 Gateway matching rules cannot carry separate router IDs or BGP policies. The Mist gateway profile schema supports both.

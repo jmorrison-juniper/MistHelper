@@ -56,7 +56,7 @@
   <legend class="h5">Source devices ({{ survey.source|length }})</legend>
   {% for device in survey.source %}
   <label class="d-block text-break"><input type="checkbox" name="device" value="{{ device.identifier }}"
-    data-testid="campus-device-{{ device.identifier }}"> {{ device.label }}</label>
+    data-testid="campus-device-{{ device.identifier }}"> {{ loop.index }}. {{ device.label }}</label>
   {% endfor %}
 </fieldset>
 <fieldset class="mb-3">
@@ -94,4 +94,21 @@
 </fieldset>
 <button class="btn btn-primary" type="submit" name="switch" value="compare"
         data-testid="campus-compare">Check both lists again and compare devices</button>
+<fieldset class="mt-4">
+  <legend class="h5">Map devices without changes</legend>
+  <p>Leave all checkboxes and address fields empty. Use the source numbers above and the lab numbers below.
+    Match each model exactly. For switches, include all members of one source topology.</p>
+  <div data-testid="campus-lab-devices">
+    {% for device in survey.lab %}
+    <p class="mb-1 text-break">{{ loop.index }}. {{ device.label }}</p>
+    {% else %}<p>The lab has no devices to map.</p>{% endfor %}
+  </div>
+  {% if survey.lab %}
+  <label for="campus-pairs">Source:lab pairs, separated by commas</label>
+  <input id="campus-pairs" data-testid="campus-pairs" name="pairs" class="form-control mb-2"
+         maxlength="2048" placeholder="1:2,2:1">
+  <button class="btn btn-outline-primary" type="submit" name="switch" value="map" data-testid="campus-map"
+          data-progress="Checking both inventories and the selected EVPN links.">Map devices and EVPN links</button>
+  {% endif %}
+</fieldset>
 {% endif %}

@@ -83,14 +83,21 @@ class MemberLinks:
         status = "unmatched"
         if self.device is not None:
             status = f"selected {self.device}" if self.device in selected else f"not selected {self.device}"
+        return f"Member {number}: {status}, {self.details()}."
+
+    def details(self, lab_ids: tuple[str, ...] | None = None) -> str:
+        """Use the original member numbers or their explicitly mapped lab IDs in the same link order."""
         labels = ("uplinks", "downlinks", "ESI-LAG")
         details = []
         for label, peers in zip(labels, self.peers, strict=True):
-            values = "unavailable" if peers is None else ", ".join(map(str, peers)) or "none"
+            values = "unavailable"
+            if peers is not None:
+                names = (str(peer) if lab_ids is None else lab_ids[peer - 1] for peer in peers)
+                values = ", ".join(names) or "none"
             details.append(f"{label} {values}")
         return (
-            f"Member {number}: {status}, role {self.role}, pod {self.pod or 'unavailable'}, "
-            f"EVPN ID {self.evpn_id or 'unavailable'}, {', '.join(details)}."
+            f"role {self.role}, pod {self.pod or 'unavailable'}, "
+            f"EVPN ID {self.evpn_id or 'unavailable'}, {', '.join(details)}"
         )
 
 

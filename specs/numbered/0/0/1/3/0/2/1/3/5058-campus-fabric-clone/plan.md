@@ -399,6 +399,15 @@ Check the three profile collections and both names. Retain each successful ident
 Permit the second request after a definite first rejection. Stop after a failed check or an unknown result.
 Require a separate review and a new decision for any site or template. Do not assign the profiles.
 
+### Explicit device map
+
+Keep `DeviceMap` with `DeviceSelectionCli` in `cli/requests/device_selection.py`. Both use the same device numbers.
+Resolve each source and lab number against the original ordered inventories.
+Use the private source fabric plan for member numbers. Check the lab site and organization through `fabric_targets`.
+Read both inventories again before the report.
+Use the topology order, not the order of the device pairs, to translate peer numbers.
+Do not return a creation offer. Do not infer port availability from an absent membership.
+
 ### Worker startup
 
 The licensing API and history services run in the worker. They must not load Flask routes during login.
@@ -410,6 +419,9 @@ Verify the import boundary in a new interpreter. Keep the original worker deadli
 The shared worker must not load the switch planner or the CSV export backends to authenticate an operator.
 Use the Python 3.15 `__lazy_modules__` declaration for the optional modules. Keep the existing login and command deadlines.
 For T099, defer the license history console and file writers until the first request that needs them.
+For T108, load the four SDK indexes inside the offline child after the network guard starts.
+Defer unused SDK operations and credential stores only during this step.
+Restore the Python import policy before the worker starts. Keep the production startup path and deadline unchanged.
 Check the loaded modules in a new worker process. Verify the console and each export format separately.
 Report a login timeout without the private worker response. Do not classify a timeout as a credential refusal.
 Use the same filtered discovery errors for the license history files and the export response.

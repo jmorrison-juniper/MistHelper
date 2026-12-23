@@ -80,6 +80,7 @@ class CampusRequest:
         "fabric": ("msp_id", "org_id", "site_id"),
         "fabric_plan": ("msp_id", "org_id", "site_id"),
         "fabric_interfaces": ("msp_id", "org_id", "site_id", "switches"),
+        "fabric_targets": ("msp_id", "org_id", "site_id", "switches"),
         "networks": ("msp_id", "org_id", "site_id"),
         "template_prefixes": ("msp_id", "org_id", "site_id"),
         "management_prefixes": ("msp_id", "org_id", "site_id"),
@@ -107,7 +108,7 @@ class CampusRequest:
     @classmethod
     def _selection(cls, name: str, args: dict[str, object], fields: tuple[str, ...]) -> CampusRequest:
         """Keep non-identifier fields out of the authenticated site path."""
-        if name == "fabric_interfaces":
+        if name in ("fabric_interfaces", "fabric_targets"):
             switches = SwitchIds.required(args["switches"])
             return cls(name, tuple(cls.identifier(args[key]) for key in fields[:-1]), switches=switches)
         matches = None
@@ -121,8 +122,8 @@ class CampusRequest:
         """Keep both device IDs distinct after UUID normalization."""
         if self.name == "router_plan" and self.scope[3] == self.scope[4]:
             raise ValueError("Select two distinct gateways.")
-        if (self.name == "fabric_interfaces") != bool(self.switches):
-            raise ValueError("Select switches only for an interface report.")
+        if (self.name in ("fabric_interfaces", "fabric_targets")) != bool(self.switches):
+            raise ValueError("Select switches only for an interface or lab membership report.")
 
     @staticmethod
     def identifier(value: object) -> str:

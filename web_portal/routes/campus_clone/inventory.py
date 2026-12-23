@@ -44,6 +44,8 @@ class InventoryPage:
 class InventoryForm:
     """Reject mixed actions and stale lists before resolving IDs and types."""
 
+    STEPS = ("devices", "compare", "map", "selected_review", "selected_site_review", "profile_review")
+
     @staticmethod
     def validate(step: str) -> None:
         """Only checkbox groups can have multiple values. A device read takes no template settings."""
@@ -59,11 +61,27 @@ class InventoryForm:
         elif step in ("selected_review", "selected_site_review", "profile_review"):
             fixed.update(("inventory_proof", "selection_proof", "name", "fabric_pool", "fabric_protected"))
         else:
-            fixed.add("inventory_proof")
-            if {"fabric_pool", "fabric_protected"}.intersection(form):
-                fixed.update(("fabric_pool", "fabric_protected"))
+            fixed.update(InventoryForm._comparison_fields(step))
+            if step == "map":
+                groups.clear()
         if request.files or set(form) - groups != fixed or any(len(form.getlist(key)) != 1 for key in fixed):
             raise ValueError("Invalid inventory form.")
+
+    @staticmethod
+    def _comparison_fields(step: str) -> set[str]:
+        """Allow the unused form controls only when they contain no input for another action."""
+        form = request.form
+        address = {"fabric_pool", "fabric_protected"}
+        if step == "map":
+            if any(form.get(key) for key in address):
+                raise ValueError("Do not mix a device map with address inputs.")
+            return {"inventory_proof", "pairs", *address}
+        fields = {"inventory_proof"}
+        if form.get("pairs") == "":
+            fields.add("pairs")
+        if address.intersection(form):
+            fields.update(address)
+        return fields
 
     @staticmethod
     def _proof(flow: SwitchFlow, survey: DeviceSurvey, selection: dict[str, object] | None = None) -> str:
@@ -90,6 +108,8 @@ class InventoryForm:
         supplied = form["inventory_proof"]
         if not supplied.isascii() or not hmac.compare_digest(supplied, proof):
             raise PreviewError("The sites or device inventories changed. Select both sites again.")
+        if step == "map":
+            return InventoryPage(survey, proof, flow.device_map(survey, form["pairs"]))
         choices = cls._choices(source)
         try:
             report, plan = flow.compare(survey, choices)

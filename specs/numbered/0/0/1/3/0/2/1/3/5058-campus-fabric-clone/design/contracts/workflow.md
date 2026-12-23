@@ -341,6 +341,21 @@ Repeat the comparison before review. Reject changes to either template, the serv
 Display the blocked gateway before the switch decision. Require exact `CONFIRM` for the single switch action.
 Do not submit services, policies, or the gateway. Do not convert an existing paired review to a switch review.
 
+### Device map
+
+`map` accepts 1 to 200 comma-separated `source:lab` pairs. Numbers start at 1 in each displayed inventory.
+Use only switches and gateways. Reject duplicate numbers on either side and unknown or different models.
+For switches, require one complete source topology. Reject lab members and unresolved lab membership.
+Translate peer numbers to lab device IDs. Keep an omitted list distinct from an empty list.
+Do not accept component choices, settings, or creation fields with this request. Do not send a creation command.
+
+`fabric_targets` requires the MSP, lab organization, lab site, and a nonempty list of distinct switch IDs.
+The worker checks the site list with page metadata and reads the organization topologies separately.
+Reject a selected switch without a unique MAC or with an organization membership.
+Return the site roles, the lab organization ID, and the exact selected IDs in order. Do not return MAC addresses.
+Reject any unmatched site member. Do not count unrelated organization members as missing site devices.
+The interfaces compare both ordered device lists again before they release the report.
+
 ### Gateway profiles
 
 `profile_review` accepts the scope, base name, topology, selected switch IDs, and allocation with source evidence.

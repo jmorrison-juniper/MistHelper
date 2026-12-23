@@ -1,9 +1,15 @@
 """Test device selection against a simulated source site inventory."""
 
+from dataclasses import replace
+from unittest.mock import Mock
 from uuid import UUID
 
 import pytest
 
+from src.interfaces.campus_clone.cli.requests.device_selection import DeviceMap
+from src.interfaces.campus_clone.cli.requests.switch import SwitchFlow
+from src.interfaces.campus_clone.discovery.evpn.schemas.records.dependencies import FabricDependencies, MemberLinks
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.fabric import FabricReport, SwitchRole
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import (
     CampusScope,
     DeviceChoices,
@@ -102,3 +108,93 @@ def test_model_counts_do_not_substitute_a_different_type_or_an_unknown_model() -
     assert "switch model ex4400: requested 0, lab 1" in lines
     assert "switch model unavailable: requested 1, lab 1. No match inferred." in lines
     assert not any("SRX345" in line or "gateway model" in line for line in lines)
+
+
+@pytest.fixture
+def survey() -> DeviceSurvey:
+    """Supply three identical switches and an independent gateway on each side."""
+    msp, prod, west, lab, east = (str(UUID(int=index)) for index in range(1, 6))
+    scope = CampusScope(msp, SiteScope(prod, west), SiteScope(lab, east))
+    switches = tuple(Device(name, "switch", west, "EX4400") for name in ("A", "B", "C"))
+    source = (*switches, Device("D", "gateway", west, "SSR120"))
+    targets = tuple(replace(device, identifier="lab-" + device.identifier, site_id=east) for device in source)
+    return DeviceSurvey(scope, source, targets)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "1",
+        "0:1",
+        "-1:1",
+        "1:0",
+        "2:5",
+        "5:2",
+        "1:１",
+        "a:1",
+        "1:2:3",
+        "1:1,",
+        "1:1,01:2",
+        "1:2,2:2",
+        "1:4",
+        "4:1",
+        "1:1," * 200 + "2:2",
+        " " * 2048 + "1:1",
+    ],
+)
+def test_map_rejects_invalid_pairs(survey: DeviceSurvey, text: str) -> None:
+    """Never interpret an invalid pair as an index or a partial selection."""
+    with pytest.raises(PreviewError):
+        DeviceMap.parse(survey, text)
+
+
+@pytest.mark.parametrize("kind,model", [("ap", "AP45"), ("gateway", None), ("gateway", "ssr120")])
+def test_map_requires_known_matching_models(survey: DeviceSurvey, kind: str, model: str | None) -> None:
+    """Reject unsupported hardware, two unknown models, and case differences."""
+    source = replace(survey.source[3], device_type=kind, model=model)
+    target = replace(survey.lab[3], device_type=kind, model=model if model != "ssr120" else "SSR120")
+    with pytest.raises(PreviewError):
+        DeviceMap.parse(DeviceSurvey(survey.scope, (source,), (target,)), "1:1")
+
+
+def test_map_uses_topology_order(survey: DeviceSurvey) -> None:
+    """Keep all three link lists in their own reported order with no inferred reverse links."""
+    mapping = DeviceMap.parse(survey, "4:4, 2:1, 1:3, 3:2")
+    members = (
+        MemberLinks("C", "core", 2, 9, ((3, 2), (2, 3), (3, 2))),
+        MemberLinks("A", "border", None, None, (None, None, ())),
+        MemberLinks("B", "access", None, None, ((), (), None)),
+    )
+    roles = tuple(SwitchRole(device.identifier, None, None) for device in survey.lab[:3])
+    lab = FabricReport(0, 0, roles, (), "", FabricDependencies(()))
+    source = replace(lab, dependencies=FabricDependencies((("fabric", members),)))
+    lines = mapping.links(source, lab)
+    assert lines[1] == (
+        "Lab switch lab-B: role core, pod 2, EVPN ID 9, uplinks lab-A, lab-C, "
+        "downlinks lab-C, lab-A, ESI-LAG lab-A, lab-C."
+    )
+    assert lines[2].endswith("uplinks unavailable, downlinks unavailable, ESI-LAG none.")
+    assert lines[3].endswith("uplinks none, downlinks none, ESI-LAG unavailable.")
+    split = FabricDependencies((("one", members[:1]), ("two", members[1:])))
+    with pytest.raises(PreviewError, match="one source topology"):
+        mapping.links(replace(source, dependencies=split), lab)
+
+
+@pytest.mark.parametrize("changed", ["source", "lab", "neither"])
+def test_gateway_map_refreshes_both_lists_without_fabric_reads(survey: DeviceSurvey, changed: str) -> None:
+    """Refuse changed lists after selection and avoid any gateway assignment operation."""
+    service = Mock()
+    service.status.return_value = {"signed_in": True, "msp_operator": True}
+    flow = SwitchFlow(service, "session")
+    current = survey if changed == "neither" else replace(survey, **{changed: getattr(survey, changed)[::-1]})
+    with pytest.MonkeyPatch.context() as patch:
+        inventory = Mock(return_value=current)
+        patch.setattr(SwitchFlow, "inventory", inventory)
+        if changed == "neither":
+            assert "gateway SSR120: D -> lab-D" in flow.device_map(survey, "4:4")
+        else:
+            with pytest.raises(PreviewError, match="inventory changed"):
+                flow.device_map(survey, "4:4")
+        inventory.assert_called_once_with(survey.scope)
+    service.run_campus.assert_not_called()

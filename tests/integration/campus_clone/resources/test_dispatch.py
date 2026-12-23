@@ -36,6 +36,8 @@ from tests.support.campus.cloud import EAST, LAB, OTHER, PROD, WEST, CampusTrans
 from src.mist.access.auth.operator.worker import worker
 folder = Path(sys.argv[1])
 cloud = CampusTransport()
+if sys.argv[2:] == ["map"]:
+    cloud.mapped_switches()
 if sys.argv[2:] == ["invalid-profile"]:
     cloud.detail["port_usages"] = {"private-marker": {"mode": "dynamic"}}
 if sys.argv[2:] == ["profiles"]:
@@ -150,9 +152,18 @@ def test_cli_interrupted_pair(tmp_path: Path, capsys: pytest.CaptureFixture[str]
 
 
 def test_offline_child_avoids_socket_probe(tmp_path: Path) -> None:
-    """Detect an actual socket bind before the synthetic HTTP transport takes control."""
+    """Reject early network probes and unrelated SDK work during a private test login."""
     probe = """
+import atexit
 import sys
+mode, policy = sys.get_lazy_imports(), sys.get_lazy_imports_filter()
+@atexit.register
+def check_imports():
+    optional = {"hvac", "keyring", "mistapi.api.v1.orgs.alarms"}
+    print("optional:", sorted(optional.intersection(sys.modules)), file=sys.__stdout__)
+    print("restored:", sys.get_lazy_imports() == mode and sys.get_lazy_imports_filter() is policy, file=sys.__stdout__)
+    from mistapi.api.v1.orgs.alarms import countOrgAlarms
+    print("available:", countOrgAlarms.__module__, file=sys.__stdout__)
 def observe(event, args):
     if event == "socket.bind":
         print(event, file=sys.__stdout__)
@@ -168,6 +179,11 @@ sys.addaudithook(observe)
     )
     assert child.returncode == 0
     assert "socket.bind" not in child.stdout
+    assert child.stdout.splitlines()[-3:] == [
+        "optional: []",
+        "restored: True",
+        "available: mistapi.api.v1.orgs.alarms",
+    ]
 
 
 def test_generic_worker_defers_optional_work_until_requested() -> None:
@@ -526,6 +542,30 @@ def test_cli_selected_review(
     else:
         terminal.assert_called_once()
         assert "Switch: Created and verified" in output and "Gateway: Created and verified" in output
+
+
+def mapping_client(identifier: str, _email: str, directory: Path) -> WorkerClient:
+    """Run the private worker against two matching switch models at each site."""
+    command = [sys.executable, "-c", CHILD, str(directory), "map"]
+    return WorkerClient(identifier, command=command, export_directory=directory)
+
+
+def test_cli_device_map(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Check the exact peer direction without a confirmation or a write."""
+    service = OperatorSessionService(OperatorSessionStore(), mapping_client, tmp_path)
+    prompts = [*selected_prompts("1")[:2], "map", "1", "1", "2", "1", "1", "2:1,1:2"]
+    with (
+        patch.object(CampusConsole, "service", return_value=service),
+        patch("getpass.getpass", side_effect=[workers.GOOD_PASSWORD, ""]),
+        patch("builtins.input", side_effect=prompts),
+        patch.object(InputUtils, "_terminal_line") as terminal,
+    ):
+        assert main() == 0
+        output = capsys.readouterr().out
+        assert f"Lab switch {staging.USER}: role border, pod 2, EVPN ID 7" in output
+        assert f"uplinks unavailable, downlinks {staging.NEW}, ESI-LAG none" in output
+        assert f"uplinks {staging.USER}, downlinks unavailable" in output
+        terminal.assert_not_called()
 
 
 def router_client(identifier: str, _email: str, directory: Path) -> WorkerClient:

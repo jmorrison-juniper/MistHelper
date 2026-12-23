@@ -20,7 +20,7 @@ from src.mist.access.auth.operator.sessions.session_store import SESSION_COOKIE_
 from src.mist.access.auth.operator.worker.campus.composition import CampusReads
 from src.mist.access.auth.operator.worker.campus.staging.commands import SwitchCommands
 from tests.integration.campus_clone.resources import test_switch_staging as staging
-from tests.integration.campus_clone.resources.test_dispatch import private_client, router_client
+from tests.integration.campus_clone.resources.test_dispatch import mapping_client, private_client, router_client
 from tests.integration.web_portal.licensing_comparison.access.test_operator_routes import SyntheticLicensingWorker
 
 PAGE = "/operations/campus-clone"
@@ -489,6 +489,98 @@ def test_template_scope_failure_withholds_report(
     assert (b"Source network users conflicts with the lab: name, VLAN, IPv4." in response.data) == (
         component == "networks"
     )
+    switch_cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "valid",
+        "model",
+        "occupied",
+        "stale",
+        "partial",
+        "unmatched",
+        "mixed",
+        "duplicate",
+        "missing",
+        "outside",
+        "unknown_lab",
+        "organization",
+        "other_site",
+        "unresolved",
+        "none",
+        "no_role",
+        "stale_source",
+    ],
+)
+def test_device_map(operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str) -> None:
+    """A changed, incomplete, or occupied lab selection must never produce a partial map."""
+    client, _ = operator_client
+    switch_cloud.mapped_switches()
+    fields = mapping_fields(client, switch_cloud, case)
+    response = client.post(PAGE, data=fields)
+    if case in ("valid", "other_site"):
+        assert response.status_code == 200
+        assert f"{staging.FLOOR} -> {staging.USER}".encode() in response.data.replace(b"&gt;", b">")
+        assert f"downlinks {staging.NEW}, ESI-LAG none".encode() in response.data
+        assert b"campus-selected-" not in response.data
+    else:
+        assert response.status_code in (400, 422) and b"campus-device-report" not in response.data
+    assert b"0200000000" not in response.data and b"campus-switch-apply" not in response.data
+    switch_cloud.session.mist_post.assert_not_called()
+
+
+def mapping_members(cloud: staging.Cloud, case: str) -> None:
+    """Distinguish site conflicts from unrelated switches in the same organization."""
+    if case == "unknown_lab":
+        cloud.devices[staging.EAST][0].pop("mac")
+    if case == "none":
+        cloud.members[0]["role"] = "none"
+    if case == "no_role":
+        cloud.members.clear()
+    mac = "020000000099" if case in ("unresolved", "other_site") else "020000000011"
+    row = {"id": staging.NEW, "org_id": staging.LAB, "switches": [{"mac": mac, "role": "access"}]}
+    if case in ("occupied", "unresolved"):
+        cloud.lab_fabric.append({**row, "site_id": staging.EAST, "for_site": True})
+    if case in ("organization", "other_site"):
+        cloud.organization_fabric.append({**row, "for_site": False, "name": "private-core"})
+
+
+def mapping_fields(client: FlaskClient, cloud: staging.Cloud, case: str) -> dict[str, object]:
+    """Change the inventory before or after the signed device list as the case requires."""
+    mapping_members(cloud, case)
+    if case == "model":
+        cloud.devices[staging.EAST][0]["model"] = "EX4100"
+    if case == "unmatched":
+        cloud.devices[staging.WEST][1]["mac"] = "0200000000bb"
+    fields = selected_fields(client)
+    for key in ("device", "device_type", "component"):
+        fields.pop(key)
+    pairs = {"partial": "1:2", "duplicate": "1:1,2:1", "missing": "", "outside": "1:1,2:3"}
+    fields.update(switch="map", pairs=pairs.get(case, "1:2,2:1"), fabric_pool="", fabric_protected="")
+    if case == "stale":
+        cloud.devices[staging.EAST].reverse()
+    if case == "stale_source":
+        cloud.devices[staging.WEST].reverse()
+    if case == "mixed":
+        fields["answer"] = "CONFIRM"
+    return fields
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"pairs": ["1:2", "2:1"]}, {"fabric_pool": "10.0.0.0/8"}, {"component": "networks"}, {"inventory_proof": "bad"}],
+)
+def test_device_map_fields(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, extra: dict[str, object]
+) -> None:
+    """Reject a mixed or unsigned request before it can release the report."""
+    client, _ = operator_client
+    switch_cloud.mapped_switches()
+    response = client.post(PAGE, data={**mapping_fields(client, switch_cloud, "valid"), **extra})
+    assert response.status_code in (400, 403, 422)
+    assert b"campus-device-report" not in response.data
     switch_cloud.session.mist_post.assert_not_called()
 
 
@@ -1568,6 +1660,23 @@ def test_switch_browser_review(page: Page, campus_server: str, review_login: str
     assert page.url == campus_server + PAGE
     for family in ("pair",) if paired else ("switch", "gateway"):
         confirm_and_check_result(page, family)
+
+
+@pytest.mark.parametrize("review_login", [mapping_client], indirect=True)
+def test_device_map_browser(page: Page, campus_server: str, review_login: str) -> None:
+    """Use the displayed lab order, not a model-based guess, to map each source peer."""
+    page.context.add_cookies([{"name": SESSION_COOKIE_NAME, "value": review_login, "url": campus_server}])
+    page.goto(campus_server + PAGE)
+    page.get_by_test_id("campus-switch-start").click()
+    select_sites(page)
+    page.get_by_test_id("campus-devices").click()
+    expect(page.get_by_test_id("campus-lab-devices")).to_contain_text("2. " + staging.USER)
+    page.get_by_test_id("campus-pairs").fill("1:2,2:1")
+    page.get_by_test_id("campus-map").click()
+    report = page.get_by_test_id("campus-device-report")
+    expect(report).to_contain_text(f"Lab switch {staging.USER}: role border")
+    assert f"downlinks {staging.NEW}, ESI-LAG none" in report.inner_text()
+    assert page.get_by_test_id("campus-switch-apply").count() == 0
 
 
 @pytest.mark.parametrize("review_login", [router_client], indirect=True)

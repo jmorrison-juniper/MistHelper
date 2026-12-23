@@ -50,6 +50,22 @@ It ignores `--org`, `--site`, and `--device`. Neither test mode starts this prev
 You can also select menu 310 in an existing session or run `python -m src.interfaces.campus_clone.cli`.
 For the browser procedure, see [Campus fabric lab tools](wiki/Campus-Fabric-Preview.md).
 
+### Map devices and EVPN links
+
+1. At the first prefix prompt, enter `map`.
+2. Select one MSP, different source and lab organizations, and one site in each organization.
+3. Check both numbered device lists. Each list starts at 1.
+4. Enter 1 to 200 `source:lab` pairs. For example, `1:2,2:1` maps source device 1 to lab device 2 and source device 2 to lab device 1.
+
+Use each switch or gateway only once. Each pair must have the same type and exact model code.
+For switches, include every member of one source site topology. Each member needs a role.
+The worker checks lab switch identities and membership in site and organization topologies.
+If a list changes or a lab switch already belongs to a topology, the map stops.
+
+The report shows proposed lab roles, pods, EVPN IDs, and ordered lab peer IDs.
+`unavailable` means Mist omitted a link list. `none` means Mist returned an empty list.
+The map does not create a topology or assign devices. Check port use, cabling, and management connectivity separately.
+
 ### Compare devices
 
 1. At the first prefix prompt, enter `devices`.

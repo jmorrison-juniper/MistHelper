@@ -277,6 +277,14 @@ Start a new login for each result. Verify that the gateway result says `skipped`
 Check the switch result with and without a matching destination template. Both results must remain `unknown`.
 Revoke administrator access during the detail read. Verify that the worker returns no settings or observation.
 
+### Check the device map
+
+1. Use two source switches in one topology and two lab switches with the same model.
+2. Enter `map` in the CLI or read both device lists in Operations.
+3. Enter `2:1,1:2`. Check that a source link from 1 to 2 points from lab 2 to lab 1.
+4. Repeat with a missing lab MAC or an existing organization membership. Verify that no report appears.
+5. Check that neither interface requests confirmation or sends a Mist POST.
+
 ### Continue from a device comparison
 
 Use the simulated sites with `devices`. Select the switch and gateway. Select components `1,3,4,5`.
