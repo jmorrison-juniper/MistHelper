@@ -525,7 +525,7 @@ def test_cached_ranking_precedes_lexical_filter_and_keeps_existing_reads(client,
     text = response.get_data(as_text=True)
     assert response.status_code == 200 and "Population: 2. Eligible: 1." in text
     assert 'data-testid="wan-ranking-rows"' in text and "<td>40</td>" in text
-    live_service.store.cached.assert_called_once_with("org-one")
+    live_service.store.cached.assert_called_once_with("org-one", None)
     live_service.history.read.assert_not_called()
     live_service.store.acquire.assert_not_called()
 
@@ -547,7 +547,11 @@ def test_retained_ranking_reuses_one_identity_window_read(client, live_service, 
     retained_history.read.assert_called_once()
     retained_history.read_samples.assert_not_called()
     retained_history.upsert.assert_not_called()
-    live_service.store.cached.assert_called_once_with("org-one")
+    from src.interfaces.wan_performance.domain.identity import GatewayIdentity, SiteIdentity
+
+    live_service.store.cached.assert_called_once_with(
+        "org-one", GatewayIdentity(SiteIdentity("org-one", "site-one"), "aabbccddeeff")
+    )
     live_service.store.acquire.assert_not_called()
 
 
@@ -2589,3 +2593,51 @@ def test_gateway_history_rejects_ambiguous_or_foreign_gateway_identity(live_serv
     assert periods == ()
     assert error == "Select records for exactly one full gateway identity to read history."
     live_service.history.read.assert_not_called()
+
+
+def test_gateway_history_reads_from_a_retained_circuit_record(live_service):
+    """Resolve one gateway from a circuit record that an ordinary organization refresh keeps."""
+    from src.interfaces.wan_performance.collection.snapshot_records import SnapshotRecords
+    from src.interfaces.wan_performance.presentation.live_routes import LiveHistory
+
+    circuit_record = SnapshotRecords.build(live_service.store.cached.return_value)[0]
+    _, error = LiveHistory.read(live_service, (circuit_record,), "gateway")
+    assert error is None
+    live_service.history.read.assert_called_once()
+
+
+def test_gateway_page_names_organization_fallback_and_refresh_scope(client, live_service):
+    """Tell the operator that a selected gateway refresh leaves the organization snapshot unchanged."""
+    page = client.get("/wan-performance/live/gateway/aabbccddeeff?site_id=site-one").get_data(as_text=True)
+    assert "Refresh selected gateway current snapshot" in page
+    assert "The organization snapshot is unchanged." in page
+    assert "Showing the organization snapshot. Refresh the selected gateway" in page
+
+
+def test_gateway_page_shows_selected_gateway_entry_when_present(client, live_service):
+    """Show the selected gateway's own current entry and name its scope."""
+    organization = live_service.store.cached.return_value
+    gateway_entry = {
+        **organization,
+        "scope": "gateway",
+        "ports": [{**organization["ports"][0], "port_id": "ge-0/0/7"}],
+        "peers": [],
+    }
+    live_service.store.cached.side_effect = lambda org_id, gateway=None: gateway_entry if gateway else organization
+    page = client.get("/wan-performance/live/gateway/aabbccddeeff?site_id=site-one").get_data(as_text=True)
+    assert "Showing the selected gateway's current snapshot." in page
+    assert "ge-0/0/7" in page
+
+
+def test_port_page_reads_selected_gateway_entry_outside_organization_entry(client, live_service):
+    """Open a port that only the selected gateway's current entry contains."""
+    organization = live_service.store.cached.return_value
+    gateway_entry = {
+        **organization,
+        "scope": "gateway",
+        "ports": [{**organization["ports"][0], "port_id": "ge-0/0/7"}],
+        "peers": [],
+    }
+    live_service.store.cached.side_effect = lambda org_id, gateway=None: gateway_entry if gateway else organization
+    response = client.get("/wan-performance/live/port/site-one/ge-0/0/7?gateway_id=aabbccddeeff")
+    assert response.status_code == 200

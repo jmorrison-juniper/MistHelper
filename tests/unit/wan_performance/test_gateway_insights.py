@@ -1195,7 +1195,8 @@ def test_bounded_refresh_persists_gateway_history_before_cache_publication(tmp_p
             record,
         )
     assert store.acquire.return_value.check.call_count == 8
-    store.publish.assert_called_once_with("org-one", snapshot)
+    store.publish.assert_not_called()  # A selected gateway never replaces the organization entry.
+    store.publish_gateway.assert_called_once_with("org-one", target, snapshot)
 
 
 def test_repeated_selected_port_refresh_deduplicates_api_sample_times(tmp_path):

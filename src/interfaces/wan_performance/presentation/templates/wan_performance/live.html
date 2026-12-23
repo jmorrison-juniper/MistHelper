@@ -11,6 +11,7 @@
         These are latest observations, not full-hour measurements.
         Unknown values do not mean healthy service.</p>
     {% if instant %}<p>Collected at {{ instant.isoformat() }} UTC.</p>{% endif %}
+    {% if snapshot_scope == "gateway" %}<p data-testid="wan-live-snapshot-scope">Showing the selected gateway's current snapshot. The organization snapshot is unchanged.</p>{% elif kind == "gateway" %}<p data-testid="wan-live-snapshot-scope">Showing the organization snapshot. Refresh the selected gateway to collect its current snapshot.</p>{% endif %}
     {% if partial %}<div role="alert">Partial results. A fixed page cap excluded records or link-event history.</div>{% endif %}
     {% if incomplete_peers %}<div role="alert" data-testid="wan-live-incomplete-peers">Excluded VPN peer rows without a complete path identity: {{ incomplete_peers }}. Excluded rows are never reported as healthy.</div>{% endif %}
     {% if mos_out_of_range %}<div role="alert" data-testid="wan-live-mos-out-of-range">VPN peer MOS scores outside zero through five are unknown: {{ mos_out_of_range }}. The snapshot is not complete for MOS. Unknown values are never reported as healthy.</div>{% endif %}
@@ -101,10 +102,11 @@
             <input id="wan-live-gateway-site" data-testid="wan-live-gateway-site" name="site_id" type="text">
             <label for="wan-live-gateway-mac">Gateway MAC</label>
             <input id="wan-live-gateway-mac" data-testid="wan-live-gateway-mac" name="gateway_id" type="text">
-            <p>Leave both fields empty for port and peer snapshots. Supply both fields to refresh any gateway in the selected organization.</p>
+            <p>Leave both fields empty for port and peer snapshots. Supply both fields to refresh only that gateway's current snapshot. The organization snapshot is unchanged.</p>
         </fieldset>
         {% endif %}
-        <button class="btn btn-primary" type="submit" data-testid="wan-live-refresh">{% if kind == "gateway" %}Refresh selected gateway and current snapshots{% else %}Refresh current snapshots{% endif %}</button>
+        {% if kind == "gateway" %}<p>This refresh replaces only the selected gateway's current snapshot and writes its history. The organization snapshot is unchanged.</p>{% endif %}
+        <button class="btn btn-primary" type="submit" data-testid="wan-live-refresh">{% if kind == "gateway" %}Refresh selected gateway current snapshot{% else %}Refresh current snapshots{% endif %}</button>
     </form>
     {% else %}
     <p>This site view reads cached data only.

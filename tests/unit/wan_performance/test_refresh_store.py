@@ -69,6 +69,48 @@ def test_malformed_json_cache_is_not_empty_success():
         RefreshStore(client).cached("org-one")
 
 
+def test_selected_gateway_entry_is_separate_and_falls_back_to_organization():
+    """Write only the selected gateway entry, then fall back to the organization entry when it is absent."""
+    from src.interfaces.wan_performance.domain.identity import GatewayIdentity, SiteIdentity
+
+    client = MagicMock()
+    target = GatewayIdentity(SiteIdentity("org-one", "site-one"), "aabbccddeeff")
+    gateway_snapshot = {
+        "org_id": "org-one",
+        "provenance": "live",
+        "ports": [{"org_id": "org-one", "site_id": "site-one", "mac": "aabbccddeeff", "port_id": "ge-0/0/0"}],
+        "peers": [],
+    }
+    RefreshStore(client).publish_gateway("org-one", target, gateway_snapshot)
+    assert client.set.call_args.args[0] == "misthelper:wan:v1:gateway-snapshot:org-one:site-one:aabbccddeeff"
+    assert client.set.call_args.kwargs == {"ex": 3600}
+    stored = client.set.call_args.args[1]
+    org_snapshot = {"org_id": "org-one", "provenance": "live", "ports": [], "peers": []}
+    store = RefreshStore(client)
+    client.get.side_effect = lambda key: stored if "gateway-snapshot" in key else json.dumps(org_snapshot)
+    assert store.cached("org-one", target) == {**gateway_snapshot, "scope": "gateway"}
+    assert store.cached("org-one") == org_snapshot
+    client.get.side_effect = lambda key: None if "gateway-snapshot" in key else json.dumps(org_snapshot)
+    assert store.cached("org-one", target) == org_snapshot
+
+
+def test_selected_gateway_entry_refuses_rows_from_another_gateway():
+    """Refuse a gateway entry that names another gateway before any Redis write."""
+    from src.interfaces.wan_performance.domain.identity import GatewayIdentity, SiteIdentity
+
+    client = MagicMock()
+    target = GatewayIdentity(SiteIdentity("org-one", "site-one"), "aabbccddeeff")
+    foreign = {
+        "org_id": "org-one",
+        "provenance": "live",
+        "ports": [{"org_id": "org-one", "site_id": "site-one", "mac": "112233445566", "port_id": "ge-0/0/0"}],
+        "peers": [],
+    }
+    with pytest.raises(ValueError, match="selected gateway"):
+        RefreshStore(client).publish_gateway("org-one", target, foreign)
+    client.set.assert_not_called()
+
+
 def test_empty_body_cache_is_not_empty_success():
     """Distinguish an absent cache key from an empty invalid JSON body."""
     client = MagicMock()

@@ -177,13 +177,17 @@ class LivePages:
         history_error, instant, partial = None, None, False
         incomplete_peers = 0  # Count VPN peer rows that the cached page excluded.
         mos_out_of_range = 0  # Count VPN peer MOS scores that the cached page marks unknown.
+        snapshot_scope = "organization"  # Name the source of the displayed snapshot.
         options = TableOptions.from_request()
         window = ObservationWindow.from_request()
         threshold = ObservationStatistics.from_request()
         ranking_options = ObservationRanking.from_request()
         try:
             service = cls.service()
-            snapshot = service.store.cached(service.org_id)
+            selected_gateway = cls._selected_gateway(service, filters)  # Name the gateway only for a complete identity.
+            snapshot = service.store.cached(service.org_id, selected_gateway)  # Prefer that gateway's current snapshot.
+            if snapshot is not None and snapshot.get("scope") == "gateway":  # Label the selected gateway entry.
+                snapshot_scope = "gateway"
             if snapshot is not None:
                 if snapshot.get("org_id") != service.org_id:
                     raise ValueError("The cached WAN organization does not match the portal.")
@@ -234,9 +238,19 @@ class LivePages:
             partial=partial,
             incomplete_peers=incomplete_peers,  # Show how many peer rows were excluded.
             mos_out_of_range=mos_out_of_range,  # Show how many MOS scores are unknown.
+            snapshot_scope=snapshot_scope,  # Tell the operator which snapshot the page shows.
             filters=filters or {},
             stale=instant is not None and datetime.now(UTC) - instant > timedelta(minutes=5),
         )
+
+    @staticmethod
+    def _selected_gateway(service: LiveService, filters: dict[str, str] | None) -> GatewayIdentity | None:
+        """Name the selected gateway only when the page supplies a complete site and gateway identity."""
+        gateway_id = (filters or {}).get("gateway_id", "")  # Read the optional selected gateway.
+        site_id = (filters or {}).get("site_id", "")  # Read the optional selected site.
+        if not gateway_id or not site_id:  # Keep organization pages on the organization entry.
+            return None
+        return GatewayIdentity(SiteIdentity(service.org_id, site_id), gateway_id)
 
     @staticmethod
     def unavailable(error: str | None) -> str:

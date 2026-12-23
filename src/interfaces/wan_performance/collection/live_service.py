@@ -32,7 +32,7 @@ class LiveService:
         self.history = history
 
     def refresh(self, target: GatewayIdentity | None = None) -> dict[str, object]:
-        """Collect bounded pages only after shared WAN refresh admission succeeds."""
+        """Collect bounded pages after shared admission. A scoped result never replaces the organization snapshot."""
         logger.info("Start the bounded operator WAN refresh for organization %s.", self.org_id)
         if self.history is None:
             raise ConnectionError("History is unavailable. WAN refresh requires the selected durable store.")
@@ -45,13 +45,20 @@ class LiveService:
         lease.check()
         self.history.upsert(records, samples)
         lease.check()
-        self.store.publish(self.org_id, snapshot)
+        self._publish(target, snapshot)  # A scoped result never replaces the organization entry.
         logger.debug(
             "Finished the bounded WAN refresh with %d hourly records and %d raw samples.",
             len(records),
             len(samples),
         )
         return snapshot
+
+    def _publish(self, target: GatewayIdentity | None, snapshot: dict[str, object]) -> None:
+        """Replace the organization entry only for an unscoped refresh, otherwise write the gateway entry."""
+        if target is None:  # Publish the organization snapshot only when the collection covers the organization.
+            self.store.publish(self.org_id, snapshot)
+        else:  # Keep the organization entry and every other gateway entry unchanged.
+            self.store.publish_gateway(self.org_id, target, snapshot)
 
     def refresh_port(self, target: CircuitIdentity) -> int:
         """Persist one completed port insight hour without replacing the recent snapshot."""
@@ -88,7 +95,7 @@ class LiveService:
             raise ConnectionError("History is unavailable. Peer refresh requires the selected durable store.")
         if target.gateway.site.org_id != self.org_id:
             raise ValueError("The selected peer organization does not match the portal.")
-        snapshot = self.store.cached(self.org_id)
+        snapshot = self.store.cached(self.org_id, target.gateway)  # Prefer the selected gateway's current snapshot.
         if snapshot is None or target not in {record.identity for record in SnapshotRecords.build(snapshot)}:
             raise ValueError("The selected peer path is absent from the cached organization.")
         lease = self.store.acquire(self.org_id)
@@ -107,7 +114,7 @@ class LiveService:
         """Refuse another organization or a port absent from the validated cached page."""
         if target.gateway.site.org_id != self.org_id:
             raise ValueError("The selected port organization does not match the portal.")
-        cached = self.store.cached(self.org_id)
+        cached = self.store.cached(self.org_id, target.gateway)  # Prefer the selected gateway's current snapshot.
         if cached is None:
             raise ValueError("The selected port is absent from the cached organization.")
         records = SnapshotRecords.build(cached)

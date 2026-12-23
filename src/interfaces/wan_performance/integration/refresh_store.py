@@ -9,7 +9,7 @@ from redis.backoff import NoBackoff
 from redis.retry import Retry
 
 from src.foundation.persistence.db import DatabaseConfig
-from src.interfaces.wan_performance.domain.identity import IdentityValidator
+from src.interfaces.wan_performance.domain.identity import GatewayIdentity, IdentityValidator
 
 logger = logging.getLogger(__name__)
 
@@ -64,10 +64,18 @@ class RefreshStore:
         logger.debug("Shared WAN refresh admission granted.")
         return RefreshLease(self.client, org_id, token)
 
-    def cached(self, org_id: str) -> dict[str, object] | None:
-        """Read a recent snapshot without initiating any Mist request."""
+    def cached(self, org_id: str, gateway: GatewayIdentity | None = None) -> dict[str, object] | None:
+        """Read the selected gateway's recent snapshot when present, otherwise the organization snapshot."""
         IdentityValidator.identifier(org_id, "org_id")
-        raw = self.client.get(f"misthelper:wan:v1:snapshot:{org_id}")
+        if gateway is not None:  # Prefer the selected gateway's own current snapshot.
+            scoped = self._read(self._gateway_key(org_id, gateway), org_id)
+            if scoped is not None:  # Return the gateway entry without reading the organization entry.
+                return scoped
+        return self._read(f"misthelper:wan:v1:snapshot:{org_id}", org_id)  # Fall back to the organization entry.
+
+    def _read(self, key: str, org_id: str) -> dict[str, object] | None:
+        """Decode one cached entry and refuse another tenant or synthetic provenance."""
+        raw = self.client.get(key)
         if raw is None:
             return None
         snapshot = json.loads(raw)
@@ -86,3 +94,36 @@ class RefreshStore:
             f"misthelper:wan:v1:snapshot:{org_id}", json.dumps(snapshot, allow_nan=False, sort_keys=True), ex=3600
         )
         logger.debug("Cached the recent WAN snapshot.")
+
+    def publish_gateway(self, org_id: str, target: GatewayIdentity, snapshot: dict[str, object]) -> None:
+        """Cache the selected gateway's live snapshot for one hour without replacing the organization entry."""
+        if snapshot.get("provenance") != "live":
+            raise ValueError("WAN gateway cache requires live provenance.")
+        if snapshot.get("org_id") != IdentityValidator.identifier(org_id, "org_id"):
+            raise ValueError("WAN gateway cache organization does not match.")
+        self._require_gateway_rows(snapshot, target)  # Refuse rows from another site or gateway before any write.
+        logger.info("Write the recent WAN gateway snapshot cache for the selected gateway.")
+        scoped = {**snapshot, "scope": "gateway"}  # Mark the entry so pages label it as the selected gateway.
+        self.client.set(self._gateway_key(org_id, target), json.dumps(scoped, allow_nan=False, sort_keys=True), ex=3600)
+        logger.debug("Cached the recent selected gateway snapshot.")
+
+    @staticmethod
+    def _gateway_key(org_id: str, target: GatewayIdentity) -> str:
+        """Scope the key by organization, site, and gateway so no other entry changes."""
+        return f"misthelper:wan:v1:gateway-snapshot:{org_id}:{target.site.site_id}:{target.gateway_id}"
+
+    @staticmethod
+    def _require_gateway_rows(snapshot: dict[str, object], target: GatewayIdentity) -> None:
+        """Refuse port or peer rows that name another site or gateway."""
+        for key in ("ports", "peers"):  # Check each row list of the selected gateway entry.
+            rows = snapshot.get(key)
+            if not isinstance(rows, list):  # Refuse a missing or malformed row list.
+                raise ValueError("WAN gateway snapshot rows must be lists.")
+            for row in rows:  # Compare each row with the selected gateway identity.
+                if not isinstance(row, dict):
+                    raise ValueError("WAN gateway snapshot rows must be objects.")
+                site_id, mac = row.get("site_id"), row.get("mac")  # Read scope fields that may be absent.
+                if (not IdentityValidator.is_missing(site_id) and site_id != target.site.site_id) or (
+                    not IdentityValidator.is_missing(mac) and mac != target.gateway_id
+                ):
+                    raise ValueError("WAN gateway snapshot rows do not match the selected gateway.")
