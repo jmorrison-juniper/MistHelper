@@ -307,12 +307,55 @@ def test_missing_selected_feature_fails(tmp_path: Path) -> None:
     assert "Feature directory not found" in result.stderr
 
 
-@pytest.mark.parametrize("case", ["outside", "nested", "symlink"])
+def run_cloud_prerequisites(root: Path, feature: Path, link_type: str) -> subprocess.CompletedProcess[str]:
+    """Replace only the metadata of the route parent that OneDrive marks as a reparse point."""
+    pwsh = shutil.which("pwsh")
+    if pwsh is None:
+        pytest.fail("Install pwsh to verify feature selection.")
+    environment = dict(os.environ, SPECIFY_INIT_DIR=str(root), SPECIFY_FEATURE_DIRECTORY=str(feature))
+    environment.update(ROUTE_PARENT=str(root / "specs/numbered/0/0/1"), LINK_TYPE=link_type)
+    command = (
+        "function Get-Item { param($LiteralPath, [switch]$Force, $ErrorAction); "
+        "if ($LiteralPath -ne $env:ROUTE_PARENT) { "
+        "return Microsoft.PowerShell.Management\\Get-Item @PSBoundParameters }; "
+        "return [pscustomobject]@{ PSIsContainer = $true; Attributes = [IO.FileAttributes]::ReparsePoint; "
+        "LinkType = if ($env:LINK_TYPE) { $env:LINK_TYPE } else { $null } } }; "
+        "try { & '.\\.specify\\scripts\\powershell\\check-prerequisites.ps1' -Json -RequireTasks -IncludeTasks } "
+        "catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }"
+    )
+    return subprocess.run(
+        [pwsh, "-NoProfile", "-Command", command], cwd=root, env=environment, text=True, capture_output=True, timeout=30
+    )
+
+
+@pytest.mark.parametrize("link_type", ["", "Junction", "SymbolicLink"], ids=["placeholder", "junction", "symlink"])
+def test_prerequisites_check_cloud_parent(tmp_path: Path, link_type: str) -> None:
+    """Distinguish a OneDrive placeholder from a link on a shared route segment."""
+    fixture = SpecCommandFixture(tmp_path)
+    feature = fixture.feature("specs/numbered/0/0/1/1/4/0/2/3/4263-first")
+    original = fixture.pointer.read_bytes()
+    result = run_cloud_prerequisites(tmp_path, feature, link_type)
+    assert fixture.pointer.read_bytes() == original
+    if link_type:
+        assert result.returncode != 0
+        assert "Unsafe selected feature path" in result.stderr
+        assert "Examined 7 parents" in result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
+        payload = json.loads(result.stdout)
+        assert Path(payload["FEATURE_DIR"]) == feature
+        assert "tasks.md" in payload["AVAILABLE_DOCS"]
+
+
+@pytest.mark.parametrize("case", ["outside", "nested", "symlink", "file"])
 def test_unsafe_feature_selection_fails(tmp_path: Path, case: str) -> None:
     """Reject escaping and nested selections before command execution."""
     fixture = SpecCommandFixture(tmp_path)
     parent = fixture.feature("specs/live/20261013-182828-parent")
     selected = tmp_path / "outside"
+    if case == "file":
+        selected = parent.with_name("file")
+        selected.touch()  # Keep the file outside a feature so the nested feature check cannot reject it.
     if case == "nested":
         selected = fixture.feature(str(parent.relative_to(tmp_path) / "design" / "child"))
     if case == "symlink":
