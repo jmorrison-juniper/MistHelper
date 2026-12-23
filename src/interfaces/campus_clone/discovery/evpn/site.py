@@ -74,7 +74,7 @@ class SwitchIndex(ConfigurationPage):
         for item in details:
             key = item.topology_id.lower()
             groups[key] = MemberLinks.project(item.switches, self._identifiers, MemberPools.read(options[key]))
-            for override in item.overrides:
+            for override in item.settings.overrides:
                 identifier = self._identifiers.get(override.mac)
                 if identifier is not None:
                     self.interfaces.include(identifier, override.origin, json.loads(override.evidence))
@@ -178,7 +178,7 @@ class FabricPools:
         for options in self.options().values():
             prefixes.update(EvpnOptionsSchema.protected_prefixes(options))
         for detail in self.details:
-            for override in detail.overrides:
+            for override in detail.settings.overrides:
                 prefixes.update(override.protected_prefixes())
             for member in detail.switches:
                 prefixes.update(member.protected_prefixes())

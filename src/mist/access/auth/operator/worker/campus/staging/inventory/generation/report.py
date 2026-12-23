@@ -1,0 +1,125 @@
+"""Validate the reduced generation report independently of private Mist hardware addresses."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+
+from src.interfaces.campus_clone.discovery.evpn.schemas.checks.switch import SwitchFieldRules
+from src.interfaces.campus_clone.domain.plan.source import SwitchIds
+from src.interfaces.campus_clone.planning.addressing.placement.preview import LabInputs, LabPreview
+from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsSchema
+from src.mist.access.auth.operator.worker.campus.staging.inventory.generation import BuildOptions
+from src.mist.access.auth.operator.worker.campus.staging.schema import BuildRequest
+from src.mist.access.auth.operator.worker.campus.templates import Record
+
+
+class ReportFields:
+    """Validate the two nested lists before the interface formats any row."""
+
+    @staticmethod
+    def prefixes(value: object) -> str:
+        """Reject incomplete or malformed prefix pairs before reconstruction."""
+        if not isinstance(value, list) or not 1 <= len(value) <= 32:
+            raise ValueError("Incomplete EVPN translation list.")
+        if not all(isinstance(pair, list) and len(pair) == 2 for pair in value):
+            raise ValueError("Invalid EVPN prefix pair.")
+        return ",".join(pair[0] for pair in value)
+
+    @staticmethod
+    def switch(row: object, targets: set[str]) -> str:
+        """Validate a single target and its ordered peer lists."""
+        links = {"uplinks", "downlinks", "esilaglinks"}
+        if not isinstance(row, dict) or set(row) - links - {"device", "role", "pod", "pods"}:
+            raise ValueError("Unexpected EVPN switch settings.")
+        target = row.get("device")
+        if (
+            not isinstance(target, str)
+            or target not in targets
+            or SwitchFieldRules.require_role("role", row.get("role")) == "none"
+        ):
+            raise ValueError("Invalid EVPN switch or role.")
+        SwitchFieldRules.optional_int("pod", row.get("pod"), 1, 255)
+        SwitchFieldRules.pods(row)
+        for key in links.intersection(row):
+            if not set(SwitchIds.parse(row[key])) <= targets - {target}:
+                raise ValueError("Invalid EVPN peer.")
+        return target
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class BuildReport:
+    """Show only reviewed lab IDs, switch roles, ordered links, and translated infrastructure."""
+
+    request: BuildRequest
+    models: tuple[str, ...]
+
+    def lines(self, value: object) -> tuple[str, ...]:
+        """Reject extra fields, private identifiers, and an incomplete address map."""
+        keys = {"labels", "topology", "prefixes", "exclusions", "options", "switches", "models", "pod_names"}
+        if not isinstance(value, dict) or set(value) != keys or value["models"] != list(self.models):
+            raise ValueError("The EVPN build review changed.")
+        topology = SwitchIds.required([value["topology"]])[0]
+        source, lab = self._labels(value["labels"])
+        settings = self._settings(value)
+        names = SwitchFieldRules.pod_names(value) if value["pod_names"] is not None else None
+        pairs = zip(self.request.members, self.request.targets, self.models, strict=True)
+        return (
+            f"MSP: {self.request.msp}",
+            f"Source: {source[0]} ({self.request.source.org_id}) / {source[1]} ({self.request.source.site_id})",
+            f"Lab: {lab[0]} ({self.request.destination.org_id}) / {lab[1]} ({self.request.destination.site_id})",
+            f"Source topology: {topology}. Lab build: {self.request.name}. overwrite=false.",
+            *(f"{model}: {member} -> {target}" for member, target, model in pairs),
+            *settings,
+            "Pod names: " + ("not supplied" if names is None else json.dumps(dict(names))),
+            *self._members(value["switches"]),
+            "Warning: Another client can change the lab after the check. This request does not activate EVPN. "
+            "It excludes ports, member overrides, tenant networks, and policies. It cannot verify connectivity.",
+        )
+
+    @staticmethod
+    def _labels(value: object) -> list[list[str]]:
+        """Require the organization and site names from both authorized scopes."""
+        if not isinstance(value, list) or len(value) != 2:
+            raise ValueError("Missing EVPN scope labels.")
+        if not all(isinstance(pair, list) and len(pair) == 2 for pair in value):
+            raise ValueError("Invalid EVPN scope labels.")
+        return [[Record.name(label) for label in pair] for pair in value]
+
+    def _settings(self, report: dict[str, object]) -> tuple[str, ...]:
+        """Recompute the complete allocation from the reviewed inputs and additional lab protections."""
+        pairs, excluded = report["prefixes"], report["exclusions"]
+        inputs = self.request.allocation
+        if not isinstance(excluded, list) or not isinstance(pairs, list):
+            raise ValueError("Incomplete EVPN protection evidence.")
+        if LabInputs.pool_inputs(inputs.pool, inputs.protected).additional(set(excluded)) != tuple(excluded):
+            raise ValueError("Unexpected EVPN exclusion.")
+        sources = ReportFields.prefixes(pairs)
+        preview = LabPreview.build(sources, inputs.pool, ",".join((inputs.protected, *excluded)), "")
+        options = EvpnOptionsSchema.validate(report["options"], "options")
+        if pairs != [list(pair) for pair in preview.prefixes]:
+            raise ValueError("Invalid EVPN translations.")
+        if sorted(BuildOptions.prefixes(options)) != sorted(pair[1] for pair in pairs):
+            raise ValueError("Unexpected EVPN pools.")
+        return (
+            f"Lab pool: {inputs.pool}. Protected: {inputs.protected}.",
+            f"Additional lab protections: {', '.join(excluded) or 'none'}.",
+            *(f"Prefix: {source} -> {target}" for source, target in preview.prefixes),
+            json.dumps(options, sort_keys=True),
+        )
+
+    def _members(self, rows: object) -> tuple[str, ...]:
+        """Never render a MAC, a foreign peer, or an unreviewed setting."""
+        targets = set(self.request.targets)
+        if not isinstance(rows, list) or len(rows) != len(targets):
+            raise ValueError("Incomplete EVPN switch list.")
+        seen: set[str] = set()
+        output = []
+        for row in rows:
+            target = ReportFields.switch(row, targets)
+            if target in seen:
+                raise ValueError("Repeated EVPN switch.")
+            seen.add(target)
+            settings = {key: value for key, value in row.items() if key != "device"}
+            output.append(f"Lab switch {target}: {json.dumps(settings, sort_keys=True)}")
+        return tuple(output)

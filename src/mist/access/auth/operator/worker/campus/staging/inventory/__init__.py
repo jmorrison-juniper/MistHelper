@@ -34,6 +34,7 @@ from src.mist.access.auth.operator.worker.campus.grants import OperatorGrants
 from src.mist.access.auth.operator.worker.campus.schema import AccessDenied, CampusRequest
 from src.mist.access.auth.operator.worker.campus.staging.schema import (
     Allocation,
+    BuildRequest,
     LabAssignments,
     LabEvidence,
     ProfileRequest,
@@ -57,7 +58,9 @@ class LabNetworks:
     exclusions: tuple[str, ...]
 
     @classmethod
-    def read(cls, session: APISession, grants: OperatorGrants, request: SwitchRequest | ProfileRequest) -> LabNetworks:
+    def read(
+        cls, session: APISession, grants: OperatorGrants, request: SwitchRequest | ProfileRequest | BuildRequest
+    ) -> LabNetworks:
         """Authorize each page independently and never follow a supplied continuation URL."""
         scope = request.destination
 
@@ -226,7 +229,9 @@ class Inventory:
         settings = json.dumps(Record.settings(detail), sort_keys=True, allow_nan=False)
         return "matching" if hashlib.sha256(settings.encode()).hexdigest() == fingerprint else "different"
 
-    def lab_sites(self, request: SwitchRequest | ProfileRequest) -> tuple[tuple[str, str], LabAssignments]:
+    def lab_sites(
+        self, request: SwitchRequest | ProfileRequest | BuildRequest
+    ) -> tuple[tuple[str, str], LabAssignments]:
         """Capture both direct references from each authorized lab site page."""
         switches = DirectAssignments("networktemplate_id")
         gateways = DirectAssignments("gatewaytemplate_id")
@@ -237,7 +242,9 @@ class Inventory:
         listed = frozenset(switches.entries.items()).union(gateways.entries.items())
         return labels, LabAssignments(selected, listed)
 
-    def lab_evidence(self, request: SwitchRequest | ProfileRequest, assignment: LabAssignments) -> LabEvidence:
+    def lab_evidence(
+        self, request: SwitchRequest | ProfileRequest | BuildRequest, assignment: LabAssignments
+    ) -> LabEvidence:
         """Require administrator access for site and organization topology reads."""
         scope = request.destination
         reads = ScopeReads(self.session, self.grants)

@@ -1187,7 +1187,7 @@ flowchart LR
 - Title: Preview campus settings or create lab templates, two gateway profiles, or a site with both templates
 - Handler: `lambda dry_run=None: _preview_campus_addresses(dry_run)`
 - Shared helpers: [`InputUtils`](README.md#inpututils)
-- Endpoints: 25
+- Endpoints: 26
 
 ```mermaid
 flowchart LR
@@ -1205,7 +1205,7 @@ flowchart LR
     c1 --> e10["GET<br/>/api/v1/orgs<br/>/{org_id}/networks"]
     c1 --> e11["GET<br/>/api/v1/orgs<br/>/{org_id}<br/>/networktemplates"]
     c1 --> e12["POST<br/>/api/v1/orgs<br/>/{org_id}<br/>/networktemplates"]
-    menu --> more["13 more endpoints in<br/>the table"]
+    menu --> more["14 more endpoints in<br/>the table"]
 ```
 
 | Method | Path | SDK function | Called from | Found by |
@@ -1230,6 +1230,7 @@ flowchart LR
 | GET | `/api/v1/sites/{site_id}` | [`sites.sites.getSiteInfo`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/sites/get-site-info) | [`SwitchConsole.run`](../../src/interfaces/campus_clone/cli/__main__.py) | Curated |
 | GET | `/api/v1/sites/{site_id}/devices` | [`sites.devices.listSiteDevices`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/sites/devices/list-site-devices) | [`SwitchConsole.run`](../../src/interfaces/campus_clone/cli/__main__.py) | Curated |
 | GET | `/api/v1/sites/{site_id}/evpn_topologies` | [`sites.evpn_topologies.listSiteEvpnTopologies`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/sites/evpn-topologies/list-site-evpn-topologies) | [`SwitchConsole.run`](../../src/interfaces/campus_clone/cli/__main__.py) | Curated |
+| POST | `/api/v1/sites/{site_id}/evpn_topologies` | [`sites.evpn_topologies.createSiteEvpnTopology`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/sites/evpn-topologies/create-site-evpn-topology) | [`SwitchConsole.run`](../../src/interfaces/campus_clone/cli/__main__.py) | Curated |
 | GET | `/api/v1/sites/{site_id}/evpn_topologies/{evpn_topology_id}` | [`sites.evpn_topologies.getSiteEvpnTopology`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/sites/evpn-topologies/get-site-evpn-topology) | [`SwitchConsole.run`](../../src/interfaces/campus_clone/cli/__main__.py) | Curated |
 | GET | `/api/v1/sites/{site_id}/gatewaytemplates/derived` | [`sites.gatewaytemplates.listSiteGatewayTemplatesDerived`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/sites/gateway-templates/list-site-gateway-templates-derived) | [`SwitchConsole.run`](../../src/interfaces/campus_clone/cli/__main__.py) | Curated |
 | GET | `/api/v1/sites/{site_id}/networktemplates/derived` | [`sites.networktemplates.listSiteNetworkTemplatesDerived`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/sites/network-templates/list-site-network-templates-derived) | [`SwitchConsole.run`](../../src/interfaces/campus_clone/cli/__main__.py) | Curated |

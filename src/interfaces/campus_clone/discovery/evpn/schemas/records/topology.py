@@ -79,6 +79,13 @@ class EvpnOptionsProjection:
 class EvpnTopologyDetail:
     """One topology read with its switch members, plus the claims that one read cannot prove."""
 
+    @dataclass(frozen=True, slots=True, repr=False)
+    class Settings:
+        """Keep topology labels and member overrides separate from the shared EVPN options."""
+
+        overrides: tuple[SwitchOverride, ...]
+        pod_names: tuple[tuple[str, str], ...] | None
+
     topology_id: str  # Unique identifier of the EVPN topology that the request named
     org_id: str  # Organization that the response named, equal to the requested organization
     name: str | None  # Display name, or None when the response omitted it
@@ -86,4 +93,4 @@ class EvpnTopologyDetail:
     switches: tuple[EvpnSwitchMember, ...]  # Switch members in response order, with each MAC unique
     options: EvpnOptionsProjection  # Unsupported options cannot be used for a preview
     not_proven: ClassVar[tuple[str, ...]] = DETAIL_NOT_PROVEN  # These limits apply to every topology.
-    overrides: tuple[SwitchOverride, ...] = field(default=(), repr=False)
+    settings: Settings = field(repr=False)

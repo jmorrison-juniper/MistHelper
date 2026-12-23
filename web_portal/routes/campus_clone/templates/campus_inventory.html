@@ -115,6 +115,14 @@
          maxlength="2048" placeholder="1:2,2:1">
   <button class="btn btn-outline-primary" type="submit" name="switch" value="map" data-testid="campus-map"
           data-progress="Checking both inventories and the selected EVPN links.">Map devices and EVPN links</button>
+  <h3 class="h5 mt-4">Generate EVPN infrastructure without storage</h3>
+  <p>For this separate review, leave the checkboxes empty. Enter the lab pool and protected prefixes above.
+    Map all switches in one routed topology, from 2 to 100 pairs. The lab site must have no EVPN topology.
+    This build excludes tenant networks, policies, ports, and member overrides. It does not activate EVPN.</p>
+  <label for="campus-build-name">Build name (start with lab-)</label>
+  <input id="campus-build-name" data-testid="campus-build-name" name="build_name" class="form-control mb-2" maxlength="63">
+  <button class="btn btn-outline-primary" type="submit" name="switch" value="build_review"
+          data-testid="campus-build-review" data-progress="Checking both sites, mapped switches, and lab protections.">Review EVPN generation</button>
   {% endif %}
 </fieldset>
 {% endif %}

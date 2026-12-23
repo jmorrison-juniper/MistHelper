@@ -112,6 +112,11 @@ class ScopeReads:
 
         return page_read
 
+    def check_switches(self, scope: tuple[str, ...], index: SwitchIndex) -> None:
+        """Give a private build the same complete device pages under a fresh administrator grant."""
+        reader = SiteDeviceInventory(self._device_reader(scope, admin=True), index.validate_page)
+        reader.discover(self._session, scope[2], DeviceInventoryBounds())
+
     def management(self, scope: tuple[str, ...], *, admin: bool) -> frozenset[str]:
         """Require current access on both sides of the site settings read."""
         msp, organization, site = scope

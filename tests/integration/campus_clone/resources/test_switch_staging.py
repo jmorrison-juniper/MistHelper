@@ -18,16 +18,22 @@ import pytest
 import requests
 from mistapi.__api_request import APIRequest
 
-from src.interfaces.campus_clone.cli.requests.review import SwitchDisplay
+from src.interfaces.campus_clone.cli.requests.review import BuildDisplay, SwitchDisplay
 from src.interfaces.campus_clone.cli.requests.switch import SavedTemplate, SwitchFlow, SwitchOutcome
 from src.interfaces.campus_clone.domain.plan.source import RouterEvidence, SourceEvidence
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import PreviewError
 from src.mist.access.auth.operator.worker.campus.composition import CampusReads
 from src.mist.access.auth.operator.worker.campus.staging import SwitchStaging
-from src.mist.access.auth.operator.worker.campus.staging.commands import SwitchCommands
+from src.mist.access.auth.operator.worker.campus.staging.commands import SwitchCommand, SwitchCommands
 from src.mist.access.auth.operator.worker.campus.staging.history import SwitchHistory
-from src.mist.access.auth.operator.worker.campus.staging.schema import Allocation, SwitchRequest
+from src.mist.access.auth.operator.worker.campus.staging.inventory.generation.report import BuildReport
+from src.mist.access.auth.operator.worker.campus.staging.schema import (
+    Allocation,
+    BuildRequest,
+    SwitchRequest,
+    SwitchScope,
+)
 from src.operations.execution.firmware_policy.recovery.backup import BackupAccess
 from tests.support.campus.cloud import (
     DESTINATION,
@@ -1588,6 +1594,207 @@ def exchange(commands: SwitchCommands, operation: str, **args: object) -> dict:
     """Exercise the same JSON value boundary in both directions as the process pipe."""
     message = {"op": "campus_switch", "name": operation, "args": args}
     return json.loads(json.dumps(commands.run(json.loads(json.dumps(message)))))
+
+
+def build_inputs(cloud: Cloud) -> dict[str, object]:
+    """Map both members to lab switches in reverse order."""
+    cloud.build_switches()
+    return {
+        "msp": MSP,
+        "source": asdict(SOURCE),
+        "destination": asdict(TARGET),
+        "name": "lab-floor",
+        "pool": POOL.pool,
+        "protected": POOL.protected,
+        "members": [OTHER, FLOOR],
+        "targets": [NEW, USER],
+    }
+
+
+@pytest.mark.parametrize(
+    "case", ["success", "wrong", "cancel", "role", "model", "mac", "lab", "expired", "pod-name", "grant"]
+)
+def test_evpn_build(tmp_path: Path, case: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only the unchanged, confirmed infrastructure may reach the destination SDK."""
+    cloud = Cloud(tmp_path)
+    commands = SwitchCommands(cloud.staging)
+    reply = exchange(commands, "build_review", **build_inputs(cloud))
+    assert reply["ok"] is True and reply["reference"].startswith("build-")
+    assert [row["device"] for row in reply["build"]["switches"]] == [USER, NEW]
+    assert "02000000" not in json.dumps(reply)
+    change_build(cloud, case, monkeypatch)
+    args = {"reference": reply["reference"], "answer": "confirm" if case == "wrong" else "CONFIRM"}
+    if case == "cancel":
+        result = exchange(commands, "cancel", reference=args["reference"])
+        assert result == {"ok": True, "status": "canceled"}
+    else:
+        result = exchange(commands, "apply", **args)
+        assert result == {"ok": True, "status": "generated" if case == "success" else "blocked"}
+    assert cloud.session.mist_post.call_count == int(case == "success")
+    assert exchange(commands, "apply", **args) == {"ok": False, "reason": "invalid_switch_review"}
+
+
+def change_build(cloud: Cloud, case: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Change one observed field after review, without changing the submitted identifiers."""
+    if case == "role":
+        cloud.members[1]["role"] = "core"
+    if case == "pod-name":
+        cloud.fabric["pod_names"]["1"] = "Changed"
+    if case == "grant":
+        cloud.grant["role"] = "read"
+    if case == "model":
+        cloud.devices[EAST][1]["model"] = "EX4100"
+    if case == "mac":
+        cloud.devices[EAST][1]["mac"] = "020000000019"
+    if case == "lab":
+        cloud.devices[EAST][1]["evpntopo_id"] = OTHER
+    if case == "expired":
+        monkeypatch.setattr("src.mist.access.auth.operator.worker.campus.staging.monotonic", lambda: float("inf"))
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "timeout",
+        "persistence",
+        "wrong-scope",
+        "different",
+        "address",
+        "rejected",
+        "error",
+        "proxy",
+        "malformed",
+        "overwrite",
+        "device",
+        "labels",
+        "options",
+    ],
+)
+def test_evpn_build_recovery(tmp_path: Path, case: str) -> None:
+    """Keep an uncertain lab site reserved across logins, even under a second name."""
+    cloud = Cloud(tmp_path)
+    commands = SwitchCommands(cloud.staging)
+    request = build_inputs(cloud)
+    reply = exchange(commands, "build_review", **request)
+    cloud.session.mist_post.side_effect = build_response(cloud, case)
+    result = exchange(commands, "apply", reference=reply["reference"], answer="CONFIRM")
+    differences = {
+        "different": "membership",
+        "address": "addresses",
+        "labels": "pod names",
+        "options": "routing settings",
+    }
+    status = "different" if case in differences else "failed" if case == "rejected" else "unknown"
+    saved = {"ok": True, "status": status}
+    assert result == (saved | {"difference": differences[case]} if case in differences else saved)
+    if case in differences:
+        assert differences[case] in SwitchOutcome.build("apply", result).text
+    assert cloud.session.mist_post.call_count == 1
+    login = SwitchCommands(SwitchStaging(cloud.session, cloud.identity, tmp_path))
+    scope = {key: request[key] for key in ("msp", "source", "destination", "name")}
+    assert exchange(login, "result", family="build", **scope) == saved
+    if status == "unknown":
+        cloud.lab_fabric.clear()
+        request["name"] = "lab-other"
+        assert exchange(login, "build_review", **request)["ok"] is False
+        assert cloud.session.mist_post.call_count == 1
+
+
+def build_response(cloud: Cloud, case: str) -> Callable[..., SimpleNamespace]:
+    """Distinguish a definite refusal from a changed or unverifiable outcome."""
+
+    def respond(uri: str, body: dict[str, object]) -> SimpleNamespace:
+        """Change only the generated reply or the separate lab observation."""
+        reply = cloud.generate(uri, body)
+        if case == "timeout":
+            raise requests.Timeout
+        if case == "persistence":
+            cloud.lab_fabric.append({"id": OTHER, "site_id": EAST, "org_id": LAB, "for_site": True, **reply.data})
+        if case == "wrong-scope":
+            reply.data["site_id"] = WEST
+        if case == "different":
+            reply.data["switches"][0]["pods"].reverse()
+        if case == "address":
+            reply.data["switches"][0]["router_id"] = "172.20.2.20"
+        if case == "rejected":
+            reply.status_code = 400
+        if case == "error":
+            reply.status_code = 500
+        if case == "proxy":
+            reply.proxy_error = True
+        if case == "malformed":
+            reply.data["switches"][0] = None
+        if case == "overwrite":
+            reply.data["overwrite"] = 0
+        if case == "device":
+            cloud.devices[EAST][0]["evpntopo_id"] = OTHER
+        if case == "labels":
+            reply.data["pod_names"].clear()
+        if case == "options":
+            reply.data["evpn_options"]["overlay"]["as"] += 1
+        return reply
+
+    return respond
+
+
+@pytest.mark.parametrize("change", [{"overwrite": True}, {"body": {}}, {"members": [FLOOR]}, {"targets": [NEW, NEW]}])
+def test_evpn_build_invalid_fields(tmp_path: Path, change: dict[str, object]) -> None:
+    """Reject caller-controlled bodies and invalid mappings before an SDK read."""
+    cloud = Cloud(tmp_path)
+    reply = exchange(SwitchCommands(cloud.staging), "build_review", **(build_inputs(cloud) | change))
+    assert reply == {"ok": False, "reason": "invalid_switch_request"}
+    cloud.session.mist_get.assert_not_called()
+    cloud.session.mist_post.assert_not_called()
+
+
+def test_evpn_build_reservation_race(tmp_path: Path) -> None:
+    """Two operators with different names must not submit against one uncertain site."""
+    barrier = Barrier(2, timeout=10)
+    scope = SwitchScope(MSP, SOURCE, TARGET, "lab-first", family="build")
+
+    def claim(operator: str) -> str:
+        """Reserve after both workers see the same free site."""
+        journal = SwitchHistory(tmp_path, operator).builds
+        candidate = replace(scope, name="lab-second") if operator == OTHER else scope
+        journal.check(candidate)
+        barrier.wait()
+        try:
+            journal.reserve(candidate)
+        except sqlite3.IntegrityError:
+            return "blocked"
+        assert journal.check(candidate, lookup=True) == "unknown"
+        assert SwitchHistory(tmp_path, NEW).builds.check(candidate, lookup=True) is None
+        return "reserved"
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        assert sorted(workers.map(claim, [USER, OTHER])) == ["blocked", "reserved"]
+
+
+@pytest.mark.parametrize("case", ["peer", "member", "private", "model", "reference", "pool", "routing", "tenant"])
+def test_evpn_build_report_limits(tmp_path: Path, case: str) -> None:
+    """A changed review may not expose a private address or authorize a different generation."""
+    cloud = Cloud(tmp_path)
+    args = build_inputs(cloud)
+    request = SwitchCommand.parse({"op": "campus_switch", "name": "build_review", "args": args})
+    assert isinstance(request, BuildRequest)
+    report = BuildReport(request, ("EX4400-48P", "EX4400-48P"))
+    reply = exchange(SwitchCommands(cloud.staging), "build_review", **args)
+    assert BuildDisplay.parse(report, reply).reference == reply["reference"]
+    data = reply["build"]
+    changes = {
+        "peer": lambda: data["switches"][0].update(downlinks=[USER]),
+        "member": lambda: data["switches"][1].update(device=USER),
+        "private": lambda: data["switches"][1].update(mac="020000000012"),
+        "model": lambda: data["models"].clear(),
+        "reference": lambda: reply.update(reference=reply["reference"].removeprefix("build-")),
+        "pool": lambda: data["prefixes"][0].reverse(),
+        "routing": lambda: data["options"].pop("overlay"),
+        "tenant": lambda: data["options"].update(vs_instances={"test": {}}),
+    }
+    changes[case]()
+    with pytest.raises(PreviewError, match="administrator access"):
+        BuildDisplay.parse(report, reply)
+    cloud.session.mist_post.assert_not_called()
 
 
 def profile_inputs(cloud: Cloud, *, dual: bool = False, combined: bool = False) -> dict[str, object]:

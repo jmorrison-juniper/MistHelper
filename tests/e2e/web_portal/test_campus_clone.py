@@ -22,6 +22,7 @@ from src.mist.access.auth.operator.worker.campus.staging.commands import SwitchC
 from tests.integration.campus_clone.resources import test_switch_staging as staging
 from tests.integration.campus_clone.resources.test_dispatch import (
     dual_profile_client,
+    build_client,
     mapping_client,
     private_client,
     router_client,
@@ -534,6 +535,57 @@ def test_device_map(operator_client: tuple[FlaskClient, Mock], switch_cloud: sta
         assert response.status_code in (400, 422) and b"campus-device-report" not in response.data
     assert b"0200000000" not in response.data and b"campus-switch-apply" not in response.data
     switch_cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ["valid", "stale", "occupied", "mixed", "organization", "model", "partial"])
+def test_device_build(operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str) -> None:
+    """An inventory proof permits a separate review only for a complete, free lab map."""
+    client, _ = operator_client
+    switch_cloud.build_switches()
+    fields = mapping_fields(client, switch_cloud, case)
+    fields.update(
+        switch="build_review",
+        build_name="lab-floor",
+        fabric_pool=staging.POOL.pool,
+        fabric_protected=staging.POOL.protected,
+    )
+    response = client.post(PAGE, data=fields)
+    if case == "valid":
+        assert response.status_code == 200 and b"campus-switch-apply" in response.data
+        assert b"overwrite=false" in response.data and b"172.20.2.0/24" in response.data
+    else:
+        assert response.status_code in (400, 422) and b"campus-switch-apply" not in response.data
+    assert b"02000000" not in response.data
+    switch_cloud.session.mist_post.assert_not_called()
+
+
+def test_evpn_build_replay_and_lookup(operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud) -> None:
+    """Only an original signed decision permits one build. A lookup must use reads only."""
+    client, _ = operator_client
+    switch_cloud.build_switches()
+    fields = mapping_fields(client, switch_cloud, "valid")
+    fields.update(
+        switch="build_review",
+        build_name="lab-floor",
+        fabric_pool=staging.POOL.pool,
+        fabric_protected=staging.POOL.protected,
+    )
+    for change in ({"body": "{}"}, {"overwrite": "true"}, {"component": "routing"}, {"inventory_proof": "bad"}):
+        assert client.post(PAGE, data=fields | change).status_code in (400, 403, 422)
+    review = client.post(PAGE, data=fields)
+    assert review.status_code == 200 and b"Generate without storage" in review.data
+    decision = form_proofs(review.data)
+    for key in ("reference", "review_proof"):
+        decision[key] = re.findall(rf'name="{key}" value="([^"]+)"'.encode(), review.data)[0].decode()
+    decision.update(switch="apply", answer="CONFIRM")
+    switch_cloud.session.mist_post.assert_not_called()
+    generated = client.post(PAGE, data=decision)
+    assert generated.status_code == 200 and b"Mist generated matching EVPN infrastructure" in generated.data
+    assert client.post(PAGE, data=decision).status_code == 422
+    scope = {key: value for key, value in switch_fields().items() if key not in ("sources", "protected", "pool")}
+    saved = client.post(PAGE, data={**scope, **form_proofs(generated.data), "switch": "build_result"})
+    assert saved.status_code == 200 and b"Mist generated matching EVPN infrastructure" in saved.data
+    assert b"172.20.1.0" not in saved.data and switch_cloud.session.mist_post.call_count == 1
 
 
 def mapping_members(cloud: staging.Cloud, case: str) -> None:
@@ -1834,6 +1886,31 @@ def test_switch_browser_review(page: Page, campus_server: str, review_login: str
     assert page.url == campus_server + PAGE
     for family in ("pair",) if paired else ("switch", "gateway"):
         confirm_and_check_result(page, family)
+
+
+@pytest.mark.parametrize("review_login", [build_client], indirect=True)
+@pytest.mark.parametrize("answer", ["CONFIRM", "confirm"])
+def test_evpn_build_browser(page: Page, campus_server: str, review_login: str, answer: str) -> None:
+    """The reviewed generation action must not imply that a topology became active."""
+    page.context.add_cookies([{"name": SESSION_COOKIE_NAME, "value": review_login, "url": campus_server}])
+    page.goto(campus_server + PAGE)
+    page.get_by_test_id("campus-switch-start").click()
+    select_sites(page)
+    page.get_by_test_id("campus-devices").click()
+    page.get_by_test_id("campus-pairs").fill("2:1,1:2")
+    page.get_by_test_id("campus-fabric-pool").fill(staging.POOL.pool)
+    page.get_by_test_id("campus-fabric-protected").fill(staging.POOL.protected)
+    page.get_by_test_id("campus-build-name").fill("lab-floor")
+    page.get_by_test_id("campus-build-review").click()
+    review = page.get_by_test_id("campus-switch-review")
+    expect(review).to_contain_text(f"{staging.FLOOR} -> {staging.USER}")
+    assert "overwrite=false" in review.inner_text() and "02000000" not in review.inner_text()
+    assert "172.20.1.0/24" in review.inner_text() and "downlinks" in review.inner_text()
+    assert "Building A" in review.inner_text()
+    page.get_by_test_id("campus-switch-answer").fill(answer)
+    page.get_by_test_id("campus-switch-apply").click()
+    expected = "Mist generated matching EVPN infrastructure" if answer == "CONFIRM" else "Canceled the EVPN build"
+    expect(page.get_by_test_id("campus-switch-status")).to_contain_text(expected)
 
 
 @pytest.mark.parametrize("review_login", [mapping_client], indirect=True)

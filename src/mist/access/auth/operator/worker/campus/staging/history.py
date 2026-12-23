@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+from src.mist.access.auth.operator.worker.campus.staging.inventory.generation.journal import BuildJournal
 from src.mist.access.auth.operator.worker.campus.staging.schema import (
     ProfileAction,
     SiteReview,
@@ -29,6 +30,7 @@ class SwitchHistory:
         """Bind every result to the account from the private worker login."""
         self._storage = ResultStorage(data)
         self._operator = operator.lower()
+        self.builds = BuildJournal(self._storage, self._operator)
 
     def _keys(self, request: SwitchScope) -> tuple[str, str]:
         """An organization template can conflict across sites, MSP grants, or operators."""

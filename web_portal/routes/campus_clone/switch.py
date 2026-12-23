@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from flask import current_app, request
 
 from src.interfaces.campus_clone.cli.requests.directory import Choices, DirectoryPage
-from src.interfaces.campus_clone.cli.requests.review import ProfileDisplay, SwitchDisplay
+from src.interfaces.campus_clone.cli.requests.review import BuildDisplay, ProfileDisplay, SwitchDisplay
 from src.interfaces.campus_clone.cli.requests.switch import CampusService, SwitchFlow
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.portals.licensing_comparison.export.operator_access.operator_routes import OperatorPortalRuntime
@@ -24,7 +24,7 @@ class SwitchPage:
     msp: str = ""
     choices: Choices = ()
     directory: DirectoryPage | None = None
-    review: SwitchDisplay | ProfileDisplay | None = None
+    review: SwitchDisplay | ProfileDisplay | BuildDisplay | None = None
     result: str = ""
     inventory: InventoryPage | None = None
 
@@ -76,12 +76,13 @@ class SwitchForm:
             "site_review": scope | address,
             "site_result": scope,
             "profile_result": scope,
+            "build_result": scope,
             "gateway_result": scope,
             "cancel": decision,
             "apply": decision,
         }
         keys = set(form)
-        if step in ("result", "gateway_result", "site_result", "profile_result") and all(
+        if step in ("result", "gateway_result", "site_result", "profile_result", "build_result") and all(
             form.get(key) == "" for key in address
         ):
             keys -= address  # A browser submits the empty allocation controls with a result lookup.
@@ -116,7 +117,7 @@ class SwitchForm:
         source = SiteScope(form["source_org"], form["source_site"])
         lab = SiteScope(form["destination_org"], form["destination_site"])
         family = "gateway" if step in ("gateway_review", "gateway_result") else "switch"
-        if step in ("site_result", "profile_result"):
+        if step in ("site_result", "profile_result", "build_result"):
             family = step.removesuffix("_result")
         scope = SwitchScope(form["msp"], source, lab, form["name"], family=family)
         if step in ("review", "gateway_review", "pair_review", "site_review"):

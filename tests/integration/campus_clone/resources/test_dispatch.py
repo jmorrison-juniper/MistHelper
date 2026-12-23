@@ -36,6 +36,8 @@ from tests.support.campus.cloud import EAST, LAB, OTHER, PROD, WEST, CampusTrans
 from src.mist.access.auth.operator.worker import worker
 folder = Path(sys.argv[1])
 cloud = CampusTransport()
+if sys.argv[2:] == ["build"]:
+    cloud.build_switches()
 if sys.argv[2:] == ["map"]:
     cloud.mapped_switches()
     cloud.members[0]["pods"] = [3, 1]
@@ -569,6 +571,39 @@ def test_cli_selected_review(
     else:
         terminal.assert_called_once()
         assert "Switch: Created and verified" in output and "Gateway: Created and verified" in output
+
+
+def build_client(identifier: str, _email: str, directory: Path) -> WorkerClient:
+    """Exercise EVPN generation through the real private worker protocol."""
+    command = [sys.executable, "-c", CHILD, str(directory), "build"]
+    return WorkerClient(identifier, command=command, export_directory=directory)
+
+
+@pytest.mark.parametrize("answer,dry_run", [("CONFIRM", False), ("confirm", False), ("CONFIRM", True)])
+def test_cli_evpn_build(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: str, dry_run: bool) -> None:
+    """Verify a separate decision, the reviewed field set, and persistent recovery after login."""
+    service = OperatorSessionService(OperatorSessionStore(), build_client, tmp_path)
+    start = selected_prompts("1")[:2]
+    sites = ["1", "1", "2", "1", "1"]
+    prompts = [*start, "build", *sites, "1:2,2:1", "lab-floor", staging.POOL.pool, staging.POOL.protected]
+    lookup = [*start, "build-result", *sites, "lab-floor"]
+    with (
+        patch.object(CampusConsole, "service", return_value=service),
+        patch("getpass.getpass", side_effect=[workers.GOOD_PASSWORD, ""] * 2),
+        patch("builtins.input", side_effect=prompts + lookup),
+        patch.object(InputUtils, "_terminal_line", return_value=answer) as terminal,
+    ):
+        assert main(dry_run=dry_run) == 0
+        assert main() == 0
+    output = capsys.readouterr().out
+    assert "overwrite=false" in output and "02000000" not in output
+    assert "10.2.0.0/24 -> 172.20.2.0/24" in output
+    assert f"{staging.FLOOR} -> {staging.USER}" in output
+    assert terminal.call_count == int(not dry_run)
+    if dry_run or answer != "CONFIRM":
+        assert "Canceled" in output and "No saved build" in output
+    else:
+        assert output.count("Mist generated matching EVPN infrastructure") == 2
 
 
 def mapping_client(identifier: str, _email: str, directory: Path) -> WorkerClient:

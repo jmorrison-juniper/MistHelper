@@ -291,6 +291,16 @@ Bind the labels to the comparison. Reject conflicting maps, duplicate normalized
 Use the verified `interfaces` and `router_plan` records to derive additional network references. Do not accept a caller-supplied list of network names.
 The worker must reconstruct the same network set before profile creation. A missing or incompatible record blocks the decision.
 The private `router_plan` contains the only accepted device BGP and policy references. Never join policies by name across routers.
+
+`build_review` accepts the MSP, both site scopes, a lab name, pools, protected prefixes, and two ordered switch ID lists.
+Only a single-use `build-` reference and exact `CONFIRM` can authorize generation. The worker sets `overwrite` to Boolean false.
+Do not submit member observations, assignments, template settings, tenant networks, or ports. The operator must see this limit before approval.
+Use `generated` or `different` only after a fresh lab check. Unverified responses and changed inventories leave the reservation uncertain.
+The review uses lab device IDs instead of MACs. Preserve missing, empty, and populated `pod_names` separately.
+For `different`, report the first difference as `routing settings`, `pod names`, `membership`, or `addresses`.
+The saved result contains only the status. It cannot authorize a new request.
+
+The read-only topology report uses a different member format from `build_review`.
 For each member, return `device`, `role`, `pod`, `evpn_id`, and `peers`. Use null for an unmatched device.
 Use three peer lists in this order: uplinks, downlinks, ESI-LAG. Preserve null and empty lists separately.
 Use one-based member numbers within the same topology. Reject self links, repeated peers in a list, and unresolved peers.

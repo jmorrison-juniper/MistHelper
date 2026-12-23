@@ -86,6 +86,22 @@ def _forbidden_site_get(mist_session: Any, site_id: str, evpn_topology_id: str) 
 class TestDetailHappyPath:
     """A valid body becomes one record with normalized MAC addresses and no switch configuration."""
 
+    def test_pod_names_remain_private_and_immutable(self) -> None:
+        """Keep omission, an empty map, and numbered labels distinct."""
+        labels = {"3": "Distribution", "1": "Building A"}
+        detail, _ = read(FakeResponse(data=topology_body(pod_names=labels)))
+        labels.clear()
+        assert detail.settings.pod_names == (("1", "Building A"), ("3", "Distribution"))
+        assert "Building A" not in repr(detail)
+        assert read(FakeResponse(data=topology_body(pod_names={})))[0].settings.pod_names == ()
+        assert read(FakeResponse(data=topology_body()))[0].settings.pod_names is None
+
+    @pytest.mark.parametrize("labels", [None, [], {"1": ""}, {"1": False}, {"01": "A"}, {"256": "A"}, {"1": "a\nb"}])
+    def test_invalid_pod_names(self, labels: object) -> None:
+        """Refuse ambiguous pod numbers and unsafe labels without displaying the input."""
+        with pytest.raises(EvpnDiscoveryError, match="pod"):
+            read(FakeResponse(data=topology_body(pod_names=labels)))
+
     @pytest.mark.parametrize("address", ["2001:db8::17", "2001:db8:1::17"])
     def test_override_mask_requires_local_network(self, address: str) -> None:
         """Bind a missing mask to the same local subnet without copying any port data."""
@@ -97,7 +113,7 @@ class TestDetailHappyPath:
         }
         detail, _ = read(FakeResponse(data=topology_body([switch(config=settings)])))
         interface.clear()
-        override = detail.overrides[0]
+        override = detail.settings.overrides[0]
         assert SECRET_TEXT.encode() not in override.evidence and address not in repr(detail)
         if address == "2001:db8::17":
             assert override.protected_prefixes() == {"2001:db8::/64"}
