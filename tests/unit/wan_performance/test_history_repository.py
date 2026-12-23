@@ -5,10 +5,12 @@ import sqlite3
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
 from arango.cursor import Cursor
+from arango.exceptions import CollectionListError
 
 from src.interfaces.wan_performance.domain.calendar import MAX_HISTORY_RECORDS, MAX_HISTORY_WINDOW_DAYS, CalendarWindow
 from src.interfaces.wan_performance.domain.measurement import MetricMeasurement, SampleMeasurement
@@ -877,6 +879,78 @@ def test_arango_connect_uses_existing_database_and_finite_timeout():
     client.assert_called_once_with(hosts=config.arango_host, request_timeout=2)
     assert client.return_value.db.call_args.args == ("misthelper",)
     database.create_collection.assert_not_called()
+
+
+def missing_database_error():
+    """Build the driver error that the server returns when the configured database does not exist."""
+    response = SimpleNamespace(  # Copy the server fields that the driver error reads.
+        error_message="database not found",
+        error_code=1228,
+        status_code=404,
+        status_text="Not Found",
+        url="/_api/collection",
+        method="get",
+        headers={},
+    )
+    return CollectionListError(response, None)  # Raise the same class as the live failure.
+
+
+def arango_server_double(existing_databases):
+    """Model the server rule that collection listing fails until the configured database exists."""
+    databases = set(existing_databases)  # Track the databases that the fake server currently has.
+    system_database = MagicMock()  # Stand in for _system, which owns database creation.
+    system_database.has_database.side_effect = lambda name: name in databases  # Answer from the tracked set.
+    system_database.create_database.side_effect = databases.add  # Creating a database adds its name.
+
+    def open_database(name, **_credentials):  # Route each client.db call the way the driver does.
+        if name == "_system":  # System calls must reach the database manager.
+            return system_database
+        application_database = MagicMock()  # Stand in for the configured application database.
+
+        def has_collection(_collection_name):  # Apply the server rule to each collection lookup.
+            if name not in databases:  # A missing database rejects collection listing.
+                raise missing_database_error()  # Fail the same way the live server failed.
+            return False  # Report each collection as absent until connect creates it.
+
+        application_database.has_collection.side_effect = has_collection  # Attach the server rule.
+        return application_database
+
+    client = MagicMock()  # Stand in for the ArangoClient instance.
+    client.db.side_effect = open_database  # Serve each database handle through the rule above.
+    return client, system_database
+
+
+def arango_history_config():
+    """Describe a non-standalone WAN history configuration with a sentinel credential."""
+    return MagicMock(  # Mirror the DatabaseConfig fields that connect reads.
+        standalone_mode=False,
+        arango_host="http://arango.invalid",
+        arango_database="misthelper",
+        arango_username="root",
+        arango_password=object(),  # Use a sentinel so the test stores no password literal.
+    )
+
+
+def test_arango_connect_creates_missing_configured_database():
+    """Create the configured database from _system before any collection lookup."""
+    config = arango_history_config()  # Describe a server that lacks the configured database.
+    client, system_database = arango_server_double({"_system"})  # Start with only the system database.
+    with patch("src.interfaces.wan_performance.integration.arango_history.ArangoClient", return_value=client):
+        repository = ArangoHistory.connect(config)  # Run the bootstrap against the server double.
+    client.db.assert_any_call("_system", username="root", password=config.arango_password)  # Use _system.
+    system_database.create_database.assert_called_once_with("misthelper")  # Create exactly the configured name.
+    created = [recorded.args[0] for recorded in repository.database.create_collection.call_args_list]
+    assert created == ["wan_performance_hours", "wan_performance_samples"]  # Both WAN collections exist.
+
+
+def test_arango_connect_keeps_existing_configured_database():
+    """Reuse an existing configured database without creating it again."""
+    config = arango_history_config()  # Describe the same configuration with the database present.
+    client, system_database = arango_server_double({"_system", "misthelper"})  # Start with it present.
+    with patch("src.interfaces.wan_performance.integration.arango_history.ArangoClient", return_value=client):
+        ArangoHistory.connect(config)  # Run the bootstrap against the existing database.
+    system_database.has_database.assert_called_once_with("misthelper")  # Check the configured name once.
+    system_database.create_database.assert_not_called()  # Never recreate an existing database.
 
 
 def test_selected_sqlite_path_does_not_open_arango(tmp_path):

@@ -340,7 +340,8 @@ The ledger hashes authentication headers without retaining or logging their valu
 The public repository follows the active DataExporter output selection.
 SQLite selection uses the same configured database path.
 The SQLite file must already exist.
-CSV selection uses an isolated collection in the already configured ArangoDB application database.
+CSV selection uses an isolated collection in the configured ArangoDB application database.
+When that database is missing, the repository creates it before it checks the collections.
 CSV-only mode has no history repository.
 The repository never creates another database or mirrors WAN history into Redis.
 

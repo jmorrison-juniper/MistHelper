@@ -118,17 +118,34 @@ class ArangoHistory:
 
     @classmethod
     def connect(cls, config: DatabaseConfig) -> ArangoHistory:
-        """Reuse application connection settings with a finite request timeout."""
-        if config.standalone_mode:
+        """Create the configured database when missing, then prepare the WAN collections."""
+        if config.standalone_mode:  # Refuse Arango access when the operator chose CSV-only output.
             raise ConnectionError("WAN history is unavailable in CSV-only mode.")
-        logger.info("Connect WAN history to the configured ArangoDB database.")
-        client = ArangoClient(hosts=config.arango_host, request_timeout=2)
-        database = client.db(config.arango_database, username=config.arango_username, password=config.arango_password)
-        for collection_name in (HOURS_COLLECTION, SAMPLES_COLLECTION):
-            if not database.has_collection(collection_name):
+        logger.info("Connect WAN history to the configured ArangoDB database.")  # Log before server calls.
+        client = ArangoClient(hosts=config.arango_host, request_timeout=2)  # Two-second request limit.
+        cls._ensure_database(client, config)  # Create the database before any collection lookup.
+        database = client.db(  # Open the configured database with the application credentials.
+            config.arango_database, username=config.arango_username, password=config.arango_password
+        )
+        for collection_name in (HOURS_COLLECTION, SAMPLES_COLLECTION):  # Check each WAN collection in turn.
+            if not database.has_collection(collection_name):  # Create only the collections that the server lacks.
                 database.create_collection(collection_name)
-        logger.debug("WAN hourly and raw sample collections are available.")
-        return cls(database)
+        logger.debug("WAN hourly and raw sample collections are available.")  # Confirm both collections are ready.
+        return cls(database)  # Return the repository bound to the prepared database.
+
+    @staticmethod
+    def _ensure_database(client: ArangoClient, config: DatabaseConfig) -> None:
+        """Create the configured WAN database when the server does not have it yet."""
+        logger.info("Check whether the configured WAN ArangoDB database exists.")  # Log before the server lookup.
+        system_database = client.db(  # Use _system because only that database can create others.
+            "_system", username=config.arango_username, password=config.arango_password
+        )
+        if system_database.has_database(config.arango_database):  # Skip creation for an existing database.
+            logger.debug("The configured WAN ArangoDB database already exists.")  # Confirm the existing database.
+            return
+        logger.info("Create the missing WAN ArangoDB database.")  # Log before the creation request.
+        system_database.create_database(config.arango_database)  # Create the configured database from _system.
+        logger.debug("Created the missing WAN ArangoDB database.")  # Confirm that the creation request returned.
 
     def upsert(self, records: tuple[HourlyMeasurement, ...], samples: tuple[SampleMeasurement, ...] = ()) -> None:
         """Validate both batches before atomic hourly replacements and sample appends."""
