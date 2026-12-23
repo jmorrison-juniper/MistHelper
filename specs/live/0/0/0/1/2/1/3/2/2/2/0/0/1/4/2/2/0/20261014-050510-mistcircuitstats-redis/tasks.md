@@ -113,6 +113,14 @@ description: "Implementation tasks for the MistCircuitStats Redis dashboard migr
 
 - [x] T033 [US3] Replace the loading placeholder with an unavailable state after a failed or non-live overview read. Hide the filter message when a filter change ran before the failure. Keep that state through later filter changes in `src/interfaces/portals/wan_dashboard/static/dashboard.js`. Cover the HTTP 503, filter-change, filter-before-failure, and synthetic-rejection journeys in `tests/e2e/web_portal/test_wan_dashboard_cache_only.py`. (delivered: `src/interfaces/portals/wan_dashboard/static/dashboard.js`, `tests/e2e/web_portal/test_wan_dashboard_cache_only.py`, `changelog.d/issue-5316-wan-unavailable-table.md`)
 
+## Phase 9: Repair - Worker Disabled Reason (Issue #5634)
+
+**Purpose**: Show which worker setting keeps the refresh disabled, without a value. Keep every default off.
+
+- [x] T034 [US2] Name the first disabled worker setting in the refresh status, without its value, in `src/interfaces/portals/wan_dashboard/services/worker.py`. Test the reason text, the complete-settings result, and the blueprint status in `tests/unit/wan_dashboard/test_worker.py`. (delivered: `src/interfaces/portals/wan_dashboard/services/worker.py`, `tests/unit/wan_dashboard/test_worker.py`)
+- [x] T035 [US2] Document the four worker settings with off defaults and the T004 gate in `deploy/.env.example`. Leave the interval and lease values unset until the T004 measurement. (delivered: `deploy/.env.example`)
+- [ ] T036 BLOCKED: Enable collection for the authorized local deployment. Requires T004 evidence or an explicit owner exception recorded in this record. This change sets no value. Blocked by T004 and T027.
+
 ## Dependencies and Execution Order
 
 ### Phase Dependencies

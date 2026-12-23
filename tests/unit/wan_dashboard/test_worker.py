@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
 import redis
 import requests
+from flask import Flask
 
 from src.interfaces.portals.wan_dashboard.services.worker import (
     RedisWorkerStore,
@@ -131,6 +133,46 @@ class TestWorkerSettings:
         }
         settings = WorkerSettings.from_sources(values, {})  # Parse the complete test configuration.
         assert settings == WorkerSettings(60, 30)  # Preserve valid settings without setting production values.
+
+    def test_evaluate_names_the_first_disabled_setting_without_its_value(self) -> None:
+        """The reason names the first setting that blocks collection and never echoes a value."""
+        assert (
+            WorkerSettings.evaluate({}, {})[1] == "WAN_DASHBOARD_LOAD_TEST_APPROVED is not true."
+        )  # Approval comes first.
+        switched_off = {
+            "WAN_DASHBOARD_LOAD_TEST_APPROVED": "true",
+            "WAN_DASHBOARD_REFRESH_ENABLED": "false",
+        }  # Approved but off.
+        assert WorkerSettings.evaluate(switched_off, {})[1] == "WAN_DASHBOARD_REFRESH_ENABLED is not true."
+        bad_interval = {  # The invalid value must not appear in the reason.
+            "WAN_DASHBOARD_LOAD_TEST_APPROVED": "true",
+            "WAN_DASHBOARD_REFRESH_ENABLED": "true",
+            "WAN_DASHBOARD_REFRESH_INTERVAL_SECONDS": "not-a-number",
+            "WAN_DASHBOARD_WORKER_LEASE_SECONDS": "30",
+        }
+        reason = WorkerSettings.evaluate(bad_interval, {})[1]
+        assert reason == "WAN_DASHBOARD_REFRESH_INTERVAL_SECONDS must be a positive integer."
+        assert "not-a-number" not in reason
+
+    def test_evaluate_returns_settings_with_an_empty_reason_when_complete(self) -> None:
+        """A complete valid configuration returns settings and no disabled reason."""
+        values = {
+            "WAN_DASHBOARD_LOAD_TEST_APPROVED": "true",
+            "WAN_DASHBOARD_REFRESH_ENABLED": "true",
+            "WAN_DASHBOARD_REFRESH_INTERVAL_SECONDS": "60",
+            "WAN_DASHBOARD_WORKER_LEASE_SECONDS": "30",
+        }
+        assert WorkerSettings.evaluate(values, {}) == (WorkerSettings(60, 30), "")
+
+    def test_disabled_status_carries_the_reason_for_the_refresh_route(self) -> None:
+        """The blueprint hook publishes the first disabled setting in the status envelope."""
+        app = Flask("wan-dashboard-status-test")
+        app.config["WAN_DASHBOARD_LOAD_TEST_APPROVED"] = "true"  # Approved, so only the switch blocks collection.
+        app.config["WAN_DASHBOARD_REFRESH_ENABLED"] = "false"  # Keep the worker switched off.
+        WanDashboardWorker.on_blueprint_registered(SimpleNamespace(app=app))  # Register the way Flask does.
+        status = app.extensions[WanDashboardWorker.DISABLED_STATUS_KEY]
+        assert status["status"] == "disabled"
+        assert status["disabled_reason"] == "WAN_DASHBOARD_REFRESH_ENABLED is not true."
 
 
 class TestRedisWorkerStore:
