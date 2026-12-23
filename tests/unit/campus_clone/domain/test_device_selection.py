@@ -1,5 +1,6 @@
 """Test device selection against a simulated source site inventory."""
 
+import json
 import sys
 from dataclasses import replace
 from unittest.mock import Mock
@@ -202,13 +203,13 @@ def test_gateway_map_refreshes_both_lists_without_fabric_reads(survey: DeviceSur
     service.run_campus.assert_not_called()
 
 
-@pytest.mark.parametrize("body", ["", '{"ok":true,"targets":'])
-def test_empty_body_and_malformed_json_stop_device_map(survey: DeviceSurvey, body: str) -> None:
+@pytest.mark.parametrize("body", [b"", b'{"ok":true,"targets":'])
+def test_empty_body_and_malformed_json_stop_device_map(survey: DeviceSurvey, body: bytes) -> None:
     """A broken reply cannot prove that a lab switch has no EVPN membership."""
     source = replace(survey.source[0], identifier=str(UUID(int=10)))
     target = replace(survey.lab[0], identifier=str(UUID(int=11)))
     current = DeviceSurvey(survey.scope, (source,), (target,))
-    command = [sys.executable, "-c", "import sys; sys.stdin.readline(); print(sys.argv[1])", body]
+    command = [sys.executable, "-c", "import sys; sys.stdin.readline(); print(sys.argv[1])", body.decode("ascii")]
     client = WorkerClient("session", command=command)
     service = Mock()
     service.status.return_value = {"signed_in": True, "msp_operator": True}
@@ -216,8 +217,9 @@ def test_empty_body_and_malformed_json_stop_device_map(survey: DeviceSurvey, bod
     try:
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(SwitchFlow, "_fabric", Mock())  # Isolate the lab reply from the preceding source read.
-            with pytest.raises(PreviewError, match="Check lab switch identities"):
+            with pytest.raises(PreviewError, match="Check lab switch identities") as failure:
                 SwitchFlow(service, "session").device_map(current, "1:1")
+        assert not isinstance(failure.value.__context__, json.JSONDecodeError)  # The parser retains the private body.
         service.run_campus.assert_called_once()
         assert service.run_campus.call_args.args[1]["name"] == "fabric_targets"
     finally:
