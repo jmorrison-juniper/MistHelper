@@ -1,5 +1,6 @@
 """Test device selection against a simulated source site inventory."""
 
+import sys
 from dataclasses import replace
 from unittest.mock import Mock
 from uuid import UUID
@@ -23,6 +24,7 @@ from src.interfaces.campus_clone.domain.device_selection import (
 )
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import PreviewError
+from src.mist.access.auth.operator.worker.worker_client import WorkerClient
 
 INVENTORY = (
     Device("aa", "switch", "source"),
@@ -198,3 +200,25 @@ def test_gateway_map_refreshes_both_lists_without_fabric_reads(survey: DeviceSur
                 flow.device_map(survey, "4:4")
         inventory.assert_called_once_with(survey.scope)
     service.run_campus.assert_not_called()
+
+
+@pytest.mark.parametrize("body", ["", '{"ok":true,"targets":'])
+def test_empty_body_and_malformed_json_stop_device_map(survey: DeviceSurvey, body: str) -> None:
+    """A broken reply cannot prove that a lab switch has no EVPN membership."""
+    source = replace(survey.source[0], identifier=str(UUID(int=10)))
+    target = replace(survey.lab[0], identifier=str(UUID(int=11)))
+    current = DeviceSurvey(survey.scope, (source,), (target,))
+    command = [sys.executable, "-c", "import sys; sys.stdin.readline(); print(sys.argv[1])", body]
+    client = WorkerClient("session", command=command)
+    service = Mock()
+    service.status.return_value = {"signed_in": True, "msp_operator": True}
+    service.run_campus.side_effect = client.request
+    try:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(SwitchFlow, "_fabric", Mock())  # Isolate the lab reply from the preceding source read.
+            with pytest.raises(PreviewError, match="Check lab switch identities"):
+                SwitchFlow(service, "session").device_map(current, "1:1")
+        service.run_campus.assert_called_once()
+        assert service.run_campus.call_args.args[1]["name"] == "fabric_targets"
+    finally:
+        client.close()
