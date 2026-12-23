@@ -26,6 +26,7 @@ from src.mist.access.auth.operator.worker.campus.staging.inventory.profile_schem
 from src.mist.access.auth.operator.worker.campus.staging.schema import (
     Allocation,
     PairedReview,
+    PolicyPairRequest,
     PolicyRequest,
     PolicyReview,
     ProfileRequest,
@@ -120,26 +121,31 @@ class SelectedPlan:
 
 @dataclass(frozen=True, slots=True, repr=False, kw_only=True)
 class PolicyPlan(SelectedPlan):
-    """Keep the explicit gateway selection separate from site and paired decisions."""
+    """Keep policy decisions separate from site and profile approvals."""
 
-    gateways: tuple[str, ...]
+    devices: tuple[Device, ...]
 
     @classmethod
     def select(cls, plan: SelectedPlan, devices: tuple[Device, ...]) -> PolicyPlan:
-        """Bind the source gateways after the operator selects the four policy components."""
-        gateways = tuple(device.identifier for device in devices if device.device_type == "gateway")
-        if not gateways or len(plan.templates) != 1 or plan.templates[0].collection != "gateway_templates":
-            raise PreviewError("Select a gateway and its assigned template.")
-        return cls(plan.scope, plan.pool, plan.preview, plan.templates, plan.evidence, gateways=gateways)
+        """Require a selected source device for each family in the decision."""
+        families = tuple(template.collection for template in plan.templates)
+        if families not in (("gateway_templates",), ("network_templates", "gateway_templates")):
+            raise PreviewError("Select the assigned gateway template with or without the switch template.")
+        if not plan.supported(devices):
+            raise PreviewError("Select a source device for each template.")
+        return cls(plan.scope, plan.pool, plan.preview, plan.templates, plan.evidence, devices=devices)
 
-    def request(self, name: str) -> PolicyRequest:
+    def request(self, name: str) -> PolicyRequest | PolicyPairRequest:
         """Bind the translated service order to the same address map as the template."""
         base = SelectedPlan.request(self, name)
         services = json.loads(self.preview.routing)["templates"]["services"]
         digest = ServiceMatches.fingerprint({"services": services})
-        return PolicyRequest(
-            base.msp, base.source, base.destination, name, base.allocation, digest, self.gateways, family=base.family
-        )
+        gateways = tuple(device.identifier for device in self.devices if device.device_type == "gateway")
+        common = (base.msp, base.source, base.destination, name, base.allocation, digest, gateways)
+        if base.family == "switch":
+            members = tuple(device.identifier for device in self.devices if device.device_type == "switch")
+            return PolicyPairRequest(*common, members, family=base.family)
+        return PolicyRequest(*common, family=base.family)
 
 
 class ReviewFields:
@@ -239,12 +245,9 @@ class SwitchDisplay:
             warning = cls._warning(paired, new_site)
             if envelope["ok"] is not True or envelope["warning"] != warning:
                 raise ValueError("The template review is incomplete.")
-            reference = Decision.parse("cancel", {"reference": envelope["reference"]}).reference
-            prefix = "site-" if new_site else "pair-" if paired else ""
-            if reference[:-64] != prefix:
-                raise ValueError("The review size changed.")
+            reference = cls._reference(request, envelope["reference"], paired, new_site)
             review = cls.verify_template(request, envelope["review"])
-            gateway = cls.verify_template(replace(request, family="gateway"), envelope["gateway"]) if paired else None
+            gateway = cls.verify_template(request.gateway_request(), envelope["gateway"]) if paired else None
             ReviewFields.verify_bodies(review, gateway)
         except (ValueError, TypeError, RecursionError):
             LOGGER.error("Rejected an inconsistent %s review.", request.family)
@@ -252,6 +255,17 @@ class SwitchDisplay:
             LOGGER.debug("Checked %d prefix pairs for the template review.", len(review.prefixes))
             return cls(reference, review, gateway)
         raise PreviewError(f"Cannot verify the {request.family} review. Start a new review.")
+
+    @staticmethod
+    def _reference(request: SwitchRequest, value: object, paired: bool, new_site: bool) -> str:
+        """Reject a change to the number of actions even if the response uses a valid reference."""
+        if isinstance(request, PolicyPairRequest) and (not paired or new_site):
+            raise ValueError("The policy pair requires exactly two unattached templates.")
+        reference = Decision.parse("cancel", {"reference": value}).reference
+        prefix = "site-" if new_site else "pair-" if paired else ""
+        if reference[:-64] != prefix:
+            raise ValueError("The review size changed.")
+        return reference
 
     @staticmethod
     def _warning(paired: bool, new_site: bool) -> str:
@@ -371,13 +385,7 @@ class SwitchDisplay:
         """Share the site settings with a larger decision without duplicating its warning."""
         lines = self._scope_lines()
         if isinstance(self.review, PolicyReview):
-            return (
-                *lines,
-                "Verified service references only. No service will change. The inline policies remain inactive.",
-                "The checks do not verify service groups or user tenants. Do not attach this template without review.",
-                "Translated source service definitions:",
-                *self.review.services,
-            )
+            return (*lines, *self._policy_lines(self.review))
         if self.gateway_blocked:
             lines = (self.BLOCKED_GATEWAY, *lines)
         if self.gateway is None:
@@ -401,6 +409,19 @@ class SwitchDisplay:
             "Use the same prefix map. Check the switch first. Skip the gateway after a failed check or unknown result.",
             "Exact gateway settings:",
             self.gateway.body,
+            *self._policy_lines(self.gateway),
+        )
+
+    @staticmethod
+    def _policy_lines(review: SwitchReview) -> tuple[str, ...]:
+        """Keep external service definitions separate from the exact gateway body."""
+        if not isinstance(review, PolicyReview):
+            return ()
+        return (
+            "Verified service references only. No service will change. The inline policies remain inactive.",
+            "The checks do not verify service groups or user tenants. Do not attach this template without review.",
+            "Translated source service definitions:",
+            *review.services,
         )
 
     def progress(self, operation: str) -> str:

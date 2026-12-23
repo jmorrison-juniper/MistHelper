@@ -137,6 +137,7 @@ An operator follows detailed progress in the CLI or web portal and receives a re
 - **FR-051**: Preserve each selected gateway's own tenant matches on static interface networks. Never copy a tenant from the other gateway.
 - **FR-052**: Translate tenants of reachable organization networks. Reject conflicts with explicit device matches. Keep lab tenant matches out of operator reports.
 - **FR-053**: Preserve ordered inline application policies on one new unattached gateway template. Require explicit selection and matching organization and derived services in both scopes. Never activate the policies.
+- **FR-054**: Use one address map for a new switch template and a gateway template with verified inline policies. Require both device selections. Never attach either template.
 
 ### Mist Cloud Transport Requirements *(include if feature uses Mist Cloud)*
 

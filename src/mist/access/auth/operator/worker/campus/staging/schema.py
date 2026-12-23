@@ -88,6 +88,10 @@ class SwitchRequest(SwitchScope):
         if self.family not in ("switch", "gateway") or not isinstance(self.allocation, Allocation):
             raise ValueError("Supply the lab address inputs.")
 
+    def gateway_request(self) -> SwitchRequest:
+        """Use one source, target, name, and allocation for both template families."""
+        return replace(self, family="gateway")
+
 
 @dataclass(frozen=True, slots=True, repr=False)
 class PolicyRequest(SwitchRequest):
@@ -113,6 +117,45 @@ class PolicyRequest(SwitchRequest):
         gateways = {row["id"] for row in rows if isinstance(row, dict) and row.get("type") == "gateway"}
         if not gateways.issuperset(self.gateways):
             raise ValueError("The selected gateways are not in the source inventory.")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class PolicyPairRequest(SwitchRequest):
+    """Bind the switch decision to a single verified gateway and its service dependencies."""
+
+    service_digest: str
+    gateways: tuple[str, ...]
+    members: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        """Reject incomplete pairs before reading either organization."""
+        SwitchRequest.__post_init__(self)
+        if self.family != "switch" or not self.members or SwitchIds.parse(self.members) != self.members:
+            raise ValueError("Select the source switches for the application review.")
+        self.gateway_request()  # Validate the service evidence before either template is available.
+        SwitchIds.parse(self.members + self.gateways)  # The two selections share one device limit.
+
+    def gateway_request(self) -> PolicyRequest:
+        """Never accept a second address map or a second destination from the caller."""
+        return PolicyRequest(
+            self.msp,
+            self.source,
+            self.destination,
+            self.name,
+            self.allocation,
+            self.service_digest,
+            self.gateways,
+            family="gateway",
+        )
+
+    def check_devices(self, rows: object) -> None:
+        """Use the same fresh inventory to verify both sets of selected IDs."""
+        if not isinstance(rows, list):
+            raise ValueError("The source inventory is unavailable.")
+        self.gateway_request().check_devices(rows)
+        switches = {row["id"] for row in rows if isinstance(row, dict) and row.get("type") == "switch"}
+        if not switches.issuperset(self.members):
+            raise ValueError("The selected switches are not in the source inventory.")
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -264,8 +307,12 @@ class PairedReview:
     def __post_init__(self) -> None:
         """Only the template family and its own source and destination settings can differ."""
         first, second = self.switch, self.gateway
-        if first.request.family != "switch" or second.request != replace(first.request, family="gateway"):
+        if first.request.family != "switch" or second.request != first.request.gateway_request():
             raise ValueError("The two template requests do not match.")
+        if isinstance(first.request, PolicyPairRequest) and (
+            isinstance(self, SiteReview) or not isinstance(second, PolicyReview)
+        ):
+            raise ValueError("Review the policy pair without a site assignment.")
         if (first.source, first.destination) != (second.source, second.destination):
             raise ValueError("The organization or site labels changed.")
         if first.prefixes != second.prefixes or first.exclusions != second.exclusions:

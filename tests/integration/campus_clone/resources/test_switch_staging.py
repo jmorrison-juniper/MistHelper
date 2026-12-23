@@ -32,7 +32,9 @@ from src.mist.access.auth.operator.worker.campus.staging.inventory.generation.re
 from src.mist.access.auth.operator.worker.campus.staging.schema import (
     Allocation,
     BuildRequest,
+    PolicyPairRequest,
     PolicyRequest,
+    SiteReview,
     SwitchRequest,
     SwitchScope,
 )
@@ -1710,6 +1712,87 @@ def test_policy_unknown_recovery(tmp_path: Path) -> None:
     restarted.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "case,switch,gateway",
+    [
+        ("success", "created", "created"),
+        ("rejected", "failed", "created"),
+        ("uncertain", "unknown", "skipped"),
+        ("before", "blocked", "skipped"),
+        ("between", "created", "blocked"),
+    ],
+)
+def test_policy_pair_execution(tmp_path: Path, case: str, switch: str, gateway: str) -> None:
+    """Verify both dependencies before the first POST and check the gateway again after the switch."""
+    cloud = Cloud(tmp_path)
+    commands = SwitchCommands(cloud.staging)
+    args = {**asdict(policy_request(cloud)), "family": "switch", "members": [FLOOR]}
+    reply = exchange(commands, "policy_pair_review", **args)
+    assert reply["ok"] is True and reply["reference"].startswith("pair-")
+    assert reply["review"]["prefixes"] == reply["gateway"]["prefixes"] == [["10.0.0.0/24", "172.20.1.0/24"]]
+    assert json.loads(reply["review"]["body"]) == TRANSLATED
+    expected = {**EDGE_BODY, "service_policies": cloud.gateway["service_policies"]}
+    assert json.loads(reply["gateway"]["body"]) == expected
+    if case == "before":
+        cloud.derived_services[EAST].clear()
+    cloud.session.mist_post.side_effect = pair_response(cloud, case)
+    decision = {"reference": reply["reference"], "answer": "CONFIRM"}
+    assert exchange(commands, "apply", **decision) == {"ok": True, "switch": switch, "gateway": gateway}
+    assert exchange(commands, "apply", **decision)["reason"] == "invalid_switch_review"
+    submitted = [call.kwargs["uri"] for call in cloud.session.mist_post.call_args_list]
+    assert submitted == ([DESTINATION] if switch != "blocked" else []) + ([GATEWAYS] if gateway == "created" else [])
+    if gateway == "created":
+        assert cloud.session.mist_post.call_args.kwargs["body"] == expected
+    restarted = Cloud(tmp_path).staging
+    assert restarted.result(REQUEST) == switch and restarted.result(replace(REQUEST, family="gateway")) == gateway
+
+
+@pytest.mark.parametrize("operation", ["site_review", "pair_review", "policy_review", "review", "site_profiles_review"])
+def test_policy_pair_scope(tmp_path: Path, operation: str) -> None:
+    """No other operation may accept a pair with private service evidence."""
+    cloud = Cloud(tmp_path)
+    args = {**asdict(policy_request(cloud)), "family": "switch", "members": [FLOOR]}
+    cloud.paths.clear()
+    assert exchange(SwitchCommands(cloud.staging), operation, **args)["reason"] == "invalid_switch_request"
+    assert cloud.paths == []
+    cloud.session.mist_post.assert_not_called()
+
+
+def test_policy_pair_shared_ranges(tmp_path: Path) -> None:
+    """Bind an extra switch network to the policy decision and refuse a forged site offer."""
+    cloud = Cloud(tmp_path)
+    cloud.detail["networks"]["voice"] = {"vlan_id": 50, "subnet": "10.1.0.0/24"}
+    source = policy_request(cloud)
+    allocation = replace(source.allocation, sources="10.0.0.0/24,10.1.0.0/24")
+    request = PolicyPairRequest(
+        MSP, SOURCE, TARGET, REQUEST.name, allocation, source.service_digest, (OTHER,), (FLOOR,), family="switch"
+    )
+    commands = SwitchCommands(cloud.staging)
+    reply = exchange(commands, "policy_pair_review", **asdict(request))
+    display = SwitchDisplay.parse(request, reply, paired=True)
+    assert display.gateway is not None and display.gateway.prefixes == display.review.prefixes
+    assert json.loads(display.review.body)["networks"]["voice"]["subnet"] == "172.20.2.0/24"
+    assert "172.20.1.64/26" in "\n".join(display.lines())
+    site = {**reply, "warning": SiteReview.warning, "reference": reply["reference"].replace("pair-", "site-")}
+    with pytest.raises(PreviewError, match="Cannot verify"):
+        SwitchDisplay.parse(request, site, paired=True, new_site=True)
+    reply["gateway"]["services"].reverse()
+    with pytest.raises(PreviewError, match="Cannot verify"):
+        SwitchDisplay.parse(request, reply, paired=True)
+    assert exchange(commands, "cancel", reference=display.reference) == {"ok": True, "status": "canceled"}
+    cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("members", [[], [FLOOR, FLOOR], [OTHER], [NEW]])
+def test_policy_pair_switch_selection(tmp_path: Path, members: list[str]) -> None:
+    """Refuse missing, repeated, wrong-type, or foreign switch selections."""
+    cloud = Cloud(tmp_path)
+    args = {**asdict(policy_request(cloud)), "family": "switch", "members": members}
+    reply = exchange(SwitchCommands(cloud.staging), "policy_pair_review", **args)
+    assert reply["reason"] == ("switch_unavailable" if members == [NEW] else "invalid_switch_request")
+    cloud.session.mist_post.assert_not_called()
+
+
 def build_inputs(cloud: Cloud) -> dict[str, object]:
     """Map both members to lab switches in reverse order."""
     cloud.build_switches()
@@ -2831,6 +2914,8 @@ def pair_response(cloud: Cloud, case: str) -> Callable[[str, dict[str, object]],
         response = cloud.create(uri, body)
         if uri == DESTINATION and case == "late":
             cloud.gateway["router_id"] = "10.0.0.4"
+        if uri == DESTINATION and case == "between":
+            cloud.lab_services[2]["id"] = cloud.derived_services[EAST][2]["id"] = USER
         return response
 
     return respond

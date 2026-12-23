@@ -18,6 +18,7 @@ from src.mist.access.auth.operator.worker.campus.staging.schema import (
     Allocation,
     BuildRequest,
     PairedReview,
+    PolicyPairRequest,
     PolicyRequest,
     ProfileRequest,
     SiteProfileRequest,
@@ -114,11 +115,14 @@ class SwitchCommand:
     def _resource(cls, name: str, args: dict[str, Any]) -> SwitchScope | PairRequest:
         """Keep the common resource and saved result fields separate from build inputs."""
         profiles = {"profile_review": ProfileRequest, "site_profiles_review": SiteProfileRequest}
-        if name not in ("review", "policy_review", "pair_review", "site_review", *profiles, "result"):
+        policies = ("policy_review", "policy_pair_review")
+        if name not in ("review", *policies, "pair_review", "site_review", *profiles, "result"):
             raise ValueError("Unknown switch command.")
         fields = {"msp", "source", "destination", "name", "family"}
-        if name == "policy_review":
+        if name in policies:
             fields.update(("service_digest", "gateways"))
+        if name == "policy_pair_review":
+            fields.add("members")
         if name in profiles:
             fields.update(("topology", "members"))
         cls.fields(args, fields if name == "result" else fields | {"allocation"})
@@ -141,19 +145,20 @@ class SwitchCommand:
                 SwitchIds.required(args["members"]),
                 family=args["family"],
             )
-        if name == "policy_review":
-            return PolicyRequest(
-                args["msp"],
-                source,
-                target,
-                args["name"],
-                allocation,
-                args["service_digest"],
-                SwitchIds.required(args["gateways"]),
-                family=args["family"],
-            )
         request = SwitchRequest(args["msp"], source, target, args["name"], allocation, family=args["family"])
+        if name in policies:
+            return cls._policy(request, args)
         return request if name == "review" else PairRequest(request, new_site=name == "site_review")
+
+    @staticmethod
+    def _policy(request: SwitchRequest, args: dict[str, Any]) -> PolicyRequest | PairRequest:
+        """Only the strict pair envelope admits a switch selection."""
+        common = (request.msp, request.source, request.destination, request.name, request.allocation)
+        gateways = SwitchIds.required(args["gateways"])
+        if "members" not in args:
+            return PolicyRequest(*common, args["service_digest"], gateways, family=request.family)
+        members = SwitchIds.required(args["members"])
+        return PairRequest(PolicyPairRequest(*common, args["service_digest"], gateways, members, family=request.family))
 
 
 class PendingReview:

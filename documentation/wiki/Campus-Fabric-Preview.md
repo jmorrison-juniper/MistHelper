@@ -193,9 +193,19 @@ Before submission, a changed service ID or definition blocks creation. After sub
 Use **Check gateway result** with the same name. A matching template alone does not verify its dependencies.
 Caution: Do not attach the template without an independent policy review. A name conflict can change traffic handling.
 
-For a separate switch review, select a switch and a gateway.
+### Review both templates with inline policies
+
+Select a switch and a gateway.
 Select **Fabric topology**, **Networks**, **Switch templates**, **Gateway templates**, and **Application policies**.
-Supply the lab pool and protected prefixes. Verify the service comparison and the blocked gateway message.
+Supply the lab pool and protected prefixes. Check the service comparison.
+If all services match, select **Review selected switch and gateway templates**.
+Verify both unattached templates, the shared address map, the rule order, and the translated services before you type `CONFIRM`.
+The worker checks both templates before the first submission. It checks the services again before and after gateway creation.
+This decision cannot create a site or change a service. A failed service check does not authorize a smaller decision.
+If the switch result is unknown, the gateway stays skipped. A definite switch rejection permits the independent gateway.
+Check each saved result separately.
+
+If lab service matches remain unresolved, verify the blocked gateway message.
 Only a complete comparison with a standalone gateway can offer this separate review.
 Enter a new `lab-` name. Select **Review selected switch template**.
 The portal repeats the comparison. If a policy or service changes, repeat the selection.

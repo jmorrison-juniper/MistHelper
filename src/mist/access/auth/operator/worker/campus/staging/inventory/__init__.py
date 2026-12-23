@@ -38,6 +38,7 @@ from src.mist.access.auth.operator.worker.campus.staging.schema import (
     BuildRequest,
     LabAssignments,
     LabEvidence,
+    PolicyPairRequest,
     PolicyRequest,
     PolicyReview,
     ProfileRequest,
@@ -397,7 +398,7 @@ class Inventory:
             verified[command.name] = read(command)
             if SourceEvidence.fingerprint(verified[command.name]) != expected:
                 raise ValueError("The source comparison changed.")
-        if isinstance(request, PolicyRequest):
+        if isinstance(request, (PolicyRequest, PolicyPairRequest)):
             request.check_devices(verified["devices"].get("rows"))
         pair = evidence.router_plan
         if pair is not None:
