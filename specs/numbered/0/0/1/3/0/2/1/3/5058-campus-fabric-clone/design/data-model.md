@@ -225,6 +225,11 @@ Compare routed EVPN usage and explicit aggregates by selector, usage, aggregate 
 The `build.port_roles` map requires one status per selected lab ID: `matching`, `different`, `none reported`, `unavailable`, or `unsupported`.
 Only two explicit maps without fabric roles give `none reported`. An absent field gives `unavailable`. Unsupported evidence takes priority.
 
+The optional `evpn_topology_switch_config.port_config` uses the same selector and role limits at each origin.
+The `build.port_overrides` map requires exactly one entry per selected lab ID. Each entry requires `member` and `topology`.
+Use the direct comparison statuses for each origin. An absent source override gives `unavailable`.
+Keep a private fingerprint of each supplied map. A changed field invalidates approval even if the status stays the same.
+
 ## Inventory device map
 
 `DeviceMap` holds an ordered tuple of source and lab device pairs from a `DeviceSurvey`.
