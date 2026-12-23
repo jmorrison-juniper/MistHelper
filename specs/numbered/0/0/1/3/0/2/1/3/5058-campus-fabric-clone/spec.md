@@ -134,6 +134,8 @@ An operator follows detailed progress in the CLI or web portal and receives a re
 - **FR-048**: Verify membership, models, both scopes, administrator access, and lab protections before and after generation. Reserve uncertain results across logins.
 - **FR-049**: Preserve explicit gateway network tenants and ordered host and subnet matches in both IP families. Reject ambiguous names and matches outside the parent network.
 - **FR-050**: Preserve explicit custom service protocol and port matches in order. Compare the translated service without adding defaults or applying policies.
+- **FR-051**: Preserve each selected gateway's own tenant matches on static interface networks. Never copy a tenant from the other gateway.
+- **FR-052**: Translate tenants of reachable organization networks. Reject conflicts with explicit device matches. Keep lab tenant matches out of operator reports.
 
 ### Mist Cloud Transport Requirements *(include if feature uses Mist Cloud)*
 

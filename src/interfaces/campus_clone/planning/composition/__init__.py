@@ -21,6 +21,7 @@ from src.interfaces.campus_clone.planning.addressing.placement.core import (
     SlotPlacer,
 )
 from src.interfaces.campus_clone.planning.addressing.validation import PlanningInputBuilder
+from src.interfaces.campus_clone.planning.composition.names import GatewayTenants
 from src.interfaces.campus_clone.planning.composition.services import NamedRecords, ServiceDependencies
 from src.interfaces.campus_clone.planning.composition.templates import GatewayInterface, TemplateFields, TemplatePlanner
 from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsPlanner, EvpnOptionsSchema
@@ -180,7 +181,19 @@ class GatewayPairComposition:
         for interface in GatewayInterface.read(router):
             target = targets.get(interface.name, {})
             translated[interface.name] = interface.translate(target, self._subnet)
-        return {"ip_configs": translated}
+        result: dict[str, object] = {"ip_configs": translated}
+        sources = NamedRecords.index(router["networks"])
+        tenants = GatewayTenants.read(sources)
+        if tenants.entries:
+            # Both gateways share the fabric. Neither gateway owns the other gateway's tenant map.
+            networks = {name: row.copy() for name, row in targets.items()}
+            for name, matches in tenants.project(sources, targets).items():
+                if "tenants" in networks[name] and networks[name]["tenants"] != matches:
+                    raise ValueError("The gateway and organization tenant matches differ.")
+                networks[name]["tenants"] = matches
+            GatewayTenants.read(networks)  # Check for a collision with a routing-only network name.
+            result["networks"] = list(networks.values())
+        return result
 
     def _fabric(self, fabric: FabricDocument) -> dict[str, object]:
         """Reuse the peer mappings for the underlay, loopbacks, subnets, and network gateways."""
@@ -188,6 +201,8 @@ class GatewayPairComposition:
         options = EvpnOptionsPlanner().preview(fabric.options, self._subnet).options
         planner = NetworkPreviewPlanner()
         networks = [planner.preview(record, self._subnet, self.translate_host).network for record in fabric.networks]
+        if any("tenants" in network for network in networks):
+            GatewayTenants.read(NamedRecords.index(networks))
         LOGGER.debug("Translated %d EVPN options and %d networks.", len(options), len(networks))
         return {"options": options, "networks": networks}
 

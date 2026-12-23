@@ -348,6 +348,10 @@ Resolve each tenant against one gateway network name or one explicit tenant on a
 Keep service policies in the comparison only. Verify each tenant address in the gateway template before and after creation.
 Keep a missing custom service `specs` list absent. If present, preserve the ordered list and each explicit port string.
 Treat a different protocol, port, or list order as a different lab service. Never display the lab definition.
+Keep device tenants separate from template tenants. Require a static interface of the matching family on the same source network.
+Compare the tenant maps again before each gateway profile submission and during the independent lab read.
+Include validated `tenants` in the private network comparison. Show translated source matches only for reachable networks.
+The lab parent prefix protects every validated tenant match. Never add a tenant to a switch profile.
 Keep application and category names unchanged. Translate custom subnets only within the existing source map.
 Reject unresolved groups, implicit actions, and unsupported fields. Never submit a dependent template from this preview.
 

@@ -76,6 +76,8 @@ The `network_tenant_addresses` schema permits hosts, subnets, and variables. Rej
 The Mist `service_specs` schema distinguishes an absent list from explicit matches.
 The `service_spec` schema names `https`, `tcp`, `udp`, `icmp`, `gre`, `any`, and `:1` through `:254`.
 Require an explicit protocol for each rule. Keep unresolved variables outside the comparison.
+The Mist `device_gateway` and `deviceprofile_gateway` schemas both use `networks`. The switch profile uses the separate `switch_networks` schema.
+The organization network uses `network_tenants` too. No verified precedence rule permits the planner to replace a conflicting local map.
 An organization service match cannot establish whether a policy selects a group or an individual service.
 A switch with no service references can use the original address map without those gateway dependencies.
 Keep the gateway in the comparison proof. Require a separate switch decision instead of removing rules from a gateway.

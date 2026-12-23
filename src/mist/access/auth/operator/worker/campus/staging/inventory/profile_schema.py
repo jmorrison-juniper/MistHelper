@@ -119,7 +119,8 @@ class ProfileReview:
         actions = []
         for scope, route in zip(targets, routes, strict=True):
             route.pop("id")  # Mist assigns the destination ID. A source device is never an assignment target.
-            actions.append(ProfileAction.build(scope, "gateway", {**route, "networks": fabric.networks}))
+            route.setdefault("networks", fabric.networks)  # Keep the device-specific tenant matches when present.
+            actions.append(ProfileAction.build(scope, "gateway", route))
         LOGGER.debug("Built %d gateway profile bodies.", len(actions))
         return actions[0], actions[1]
 

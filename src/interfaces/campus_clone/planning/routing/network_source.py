@@ -64,6 +64,8 @@ def _copy_fields(fields: tuple[tuple[str, object], ...]) -> dict[str, object]:
     for key, value in fields:
         if key == "routed_for_networks" and isinstance(value, tuple):
             result[key] = list(value)
+        elif isinstance(value, NetworkFields.Tenants):
+            result[key] = value.copy()
         elif key in ("internal_access", "internet_access") and isinstance(value, tuple):
             result[key] = dict(value)
         else:
@@ -145,10 +147,12 @@ class NetworkSourceProjector:
 
     @staticmethod
     def _freeze(config: dict[str, object]) -> tuple[tuple[str, object], ...]:
-        """Copy the supported list into an immutable snapshot."""
+        """Freeze nested settings before a validator receives a mutable copy."""
         frozen: list[tuple[str, object]] = []
         for key, value in config.items():
-            if key == "routed_for_networks":
+            if key == "tenants":
+                frozen.append((key, NetworkSourceProjector._tenants(config)))
+            elif key == "routed_for_networks":
                 if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
                     raise NetworkSourceError("The network routing references are invalid")
                 frozen.append((key, tuple(value)))
@@ -161,6 +165,17 @@ class NetworkSourceProjector:
             else:
                 raise NetworkSourceError("The network configuration contains unsupported values")
         return tuple(sorted(frozen))
+
+    @staticmethod
+    def _tenants(config: dict[str, object]) -> NetworkFields.Tenants:
+        """Validate the parent before a callback can see matches and discard private exception context."""
+        try:
+            tenants = NetworkFields.Tenants.read(config)
+            tenants.project(config, config)
+            return tenants
+        except ValueError:
+            LOGGER.error("The network tenant settings failed validation.")
+        raise NetworkSourceError("The network tenant settings are invalid")
 
     @staticmethod
     def _uuid(value: object) -> str:

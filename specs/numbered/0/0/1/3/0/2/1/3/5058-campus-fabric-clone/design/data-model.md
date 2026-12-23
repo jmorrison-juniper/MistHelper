@@ -130,6 +130,8 @@ Keep an empty map distinct from an absent map. Allow up to 256 tenant names and 
 Keep each host or subnet inside the explicit parent subnet of the same family.
 Each custom service can include one to 256 `specs` entries with an explicit `protocol`.
 Only TCP and UDP accept `port_range`. Accept up to 256 disjoint decimal ports or inclusive ranges per entry.
+Each router record can include `tenants` on its static interface networks. The router fingerprint includes match order and explicit empty maps.
+Each organization network snapshot stores immutable tenant names and ordered matches. A new projection returns independent lists.
 For an assigned gateway, `AssignedTemplate.services` holds canonical JSON records in first-reference order.
 `ServiceDependencies` checks the same list in the private worker and in the client.
 The service list contains no server IDs or timestamps. The preview does not authorize service creation.

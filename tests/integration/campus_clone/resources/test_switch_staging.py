@@ -1797,7 +1797,9 @@ def test_evpn_build_report_limits(tmp_path: Path, case: str) -> None:
     cloud.session.mist_post.assert_not_called()
 
 
-def profile_inputs(cloud: Cloud, *, dual: bool = False, combined: bool = False) -> dict[str, object]:
+def profile_inputs(
+    cloud: Cloud, *, dual: bool = False, combined: bool = False, tenants: bool = False
+) -> dict[str, object]:
     """Obtain all four source fingerprints through the read-only worker contract."""
     if dual or combined:
         cloud.router_interfaces(ipv6=True)
@@ -1805,6 +1807,10 @@ def profile_inputs(cloud: Cloud, *, dual: bool = False, combined: bool = False) 
         cloud.dual_routers()
     if combined:
         cloud.shared_switch()
+    if tenants:
+        for number, device in enumerate(cloud.devices[WEST][1:], 1):
+            addresses = [f"10.0.0.10{number}", f"2001:db8:1::{number}00/120"]
+            device["networks"][0]["tenants"] = {"local-tools": {"addresses": addresses}}
     reads = CampusReads(cloud.session, cloud.identity)
 
     def fingerprint(name: str, **extra: object) -> str:
@@ -2064,6 +2070,77 @@ def check_combined_results(cloud: Cloud, result: dict[str, object], case: str) -
         assert body["name"] == f"lab-floor-{index + 1}"
         settings = body["ip_configs" if index else "other_ip_configs"]["users"]
         assert settings["ip"] == f"172.20.1.{host}" and settings["ip6"] == f"fd00:0:0:1::{host}"
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_combined_tenant_scope(tmp_path: Path, empty: bool) -> None:
+    """Keep explicit empty maps and identical maps without adding gateway fields to switch networks."""
+    cloud = Cloud(tmp_path)
+    tenant = {} if empty else {"local-tools": {"addresses": ["10.0.0.101", "2001:db8:1::100/120"]}}
+    cloud.source_networks[0]["tenants"] = tenant
+    args = profile_inputs(cloud, combined=True)
+    commands = SwitchCommands(cloud.staging)
+    review = exchange(commands, "profile_review", **args)
+    assert review["ok"] is True
+    reply = exchange(commands, "apply", reference=review["reference"], answer="CONFIRM")
+    assert reply == {"ok": True, "statuses": ["created"] * 3}
+    switch, first, second = cloud.session.mist_post.call_args_list
+    assert "tenants" not in switch.kwargs["body"]["networks"]["users"]
+    matches = {} if empty else {"local-tools": {"addresses": ["172.20.1.101", "fd00:0:0:1::100/120"]}}
+    for call in (first, second):
+        assert call.kwargs["body"]["networks"][0]["tenants"] == matches
+
+
+@pytest.mark.parametrize("case", ["created", "changed", "conflict"])
+def test_organization_profile_tenants(tmp_path: Path, case: str) -> None:
+    """Retain reachable organization matches unless an explicit local definition contradicts them."""
+    cloud = Cloud(tmp_path)
+    addresses = ["10.0.0.8", "2001:db8:1::100/120"]
+    cloud.source_networks[0]["tenants"] = {"office": {"addresses": addresses}}
+    args = profile_inputs(cloud, dual=True, tenants=case == "conflict")
+    commands = SwitchCommands(cloud.staging)
+    review = exchange(commands, "profile_review", **args)
+    if case == "conflict":
+        assert review["ok"] is False and "reference" not in review
+        cloud.session.mist_post.assert_not_called()
+        return
+    assert review["ok"] is True
+    if case == "changed":
+        addresses.reverse()
+    reply = exchange(commands, "apply", reference=review["reference"], answer="CONFIRM")
+    if case == "changed":
+        assert reply == {"ok": True, "first": "blocked", "second": "skipped"}
+        cloud.session.mist_post.assert_not_called()
+        return
+    assert reply == {"ok": True, "first": "created", "second": "created"}
+    assert cloud.session.mist_post.call_count == 2
+    expected = {"office": {"addresses": ["172.20.1.8", "fd00:0:0:1::100/120"]}}
+    assert [call.kwargs["body"]["networks"][0]["tenants"] for call in cloud.session.mist_post.call_args_list] == [
+        expected,
+        expected,
+    ]
+
+
+@pytest.mark.parametrize("case", ["created", "blocked", "unknown"])
+def test_gateway_profile_tenants(tmp_path: Path, case: str) -> None:
+    """Keep same-name tenants independent across a dual-stack gateway pair and its recovery records."""
+    cloud = Cloud(tmp_path)
+    commands = SwitchCommands(cloud.staging)
+    args = profile_inputs(cloud, dual=True, tenants=True)
+    review = exchange(commands, "profile_review", **args)
+    assert review["ok"] is True
+    if case == "blocked":
+        cloud.devices[WEST][2]["networks"][0]["tenants"]["local-tools"]["addresses"].reverse()
+    if case == "unknown":
+        cloud.session.mist_get.side_effect = profile_read(cloud, "lost-tenants")
+    reply = exchange(commands, "apply", reference=review["reference"], answer="CONFIRM")
+    second = "created" if case == "created" else "skipped"
+    assert reply == {"ok": True, "first": case, "second": second}
+    verify_profile_history(tmp_path, args, case, second)
+    assert cloud.session.mist_post.call_count == {"created": 2, "blocked": 0, "unknown": 1}[case]
+    for number, call in enumerate(cloud.session.mist_post.call_args_list, 1):
+        expected = [f"172.20.1.10{number}", f"fd00:0:0:1::{number}00/120"]
+        assert call.kwargs["body"]["networks"][0]["tenants"] == {"local-tools": {"addresses": expected}}
 
 
 @pytest.mark.parametrize("drift", [False, True])
@@ -2359,6 +2436,9 @@ def profile_read(cloud: Cloud, case: str) -> Callable[..., SimpleNamespace]:
             del response.headers
         if case == "detail" and uri.startswith(PROFILES + "/"):
             response.data = {**response.data, "router_id": "172.20.1.99"}
+        if case == "lost-tenants" and uri.startswith(PROFILES + "/"):
+            network = {**response.data["networks"][0], "tenants": {}}
+            response.data = {**response.data, "networks": [network]}
         if uri == PROFILES and cloud.profiles and query["type"] == "gateway":
             if case == "between":
                 cloud.lab_settings["ntp_servers"] = ["172.20.1.61"]

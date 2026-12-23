@@ -108,12 +108,14 @@ if sys.argv[2:] in (["routers"], ["dual-routers"]):
             cloud.source_networks.append({
                 "id": f"00000000-0000-0000-0000-00000000010{suffix}", "org_id": PROD,
                 "name": name, "subnet": f"10.{suffix}.0.0/28",
+                "tenants": {name + "-clients": {"addresses": [f"10.{suffix}.0.9"]}},
             })
         cloud.devices[WEST][1]["bgp_config"]["inside"]["networks"].append("bgp-only")
         cloud.devices[WEST][2]["routing_policies"]["edge"]["terms"][0]["matching"]["network"] = ["policy-only"]
         cloud.expected_switch = {"name": "lab-floor", "networks": {"users": {"vlan_id": 40, "subnet": "172.20.2.0/24"}}}
     for index in (1, 2):
         router = cloud.devices[WEST][index]
+        router["networks"][0]["tenants"] = {"local-tools": {"addresses": [f"10.0.0.10{index}"]}}
         settings = router["ip_configs"]["users"]
         settings["netmask"] = "/24"
         settings["secondary_ips"].append(f"10.2.0.1{index}/26")
@@ -399,6 +401,8 @@ def test_cli_gateway_services(tmp_path: Path, capsys: pytest.CaptureFixture[str]
         assert "172.20.2.3: BFD multiplier 4 differs from 3." in output
         assert "172.20.2.64/26" in output and "172.20.2.17" in output
         assert "172.20.2.61" in output and "172.20.2.62" in output
+        assert "local-tools" in output and "172.20.2.101" in output and "172.20.2.102" in output
+        assert "10.0.0.101" not in output and "10.0.0.102" not in output
         assert "172.20.2.71/24" in output and "172.20.2.72/24" in output and "10.0.0.71" not in output
         assert "172.20.4.11/26" in output and "172.20.4.12/26" in output and "10.2.0.11" not in output
         return
@@ -696,6 +700,7 @@ def test_cli_profiles(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer
     assert ("Created and verified" in output) == (answer == "CONFIRM")
     assert "172.20.4.12/26" in output and "PRIVATE-DEVICE" not in output
     assert "Prefix: 10.3.0.0/28 -> 172.20.4.64/28" in output and "Prefix: 10.4.0.0/28 -> 172.20.4.80/28" in output
+    assert "172.20.4.73" in output and "172.20.4.89" in output and "10.3.0.9" not in output
     assert "fd00:0:0:1::61" in output and "fd00:0:0:1::62" in output and "2001:db8:1::6" not in output
 
 

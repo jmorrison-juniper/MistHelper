@@ -7,7 +7,9 @@ import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Literal
+from unicodedata import normalize
 
+from src.interfaces.campus_clone.domain.addressing.address_translation import AddressTranslation
 from src.interfaces.campus_clone.planning.routing.schema import NetworkAccessFields, NetworkReferenceNames, RouteTables
 
 LOGGER = logging.getLogger(__name__)
@@ -29,6 +31,65 @@ class NetworkPreview:
 class NetworkFields:
     """Validate the supported network fields before any address translation."""
 
+    @dataclass(frozen=True, slots=True, repr=False)
+    class Tenants:
+        """Keep ordered matches immutable until the enclosing network has a verified allocation."""
+
+        entries: tuple[tuple[str, tuple[str, ...]], ...]
+
+        @classmethod
+        def read(cls, network: dict[str, object], remaining: int = 256) -> NetworkFields.Tenants:
+            """Reject ambiguous names and enforce the remaining address limit across this network."""
+            raw = network["tenants"]
+            if not isinstance(raw, dict) or len(raw) > remaining or not NetworkReferenceNames.network_labels(list(raw)):
+                raise NetworkPreviewError("Check the gateway tenant names.")
+            names = [str(network.get("name", "")), *raw]
+            if len({normalize("NFKC", name).casefold().strip() for name in names}) != len(names):
+                raise NetworkPreviewError("Remove ambiguous gateway tenant or network names.")
+            matches = []
+            for name, settings in raw.items():
+                values = cls._addresses(settings, remaining)
+                remaining -= len(values)
+                matches.append((name, values))
+            return cls(tuple(matches))
+
+        @staticmethod
+        def _addresses(settings: object, remaining: int) -> tuple[str, ...]:
+            """Reject a partial rule rather than expand its match to other addresses."""
+            if not isinstance(settings, dict) or set(settings) != {"addresses"}:
+                raise NetworkPreviewError("Check the gateway tenant settings.")
+            values = settings["addresses"]
+            if not NetworkReferenceNames.labels(values) or not 1 <= len(values) <= remaining:
+                raise NetworkPreviewError("Check the gateway tenant addresses and their count.")
+            if len(set(values)) != len(values):
+                raise NetworkPreviewError("Check the gateway tenant addresses.")
+            return tuple(values)
+
+        def copy(self) -> dict[str, dict[str, list[str]]]:
+            """Return new lists so a validator cannot change the original snapshot."""
+            return {name: {"addresses": list(values)} for name, values in self.entries}
+
+        def project(self, source: dict[str, object], target: dict[str, object]) -> dict[str, dict[str, list[str]]]:
+            """Use the original parent for validation and its approved replacement for translation."""
+            return {
+                name: {"addresses": [self._translate(value, source, target) for value in values]}
+                for name, values in self.entries
+            }
+
+        @staticmethod
+        def _translate(value: str, source: dict[str, object], target: dict[str, object]) -> str:
+            """Never borrow a parent range from another network or address family."""
+            subnet_key = "subnet6" if ":" in value else "subnet"
+            original, translated = source.get(subnet_key), target.get(subnet_key)
+            if not isinstance(original, str) or not isinstance(translated, str):
+                raise NetworkPreviewError("Supply a parent subnet for each gateway tenant address family.")
+            try:
+                mapping = AddressTranslation(original, translated)
+                return mapping.translate_subnet(value) if "/" in value else mapping.translate_address(value)
+            except ValueError:
+                LOGGER.error("A tenant address does not match its parent subnet.")
+            raise NetworkPreviewError("Check each tenant address against its parent subnet.")
+
     SUPPORTED = frozenset(
         {
             "name",
@@ -40,6 +101,7 @@ class NetworkFields:
             "isolation",
             "disallow_mist_services",
             "routed_for_networks",
+            "tenants",
             "internal_access",
             "internet_access",
         }
@@ -63,6 +125,8 @@ class NetworkFields:
             result["routed_for_networks"] = references.copy()
         for subnet, gateway, version in (("subnet", "gateway", 4), ("subnet6", "gateway6", 6)):
             cls._family(source, (subnet, gateway, version))
+        if "tenants" in source:
+            result["tenants"] = cls.Tenants.read(source).project(source, source)
         return result
 
     @staticmethod
@@ -204,8 +268,11 @@ class NetworkPreviewPlanner:
         network = NetworkFields.validate(source)
         LOGGER.debug("Validated the supported network fields")
         LOGGER.info("Translating the network for a read-only preview")
+        original = network.copy()
         for subnet, gateway, version in (("subnet", "gateway", 4), ("subnet6", "gateway6", 6)):
             self._convert_family(network, (subnet, gateway, version), (translate_subnet, translate_address))
+        if "tenants" in original:
+            network["tenants"] = NetworkFields.Tenants.read(original).project(original, network)
         LOGGER.debug("Prepared an incomplete network preview")
         return NetworkPreview(network)
 

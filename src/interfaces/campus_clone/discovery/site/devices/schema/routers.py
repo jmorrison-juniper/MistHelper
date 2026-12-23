@@ -7,6 +7,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from src.interfaces.campus_clone.discovery.site.devices.rules.field_rules import FieldRules
+from src.interfaces.campus_clone.planning.composition.names import GatewayTenants
+from src.interfaces.campus_clone.planning.composition.services import NamedRecords
 from src.interfaces.campus_clone.planning.composition.templates import GatewayInterface
 from src.interfaces.campus_clone.planning.routing.gateway.policy import GatewayPolicySchema
 from src.interfaces.campus_clone.planning.routing.gateway.schema import GatewayBgpSchema, GatewayDocument
@@ -24,11 +26,19 @@ class RouterInterfaces:
             return {}
         settings = {"ip_configs": entry["ip_configs"], "networks": entry.get("networks", [])}
         interfaces = GatewayInterface.read(settings)
-        networks = [
-            {"name": item.name, **{"subnet" + host.suffix: str(host.prefix) for host in item.hosts}}
-            for item in sorted(interfaces, key=lambda item: item.name)
-        ]
-        return {"ip_configs": entry["ip_configs"], "networks": networks}
+        sources = NamedRecords.index(settings["networks"])
+        selected: dict[str, dict[str, object]] = {}
+        for item in sorted(interfaces, key=lambda item: item.name):
+            # Only an active static family can establish the parent range for a tenant.
+            network: dict[str, object] = {"name": item.name}
+            network.update({"subnet" + host.suffix: str(host.prefix) for host in item.hosts})
+            if "tenants" in sources[item.name]:
+                network["tenants"] = sources[item.name]["tenants"]
+            selected[item.name] = network
+        tenants = GatewayTenants.read(selected)
+        for name, matches in tenants.project(selected, selected).items():
+            selected[name]["tenants"] = matches
+        return {"ip_configs": entry["ip_configs"], "networks": list(selected.values())}
 
     @classmethod
     def check(cls, row: dict[str, object]) -> None:
