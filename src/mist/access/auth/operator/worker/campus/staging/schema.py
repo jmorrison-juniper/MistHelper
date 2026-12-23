@@ -119,6 +119,26 @@ class ProfileRequest(SwitchScope):
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class SiteProfileRequest(ProfileRequest):
+    """Derive all three site actions from the same reviewed profile inputs."""
+
+    def __post_init__(self) -> None:
+        """Never expand a single device family into a campus decision."""
+        ProfileRequest.__post_init__(self)
+        if self.kind != "combined":
+            raise ValueError("A site with profiles requires switches and two gateways.")
+
+    @property
+    def reference_prefix(self) -> str:
+        """Keep a site decision distinct from a profile-only decision of the same size."""
+        return f"campus-{len(self.identifiers)}-"
+
+    def template_request(self) -> SwitchRequest:
+        """Do not accept another scope, name, or address map for the site."""
+        return SwitchRequest(self.msp, self.source, self.destination, self.name, self.allocation, family="switch")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class ProfileAction:
     """Keep a canonical device profile and its own reservation together."""
 

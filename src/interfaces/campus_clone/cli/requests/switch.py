@@ -156,22 +156,43 @@ class SwitchOutcome:
         """Refuse missing outcomes or a submission after an uncertain result."""
         try:
             fields = SwitchCommand.fields(reply, {"ok", "statuses"})
-            statuses = fields["statuses"]
-            if fields["ok"] is not True or not isinstance(statuses, list) or len(statuses) != count:
-                raise ValueError("The device profile count changed.")
-            messages = {**cls.MESSAGES, "created": cls.PROFILE_CREATED, "skipped": cls.PROFILE_SKIPPED}
-            lines = []
-            stopped = False
-            for index, status in enumerate(statuses, 1):
-                allowed = ("skipped",) if stopped else ("created", "failed", "unknown", "blocked", "skipped")
-                if status not in allowed or (index == 1 and status == "skipped"):
-                    raise ValueError("Invalid device profile sequence.")
-                stopped = status not in ("created", "failed")
-                lines.append(f"Profile {index}: {messages[status]}")
-            return cls(" ".join(lines), statuses == ["created"] * count)
+            return cls._numbered(fields, count)
         except ValueError:
             LOGGER.error("Cannot verify the device profile results.")
             return cls(cls.UNKNOWN + " Check each saved profile result.", False)
+
+    @classmethod
+    def _numbered(cls, fields: dict[str, object], count: int) -> SwitchOutcome:
+        """Validate the full profile sequence before interpreting dependent results."""
+        statuses = fields["statuses"]
+        if fields["ok"] is not True or not isinstance(statuses, list) or len(statuses) != count:
+            raise ValueError("The device profile count changed.")
+        messages = {**cls.MESSAGES, "created": cls.PROFILE_CREATED, "skipped": cls.PROFILE_SKIPPED}
+        lines = []
+        stopped = False
+        for index, status in enumerate(statuses, 1):
+            allowed = ("skipped",) if stopped else ("created", "failed", "unknown", "blocked", "skipped")
+            if status not in allowed or (index == 1 and status == "skipped"):
+                raise ValueError("Invalid device profile sequence.")
+            stopped = status not in ("created", "failed")
+            lines.append(f"Profile {index}: {messages[status]}")
+        return cls(" ".join(lines), statuses == ["created"] * count)
+
+    @classmethod
+    def campus(cls, reply: object, count: int) -> SwitchOutcome:
+        """Do not report a site success after a stopped profile batch or a missing dependency."""
+        try:
+            fields = SwitchCommand.fields(reply, {"ok", "statuses", "switch", "gateway", "site"})
+            profiles = cls._numbered(fields, count)
+            if fields["switch"] == fields["gateway"] == fields["site"] == "skipped":
+                return cls(profiles.text + " Skipped both templates and the new site.", False)
+            if fields["statuses"][-1] not in ("failed", "created"):
+                raise ValueError("Unexpected submission after the profiles stopped.")
+            site = cls.site({key: fields[key] for key in ("ok", "switch", "gateway", "site")})
+            return cls(f"{profiles.text} {site.text}", profiles.successful and site.successful)
+        except ValueError:
+            LOGGER.error("Cannot verify the campus results.")
+            return cls(cls.UNKNOWN + " Check each profile, template, and site result.", False)
 
     @classmethod
     def site(cls, reply: object) -> SwitchOutcome:
@@ -205,7 +226,7 @@ class SavedTemplate:
 
     @classmethod
     def validate(cls, family: str, reply: object) -> tuple[str | None, str | None]:
-        """Never accept a skipped switch or an observation for a successful action."""
+        """A deferred template can be skipped, but only an uncertain template has an observation."""
         if not isinstance(reply, dict) or reply.get("ok") is not True:
             raise ValueError("Invalid saved result.")
         if family in ("switch", "gateway") and reply.get("status") == "unknown":
@@ -213,7 +234,7 @@ class SavedTemplate:
             if not isinstance(observation, str) or observation not in cls.OBSERVATIONS:
                 raise ValueError("Invalid destination observation.")
             return "unknown", observation
-        if family in ("gateway", "site", "profile") and reply == {"ok": True, "status": "skipped"}:
+        if reply == {"ok": True, "status": "skipped"}:
             return "skipped", None
         return SwitchOutcome.validate("result", reply), None
 
@@ -227,6 +248,8 @@ class SavedTemplate:
             raise PreviewError("Cannot verify the saved result. Check the lab. Do not submit again.") from None
         resource = scope.family if scope.family in ("site", "profile") else f"{scope.family} template"
         label = f"Saved {resource} result for {scope.name}: "
+        if scope.family == "switch" and status == "skipped":
+            return label + "Skipped. Check the profile results and private storage."
         if scope.family == "profile" and status in ("created", "skipped"):
             return label + (SwitchOutcome.PROFILE_CREATED if status == "created" else SwitchOutcome.PROFILE_SKIPPED)
         if observation is not None:
@@ -439,14 +462,41 @@ class SwitchFlow:
             pair,
             selection.interface_switches,
         )
+        plan = SelectedPlan(survey.scope, pool, preview, settings.templates, evidence)
         if settings.templates:
-            return lines, SelectedPlan(survey.scope, pool, preview, settings.templates, evidence)
+            return self._site_profiles(plan, selection, settings, routers, lines)
         devices, message = self._profile_devices(selection, settings.source.interfaces, routers)
         if devices is None:
             return (*lines, *message), None
-        topology = settings.selected_topology(selection.selected)
         members = tuple(item.identifier for item in selection.selected if item.device_type == "switch")
-        return lines, ProfilePlan(survey.scope, pool, preview, evidence, topology, members, devices)
+        return lines, ProfilePlan(plan, settings.selected_topology(selection.selected), members, devices)
+
+    @staticmethod
+    def _site_profiles(
+        plan: SelectedPlan,
+        selection: SelectedDevices,
+        settings: FabricSettings,
+        routers: RouterPair | None,
+        lines: tuple[str, ...],
+    ) -> tuple[tuple[str, ...], SelectedPlan]:
+        """Keep the existing template choices separate from the larger optional decision."""
+        components = {
+            "fabric_topology",
+            "device_configuration",
+            "switch_templates",
+            "gateway_templates",
+            "networks",
+            "routing",
+            "routing_policies",
+        }
+        if not plan.site_eligible or set(selection.choices.components) != components or not routers:
+            return lines, plan
+        devices, message = SwitchFlow._interface_profiles(selection, settings.source.interfaces, routers)
+        if not devices:
+            return (*lines, *message), plan
+        topology = settings.selected_topology(selection.selected)
+        profiles = ProfilePlan(plan, topology, selection.interface_switches, devices)
+        return lines, replace(plan, profiles=profiles)
 
     @staticmethod
     def _profile_devices(
@@ -539,8 +589,11 @@ class SwitchFlow:
         request = plan.request(name)
         args = asdict(request)
         args["members"] = list(request.members)  # The parent validates the wire schema before JSON serialization.
-        reply = self._send({"op": "campus_switch", "name": "profile_review", "args": args})
+        operation = "site_profiles_review" if plan.comparison.templates else "profile_review"
+        reply = self._send({"op": "campus_switch", "name": operation, "args": args})
         if reply.get("reason") == "switch_reserved":
+            if plan.comparison.templates:
+                raise PreviewError("A previous submission reserves a campus name. Check each saved result.")
             raise PreviewError("A previous submission reserves a profile name. Check each saved result.")
         reference = None
         try:
@@ -552,6 +605,10 @@ class SwitchFlow:
             LOGGER.error("Cannot verify the selected device profiles.")
             if reference is not None:
                 self.decide(reference, "")
+        if plan.comparison.templates:
+            raise PreviewError(
+                "Check MSP access, source settings, lab protections, and site, template, and profile names."
+            )
         raise PreviewError("Check MSP access, source devices, lab protections, and names across all profile types.")
 
     def selected_review(self, plan: SelectedPlan, name: str, *, new_site: bool = False) -> SwitchDisplay:
@@ -783,15 +840,23 @@ class SwitchFlow:
         if not isinstance(command, Decision):
             raise PreviewError("A template decision is required.")
         reply = self._send(message)
-        if command.reference.startswith(("profiles-", "switches-", "combined-")):
-            if command.answer is not None:
-                if command.reference.startswith(("switches-", "combined-")):
-                    return SwitchOutcome.numbered_profiles(reply, int(command.reference.split("-")[1]))
-                return SwitchOutcome.profiles(reply)
-            SwitchOutcome.validate("cancel", reply)
-            return SwitchOutcome("Canceled the review. No device profile was submitted.", True)
+        if command.reference.startswith(("profiles-", "switches-", "combined-", "campus-")):
+            return self._profile_outcome(command, reply)
         if command.answer is not None and command.reference.startswith("site-"):
             return SwitchOutcome.site(reply)
         if command.answer is not None and command.reference.startswith("pair-"):
             return SwitchOutcome.paired(reply)
         return SwitchOutcome.describe(str(message["name"]), reply)
+
+    @staticmethod
+    def _profile_outcome(command: Decision, reply: dict[str, object]) -> SwitchOutcome:
+        """Use only the validated approval reference to select the required result shape."""
+        campus = command.reference.startswith("campus-")
+        if command.answer is None:
+            SwitchOutcome.validate("cancel", reply)
+            subject = "profile, template, or site" if campus else "device profile"
+            return SwitchOutcome(f"Canceled the review. No {subject} was submitted.", True)
+        if command.reference.startswith("profiles-"):
+            return SwitchOutcome.profiles(reply)
+        count = int(command.reference.split("-")[1])
+        return SwitchOutcome.campus(reply, count) if campus else SwitchOutcome.numbered_profiles(reply, count)

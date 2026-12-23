@@ -181,6 +181,19 @@ Check each source, target, and translated address before you type `CONFIRM`.
 The worker creates only unattached profiles. A definite refusal does not change the later numbers.
 An uncertain result stops later submissions. Use `profile-result` for each full name.
 
+**Create a site with templates and profiles.** In `devices`, select `1,2,3,4,5,6,8` for the same switch and gateway selection.
+The source needs a switch template and a standalone gateway template without unresolved service dependencies.
+Enter `site-profiles`, then a new `lab-` base name of at most 61 characters.
+The existing lab site supplies protection only. The worker uses the base name for both new templates and the new site.
+Check both organizations, both sites, the shared address map, and each proposed setting.
+Type `CONFIRM` once for all six to ten actions. Use `--dry-run` to discard the review without a submission.
+
+The worker records every action before it creates the numbered switch profiles, then the two gateway profiles.
+It checks the saved profiles before each template and the site. Only the two verified new template IDs permit site creation.
+A definite rejection permits independent actions. A failed check or uncertain result stops all later submissions.
+Successful creations remain. No device receives a profile. The worker does not activate EVPN.
+Use `profile-result` for each numbered name. Use `result`, `gateway-result`, and `site-result` with the base name.
+
 For gateway application policies, select `1,4,5,7` and supply the pool and protected prefixes.
 The preview includes services that the assigned gateway template references, even if you omit component `7`.
 It preserves rule order, explicit allow and deny actions, application names, and application categories.

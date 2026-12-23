@@ -125,6 +125,20 @@ Type `CONFIRM` only for the displayed profiles. The worker does not assign devic
 After a definite rejection, the worker keeps the original numbers and continues with independent profiles.
 An uncertain result stops later submissions. Use **Check profile result** for each full name.
 
+**Include both templates and a new site.** Use the same device selection and add **Switch templates** and **Gateway templates**.
+The source needs both templates, a standalone gateway template, and no unresolved service dependencies.
+Enter a new `lab-` base name of at most 61 characters.
+Select the review button that lists the profiles, both templates, and a new site.
+The other buttons do not include profiles.
+
+Check the protected site and the separate new site. Verify the shared map and the settings for every target.
+Type `CONFIRM` once to approve all six to ten actions.
+The worker creates the numbered switch profiles first, then the two gateway profiles, then both templates.
+It creates the site last with only the two verified new template IDs. The profiles remain unattached. EVPN remains inactive.
+A definite rejection permits independent actions. A failed check or uncertain result stops later submissions. Successful creations remain.
+Use **Check profile result** for each numbered name.
+Use **Check switch result**, **Check gateway result**, and **Check site result** with the base name.
+
 For application policies, select **Gateway templates**, **Application policies**, **Fabric topology**, and **Networks** with a lab pool.
 The preview resolves the service names in the assigned gateway template, even without a separate application selection.
 It preserves policy order, actions, application names, and categories.

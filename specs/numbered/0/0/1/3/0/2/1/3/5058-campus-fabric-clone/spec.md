@@ -123,6 +123,8 @@ An operator follows detailed progress in the CLI or web portal and receives a re
 - **FR-037**: Preserve both static families on each named gateway interface in templates and independent router profiles. Require matching local masks and ordered secondary IPv4 hosts.
 - **FR-038**: A combined review MUST use one address map for one to five switches and exactly two gateways. Show each numbered target and its source. One confirmation permits only these new unattached profiles.
 - **FR-039**: Verify both device types and all earlier creations before each submission. Preserve the target numbers after a refusal. Stop after an uncertain result.
+- **FR-040**: Offer a separate decision for the numbered profiles, both templates, and a new site. Require one verified address map and exact `CONFIRM`.
+- **FR-041**: Record all actions before the first submission. Verify the earlier profiles before each template and site request. Only the two new verified template IDs permit the site.
 
 ### Mist Cloud Transport Requirements *(include if feature uses Mist Cloud)*
 

@@ -9,7 +9,13 @@ from src.interfaces.campus_clone.discovery.site.devices.schema.routers import Ro
 from src.interfaces.campus_clone.planning.addressing.placement.preview import LabPreview
 from src.interfaces.campus_clone.planning.composition import GatewayPairComposition
 from src.interfaces.campus_clone.planning.routing.gateway.schema import FabricDocument
-from src.mist.access.auth.operator.worker.campus.staging.schema import ProfileAction, ProfileRequest, SwitchScope
+from src.mist.access.auth.operator.worker.campus.staging.schema import (
+    PairedReview,
+    ProfileAction,
+    ProfileRequest,
+    SiteProfileRequest,
+    SwitchScope,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -47,10 +53,29 @@ class ProfileReview:
     destination: tuple[str, str]
     prefixes: tuple[tuple[str, str], ...]
     actions: tuple[ProfileAction, ...]
+    templates: PairedReview | None = None
+
+    def __post_init__(self) -> None:
+        """Require identical scopes, names, and translations across the two reviews."""
+        if isinstance(self.request, SiteProfileRequest):
+            if self.templates is None or self.templates.switch.request != self.request.template_request():
+                raise ValueError("The site and profile requests differ.")
+            first = self.templates.switch
+            if (self.source, self.destination, self.prefixes) != (first.source, first.destination, first.prefixes):
+                raise ValueError("The site and profile maps differ.")
+        elif self.templates is not None:
+            raise ValueError("A profile decision cannot create a site.")
 
     @property
     def warning(self) -> str:
         """State which settings the operator can approve for this type."""
+        if self.templates is not None:
+            return (
+                "Warning: Another client can create a conflict after each check. Successful creations remain. "
+                "The worker creates unattached profiles first, then both templates. Only two verified templates "
+                "permit the new site. The site can inherit organization defaults. No device moves or receives "
+                "a profile. This does not deploy EVPN or verify connectivity."
+            )
         if self.request.kind == "combined":
             return (
                 "Warning: Another client can create a conflict after each check. Some profiles can succeed alone. "
@@ -121,10 +146,14 @@ class ProfileReview:
 
     def public(self) -> dict[str, object]:
         """Give both clients one canonical shape for independent comparison."""
-        return {
+        result: dict[str, object] = {
             "request": asdict(self.request),
             "source": list(self.source),
             "destination": list(self.destination),
             "prefixes": [list(item) for item in self.prefixes],
             "bodies": [action.body for action in self.actions],
         }
+        if self.templates:
+            result["switch"] = asdict(self.templates.switch)
+            result["gateway"] = asdict(self.templates.gateway)
+        return result

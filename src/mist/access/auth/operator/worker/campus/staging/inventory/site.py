@@ -13,6 +13,7 @@ from src.interfaces.campus_clone.planning.composition.names import TemplateNames
 from src.mist.access.auth.operator.worker.campus.composition import ScopeReads
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest
 from src.mist.access.auth.operator.worker.campus.staging.inventory import Inventory
+from src.mist.access.auth.operator.worker.campus.staging.inventory.profiles import ProfileRun
 from src.mist.access.auth.operator.worker.campus.staging.schema import (
     LabAssignments,
     SiteReview,
@@ -62,6 +63,7 @@ class SiteRun:
     directory: SiteDirectory
     review: SiteReview
     templates: tuple[Snapshot, Snapshot]
+    profiles: ProfileRun | None = None
     identifiers: dict[str, str] = field(default_factory=dict, init=False)
 
     def check_directory(self) -> None:
@@ -72,6 +74,8 @@ class SiteRun:
     def preflight(self) -> None:
         """Repeat the original source checks and verify both new records before association."""
         inventory = self.directory.inventory
+        if self.profiles:
+            self.profiles.check_saved()
         inventory.verify_comparison(self.directory.request)
         for pending in self.templates:
             source = inventory.source(pending.review.request)
@@ -88,17 +92,20 @@ class SiteRun:
         if inventory.lab_sites(self.directory.request) != expected:
             raise ValueError("The lab assignments changed.")
         for pending in self.templates:
-            request = pending.review.request
-            identifier = self.identifiers[request.family]
-            if inventory.targets(request) != tuple(sorted((*pending.inventory, (identifier, request.name)))):
-                raise ValueError("A lab template collection changed.")
-            detail = Record.template(
-                inventory.session, request.destination, identifier, switch=request.family == "switch"
-            )
-            if json.dumps(Record.settings(detail), sort_keys=True, allow_nan=False) != pending.review.body:
-                raise ValueError("A verified template changed.")
+            self.verify_template(pending)
         if inventory.lab_evidence(self.directory.request, assignment) != first.lab:
             raise ValueError("The protected lab settings changed.")
+
+    def verify_template(self, pending: Snapshot) -> None:
+        """Require the exact new ID and settings before a later dependent request."""
+        inventory = self.directory.inventory
+        request = pending.review.request
+        identifier = self.identifiers[request.family]
+        if inventory.targets(request) != tuple(sorted((*pending.inventory, (identifier, request.name)))):
+            raise ValueError("A lab template collection changed.")
+        detail = Record.template(inventory.session, request.destination, identifier, switch=request.family == "switch")
+        if json.dumps(Record.settings(detail), sort_keys=True, allow_nan=False) != pending.review.body:
+            raise ValueError("A verified template changed.")
 
     def create(self, transport: Session) -> str:
         """Submit only the reviewed name and both verified IDs, with no redirect or update."""
@@ -137,11 +144,18 @@ class SiteRun:
         detail = Record.detail(getSiteInfo(inventory.session, identifier))
         if any(detail.get(key) != value for key, value in expected.items()):
             raise ValueError("The new site detail differs from the review.")
+        self._verify_assignments(identifier, body)
+        inventory.grants.current(admin_msp=scope.msp)
+        LOGGER.debug("Verified one new site with two direct assignments.")
+
+    def _verify_assignments(self, identifier: str, body: dict[str, str]) -> None:
+        """Allow only the new site and its two reviewed template references in the final inventory."""
         original = self.templates[0].assignment
         added = {(identifier, SiteTemplateReference(key, "present", body[key])) for key in body if key != "name"}
         assigned = replace(original, listed=original.listed.union(added))
         self.verify_lab(assigned)
-        if self.directory.read(assigned) != tuple(sorted((*self.review.directory, (identifier, scope.name)))):
+        expected = (*self.review.directory, (identifier, self.directory.request.name))
+        if self.directory.read(assigned) != tuple(sorted(expected)):
             raise ValueError("The lab site directory differs from the review.")
-        inventory.grants.current(admin_msp=scope.msp)
-        LOGGER.debug("Verified one new site with two direct assignments.")
+        if self.profiles:
+            self.profiles.check_saved()  # The new assignments change the site inventory, not the profile directory.

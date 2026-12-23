@@ -1649,6 +1649,131 @@ def test_combined_profile_capacity(tmp_path: Path, kind: str, count: int, eligib
     cloud.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "case,expected,posts",
+    [
+        ("created", ["created"] * 6, 6),
+        ("template", ["blocked"] + ["skipped"] * 5, 0),
+        ("collision", ["blocked"] + ["skipped"] * 5, 0),
+        ("router", ["blocked"] + ["skipped"] * 5, 0),
+        ("unknown", ["unknown"] + ["skipped"] * 5, 1),
+        ("rejected", ["failed"] + ["created"] * 5, 6),
+        ("refused", ["created"] * 3 + ["failed", "created", "skipped"], 5),
+        ("changed", ["created"] * 5 + ["blocked"], 5),
+        ("late", ["created"] * 5 + ["unknown"], 6),
+        ("uncertain-switch", ["created"] * 3 + ["unknown", "skipped", "skipped"], 4),
+    ],
+)
+def test_site_profiles(tmp_path: Path, case: str, expected: list[str], posts: int) -> None:
+    """Keep independent profiles separate from the two mandatory site dependencies."""
+    cloud = Cloud(tmp_path)
+    commands = SwitchCommands(cloud.staging)
+    args = profile_inputs(cloud, combined=True)
+    reply = exchange(commands, "site_profiles_review", **args)
+    assert reply["ok"] is True and reply["reference"].startswith("campus-3-")
+    assert "directory" not in reply["profiles"] and "directory" not in reply
+    if case == "template":
+        cloud.gateway["router_id"] = "10.0.0.77"
+    if case == "collision":
+        cloud.lab_sites[0]["name"] = "LAB-FLOOR"
+    if case == "router":
+        cloud.devices[WEST][2]["router_id"] = "10.0.0.78"
+    cloud.session.mist_post.side_effect = campus_response(cloud, case)
+    decision = {"reference": reply["reference"], "answer": "CONFIRM"}
+    result = exchange(commands, "apply", **decision)
+    assert result == dict(ok=True, statuses=expected[:3], switch=expected[3], gateway=expected[4], site=expected[5])
+    assert cloud.session.mist_post.call_count == posts
+    assert exchange(commands, "apply", **decision)["reason"] == "invalid_switch_review"
+    check_campus_history(Cloud(tmp_path), expected)
+
+
+def campus_response(cloud: Cloud, case: str) -> Callable[[str, dict[str, object]], SimpleNamespace]:
+    """Inject the first rejection or change a profile before the final site check."""
+
+    def submit(uri: str, body: dict[str, object]) -> SimpleNamespace:
+        """Use distinct template identities so swapped site references fail."""
+        if body["name"] == "lab-floor-1" and case in ("unknown", "rejected"):
+            return SimpleNamespace(status_code=500 if case == "unknown" else 400, proxy_error=False)
+        if uri == DESTINATION and case == "refused":
+            return SimpleNamespace(status_code=400, proxy_error=False)
+        if uri == DESTINATION and case == "uncertain-switch":
+            raise TimeoutError("No switch reply.")
+        reply = cloud.create(uri, body)
+        if uri == SITES and case == "late":
+            cloud.profiles[0]["networks"] = {}
+        if uri == GATEWAYS:
+            reply.data["id"] = str(UUID(int=111))
+            if case == "changed":
+                cloud.profiles[0]["networks"] = {}
+        return reply
+
+    return submit
+
+
+def check_campus_history(cloud: Cloud, expected: list[str]) -> None:
+    """Recover the six original names in a new worker, including deferred actions."""
+    commands = SwitchCommands(cloud.staging)
+    scope = asdict(REQUEST)
+    del scope["allocation"]
+    for index, family in enumerate(("profile", "profile", "profile", "switch", "gateway", "site")):
+        name = f"lab-floor-{index + 1}" if family == "profile" else "lab-floor"
+        result = exchange(commands, "result", **{**scope, "family": family, "name": name})
+        assert result["ok"] is True and result["status"] == expected[index]
+        if family == "switch" and expected[index] == "skipped":
+            assert "Check the profile results" in SavedTemplate.describe(REQUEST, result)
+    cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("prefix", ["site-", "pair-", "profiles-", "combined-3-", "campus-7-"])
+def test_site_profiles_substitution(tmp_path: Path, prefix: str) -> None:
+    """A narrower approval cannot consume or retain the full site decision."""
+    cloud = Cloud(tmp_path)
+    commands = SwitchCommands(cloud.staging)
+    reply = exchange(commands, "site_profiles_review", **profile_inputs(cloud, combined=True))
+    reference = reply["reference"]
+    for value in (prefix + reference[-64:], reference):
+        assert exchange(commands, "apply", reference=value, answer="CONFIRM")["ok"] is False
+    cloud.session.mist_post.assert_not_called()
+
+
+def test_site_profiles_maximum(tmp_path: Path) -> None:
+    """Verify ten separate actions and a subnet that only the source template claims."""
+    cloud = Cloud(tmp_path)
+    commands = SwitchCommands(cloud.staging)
+    args = switch_profile_inputs(cloud, 5, combined=True)
+    cloud.gateway["networks"].append({"name": "office", "subnet": "10.3.0.0/24", "gateway": "10.3.0.1"})
+    args["allocation"]["sources"] += ",10.3.0.0/24"
+    reply = exchange(commands, "site_profiles_review", **args)
+    assert reply["reference"].startswith("campus-7-")
+    assert ["10.3.0.0/24", "172.20.3.0/24"] in reply["profiles"]["prefixes"]
+    cloud.session.mist_post.side_effect = campus_response(cloud, "created")
+    result = exchange(commands, "apply", reference=reply["reference"], answer="CONFIRM")
+    assert result == {
+        "ok": True,
+        "statuses": ["created"] * 7,
+        "switch": "created",
+        "gateway": "created",
+        "site": "created",
+    }
+    assert [item.kwargs["uri"] for item in cloud.session.mist_post.call_args_list] == [
+        *([PROFILES] * 7),
+        DESTINATION,
+        GATEWAYS,
+        SITES,
+    ]
+    assert cloud.gateways[0]["networks"][1]["gateway"] == "172.20.3.1"
+
+
+@pytest.mark.parametrize(
+    "statuses", [["unknown", "skipped", "skipped"], ["created"] * 2, ["blocked", "created", "created"]]
+)
+def test_site_profiles_invalid_result(statuses: list[str]) -> None:
+    """Never report success when the claimed site follows missing or stopped profiles."""
+    reply = dict(ok=True, statuses=statuses, switch="created", gateway="created", site="created")
+    result = SwitchOutcome.campus(reply, 3)
+    assert result.successful is False and SwitchOutcome.UNKNOWN in result.text
+
+
 @pytest.mark.parametrize("case", ["created", "switch", "router", "collision", "late"])
 def test_combined_profiles(tmp_path: Path, case: str) -> None:
     """Bind both device types to the reviewed map, including the last numbered target."""
@@ -2719,7 +2844,7 @@ def test_malformed_answer_consumes_reference(tmp_path: Path, answer: object) -> 
 @pytest.mark.parametrize(
     "reply",
     [
-        {"ok": True, "status": "skipped"},
+        {"ok": True, "status": "skipped", "observation": "matching"},
         {"ok": True, "status": "created", "observation": "matching"},
         {"ok": True, "status": "unknown", "observation": "private-marker"},
         {"ok": 1, "status": "unknown", "observation": "matching"},

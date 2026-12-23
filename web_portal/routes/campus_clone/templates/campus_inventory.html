@@ -44,6 +44,12 @@
   The existing lab site supplies protection only. No device moves.</p>
 <button class="btn btn-outline-primary" type="submit" name="switch" value="selected_site_review"
         data-testid="campus-selected-site">Review a new site with the selected templates</button>
+{% if inventory.offer.campus_label %}
+<p class="mt-3">For one address map across all resources, use a new base name of at most 61 characters.
+  The worker numbers the switch profiles first, then the two gateways. It uses the base name for both templates and the new site.</p>
+<button class="btn btn-outline-primary" type="submit" name="switch" value="site_profiles_review"
+        data-testid="campus-selected-site-profiles">Review {{ inventory.offer.campus_label }}, both templates, and a new site</button>
+{% endif %}
 {% endif %}
 {% endif %}
 {% else %}

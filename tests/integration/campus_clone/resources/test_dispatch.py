@@ -88,6 +88,7 @@ if sys.argv[2:] in (["routers"], ["dual-routers"]):
     cloud.router_interfaces(ipv6=sys.argv[2:] == ["dual-routers"])
     if sys.argv[2:] == ["dual-routers"]:
         cloud.shared_switch()
+        cloud.expected_switch = {"name": "lab-floor", "networks": {"users": {"vlan_id": 40, "subnet": "172.20.2.0/24"}}}
     for index in (1, 2):
         router = cloud.devices[WEST][index]
         settings = router["ip_configs"]["users"]
@@ -630,6 +631,27 @@ def test_cli_profiles(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer
     assert ("Created and verified" in output) == (answer == "CONFIRM")
     assert "172.20.4.12/26" in output and "PRIVATE-DEVICE" not in output
     assert "fd00:0:0:1::61" in output and "fd00:0:0:1::62" in output and "2001:db8:1::6" not in output
+
+
+@pytest.mark.parametrize("answer", ["CONFIRM", "confirm", "dry-run"])
+def test_cli_site_profiles(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: str) -> None:
+    """Show one decision for all six objects and no prompt for a dry run."""
+    service = OperatorSessionService(OperatorSessionStore(), router_client, tmp_path)
+    prompts = selected_prompts("1,2,3,4,5,6,8")
+    prompts.insert(-1, "site-profiles")
+    with (
+        patch.object(CampusConsole, "service", return_value=service),
+        patch("getpass.getpass", side_effect=[workers.GOOD_PASSWORD, ""]),
+        patch("builtins.input", side_effect=prompts),
+        patch.object(InputUtils, "_terminal_line", return_value=answer) as terminal,
+    ):
+        assert main(dry_run=answer == "dry-run") == 0
+    output = capsys.readouterr().out
+    assert terminal.call_count == int(answer != "dry-run")
+    assert "New site: lab-floor" in output and "lab-floor-3" in output
+    assert "172.20.2.17" in output and "172.20.4.12/26" in output and "fd00:0:0:1::62" in output
+    assert ("Profile 3: Created and verified" in output) == (answer == "CONFIRM")
+    assert ("Created and verified the new site" in output) == (answer == "CONFIRM")
 
 
 def test_cli_selected_site(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

@@ -952,6 +952,42 @@ def test_gateway_profiles(operator_client: tuple[FlaskClient, Mock], switch_clou
     submit_gateway_profiles(client, cloud, review.data, case)
 
 
+@pytest.mark.parametrize("case", ["narrow", "changed", "cancel", "templates", "site"])
+def test_site_profiles_scope(operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str) -> None:
+    """Keep the signed comparison distinct from the final approval and both narrower choices."""
+    client, _ = operator_client
+    switch_cloud.router_interfaces(ipv6=True)
+    switch_cloud.shared_switch()
+    fields = selected_fields(client)
+    fields.update(fabric_pool="172.20.0.0/21,fd00::/62", fabric_protected=staging.POOL.protected + ",fd00::/64")
+    if case != "narrow":
+        fields["component"] = [*fields["component"], "device_configuration", "routing", "routing_policies"]
+    page = client.post(PAGE, data=fields)
+    assert (b"campus-selected-site-profiles" in page.data) == (case != "narrow")
+    proof = re.findall(rb'name="selection_proof" value="([^"]+)"', page.data)[0].decode()
+    steps = {"templates": "selected_review", "site": "selected_site_review"}
+    fields.update(switch=steps.get(case, "site_profiles_review"), selection_proof=proof, name="lab-floor")
+    if case == "changed":
+        fields["fabric_pool"] = "172.20.0.0/22,fd00::/62"
+    review = client.post(PAGE, data=fields)
+    if case in ("narrow", "changed"):
+        assert review.status_code == 422 and b"campus-switch-apply" not in review.data
+    else:
+        cancel_site_choice(client, review.data, case)
+    switch_cloud.session.mist_post.assert_not_called()
+
+
+def cancel_site_choice(client: FlaskClient, review: bytes, case: str) -> None:
+    """Prove the reviewed scope and cancel with a nonexact confirmation."""
+    decision = form_proofs(review)
+    for key in ("reference", "review_proof"):
+        decision[key] = re.findall(rf'name="{key}" value="([^"]+)"'.encode(), review)[0].decode()
+    assert decision["reference"].startswith({"templates": "pair-", "site": "site-", "cancel": "campus-3-"}[case])
+    assert (b"lab-floor-3" in review) == (case == "cancel")
+    result = client.post(PAGE, data={**decision, "switch": "apply", "answer": "CONFIRM "})
+    assert result.status_code == 200 and b"Canceled" in result.data
+
+
 @pytest.mark.parametrize("case", ["one", "three", "ap", "empty", "proof", "cancel"])
 def test_combined_profile_refusal(
     operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str
@@ -1872,6 +1908,25 @@ def test_gateway_profile_browser(page: Page, campus_server: str, review_login: s
         check_browser_profile(page, "lab-edge-" + suffix)
 
 
+@pytest.mark.parametrize("review_login", [router_client], indirect=True)
+def test_site_profiles_browser(page: Page, campus_server: str, review_login: str) -> None:
+    """Require a separate button and one final confirmation for the six new objects."""
+    page.context.add_cookies([{"name": SESSION_COOKIE_NAME, "value": review_login, "url": campus_server}])
+    page.goto(campus_server + PAGE)
+    page.get_by_test_id("campus-switch-start").click()
+    select_site_comparison(page, profiles=True)
+    review = page.get_by_test_id("campus-switch-review").inner_text()
+    assert "New site: lab-floor" in review and "lab-floor-3" in review and "172.20.4.12/26" in review
+    assert "Protected site: Test" in review and "172.20.2.17" in review and "172.20.2.2" in review
+    page.get_by_test_id("campus-switch-answer").fill("CONFIRM")
+    page.get_by_test_id("campus-switch-apply").click()
+    status = page.get_by_test_id("campus-switch-status").inner_text()
+    assert "Profile 3: Created and verified" in status and "Created and verified the new site" in status
+    for suffix in ("1", "2", "3"):
+        check_browser_profile(page, "lab-floor-" + suffix)
+    check_browser_site(page)
+
+
 def check_browser_profile(page: Page, name: str) -> None:
     """Return to the scope picker and read the saved outcome without address fields."""
     page.get_by_test_id("campus-switch-back").click()
@@ -1886,7 +1941,7 @@ def check_browser_profile(page: Page, name: str) -> None:
     )
 
 
-def select_site_comparison(page: Page) -> None:
+def select_site_comparison(page: Page, *, profiles: bool = False) -> None:
     """Request a new site from both selected templates without supplying any template IDs."""
     select_sites(page)
     page.get_by_test_id("campus-devices").click()
@@ -1894,10 +1949,16 @@ def select_site_comparison(page: Page) -> None:
     page.get_by_test_id("campus-type-gateway").check()
     for component in ("fabric_topology", "networks", "switch_templates", "gateway_templates"):
         page.get_by_test_id("campus-component-" + component).check()
-    page.get_by_test_id("campus-fabric-pool").fill(staging.POOL.pool)
-    page.get_by_test_id("campus-fabric-protected").fill(staging.POOL.protected)
+    if profiles:
+        for component in ("device_configuration", "routing", "routing_policies"):
+            page.get_by_test_id("campus-component-" + component).check()
+    page.get_by_test_id("campus-fabric-pool").fill("172.20.0.0/21,fd00::/62" if profiles else staging.POOL.pool)
+    page.get_by_test_id("campus-fabric-protected").fill(staging.POOL.protected + (",fd00::/64" if profiles else ""))
     page.get_by_test_id("campus-compare").click()
     page.get_by_test_id("campus-selected-name").fill("lab-floor")
+    if profiles:
+        page.get_by_test_id("campus-selected-site-profiles").click()
+        return
     page.get_by_test_id("campus-selected-site").click()
     expect(page.get_by_test_id("campus-switch-review")).to_contain_text("10.1.0.0/24 -> 172.20.2.0/24")
 
@@ -1919,6 +1980,11 @@ def test_new_site_browser(page: Page, campus_server: str, review_login: str, sel
     page.get_by_test_id("campus-switch-answer").fill("CONFIRM")
     page.get_by_test_id("campus-switch-apply").click()
     expect(page.get_by_test_id("campus-switch-status")).to_contain_text("Created and verified the new site")
+    check_browser_site(page)
+
+
+def check_browser_site(page: Page) -> None:
+    """Verify the saved site under the same original protection scope."""
     page.get_by_test_id("campus-switch-back").click()
     page.get_by_test_id("campus-switch-start").click()
     select_switch_scope(page, lookup=True, family="site")

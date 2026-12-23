@@ -393,6 +393,14 @@ Report each result separately. Do not remove a successful template if the site f
 For T102, bind the available review choices to the comparison. Require a separate site reference before confirmation.
 Preserve the complete allocation and original source evidence through the third check. Never promote an independent switch review.
 
+### New site with device profiles
+
+Use `1,2,3,4,5,6,8` and a separate explicit choice. Retain the narrower offers.
+Bind the profile reader to a private site review. Rebuild the map with both source templates and all router secondary prefixes.
+Check the template collections and site directory before the profiles. Check the verified profiles before each subsequent creation.
+Create the site last because its new assignments change the site inventory.
+Keep the existing time, reply size, and inventory limits.
+
 ### Combined device profiles
 
 Use the existing device selection and private profile command for components `1,2,5,6,8`.

@@ -17,6 +17,7 @@ from src.mist.access.auth.operator.worker.campus.staging.schema import (
     Allocation,
     PairedReview,
     ProfileRequest,
+    SiteProfileRequest,
     SiteReview,
     SwitchRequest,
     SwitchReview,
@@ -40,7 +41,8 @@ class Decision:
         reference = args.get("reference")
         if set(args) != fields or not isinstance(reference, str):
             raise ValueError("Invalid decision fields.")
-        if not re.fullmatch("(?:pair-|site-|profiles-|switches-[1-5]-|combined-[3-7]-)?[0-9a-f]{64}", reference):
+        prefix = r"(?:pair-|site-|profiles-|switches-[1-5]-|(?:combined|campus)-[3-7]-)?"
+        if not re.fullmatch(prefix + r"[0-9a-f]{64}", reference):
             raise ValueError("Invalid switch review reference.")
         if name == "cancel":
             return cls(reference, None)
@@ -86,10 +88,11 @@ class SwitchCommand:
             raise ValueError("Invalid switch command.")
         if name in ("apply", "cancel"):
             return Decision.parse(name, args)
-        if name not in ("review", "pair_review", "site_review", "profile_review", "result"):
+        profiles = {"profile_review": ProfileRequest, "site_profiles_review": SiteProfileRequest}
+        if name not in ("review", "pair_review", "site_review", *profiles, "result"):
             raise ValueError("Unknown switch command.")
         fields = {"msp", "source", "destination", "name", "family"}
-        if name == "profile_review":
+        if name in profiles:
             fields.update(("topology", "members"))
         cls.fields(args, fields if name == "result" else fields | {"allocation"})
         source = SiteScope(**cls.fields(args["source"], {"org_id", "site_id"}))
@@ -100,8 +103,8 @@ class SwitchCommand:
         allocation = Allocation(
             inputs["sources"], inputs["pool"], inputs["protected"], SourceEvidence.parse(inputs["evidence"])
         )
-        if name == "profile_review":
-            return ProfileRequest(
+        if name in profiles:
+            return profiles[name](
                 args["msp"],
                 source,
                 target,
@@ -161,13 +164,19 @@ class PendingReview:
             LOGGER.info("Canceled the pending template review.")
             return {"ok": True, "status": "canceled"}
         if isinstance(pending[1], ProfileReview):
-            results = self._staging.apply_profiles(pending[1], command.answer)
-            if pending[1].request.kind != "gateway":
-                return {"ok": True, "statuses": results}
-            return {"ok": True, "first": results[0], "second": results[1]}
+            return self._profiles(pending[1], command.answer)
         if isinstance(pending[1], PairedReview):
             return {"ok": True, **self._staging.apply_pair(pending[1], command.answer)}
         return {"ok": True, "status": self._staging.apply(pending[1], command.answer)}
+
+    def _profiles(self, review: ProfileReview, answer: str) -> dict[str, object]:
+        """Keep the original two-router result separate from numbered profile decisions."""
+        if review.templates is not None:
+            return self._staging.apply_campus(review, answer)
+        results = self._staging.apply_profiles(review, answer)
+        if review.request.kind == "gateway":
+            return {"ok": True, "first": results[0], "second": results[1]}
+        return {"ok": True, "statuses": results}
 
 
 class SwitchCommands:
