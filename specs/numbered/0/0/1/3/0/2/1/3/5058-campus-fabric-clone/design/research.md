@@ -59,7 +59,7 @@ Keep these dependencies unresolved. Do not substitute a gateway template or a si
 The local OpenAPI defines `device_switch.other_ip_configs` as a map from network names to `junos_other_ip_config`.
 The switch `networks` map uses the same keys. The network definition supplies the subnet when Mist omits the interface mask.
 `evpn_anycast` is optional. Do not infer an explicit value from the default.
-The planner requires one explicit static family, a matching local network, and a numeric VLAN.
+`junos_other_ip_config` permits both `ip` and `ip6`. Each static family needs a matching local subnet on the same numeric VLAN.
 These device fields do not authorize a template assignment or a device change.
 
 The local OpenAPI `network_template.port_usages` references `switch_port_usages`, a map of `switch_port_usage` records.

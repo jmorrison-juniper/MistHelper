@@ -40,7 +40,7 @@ if sys.argv[2:] == ["map"]:
     cloud.mapped_switches()
 if sys.argv[2:] == ["invalid-profile"]:
     cloud.detail["port_usages"] = {"private-marker": {"mode": "dynamic"}}
-if sys.argv[2:] == ["profiles"]:
+if sys.argv[2:] in (["profiles"], ["dual-profile"]):
     cloud.lab_settings.update(ntp_servers=["192.0.2.123"], notes="PRIVATE-SITE")
     cloud.organization_fabric.append({
         "id": OTHER, "org_id": LAB, "for_site": False, "switches": [], "name": "private-lab-core",
@@ -50,6 +50,10 @@ if sys.argv[2:] == ["profiles"]:
         org_id=PROD, networks={"users": {"subnet": "10.0.0.0/24", "vlan_id": 40}},
         other_ip_configs={"users": {"type": "static", "ip": "10.0.0.17", "evpn_anycast": True}},
     )
+    if sys.argv[2:] == ["dual-profile"]:
+        cloud.source_networks[0]["subnet6"] = "2001:db8:2::/64"
+        cloud.devices[WEST][0]["networks"]["users"]["subnet6"] = "2001:db8:2::/64"
+        cloud.devices[WEST][0]["other_ip_configs"]["users"].update(type6="static", ip6="2001:db8:2::42")
     profiles = {"floor-link": {"mode": "trunk", "networks": ["users"]}}
     cloud.detail["port_usages"] = profiles
     cloud.expected_switch = {**cloud.expected_switch, "port_usages": profiles}
@@ -486,6 +490,12 @@ def profile_client(identifier: str, _email: str, directory: Path) -> WorkerClien
     return WorkerClient(identifier, command=command, export_directory=directory)
 
 
+def dual_profile_client(identifier: str, _email: str, directory: Path) -> WorkerClient:
+    """Use one dual-stack VLAN in the real worker for both operator interfaces."""
+    command = [sys.executable, "-c", CHILD, str(directory), "dual-profile"]
+    return WorkerClient(identifier, command=command, export_directory=directory)
+
+
 def selected_prompts(components: str, *, dual_stack: bool = True) -> list[str]:
     """Select a fabric and a lab pool without supplying the final decision."""
     clouds = [entry["host"] for entry in OperatorCloudCatalog.choices()]
@@ -577,10 +587,9 @@ def router_client(identifier: str, _email: str, directory: Path) -> WorkerClient
 @pytest.mark.parametrize("answer", ["CONFIRM", "confirm", "dry-run"])
 def test_cli_switch_profiles(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: str) -> None:
     """Verify a single switch decision and recover its status under a second login."""
-    service = OperatorSessionService(OperatorSessionStore(), profile_client, tmp_path)
-    prompts = selected_prompts("1,2,5", dual_stack=False)
+    service = OperatorSessionService(OperatorSessionStore(), dual_profile_client, tmp_path)
+    prompts = selected_prompts("1,2,5")
     prompts[-5] = "1"
-    prompts[-3] = "172.20.0.0/21"
     lookup = [*prompts[:2], "profile-result", "1", "1", "2", "1", "1", "lab-floor-1"]
     with (
         patch.object(CampusConsole, "service", return_value=service),
@@ -594,6 +603,7 @@ def test_cli_switch_profiles(tmp_path: Path, capsys: pytest.CaptureFixture[str],
     assert terminal.call_count == int(answer != "dry-run")
     assert f"Source switch {staging.FLOOR} -> new unattached switch profile lab-floor-1" in output
     assert "172.20.1.17" in output and "10.0.0.17" not in output and "lab-floor-2" not in output
+    assert "fd00:0:0:1::42" in output and "2001:db8:2::42" not in output
     assert ("Saved profile result for lab-floor-1: Created and verified" in output) == (answer == "CONFIRM")
 
 

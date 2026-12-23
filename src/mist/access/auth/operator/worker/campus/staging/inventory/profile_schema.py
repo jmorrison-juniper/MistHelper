@@ -64,7 +64,7 @@ class ProfileReview:
     def _switches(
         request: ProfileRequest, interfaces: SwitchInterfaces, preview: LabPreview
     ) -> tuple[ProfileAction, ...]:
-        """Include only the local VLAN and address family that each static interface needs."""
+        """Include only the local VLAN and address families that each static interface needs."""
         LOGGER.info("Building independent switch profiles from the reviewed interface maps.")
         if request.kind != "switch" or tuple(key for key, _ in interfaces.devices) != request.members:
             raise ValueError("The selected switch order changed.")
@@ -78,8 +78,8 @@ class ProfileReview:
                 raise ValueError("Every switch requires an explicit static interface.")
             networks = {}
             for address in addresses:
-                key = "subnet6" if "ip6" in settings[address.name] else "subnet"
-                networks[address.name] = {"vlan_id": address.vlan, key: prefixes[address.subnet]}
+                fields = {"subnet" + suffix: prefixes[subnet] for suffix, subnet in address.subnets}
+                networks[address.name] = {"vlan_id": address.vlan, **fields}
             body = {"name": scope.name, "type": "switch", "networks": networks, "other_ip_configs": settings}
             actions.append(ProfileAction(scope, json.dumps(body, sort_keys=True, allow_nan=False)))
         LOGGER.debug("Built %d switch profile bodies.", len(actions))

@@ -124,6 +124,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T108 [US1] Defer unused SDK operations in the offline child. Verify normal imports after setup and retain the login deadline. (#5559)
 - [X] T109 [US2] Rebuild each switch interface profile from fresh evidence. Verify names, earlier results, and partial failure in the private worker. (#5594)
 - [X] T110 [US2] Bind both interfaces to the same switch profile review. Test confirmation, cancellation, and recovery. Document the scope. (#5594)
+- [X] T111 [US3] Translate both static address families on one switch VLAN. Verify both interfaces, the exact profile, and refusal after a change to either family. (#5601)
 - [X] T029 [US3] Report supported reference-design deviations without changing the source design in `src/interfaces/campus_clone/planning/`. Compare the explicit local AS, group hold time, and BFD multiplier for two IPv4 eBGP groups. Report absent evidence separately.
 
 ## Phase 6: User Story 4 - Inspect progress and results

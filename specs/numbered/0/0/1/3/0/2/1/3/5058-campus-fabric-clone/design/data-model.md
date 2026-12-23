@@ -185,7 +185,7 @@ The default representation omits network identifiers. Direct access and serializ
 ## Switch interface profile
 
 Each action contains a new name, `type: switch`, `networks`, and `other_ip_configs`.
-Key both maps by the exact local network name. Retain only the VLAN and translated subnet of the selected interface family.
+Key both maps by the exact local network name. Retain the VLAN and the translated subnet for each configured static family.
 Keep the ordered source IDs outside the submitted body. Use a separate reservation for each name.
 
 ## Inventory device map

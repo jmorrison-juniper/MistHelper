@@ -401,6 +401,9 @@ Require a separate review and a new decision for any site or template. Do not as
 
 ### Independent switch profiles
 
+For T111, associate each reported static host with its own local subnet on the same VLAN.
+Validate both families before the review. Use the same immutable address pairs for profile creation and verification.
+
 Extend the existing profile schema, inventory, and decision loop. Build one body per selected switch from the verified interface projection.
 Use one address map and a separate decision from the device map. Limit the review to five switches.
 Each action requires new reads of every earlier success within the existing deadline.
