@@ -62,6 +62,31 @@ EXAMPLES:
 # Source common functions
 . "$PSScriptRoot/common.ps1"
 
+function Get-FeatureRelativePath {
+    <#
+    .SYNOPSIS
+    Return the path of a feature document relative to the feature directory.
+
+    .DESCRIPTION
+    Windows PowerShell 5.1 runs on the .NET Framework, which has no
+    [System.IO.Path]::GetRelativePath method (issue #5638). Each document path
+    comes from Join-Path below FEATURE_DIR, so this helper removes that prefix.
+    It refuses a path outside FEATURE_DIR, so the result never holds a '..' part.
+    #>
+    param([string]$FeatureDir, [string]$Path)
+    Write-Verbose ('Resolving the feature document path {0}' -f $Path)  # Report the action on a stream that is silent by default, so stdout stays JSON.
+    $separator = [IO.Path]::DirectorySeparatorChar  # Keep the platform separator that GetRelativePath returned: '\' on Windows, '/' on Linux.
+    $base = [IO.Path]::GetFullPath($FeatureDir).TrimEnd($separator, [IO.Path]::AltDirectorySeparatorChar)  # Accept a feature directory with or without a trailing separator.
+    $fullPath = [IO.Path]::GetFullPath($Path)  # Normalize the document path the same way as the feature directory.
+    $prefix = $base + $separator  # Match a whole directory name, so 'feature-2' never matches 'feature'.
+    if (-not $fullPath.StartsWith($prefix, [StringComparison]::Ordinal)) {  # Refuse a document outside the selected feature directory.
+        throw ('Feature document is outside the feature directory: {0}. Examined 1 document path.' -f $fullPath)  # Stop before the JSON can list an escaped path.
+    }
+    $relative = $fullPath.Substring($prefix.Length)  # Keep only the part below the feature directory.
+    Write-Debug ('Resolved the feature document path {0}' -f $relative)  # Summarize the result on a stream that is silent by default.
+    return $relative  # Give the caller the value that AVAILABLE_DOCS lists.
+}
+
 # Get feature paths.
 # Every prerequisite inspection is read-only, including task and analysis checks.
 $paths = Get-FeaturePathsEnv -NoPersist
@@ -129,22 +154,22 @@ if ($RequireTasks -and -not (Test-Path -LiteralPath $paths.TASKS -PathType Leaf)
 }
 
 # Build list of available documents
-$docs = @()
+$docs = @()  # Start an empty list, so JSON output holds an empty array when no document exists.
 
 # Always check these optional docs
-if (Test-Path $paths.RESEARCH) { $docs += [IO.Path]::GetRelativePath($paths.FEATURE_DIR, $paths.RESEARCH) }
-if (Test-Path $paths.DATA_MODEL) { $docs += [IO.Path]::GetRelativePath($paths.FEATURE_DIR, $paths.DATA_MODEL) }
+if (Test-Path $paths.RESEARCH) { $docs += Get-FeatureRelativePath -FeatureDir $paths.FEATURE_DIR -Path $paths.RESEARCH }  # List the research notes when they exist.
+if (Test-Path $paths.DATA_MODEL) { $docs += Get-FeatureRelativePath -FeatureDir $paths.FEATURE_DIR -Path $paths.DATA_MODEL }  # List the data model when it exists.
 
 # Check contracts directory (only if it exists and has files)
-if ((Test-Path $paths.CONTRACTS_DIR) -and (Get-ChildItem -Path $paths.CONTRACTS_DIR -ErrorAction SilentlyContinue | Select-Object -First 1)) {
-    $docs += [IO.Path]::GetRelativePath($paths.FEATURE_DIR, $paths.CONTRACTS_DIR)
+if ((Test-Path $paths.CONTRACTS_DIR) -and (Get-ChildItem -Path $paths.CONTRACTS_DIR -ErrorAction SilentlyContinue | Select-Object -First 1)) {  # An empty contracts folder is not a document.
+    $docs += Get-FeatureRelativePath -FeatureDir $paths.FEATURE_DIR -Path $paths.CONTRACTS_DIR  # List the contracts folder as one entry.
 }
 
-if (Test-Path $paths.QUICKSTART) { $docs += [IO.Path]::GetRelativePath($paths.FEATURE_DIR, $paths.QUICKSTART) }
+if (Test-Path $paths.QUICKSTART) { $docs += Get-FeatureRelativePath -FeatureDir $paths.FEATURE_DIR -Path $paths.QUICKSTART }  # List the quickstart guide when it exists.
 
 # Include tasks.md if requested and it exists
-if ($IncludeTasks -and (Test-Path -LiteralPath $paths.TASKS)) {
-    $docs += 'tasks.md'
+if ($IncludeTasks -and (Test-Path -LiteralPath $paths.TASKS)) {  # The implementation phase asks for the task list too.
+    $docs += 'tasks.md'  # The task list always sits at the feature root.
 }
 
 $templateContent = $null
