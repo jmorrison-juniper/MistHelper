@@ -129,6 +129,34 @@ Run source unit tests with those boundaries, and record passed, failed, skipped,
 Inspect an available loopback port before starting the preview.
 Do not use the source Compose defaults or source persistent volumes.
 
+## Owner-controlled repository approval
+
+The coordinator relayed the user's written approval at 2026-12-23T10:47:18-06:00. The quotes below are reproduced exactly.
+
+Quote 1: "I don't care if you even one for one copy over verbatim everything in this somehow stab it into the side of the mist helper as long as it generates within the same mist helper operations portal as its own tab"
+
+Quote 2: "I approve uh the missed circuit stats and missed WAN performance repository to be trusted I approve of them"
+
+Repository identities were verified with read-only GitHub metadata on 2026-12-23. The source heads are the values the coordinator reported for this review.
+
+| Repository | Owner | Visibility | License metadata | Source head |
+| --- | --- | --- | --- | --- |
+| `jmorrison-juniper/MistWANPerformance` | `jmorrison-juniper` | PUBLIC | none | `2d1c2199fa1e31c129ef1e051c5389349a207785` |
+| `jmorrison-juniper/MistCircuitStats` | `jmorrison-juniper` | PUBLIC | Other | `24f57f653953e2e3984d617909ad5d224f5a64e2` |
+| `jmorrison-juniper/MistCircuitStats-Redis` | `jmorrison-juniper` | PUBLIC | Other | `0652fa79a81f6a52f5d19cee07eeee769579d7a0` |
+
+Scope of the approval:
+- The approval covers material from MistWANPerformance and MistCircuitStats. The quotes name "circuit stats" and "WAN performance".
+- The approval permits one-for-one verbatim copying from those repositories into MistHelper. The result must run in the MistHelper operations portal as its own tab.
+- MistCircuitStats-Redis is owner-controlled, but neither quote names it. It stays excluded until the user confirms it.
+- Third-party assets and dependencies stay excluded unless separately licensed. Examples named in the earlier investigation include the Darkly stylesheet, Plotly, Dash, Dash Bootstrap Components, Gunicorn, the Mist SDK, Redis, and the Snowflake connector.
+- Side-by-side validation uses cached views only. It makes no refresh request and no Mist write. The execution boundaries in the earlier sections still apply.
+
+Scope caveat: the MistWANPerformance `pyproject.toml` declares `Proprietary`, as recorded in the renewed investigation above. This record does not establish that the account owner holds rights in that code if it belongs to an employer. The user should confirm that point.
+
+Effect on the gates: T033 remains complete. Rights no longer block T036. T036 stays blocked for the evidence gaps recorded in `tasks.md`.
+
+
 The exploration matrix is in [the comparison contract](contracts/parity.md#original-application-exploration-plan).
 The later grant enabled the bounded execution record in the comparison contract.
 Independent destination tests and documented SDK contracts can support separate increments.

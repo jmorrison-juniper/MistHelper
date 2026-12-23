@@ -85,6 +85,9 @@ Independent test: each approved scope and window matches independent results wit
 - [X] T034 [US1] Inventory layout, typography, colors, chart semantics, table behavior, and responsive differences in design/contracts/parity.md.
 - [X] T035 [US1] Add failing layout, keyboard, overlap, and selector assertions in tests/e2e/web_portal/test_wan_performance_offline.py. The file was removed with the synthetic preview.
 - [ ] T036 [US1] Repair approved visual differences in web_portal/static/css/wan_performance.css and src/interfaces/wan_performance/presentation/templates/wan_performance/ after T033-T035 pass.
+  - Rights: approved for material from MistWANPerformance and MistCircuitStats (owner-controlled approval section in `design/research.md`). Rights no longer block this task. Third-party assets and dependencies stay excluded.
+  - Missing source evidence: no side-by-side captures of the source dashboard and the MistHelper WAN performance tab exist. The source documents only 1440-by-1100 captures. Capture cached views only, with no refresh and no Mist write.
+  - Unverified implementation: T035 is checked, but its failing-first assertions file was removed with the synthetic preview. Recreate those assertions against the approved source evidence before repairing visuals.
 
 Goal: preserve reviewed appearance without reproducing protected material.
 Independent test: every required visual row has approved evidence or a named blocker.
