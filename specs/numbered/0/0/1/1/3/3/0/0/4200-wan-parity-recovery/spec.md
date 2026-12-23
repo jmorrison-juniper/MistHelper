@@ -180,7 +180,7 @@ This specification authorizes no new transport or live request.
 - Written copying rights remain absent. Read-only source comparison does not grant reproduction rights.
 - A fresh plan does not authorize merge, deployment, production requests, or automatic implementation of blocked contracts.
 - Each scalar poll uses its UTC collection time as its sample timestamp. Time-series responses retain their API timestamps.
-- The peer schema bounds MOS from zero through five. Retain the scalar score without quality categories or inferred metric timestamps.
+- The peer schema bounds MOS from zero through five. Retain the scalar score without quality categories or inferred metric timestamps. A score outside that range is unknown, never clamped. The live page counts those scores and states that the snapshot is not complete for MOS.
 - Retained missing metrics with unknown units remain readable beside later documented values. Do not reinterpret incompatible measured units.
 - Independent live SLE inspection uses only cached sites, enabled catalog metrics, a fixed one-hour query, and explicit unknown duration units.
 - Destination table controls operate on authorized cached identities only. They do not establish source ordering, complete inventory, or ranking.

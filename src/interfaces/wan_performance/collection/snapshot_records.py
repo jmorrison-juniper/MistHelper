@@ -25,6 +25,8 @@ class PeerSnapshotMetrics:
     """Map peer scalar fields only where the schema defines their units."""
 
     FIELDS: Mapping[str, str] = MappingProxyType({"loss": "%", "latency": "ms", "jitter": "ms", "mos": "score"})
+    # Explain why an out-of-range score is unknown instead of clamped.
+    MOS_RANGE_REASON: str = "The API score is outside zero through five and is unknown, not clamped."
 
     @classmethod
     def parse(cls, row: Mapping[str, object]) -> Mapping[str, MetricMeasurement]:
@@ -41,11 +43,27 @@ class PeerSnapshotMetrics:
         unit = cls.FIELDS[name]
         if value is None:
             return MetricMeasurement(None, unit, missing_reason="The API snapshot has no value.")
+        if name == "mos" and cls._mos_outside_contract(value):  # Mark the score unknown, never clamp it.
+            return MetricMeasurement(None, unit, missing_reason=cls.MOS_RANGE_REASON)
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
             raise ValueError(f"VPN peer source field {name} must be a non-negative finite number.")
-        if name == "mos" and value > 5:
-            raise ValueError("VPN peer source field mos must be between zero and five.")
         return MetricMeasurement(value, unit, sample_count=1)
+
+    @staticmethod
+    def _mos_outside_contract(value: object) -> bool:
+        """Report a finite numeric score outside zero through five. Leave malformed values to the type check."""
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            return False  # A malformed value must still raise, so it is not a range result.
+        return value < 0 or value > 5  # The Mist schema bounds MOS to zero through five.
+
+    @classmethod
+    def out_of_range_count(cls, snapshot: dict[str, Any]) -> int:
+        """Count peer rows whose MOS is outside the schema range, without reporting the values."""
+        rows = snapshot["peers"]  # Read the snapshot peer rows once.
+        count = sum(1 for row in rows if cls._mos_outside_contract(row.get("mos")))  # Count range violations only.
+        if count:  # Warn only when at least one score was marked unknown.
+            logger.warning("Marked %d VPN peer MOS scores outside zero through five as unknown.", count)
+        return count
 
     @staticmethod
     def raw_fields(row: Mapping[str, object]) -> dict[str, float | int | None]:

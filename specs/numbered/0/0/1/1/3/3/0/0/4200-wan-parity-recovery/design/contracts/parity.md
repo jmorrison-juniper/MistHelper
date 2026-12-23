@@ -302,7 +302,7 @@ Store those port values as raw poll samples and do not assign units.
 The installed SDK exposes `searchOrgPeerPathStats` with gateway, site, type, time-bound, duration, limit, and cursor filters.
 It does not expose a peer-port filter, so filter the returned bounded rows by the full peer identity.
 The `vpn_peer_stat` schema defines scalar `loss` in percent and `latency` and `jitter` in milliseconds.
-The schema bounds MOS from zero through five and gives `last_seen` as peer observation time.
+The schema bounds MOS from zero through five and gives `last_seen` as peer observation time. An out-of-range score is unknown and counted, not clamped.
 These bounds do not define quality categories, metric sample time, or historical aggregation.
 Store each selected peer scalar at poll time and keep `last_seen` separate.
 Reject duplicate rows for one full peer identity because the schema gives no metric timestamp.

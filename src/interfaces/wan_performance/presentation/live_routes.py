@@ -12,7 +12,11 @@ from werkzeug.wrappers import Response
 from src.foundation.persistence.db import DatabaseConfig
 from src.interfaces.wan_performance.collection.live_service import LiveService
 from src.interfaces.wan_performance.collection.request_admission import AdmittedAdapter
-from src.interfaces.wan_performance.collection.snapshot_records import SnapshotRecords, SnapshotStates
+from src.interfaces.wan_performance.collection.snapshot_records import (
+    PeerSnapshotMetrics,
+    SnapshotRecords,
+    SnapshotStates,
+)
 from src.interfaces.wan_performance.domain.calendar import CalendarWindow
 from src.interfaces.wan_performance.domain.identity import (
     CircuitIdentity,
@@ -172,6 +176,7 @@ class LivePages:
         port_details: PortDetails | None = None  # Cached port configuration and VPN path counts for the gateway page.
         history_error, instant, partial = None, None, False
         incomplete_peers = 0  # Count VPN peer rows that the cached page excluded.
+        mos_out_of_range = 0  # Count VPN peer MOS scores that the cached page marks unknown.
         options = TableOptions.from_request()
         window = ObservationWindow.from_request()
         threshold = ObservationStatistics.from_request()
@@ -184,6 +189,7 @@ class LivePages:
                     raise ValueError("The cached WAN organization does not match the portal.")
                 records = SnapshotRecords.build(snapshot)
                 incomplete_peers = SnapshotRecords.partition_peers(snapshot)[1]  # Count rows excluded from this page.
+                mos_out_of_range = PeerSnapshotMetrics.out_of_range_count(snapshot)  # Count unknown scores.
                 states = SnapshotStates.build(snapshot, records)
                 gateways = SnapshotStates.gateways(records)
                 instant = datetime.fromisoformat(str(snapshot["collected_at_utc"]))
@@ -227,6 +233,7 @@ class LivePages:
             instant=instant,
             partial=partial,
             incomplete_peers=incomplete_peers,  # Show how many peer rows were excluded.
+            mos_out_of_range=mos_out_of_range,  # Show how many MOS scores are unknown.
             filters=filters or {},
             stale=instant is not None and datetime.now(UTC) - instant > timedelta(minutes=5),
         )
