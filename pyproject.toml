@@ -241,6 +241,12 @@ ignore = []
 
 [tool.ruff.lint.isort]
 known-first-party = ["src"]
+# Issue #5610: commit 025ef82ee moved the old websocket package out of the src
+# folder, but an old checkout can keep that folder with ignored __pycache__
+# folders. Ruff then reads the websocket-client module as first-party and
+# reports I001 in each file that imports it. This setting keeps the
+# classification the same in each checkout.
+known-third-party = ["websocket"]
 
 [tool.ruff.lint.per-file-ignores]
 # plan_wave_builder.py embeds a literal multi-line prompt template that is
