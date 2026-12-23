@@ -23,14 +23,13 @@ class MemberLinks:
         numbers = {member.mac: number for number, member in enumerate(members, 1)}
         rows: list[dict[str, object]] = []
         for number, member in enumerate(members, 1):
-            lists = (member.uplink_macs, member.downlink_macs, member.esilag_macs)
             rows.append(
                 {
                     "device": devices.get(member.mac),
                     "role": member.role,
                     "pod": member.pod,
                     "evpn_id": member.evpn_id,
-                    "peers": [MemberLinks._resolve(links, numbers, number) for links in lists],
+                    "peers": [MemberLinks._resolve(links, numbers, number) for links in member.links],
                 }
             )
         return rows

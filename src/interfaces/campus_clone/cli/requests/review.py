@@ -287,6 +287,7 @@ class SwitchDisplay:
             f"Lab pool: {request.allocation.pool}",
             f"Operator protections: {request.allocation.protected}",
             "The lab check covers organization networks, switch and gateway template subnets, and EVPN pools.",
+            "It also protects reported EVPN router IDs and downlink addresses in both lab scopes.",
             "The worker checks EVPN pools for the lab organization and selected site.",
             "The check excludes EVPN defaults, management and network interface subnets, and static route next hops.",
             "The worker also protects specific static and switch aggregate route destinations.",

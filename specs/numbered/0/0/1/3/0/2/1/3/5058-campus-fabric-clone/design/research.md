@@ -330,6 +330,9 @@ The key is a destination prefix. A route does not prove ownership of the range.
 
 ## Destination organization EVPN scope
 
+The `evpn_topology_switch` schema marks `router_id` as read-only. The `evpn_topology_switch_downlink_ips` list is also read-only.
+The automatic pools do not establish the location of every explicit address. Protect these addresses without adding them to a creation request.
+
 The Mist SDK sends `for_site` only for a nonempty value. Pass the string `false`, not a Boolean.
 The OpenAPI list operation distinguishes `any`, `true`, and `false`. An organization topology must not name a site.
 Use `getOrgEvpnTopology` only for an explicit organization scope. Never retry a failed read at another endpoint.

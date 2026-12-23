@@ -51,6 +51,9 @@ if sys.argv[2:] in (["profiles"], ["dual-profile"]):
         other_ip_configs={"users": {"type": "static", "ip": "10.0.0.17", "evpn_anycast": True}},
     )
     if sys.argv[2:] == ["dual-profile"]:
+        cloud.organization_fabric[0].update(
+            evpn_options={}, switches=[{"mac": "0200000000ab", "role": "core", "downlink_ips": ["172.20.1.5"]}]
+        )
         cloud.source_networks[0]["subnet6"] = "2001:db8:2::/64"
         cloud.devices[WEST][0]["networks"]["users"]["subnet6"] = "2001:db8:2::/64"
         cloud.devices[WEST][0]["other_ip_configs"]["users"].update(type6="static", ip6="2001:db8:2::42")
@@ -448,7 +451,7 @@ def test_cli_device_request(tmp_path: Path, capsys: pytest.CaptureFixture[str], 
         assert "Source organization networks: 2 supported, 0 blocked." in output
         assert "Distinct lab switch and gateway template prefixes checked: 0." in output
         assert "Lab interface, route, VRF, DNS, NTP, and DHCP relay prefixes checked: 0." in output
-        assert "Lab organization EVPN prefixes checked: 0." in output
+        assert "Lab site and organization EVPN prefixes checked: 0." in output
         assert "Source routing reference: voice -> users" in output
         assert "Source unresolved network: transit" in output
         assert "10.0.0.0/24 -> 172.20.1.0/24" in output and "10.1.0.0/24 -> 172.20.2.0/24" in output
@@ -530,7 +533,7 @@ def test_cli_selected_review(
     assert "fabric-in" in output and "172.20.1.64/26" in output and "10.0.0.64/26" not in output
     assert "Lab interface, route, VRF, DNS, NTP, and DHCP relay prefixes checked: 1." in output
     assert "PRIVATE-SITE" not in output and "192.0.2.123" not in output
-    assert "private-lab-core" not in output and "Lab organization EVPN prefixes checked:" in output
+    assert "private-lab-core" not in output and "Lab site and organization EVPN prefixes checked:" in output
     assert "Before each creation, the worker checks source devices, networks, and EVPN again." in output
     assert "Source prefixes: selected fabric comparison." in output
     assert ("172.20.1.17" in output and '"evpn_anycast": true' in output) == (not dry_run)
@@ -602,7 +605,8 @@ def test_cli_switch_profiles(tmp_path: Path, capsys: pytest.CaptureFixture[str],
     output = capsys.readouterr().out
     assert terminal.call_count == int(answer != "dry-run")
     assert f"Source switch {staging.FLOOR} -> new unattached switch profile lab-floor-1" in output
-    assert "172.20.1.17" in output and "10.0.0.17" not in output and "lab-floor-2" not in output
+    assert "172.20.2.17" in output and "10.0.0.17" not in output and "lab-floor-2" not in output
+    assert "172.20.1.17" not in output and "0200000000ab" not in output
     assert "fd00:0:0:1::42" in output and "2001:db8:2::42" not in output
     assert ("Saved profile result for lab-floor-1: Created and verified" in output) == (answer == "CONFIRM")
 

@@ -3208,6 +3208,28 @@ def test_site_fabric_pools_protect_the_lab(site_fabric: Cloud) -> None:
     site_fabric.session.mist_post.assert_not_called()
 
 
+def test_site_fabric_member_hosts_protect_the_lab(site_fabric: Cloud) -> None:
+    """Exclude explicit addresses even without a matching device or automatic address pool."""
+    member = {"mac": "0200000000ab", "role": "core", "router_id": "172.20.1.8", "downlink_ips": ["172.20.2.5/31"]}
+    site_fabric.lab_fabric[0]["switches"] = [member]
+    review = site_fabric.staging.prepare(REQUEST)
+    assert set(review.exclusions) == {"172.20.1.8/32", "172.20.2.4/31"}
+    assert review.prefixes == ((POOL.sources, "172.20.3.0/24"),)
+    assert "0200000000ab" not in json.dumps(asdict(review))
+    site_fabric.session.mist_post.assert_not_called()
+
+
+def test_site_fabric_member_ipv6_host(site_fabric: Cloud) -> None:
+    """Reserve one explicit IPv6 host outside the default underlay."""
+    allocation = Allocation("2001:db8:1::/64", "fd00::/62", "fd00::/64")
+    site_fabric.detail["networks"] = {"users": {"vlan_id": 40, "subnet6": allocation.sources}}
+    site_fabric.lab_fabric[0]["switches"] = [{"mac": "0200000000ab", "role": "core", "downlink_ips": ["fd00:0:0:1::9"]}]
+    review = site_fabric.staging.prepare(replace(REQUEST, allocation=allocation))
+    assert review.exclusions == ("fd00:0:0:1::9/128",)
+    assert review.prefixes == ((allocation.sources, "fd00:0:0:2::/64"),)
+    site_fabric.session.mist_post.assert_not_called()
+
+
 def test_site_fabric_defaults_are_exclusions_not_settings(site_fabric: Cloud) -> None:
     """An empty options object must not make the documented default loopback range available."""
     allocation = Allocation(POOL.sources, "172.16.192.0/22", POOL.protected)
@@ -3246,20 +3268,30 @@ def test_site_fabric_ipv6_pools_protect_the_lab(site_fabric: Cloud) -> None:
 
 
 @pytest.mark.parametrize("after", [False, True])
-def test_site_fabric_drift_stops_the_clone(site_fabric: Cloud, after: bool) -> None:
+@pytest.mark.parametrize("member", [False, True])
+def test_site_fabric_drift_stops_the_clone(site_fabric: Cloud, after: bool, member: bool) -> None:
     """A changed topology outside the pool still invalidates the reviewed evidence."""
+    if member:
+        previous = {"mac": "0200000000ab", "role": "core", "downlink_ips": ["192.0.2.4/31"]}
+        site_fabric.lab_fabric[0]["switches"] = [previous]
     review = site_fabric.staging.prepare(REQUEST)
-    options = {"underlay": {"subnet": "192.0.2.0/24"}}
+
+    def change() -> None:
+        """Change only the host within the same protected subnet or replace the underlay."""
+        if member:
+            site_fabric.lab_fabric[0]["switches"][0]["downlink_ips"] = ["192.0.2.5/31"]
+        else:
+            site_fabric.lab_fabric[0]["evpn_options"] = {"underlay": {"subnet": "192.0.2.0/24"}}
 
     def create(uri: str, body: dict[str, object]) -> SimpleNamespace:
         """Simulate a concurrent change after submission."""
-        site_fabric.lab_fabric[0]["evpn_options"] = options
+        change()
         return site_fabric.create(uri, body)
 
     if after:
         site_fabric.session.mist_post.side_effect = create
     else:
-        site_fabric.lab_fabric[0]["evpn_options"] = options
+        change()
     assert site_fabric.staging.apply(review, "CONFIRM") == ("unknown" if after else "blocked")
     assert site_fabric.session.mist_post.call_count == int(after)
     assert site_fabric.paths.count(f"/api/v1/sites/{EAST}/evpn_topologies/{OTHER}") == (3 if after else 2)

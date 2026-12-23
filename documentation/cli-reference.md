@@ -85,7 +85,9 @@ Lab counts do not prove availability, model compatibility, or connectivity.
 Select **Fabric topology** to compare the selected source switch roles with the lab switch roles.
 The worker checks up to five site EVPN topologies per site for switch roles.
 For address allocation, it also checks up to five organization EVPN topologies in the lab.
-The organization check protects address pools only. It does not assign site roles.
+The allocator protects pools, explicit router IDs, and downlink addresses in both lab scopes.
+If a downlink has a mask, the allocator excludes its entire subnet. A bare address protects one host.
+The organization check does not assign site roles.
 The report shows `none` when Mist reports that role. It shows `unavailable` when the worker cannot match a switch.
 Neither value counts as an assigned role. Unmatched members are topology entries without a matching site switch.
 If either read fails or the switch list changes, repeat the comparison. The report does not assign devices.

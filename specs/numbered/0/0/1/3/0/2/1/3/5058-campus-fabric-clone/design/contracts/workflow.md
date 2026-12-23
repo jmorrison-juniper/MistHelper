@@ -444,9 +444,11 @@ Protect nested lab switch static routes and reported VRF loopback subnets as wel
 
 ### Organization EVPN exclusions
 
-The `organization_prefixes` command uses the selected MSP, lab organization, and site. It returns the site prefix envelope.
+The `fabric_prefixes` command uses the selected MSP, lab organization, and site. It returns the site prefix envelope for both scopes.
+Include one host prefix for each explicit router ID and bare downlink address. For a downlink with a mask, protect the entire subnet.
+Do not return the association between a member and its addresses.
 Require one complete page with a verified total and at most five unique organization topologies.
-Reject site entries, missing scope flags on list records, other owners, continuations, and unsupported options.
+Reject site entries in the organization list, missing scope flags on list records, other owners, continuations, and unsupported options.
 Verify access before each GET and after the last GET. During creation checks, require administrator access each time.
 Protect reported ranges and possible defaults. A change outside the pool also invalidates the private review.
 

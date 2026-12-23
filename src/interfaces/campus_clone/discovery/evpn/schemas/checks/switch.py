@@ -1,12 +1,41 @@
 """Validate optional switch fields in an EVPN topology response."""
 
+from collections.abc import Mapping
+from ipaddress import ip_interface
+
 from ..foundation.codes import SWITCH_ROLES
 from ..foundation.errors import EvpnDiscoveryError
+from ..foundation.limits import MAX_SWITCHES
 from .mac import MacRules
 
 
 class SwitchFieldRules:
     """Reject malformed switch numbers, roles, and MAC address lists."""
+
+    @staticmethod
+    def address(value: object, *, router: bool = False) -> str:
+        """Keep the host as evidence even if its mask protects a larger downlink subnet."""
+        if not isinstance(value, str) or "%" in value or len(value) > 49:
+            raise EvpnDiscoveryError("Invalid EVPN member address.")
+        try:
+            interface = ip_interface(value)
+        except ValueError:
+            raise EvpnDiscoveryError("Invalid EVPN member address.") from None
+        if router and (interface.version != 4 or "/" in value):
+            raise EvpnDiscoveryError("Invalid EVPN router address.")
+        if value != (str(interface) if "/" in value else str(interface.ip)):
+            raise EvpnDiscoveryError("Expected a canonical EVPN member address.")
+        return value
+
+    @classmethod
+    def downlinks(cls, entry: Mapping[str, object]) -> tuple[str, ...] | None:
+        """Distinguish an omitted list from an invalid or empty address list."""
+        if "downlink_ips" not in entry:
+            return None
+        values = entry["downlink_ips"]
+        if not isinstance(values, list) or len(values) > MAX_SWITCHES:
+            raise EvpnDiscoveryError("Invalid EVPN downlink address list.")
+        return tuple(cls.address(value) for value in values)
 
     @staticmethod
     def optional_int(field_name: str, value: object, minimum: int, maximum: int | None) -> int | None:

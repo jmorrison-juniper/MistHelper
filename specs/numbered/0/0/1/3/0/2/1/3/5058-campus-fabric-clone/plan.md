@@ -393,6 +393,12 @@ Report each result separately. Do not remove a successful template if the site f
 For T102, bind the available review choices to the comparison. Require a separate site reference before confirmation.
 Preserve the complete allocation and original source evidence through the third check. Never promote an independent switch review.
 
+### Lab EVPN member addresses
+
+Use the same site and organization reader for the allocation and creation checks.
+Keep the ordered addresses in private topology records. Exclude each host or reported downlink subnet, even without a matching inventory switch.
+Do not use the address list to infer cabling or device ownership.
+
 ### New site with device profiles
 
 Use `1,2,3,4,5,6,8` and a separate explicit choice. Retain the narrower offers.

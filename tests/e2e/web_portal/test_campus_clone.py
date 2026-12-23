@@ -684,18 +684,24 @@ def test_selected_vrf_loopback(
     switch_cloud.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize("scope", ["underlay", "organization", "site"])
 def test_organization_fabric_moves_selected_map(
-    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, scope: str
 ) -> None:
-    """Use the same organization exclusion for a comparison and its paired review."""
+    """Use the same pool or member exclusion for a comparison and its paired review."""
     client, _ = operator_client
     topology = {"id": staging.OTHER, "org_id": staging.LAB, "for_site": False, "switches": [], "name": "private-core"}
-    topology["evpn_options"] = {"underlay": {"subnet": "172.20.1.0/24"}}
-    switch_cloud.organization_fabric.append(topology)
+    topology["evpn_options"] = {"underlay": {"subnet": "172.20.1.0/24"}} if scope == "underlay" else {}
+    if scope != "underlay":
+        topology["switches"] = [{"mac": "0200000000ab", "role": "core", "router_id": "172.20.1.9"}]
+    if scope == "site":
+        switch_cloud.lab_fabric.append(dict(topology, for_site=True, site_id=staging.EAST))
+    else:
+        switch_cloud.organization_fabric.append(topology)
     fields = selected_fields(client)
     response = client.post(PAGE, data=fields)
     assert response.status_code == 200 and b"private-core" not in response.data
-    assert b"Lab organization EVPN prefixes checked:" in response.data
+    assert b"Lab site and organization EVPN prefixes checked:" in response.data and b"0200000000ab" not in response.data
     assert b"172.20.2.9" in response.data and b"172.20.3.0/24" in response.data
     proof = re.findall(rb'name="selection_proof" value="([^"]+)"', response.data)[0].decode()
     fields.update(switch="selected_review", name="lab-floor", selection_proof=proof)
@@ -1860,8 +1866,9 @@ def test_switch_profile_browser(page: Page, campus_server: str, review_login: st
     page.get_by_test_id("campus-selected-name").fill("lab-core")
     page.get_by_test_id("campus-selected-profiles").click()
     review = page.get_by_test_id("campus-switch-review")
-    expect(review).to_contain_text("172.20.1.17")
+    expect(review).to_contain_text("172.20.2.17")
     expect(review).to_contain_text("fd00:0:0:1::42")
+    assert "172.20.1.17" not in review.inner_text() and "0200000000ab" not in review.inner_text()
     assert "2001:db8:2::42" not in review.inner_text()
     assert f"Source switch {staging.FLOOR} -> new unattached switch profile lab-core-1" in review.inner_text()
     expect(page.get_by_test_id("campus-switch-apply")).to_have_text("Create 1 unattached switch profile")

@@ -343,7 +343,9 @@ Lab device observations release only protected ranges. Device routing never ente
 ## Organization EVPN exclusions
 
 The private worker retains immutable organization topology details beside the lab site details in `LabEvidence`.
-Each detail identifies its scope. The comparison receives a separate set of organization prefixes without names or members.
+Each detail identifies its scope. The comparison receives the combined site and organization prefixes without names or members.
+Each private switch record retains its optional IPv4 router ID and ordered IPv4 or IPv6 downlink addresses.
+An absent list differs from an empty list. An explicit null is invalid.
 The operator must still protect unreported routes and other sites.
 
 ## Site and profile review
