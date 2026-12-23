@@ -25,7 +25,7 @@ class RouterInterfaces:
         settings = {"ip_configs": entry["ip_configs"], "networks": entry.get("networks", [])}
         interfaces = GatewayInterface.read(settings)
         networks = [
-            {"name": item.name, "subnet" if item.prefix.version == 4 else "subnet6": str(item.prefix)}
+            {"name": item.name, **{"subnet" + host.suffix: str(host.prefix) for host in item.hosts}}
             for item in sorted(interfaces, key=lambda item: item.name)
         ]
         return {"ip_configs": entry["ip_configs"], "networks": networks}

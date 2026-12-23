@@ -730,19 +730,24 @@ def test_static_template_routes(tmp_path: Path, family: str, ipv6: bool) -> None
     cloud.session.mist_post.assert_called_once_with(uri=GATEWAYS if family == "gateway" else DESTINATION, body=body)
 
 
-@pytest.mark.parametrize("ipv6", [False, True])
-def test_gateway_template_interfaces(tmp_path: Path, ipv6: bool) -> None:
+@pytest.mark.parametrize("family", ["ipv4", "ipv6", "dual"])
+def test_gateway_template_interfaces(tmp_path: Path, family: str) -> None:
     """Verify the reviewed and submitted interface, not only the subnet that contains it."""
     cloud = Cloud(tmp_path)
     allocation = replace(POOL, sources="auto")
     source = {"type": "static", "ip": "10.0.0.7", "netmask": "255.255.255.0", "secondary_ips": ["10.0.0.8/24"]}
     expected = {**source, "ip": "172.20.1.7", "secondary_ips": ["172.20.1.8/24"]}
-    if ipv6:
+    if family == "ipv6":
         cloud.gateway.pop("router_id")
         cloud.gateway["networks"] = [{"name": "users", "subnet6": "2001:db8:1::/64"}]
         allocation = Allocation("auto", "fd00::/62", "fd00::/64")
-        source = {"type6": "static", "ip6": "2001:db8:1::7", "netmask6": "/64"}
-        expected = {**source, "ip6": "fd00:0:0:1::7"}
+        source, expected = {}, {}
+    if family == "dual":
+        cloud.gateway["networks"][0]["subnet6"] = "2001:db8:1::/64"
+        allocation = Allocation("auto", "172.20.0.0/22,fd00::/62", "172.20.0.0/24,fd00::/64")
+    if family != "ipv4":
+        source.update(type6="static", ip6="2001:db8:1::7", netmask6="/64")
+        expected.update(type6="static", ip6="fd00:0:0:1::7", netmask6="/64")
     cloud.gateway["ip_configs"] = {"users": source}
     request = replace(REQUEST, family="gateway", allocation=allocation)
     commands = SwitchCommands(cloud.staging)
@@ -1585,9 +1590,12 @@ def exchange(commands: SwitchCommands, operation: str, **args: object) -> dict:
     return json.loads(json.dumps(commands.run(json.loads(json.dumps(message)))))
 
 
-def profile_inputs(cloud: Cloud) -> dict[str, object]:
+def profile_inputs(cloud: Cloud, *, dual: bool = False) -> dict[str, object]:
     """Obtain all four source fingerprints through the read-only worker contract."""
-    cloud.dual_routers()
+    if dual:
+        cloud.router_interfaces(ipv6=True)
+    else:
+        cloud.dual_routers()
     reads = CampusReads(cloud.session, cloud.identity)
 
     def fingerprint(name: str, **extra: str) -> str:
@@ -1600,6 +1608,10 @@ def profile_inputs(cloud: Cloud) -> dict[str, object]:
     routers = RouterEvidence(OTHER, USER, fingerprint("router_plan", first=OTHER, second=USER))
     evidence = SourceEvidence(fingerprint("devices"), fingerprint("networks"), fingerprint("fabric_plan"), routers)
     allocation = replace(POOL, sources="10.0.0.0/24,10.1.0.0/24", evidence=evidence)
+    if dual:
+        allocation = Allocation(
+            allocation.sources + ",2001:db8:1::/64", POOL.pool + ",fd00::/62", POOL.protected + ",fd00::/64", evidence
+        )
     return {
         **asdict(REQUEST),
         "family": "profile",
@@ -1607,6 +1619,37 @@ def profile_inputs(cloud: Cloud) -> dict[str, object]:
         "members": [FLOOR],
         "allocation": asdict(allocation),
     }
+
+
+@pytest.mark.parametrize("drift", [False, True])
+def test_gateway_profile_dual_stack(tmp_path: Path, drift: bool) -> None:
+    """Bind the two distinct IPv6 hosts to the same approval as the ordered IPv4 settings."""
+    cloud = Cloud(tmp_path)
+    commands = SwitchCommands(cloud.staging)
+    reply = exchange(commands, "profile_review", **profile_inputs(cloud, dual=True))
+    assert reply["ok"] is True
+    if drift:
+        cloud.devices[WEST][2]["ip_configs"]["users"]["ip6"] = "2001:db8:1::ff"
+    result = exchange(commands, "apply", reference=reply["reference"], answer="CONFIRM")
+    if drift:
+        assert result == {"ok": True, "first": "blocked", "second": "skipped"}
+        cloud.session.mist_post.assert_not_called()
+        return
+    assert result == {"ok": True, "first": "created", "second": "created"}
+    assert cloud.session.mist_post.call_count == 2
+    for number, call in enumerate(cloud.session.mist_post.call_args_list, 1):
+        assert call.kwargs["uri"] == PROFILES
+        assert call.kwargs["body"]["ip_configs"] == {
+            "users": {
+                "type": "static",
+                "ip": f"172.20.1.6{number}",
+                "netmask": "24",
+                "type6": "static",
+                "ip6": f"fd00:0:0:1::6{number}",
+                "netmask6": "/64",
+                "secondary_ips": [f"172.20.1.7{number}/24"],
+            }
+        }
 
 
 @pytest.mark.parametrize(

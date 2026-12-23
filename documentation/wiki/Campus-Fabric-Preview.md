@@ -261,6 +261,8 @@ The worker protects inherited lab server addresses. It does not check whether th
 
 For a gateway, check the router ID, network gateways, LAN BGP peers, BFD settings, and routing policies.
 Check the translated `ip_configs` addresses against each named gateway network.
+For a dual-stack network, check both static hosts and masks in the gateway template and in each selected router profile.
+If either family lacks a matching subnet, the worker refuses the interface. Secondary hosts require a primary IPv4 address.
 Each static address keeps its offset and mask. Secondary IPv4 addresses can use separate subnets.
 Use `auto` or include each complete secondary subnet in the source list. The review keeps the original address order.
 The address map includes explicit secondary subnets from both selected routers. The worker does not change the routers.

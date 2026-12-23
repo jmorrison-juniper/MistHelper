@@ -266,7 +266,8 @@ Only a `fabric_plan` request adds validated options for each listed topology to 
 `SitePrefixes` binds each template or management prefix report to the verified lab organization and site.
 `ManagementIndex` collects distinct subnets from validated device pages. It retains no host settings.
 `NamedInterfaces` checks secondary IPv4 prefixes and explicit switch and gateway network interfaces.
-`GatewayInterface` binds a template network name to its prefix, static host, mask, and optional ordered secondary hosts.
+`GatewayInterface` binds one network name to one or two static hosts. Each host retains its prefix and explicit mask.
+Only an IPv4 primary permits an ordered list of secondary hosts.
 An absent list differs from an empty list. The primary address uses the matching translated network.
 `SecondaryAddresses` retains each IPv4 host and its own prefix. The allocation uses each distinct subnet once.
 `InterfaceRanges` validates static addresses and masks for the supported address families.

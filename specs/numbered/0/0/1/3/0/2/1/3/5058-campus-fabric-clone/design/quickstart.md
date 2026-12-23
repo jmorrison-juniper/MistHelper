@@ -232,6 +232,10 @@ Repeat with two unrelated destination names that differ only in case. Do not exp
 
 ### Check static gateway interfaces
 
+Use both static families on `users` for each source router. Give the routers distinct hosts and one secondary IPv4 address each.
+Supply a protected prefix and a lab pool for each family. Compare both translated hosts in each profile before confirmation.
+Change only the second IPv6 host before confirmation. Verify that the worker submits neither profile.
+
 1. Use a synthetic standalone gateway template with network `users` and subnet `10.0.0.0/24`.
 2. Set `ip_configs.users` to `{"type":"static","ip":"10.0.0.7","netmask":"/24","secondary_ips":["10.2.0.17/26","10.0.0.8/24"]}`.
 3. Use `auto` with pool `172.20.0.0/22` and protection `172.20.0.0/24`. Verify `172.20.1.7` and the ordered list `["172.20.2.17/26","172.20.1.8/24"]`.

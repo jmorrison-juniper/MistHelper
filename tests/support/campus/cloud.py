@@ -127,6 +127,25 @@ class CampusTransport:
             )
         self.devices[WEST][1:] = routers
 
+    def router_interfaces(self, *, ipv6: bool) -> None:
+        """Keep two independent host offsets on the same fabric network."""
+        self.dual_routers()
+        network = {"name": "users", "subnet": "10.0.0.0/24"}
+        if ipv6:
+            network["subnet6"] = "2001:db8:1::/64"
+            self.source_networks[0]["subnet6"] = network["subnet6"]
+        for number, router in enumerate(self.devices[WEST][1:], 1):
+            router["networks"] = [network.copy()]
+            settings = {
+                "type": "static",
+                "ip": f"10.0.0.6{number}",
+                "netmask": "24",
+                "secondary_ips": [f"10.0.0.7{number}/24"],
+            }
+            if ipv6:
+                settings.update(type6="static", ip6=f"2001:db8:1::6{number}", netmask6="/64")
+            router["ip_configs"] = {"users": settings}
+
     def application_policy(self) -> None:
         """Use explicit service dependencies and one unrelated private record."""
         self.gateway["service_policies"] = [

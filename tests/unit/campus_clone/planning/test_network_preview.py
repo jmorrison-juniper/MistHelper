@@ -601,6 +601,40 @@ def test_gateway_interface_requires_unambiguous_name(names: list[str]) -> None:
         GatewayInterface.read({"networks": networks, "ip_configs": {"lan": settings}})
 
 
+@pytest.mark.parametrize("case", ["mode", "mask", "subnet", "host", "extra", "secondary", "mapping"])
+def test_gateway_dual_stack_refusal(case: str) -> None:
+    """Reject an incomplete family without releasing the other host or borrowing a subnet."""
+    settings = {
+        "type": "static",
+        "ip": "192.0.2.5",
+        "netmask": "24",
+        "type6": "static",
+        "ip6": "fd00::5",
+        "netmask6": "64",
+    }
+    network = {"name": "lan", "subnet": "192.0.2.0/24", "subnet6": "fd00::/64"}
+    if case == "subnet":
+        del network["subnet6"]
+    if case == "secondary":
+        settings = {"type6": "static", "ip6": "fd00::5", "netmask6": "64", "secondary_ips": []}
+    settings.update(
+        {
+            "mode": {"type6": "dhcp"},
+            "mask": {"netmask6": "/60"},
+            "host": {"ip6": "fd01::5"},
+            "extra": {"ip4": "192.0.2.6"},
+        }.get(case, {})
+    )
+    target = {"name": "lan", "subnet": "198.51.100.0/24", "subnet6": "fd10::/64"}
+    if case == "mapping":
+        (interface,) = GatewayInterface.read({"networks": [network], "ip_configs": {"lan": settings}})
+        with pytest.raises(ValueError, match="translated gateway"):
+            interface.translate(target, {"192.0.2.0/24": "198.51.100.0/24", "fd00::/64": "fd20::/64"}.__getitem__)
+        return
+    with pytest.raises(ValueError):
+        GatewayInterface.read({"networks": [network], "ip_configs": {"lan": settings}})
+
+
 def test_gateway_interface_translation_preserves_order() -> None:
     """The translated secondary list must not sort by address or change the source."""
     settings = {"type": "static", "ip": "192.0.2.5", "netmask": "24", "secondary_ips": ["192.0.2.9/24", "192.0.2.6/24"]}
