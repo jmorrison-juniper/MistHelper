@@ -6,6 +6,7 @@ import sqlite3
 import sys
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from dataclasses import asdict, replace
 from pathlib import Path
 from threading import Barrier
@@ -889,6 +890,45 @@ def test_static_routes_cannot_supply_missing_mappings(tmp_path: Path, prefix: st
     with pytest.raises(ValueError, match="Check the MSP"):
         cloud.staging.prepare(request)
     cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("change", ["none", "source", "destination"])
+def test_switch_policy_creation(tmp_path: Path, change: str) -> None:
+    """Keep BGP term order and verify both source and destination policy attributes."""
+    cloud = Cloud(tmp_path)
+    cloud.expected_switch = deepcopy(TRANSLATED)
+    actions = {"accept": True, "community": ["64512:80"], "prepend_as_path": ["64512 64512"]}
+    last = {"name": "reject", "actions": {"accept": False}}
+    for record, subnet in ((cloud.detail, "10.0.0.64/26"), (cloud.expected_switch, "172.20.1.64/26")):
+        match = {"prefix": [subnet], "protocol": ["evpn"], "as_path": [64513, 64513]}
+        first = {"name": "fabric", "matching": match, "actions": deepcopy(actions)}
+        record["routing_policies"] = {"edge": {"terms": [first, deepcopy(last)]}}
+    review = cloud.staging.prepare(REQUEST)
+    assert json.loads(review.body) == cloud.expected_switch
+    if change == "source":
+        cloud.detail["routing_policies"]["edge"]["terms"].reverse()
+    if change == "destination":
+        cloud.session.mist_get.side_effect = changed_policy(cloud)
+    status = cloud.staging.apply(review, "CONFIRM")
+    assert status == {"none": "created", "source": "blocked", "destination": "unknown"}[change]
+    if change == "source":
+        cloud.session.mist_post.assert_not_called()
+    else:
+        cloud.session.mist_post.assert_called_once_with(uri=DESTINATION, body=cloud.expected_switch)
+
+
+def changed_policy(cloud: Cloud) -> Callable[..., SimpleNamespace]:
+    """Change only the independent response, not the submitted policy."""
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Return a different community on the new template."""
+        reply = cloud.read(uri, query)
+        if uri == f"{DESTINATION}/{NEW}":
+            reply.data = deepcopy(reply.data)
+            reply.data["routing_policies"]["edge"]["terms"][0]["actions"]["community"] = ["64512:81"]
+        return reply
+
+    return read
 
 
 def test_gateway_review_preserves_routing_and_separates_history(tmp_path: Path) -> None:

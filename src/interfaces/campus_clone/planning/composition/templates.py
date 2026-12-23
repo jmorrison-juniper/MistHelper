@@ -315,19 +315,6 @@ class TemplateFields:
         LOGGER.debug("Checked %d explicit template subnets.", len(prefixes))
         return TemplateSubnets.ordered(prefixes)
 
-    @staticmethod
-    def switch_terms(policy: Settings) -> None:
-        """Restrict validated gateway terms to fields and protocols shared by switches."""
-        terms = policy["terms"]
-        if not isinstance(terms, list):
-            raise ValueError("Invalid switch policy terms.")
-        for term in terms:
-            match = term.get("matching", {})
-            if "network" in match or "aggregate" in match.get("protocol", []):
-                raise ValueError("Unsupported switch match.")
-            if set(term.get("actions", {})) - {"accept"}:
-                raise ValueError("Unsupported switch action.")
-
 
 @dataclass(frozen=True)
 class TemplatePlanner:
@@ -430,10 +417,7 @@ class TemplatePlanner:
         """Validate policy names on both the BGP sessions and their individual neighbors."""
         policies: NamedSettings = {}
         for name, rule in TemplateFields.named(record.get("routing_policies", {})).items():
-            policy = GatewayPolicyPlanner.preview(rule, self.subnet).configuration
-            if switch:
-                TemplateFields.switch_terms(policy)
-            policies[name] = policy
+            policies[name] = GatewayPolicyPlanner.preview(rule, self.subnet, switch=switch).configuration
         sessions: NamedSettings = {}
         planner = SwitchBgpPlanner() if switch else GatewayBgpPlanner()
         for name, settings in TemplateFields.named(record.get("bgp_config", {})).items():

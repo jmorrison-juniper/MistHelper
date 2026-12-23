@@ -828,6 +828,9 @@ def test_selected_routing_preview(
     peer = {"neighbor_as": 64513, "import_policy": "edge"}
     group = {"via": "lan", "type": "external", "local_as": 64512, "bfd_multiplier": 4, "networks": ["users"]}
     switch_cloud.gateway["bgp_config"] = {"transit": {**group, "neighbors": {"10.0.0.3": peer}}}
+    match = {"protocol": ["evpn"], "prefix": ["10.0.0.64/26"], "as_path": [64513, 64513]}
+    edge = {"name": "fabric-in", "matching": match, "actions": {"accept": False}}
+    switch_cloud.detail["routing_policies"] = {"edge": {"terms": [edge]}}
     term = {"matching": {"prefix": ["10.0.0.128/25"]}, "actions": {"accept": True}}
     if case != "missing":
         switch_cloud.gateway["routing_policies"] = {"edge": {"terms": [term]}}
@@ -841,6 +844,8 @@ def test_selected_routing_preview(
         assert response.status_code == 200 and response.data.count(b"Prefix: 10.0.0.0/24") == 1
         assert b"172.20.1.3" in response.data and b"172.20.1.128/25" in response.data
         assert b"bfd_multiplier" in response.data and b"64513" in response.data
+        assert b"fabric-in" in response.data and b"172.20.1.64/26" in response.data
+        assert b"10.0.0.64/26" not in response.data
     else:
         assert response.status_code == 422 and b"campus-device-report" not in response.data
     assert b"PRIVATE-MARKER" not in response.data and b"campus-switch-apply" not in response.data

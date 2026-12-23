@@ -60,6 +60,9 @@ For `derived only`, the site list and detail must explicitly report a null direc
 The worker reads the derived record twice. All settings must match the organization template.
 This check does not prove which settings a device uses.
 The template preview includes supported routing policies, BGP peers, and BFD settings.
+Check the switch term names and order. Switch policies can match `evpn`. Gateway policies can match `aggregate` instead.
+Both families preserve literal AS paths, repeated AS numbers, standard communities, and local preferences.
+The review translates policy prefixes. It does not prove that a device accepts or advertises a route.
 If the templates and reachable networks share a subnet, they share one lab range.
 An overlap with an EVPN infrastructure range stops the preview.
 

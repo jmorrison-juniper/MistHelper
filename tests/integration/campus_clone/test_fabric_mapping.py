@@ -38,7 +38,7 @@ def campus_templates(template_routing: tuple[dict[str, object], dict[str, object
     session, policy = template_routing
     switch = {
         "bgp_config": {"uplink": session},
-        "routing_policies": {"edge": policy},
+        "routing_policies": {"edge": {"terms": [{"name": "edge-in", **policy["terms"][0]}]}},
         "name": "floor",
         "networks": {"users": {"vlan_id": 30, "subnet": "10.1.0.0/24", "gateway": "10.1.0.1"}},
     }

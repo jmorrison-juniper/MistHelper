@@ -332,6 +332,13 @@ The private worker retains immutable organization topology details beside the la
 Each detail identifies its scope. The comparison receives a separate set of organization prefixes without names or members.
 The operator must still protect unreported routes and other sites.
 
+## Routing policy attributes
+
+Each switch policy has one to 128 ordered terms. Use normalized names only for collision checks.
+Retain the original names and literal values in the review. Gateway terms have no name.
+Match AS paths use integer lists. Prepend actions use lists of space-separated AS numbers.
+Communities use decimal text or two decimal 16-bit fields. Only `prefix` uses the address map.
+
 ## Template routing instances
 
 `RoutingInstances` retains the optional Boolean and a separate ordered sequence of instance names, network names, and `StaticRoutes` records.

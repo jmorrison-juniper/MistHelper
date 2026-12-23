@@ -90,6 +90,13 @@ It rejects unknown fields and does not establish a safe destination or authorize
 5. Repeat the comparison. Review the switch with `lab-floor` and enter `CONFIRM`.
 6. Verify one switch creation and no gateway or service submission.
 
+### Check switch routing terms
+
+1. Supply a named `evpn` term and a final reject term on a test switch template.
+2. Verify the order, translated prefix, and repeated AS numbers in the CLI and portal.
+3. Reverse the source terms after review. Verify that the worker blocks submission.
+4. Change a community only in the simulated destination response. Verify an unknown result.
+
 ### Check lab site assignments
 
 During the synthetic detail GET, add the new template to the derived list only.

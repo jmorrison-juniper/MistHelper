@@ -110,6 +110,9 @@ Check the pod, EVPN ID, uplinks, downlinks, and ESI-LAG links for each member.
 The worker ignores suggested links. It rejects a repeated peer in one list, a self link, or a peer outside the topology.
 If the reported links or pod change after review, start a new comparison.
 The preview translates supported template routing policies and LAN BGP peers. It preserves BFD settings.
+For a switch, give each routing term a unique name. Switches accept `evpn` matches. Gateways accept `aggregate` matches instead.
+Check the original term order, translated prefixes, AS paths, communities, and local preferences before confirmation.
+Use literal AS numbers and decimal or `number:number` communities. The planner rejects variables and unsupported policy actions.
 Without a pool, the template comparison shows template IDs only.
 
 To compare device routing, select one or more switches on one topology and exactly two gateways.
