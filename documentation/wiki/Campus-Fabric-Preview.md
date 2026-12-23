@@ -167,10 +167,15 @@ Use **Check switch result**, **Check gateway result**, and **Check site result**
 
 For application policies, select **Gateway templates**, **Application policies**, **Fabric topology**, and **Networks** with a lab pool.
 The preview resolves the service names in the assigned gateway template, even without a separate application selection.
+Check the named tenants under each gateway network. Each host and subnet must stay inside its parent network after translation.
+For example, `10.0.0.9` and `10.0.0.64/26` become `172.20.1.9` and `172.20.1.64/26` when `10.0.0.0/24` becomes `172.20.1.0/24`.
+The comparison accepts a local network name or a unique tenant name from that network.
+An address change after review stops creation. A change in the returned settings leaves the result unknown.
 It preserves policy order, actions, application names, and categories.
 For example, a custom match of `10.0.0.64/26` becomes `172.20.1.64/26` when `10.0.0.0/24` maps to `172.20.1.0/24`.
 Missing source services, ambiguous source names, unsupported settings, and unmapped ranges stop translation.
 The worker compares each translated service with the lab service list. It does not display lab settings.
+Check the order of custom service protocols and ports. A different port or rule order gives a `different` result.
 `matching` means the settings match exactly. `different` means the same name has different settings.
 `ambiguous` means a spelling conflict or multiple matches. `missing` means the lab has no matching name.
 The comparison cannot rule out service groups or user tenants with the same names.

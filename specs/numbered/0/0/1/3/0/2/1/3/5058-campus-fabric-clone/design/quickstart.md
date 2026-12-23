@@ -264,6 +264,16 @@ Repeat with two unrelated destination names that differ only in case. Do not exp
 5. Change a source or inherited lab profile after review. Verify that the worker sends no POST.
 6. Reverse the trunk list only in the simulated destination detail. Verify that the result remains unknown.
 
+### Check gateway tenant addresses
+
+1. Give the synthetic gateway network `10.0.0.0/24` a tenant named `printers` with `10.0.0.9` and `10.0.0.64/26`.
+2. Map that network to `172.20.1.0/24` in both interfaces.
+3. Verify `172.20.1.9` and `172.20.1.64/26` in that order.
+4. Change the source address order after review. Verify that the worker sends no request.
+5. Repeat with a policy that names `printers`. Verify the comparison without a gateway creation offer.
+6. Give the custom service a TCP rule for `8080,8443` and a UDP rule for `5000-5010`.
+7. Change only the lab UDP ports. Verify the `different` result without exposing the lab ports.
+
 ### Check static gateway interfaces
 
 Use both static families on `users` for each source router. Give the routers distinct hosts and one secondary IPv4 address each.

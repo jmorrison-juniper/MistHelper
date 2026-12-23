@@ -86,6 +86,7 @@ if sys.argv[2:] in (["profiles"], ["dual-profile"]):
         match = {"protocol": ["evpn"], "prefix": [prefix]}
         document["routing_policies"] = {"edge": {"terms": [{**term, "matching": match}]}}
     cloud.gateway["vrf_instances"] = {"lab-routing": {"networks": ["users"]}}
+    cloud.gateway["networks"][0]["tenants"] = {"printers": {"addresses": ["10.0.0.9", "10.0.0.192/26"]}}
     relay = {"type": "relay", "type6": "none", "servers": ["10.0.0.67"]}
     cloud.gateway["dhcpd_config"] = {"enabled": True, "users": relay}
     cloud.source_site["gatewaytemplate_id"] = cloud.source_sites[0]["gatewaytemplate_id"] = None
@@ -94,6 +95,9 @@ if sys.argv[2:] == ["lost-switch"]:
     cloud.session.mist_post.side_effect = TimeoutError("private")
 if sys.argv[2:] == ["applications"]:
     cloud.application_policy()
+    cloud.gateway["networks"][0]["tenants"] = {"printers": {"addresses": ["10.0.0.112"]}}
+    cloud.gateway["service_policies"][0]["tenants"] = ["printers"]
+    cloud.services[2]["specs"] = [{"protocol": "tcp", "port_range": "8080,8443"}, {"protocol": ":47"}]
     cloud.gateway["ip_configs"] = {"users": {"type": "static", "ip": "10.0.0.7", "netmask": "/24"}}
 if sys.argv[2:] in (["routers"], ["dual-routers"]):
     cloud.router_interfaces(ipv6=sys.argv[2:] == ["dual-routers"])
@@ -399,6 +403,8 @@ def test_cli_gateway_services(tmp_path: Path, capsys: pytest.CaptureFixture[str]
         assert "172.20.4.11/26" in output and "172.20.4.12/26" in output and "10.2.0.11" not in output
         return
     assert "Application services: 3." in output
+    assert "printers" in output and "172.20.1.112" in output and "10.0.0.112" not in output
+    assert output.index("8080,8443") < output.index('"protocol": ":47"')
     assert '"ip": "172.20.1.7"' in output and '"ip": "10.0.0.7"' not in output
     assert output.index('"action": "deny"') < output.index('"action": "allow"')
     assert "172.20.1.64/26" in output and "10.0.0.64/26" not in output
@@ -555,6 +561,8 @@ def test_cli_selected_review(
     assert ("172.20.1.17" in output and '"evpn_anycast": true' in output) == (not dry_run)
     assert "10.0.0.17" not in output
     assert ('"lab-routing"' in output) == (not dry_run)
+    assert ("printers" in output and "172.20.1.192/26" in output) == (not dry_run)
+    assert "10.0.0.192/26" not in output
     assert ("172.20.1.67" in output) == (not dry_run)
     assert ("Source gateway assignment: derived only." in output) == (not dry_run)
     assert ("Direct source sites for the gateway template: 0." in output) == (not dry_run)

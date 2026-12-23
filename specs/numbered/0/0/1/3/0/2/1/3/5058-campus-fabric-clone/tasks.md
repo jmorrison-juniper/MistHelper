@@ -137,6 +137,8 @@ description: "Tasks for the campus fabric clone"
 - [X] T121 [US3] Resolve networks from both routers through BGP lists and policy terms. Verify isolated policy names and missing dependencies. (#5629)
 - [X] T122 [US2] Verify and reserve a private EVPN build. Test mapping, address translation, rejection, replay, expiry, and unexpected persistence. (#5631)
 - [X] T123 [US2] Offer the separate build in both interfaces. Test confirmation, cancellation, dry runs, recovery, and generated reports. Update the endpoint map. (#5631)
+- [X] T124 [US3] Translate explicit gateway network tenants. Test both IP families, local policy references, both interfaces, conflicts, and changes before and after creation. (#5639)
+- [X] T125 [US3] Preserve custom service protocol and port matches in both comparisons. Test malformed settings, ordered rules, changed lab ports, and privacy. (#5645)
 - [X] T029 [US3] Report supported reference-design deviations without changing the source design in `src/interfaces/campus_clone/planning/`. Compare the explicit local AS, group hold time, and BFD multiplier for two IPv4 eBGP groups. Report absent evidence separately.
 
 ## Phase 6: User Story 4 - Inspect progress and results

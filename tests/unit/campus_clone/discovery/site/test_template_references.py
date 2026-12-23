@@ -17,11 +17,109 @@ from src.interfaces.campus_clone.discovery.site.template_references import (
     SiteTemplateReferenceProjector,
 )
 from src.interfaces.campus_clone.domain.selection import SiteScope
+from src.interfaces.campus_clone.planning.composition import AssignedTemplate
+from src.interfaces.campus_clone.planning.composition.services import ApplicationServices
 
 SITE = "11111111-2222-4333-8444-555555555555"
 ORG = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 GATEWAY = "11111111-2222-4333-8444-666666666666"
 ROUTER = "11111111-2222-4333-8444-777777777777"
+
+
+@pytest.mark.parametrize(
+    "tenants",
+    [
+        None,
+        [],
+        {"users": {"addresses": ["10.0.0.1"]}},
+        {"{{name}}": {"addresses": ["10.0.0.2"]}},
+        {"10.0.0.1": {"addresses": ["10.0.0.3"]}},
+        {"private": {"addresses": ["10.0.0.4"], "extra": False}},
+        {"private": {"addresses": []}},
+        {"private": {"addresses": ["{{address}}"]}},
+        {"private": {"addresses": ["10.0.0.4", "10.0.0.4"]}},
+        {"private": {"addresses": ["10.0.0.4/25"]}},
+        {"private": {"addresses": ["10.0.0.0/23"]}},
+        {"private": {"addresses": ["10.0.1.4"]}},
+        {"private": {"addresses": ["2001:db8::7"]}},
+        {"private": {"addresses": [False]}},
+        {"private": {"addresses": [["10.0.0.4"]]}},
+        {"private": {"addresses": ["10.0.0.4"] * 257}},
+    ],
+)
+def test_gateway_tenant_refusal(tenants: object, caplog: pytest.LogCaptureFixture) -> None:
+    """Do not borrow an address from an adjacent network or release incomplete tenant evidence."""
+    users = {"name": "Users", "subnet": "10.0.0.0/24", "tenants": tenants}
+    adjacent = {"name": "other", "subnet": "10.0.1.0/24"}
+    with caplog.at_level(logging.DEBUG), pytest.raises(ValueError) as failure:
+        AssignedTemplate.checked(GATEWAY, "gateway_templates", {"name": "wan", "networks": [users, adjacent]}, [])
+    assert "private" not in str(failure.value) + caplog.text
+    assert "10.0.0." not in str(failure.value) + caplog.text
+
+
+@pytest.mark.parametrize(
+    "rules",
+    [
+        [],
+        None,
+        [{}],
+        [{"protocol": "tcp"}] * 257,
+        [{"protocol": 6}],
+        [{"protocol": ":0"}],
+        [{"protocol": ":255"}],
+        [{"protocol": ":06"}],
+        [{"protocol": "unknown"}],
+        [{"protocol": "tcp", "extra": True}],
+        [{"protocol": "gre", "port_range": "443"}],
+        *(
+            [{"protocol": "tcp", "port_range": value}]
+            for value in (False, "{{ports}}", "1-0", "80,80", "0", "65536", "22-24,24", "80,", "080")
+        ),
+    ],
+)
+def test_invalid_service_matches(rules: object) -> None:
+    """Reject uncertain custom rules instead of widening a match."""
+    service = {"name": "tools", "type": "custom", "addresses": ["10.0.0.0/24"], "specs": rules}
+    with pytest.raises(ValueError, match="service"):
+        ApplicationServices.validate(service)
+
+
+def test_custom_service_matches() -> None:
+    """Keep protocol numbers and the original port order across subnet translation."""
+    rules = [{"protocol": ":1"}, {"protocol": "udp", "port_range": "65535,1-32"}, {"protocol": ":254"}]
+    service = {"name": "tools", "type": "custom", "addresses": ["10.0.0.0/24"], "specs": rules}
+    translated = ApplicationServices.translate(service, lambda _: "172.20.1.0/24")
+    assert translated == {**service, "addresses": ["172.20.1.0/24"]}
+    rules[1]["port_range"] = "1"
+    assert translated["specs"][1]["port_range"] == "65535,1-32"
+
+
+def test_service_port_limit() -> None:
+    """Keep the original order at the limit and reject one additional selector."""
+    ports = ",".join(str(port) for port in range(256, 0, -1))
+    rules = [{"protocol": "tcp", "port_range": ports}]
+    service = {"name": "tools", "type": "custom", "addresses": ["10.0.0.0/24"], "specs": rules}
+    translated = ApplicationServices.translate(service, lambda _: "172.20.1.0/24")
+    assert translated["specs"] == rules
+    rules[0]["port_range"] += ",257"
+    with pytest.raises(ValueError, match="port count"):
+        ApplicationServices.validate(service)
+
+
+def test_gateway_tenant_namespace() -> None:
+    """Check the template limit and normalized names across distinct networks."""
+    first = {"name": "Users", "subnet": "10.0.0.0/24", "tenants": {"Printer": {"addresses": ["10.0.0.9"]}}}
+    second = {"name": "Other", "subnet": "10.0.1.0/24", "tenants": {}}
+    settings = {"name": "wan", "networks": [first, second]}
+    plan = AssignedTemplate.checked(GATEWAY, "gateway_templates", settings, [])
+    assert plan.record() == settings and len(plan.prefixes) == 2
+    second["tenants"] = {"PRINTER": {"addresses": ["10.0.1.9"]}}
+    with pytest.raises(ValueError, match="ambiguous"):
+        AssignedTemplate.checked(GATEWAY, "gateway_templates", settings, [])
+    second["tenants"] = {"devices": {"addresses": [f"10.0.1.{index}" for index in range(256)]}}
+    with pytest.raises(ValueError, match="count"):
+        AssignedTemplate.checked(GATEWAY, "gateway_templates", settings, [])
+    assert plan.record()["networks"][1]["tenants"] == {}
 
 
 @pytest.mark.parametrize("counts", [[True, 0], [1, False], [0, 1], [1, -1], [1, 2000], [1], None])

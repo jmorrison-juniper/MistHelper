@@ -343,7 +343,11 @@ Only a gateway template with service policies requires an organization service r
 Use `listOrgServices` for the verified source organization. Require one complete page of at most 1000 entries.
 Validate each owner and identifier. Reject duplicate identifiers and ambiguous names.
 Keep only exact referenced names in first-use order. Remove server identifiers and timestamps.
-Require exactly the referenced services on both sides of the private channel. Verify all tenants against gateway networks.
+Require exactly the referenced services on both sides of the private channel.
+Resolve each tenant against one gateway network name or one explicit tenant on a local network.
+Keep service policies in the comparison only. Verify each tenant address in the gateway template before and after creation.
+Keep a missing custom service `specs` list absent. If present, preserve the ordered list and each explicit port string.
+Treat a different protocol, port, or list order as a different lab service. Never display the lab definition.
 Keep application and category names unchanged. Translate custom subnets only within the existing source map.
 Reject unresolved groups, implicit actions, and unsupported fields. Never submit a dependent template from this preview.
 

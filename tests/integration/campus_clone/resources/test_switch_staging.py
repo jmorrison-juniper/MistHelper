@@ -2693,6 +2693,39 @@ def test_automatic_pair_rejects_ambiguous_or_exhausted_map(tmp_path: Path, extra
 
 
 @pytest.mark.parametrize("case", ["created", "blocked", "unknown"])
+def test_gateway_tenant_read_back(tmp_path: Path, case: str) -> None:
+    """Detect a changed match order on either side of the single submission."""
+    cloud = Cloud(tmp_path)
+    addresses = ["10.0.0.9", "2001:db8:1::12", "10.0.0.64/26", "2001:db8:1::100/120"]
+    network = cloud.gateway["networks"][0]
+    network.update(subnet6="2001:db8:1::/64", tenants={"printers": {"addresses": addresses}})
+    inputs = Allocation("auto", "172.20.0.0/22,fd00::/62", "172.20.0.0/24,fd00::/64")
+    request = replace(REQUEST, family="gateway", allocation=inputs)
+    review = cloud.staging.prepare(request)
+    body = json.loads(review.body)
+    expected = ["172.20.1.9", "fd00:0:0:1::12", "172.20.1.64/26", "fd00:0:0:1::100/120"]
+    assert body["networks"][0]["tenants"] == {"printers": {"addresses": expected}}
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Keep the submitted request independent of the returned settings."""
+        reply = cloud.read(uri, query)
+        if case == "unknown" and uri == f"{GATEWAYS}/{NEW}":
+            altered = {**body["networks"][0], "tenants": {"printers": {"addresses": expected[::-1]}}}
+            reply.data = {**reply.data, "networks": [altered]}
+        return reply
+
+    if case == "blocked":
+        addresses.reverse()
+    cloud.session.mist_get.side_effect = read
+    assert cloud.staging.apply(review, "CONFIRM") == case
+    assert Cloud(tmp_path).staging.result(request) == case
+    if case == "blocked":
+        cloud.session.mist_post.assert_not_called()
+    else:
+        cloud.session.mist_post.assert_called_once_with(uri=GATEWAYS, body=body)
+
+
+@pytest.mark.parametrize("case", ["created", "blocked", "unknown"])
 def test_gateway_relay_read_back(tmp_path: Path, case: str) -> None:
     """Check both translated server lists and reject changed source or destination order."""
     cloud = Cloud(tmp_path)

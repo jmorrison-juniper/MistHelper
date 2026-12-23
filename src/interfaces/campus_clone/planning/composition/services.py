@@ -9,9 +9,10 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from ipaddress import IPv4Address, IPv6Address
+from itertools import pairwise
 
 from src.interfaces.campus_clone.domain.addressing.relay import GatewayRelays
-from src.interfaces.campus_clone.planning.composition.names import TemplateNames
+from src.interfaces.campus_clone.planning.composition.names import GatewayTenants, TemplateNames
 from src.interfaces.campus_clone.planning.routing.gateway.policy import GatewayPolicyPlanner, GatewayPolicySchema
 from src.interfaces.campus_clone.planning.routing.gateway.schema import TemplateReferenceError
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields, NetworkPreviewPlanner
@@ -162,6 +163,57 @@ class NamedRecords:
 class ApplicationServices:
     """Translate custom subnets and retain explicit application matches in policy order."""
 
+    class ProtocolRules:
+        """Keep explicit custom matches distinct from the Mist defaults for an absent list."""
+
+        @classmethod
+        def check(cls, rules: object) -> None:
+            """Reject incomplete lists rather than omitting an unsupported rule."""
+            if not isinstance(rules, list) or not 1 <= len(rules) <= 256:
+                raise ValueError("Check the custom service rule count.")
+            LOGGER.info("Checking custom service protocols and ports.")
+            for rule in rules:
+                if not isinstance(rule, dict) or set(rule) - {"protocol", "port_range"}:
+                    raise ValueError("Check the custom service rule fields.")
+                protocol = rule.get("protocol")
+                if not cls.valid_protocol(protocol):
+                    raise ValueError("Check the custom service protocol.")
+                if "port_range" in rule:
+                    cls._ports(protocol, rule["port_range"])
+            LOGGER.debug("Checked %d ordered custom service rules.", len(rules))
+
+        @staticmethod
+        def valid_protocol(value: object) -> bool:
+            """Require the colon for numeric IP protocols so a port cannot replace a protocol."""
+            if value in ("https", "tcp", "udp", "icmp", "gre", "any"):
+                return True
+            return isinstance(value, str) and bool(re.fullmatch(r":[1-9][0-9]{0,2}", value)) and int(value[1:]) <= 254
+
+        @classmethod
+        def _ports(cls, protocol: object, value: object) -> None:
+            """Check overlap on a sorted copy without changing the source order."""
+            # A full selector has 256 ranges of the form 10000-65535 and 255 separators.
+            if protocol not in ("tcp", "udp") or not isinstance(value, str) or not 1 <= len(value) <= 3071:
+                raise ValueError("Check the custom service port selector.")
+            parts = value.split(",")
+            if len(parts) > 256:
+                raise ValueError("Check the custom service port count.")
+            intervals = sorted(cls._interval(part) for part in parts)
+            if any(left[1] >= right[0] for left, right in pairwise(intervals)):
+                raise ValueError("Remove overlapping custom service ports.")
+
+        @staticmethod
+        def _interval(part: str) -> tuple[int, int]:
+            """Check inclusive range limits without expanding the individual ports."""
+            match = re.fullmatch(r"([1-9][0-9]{0,4})(?:-([1-9][0-9]{0,4}))?", part)
+            if match is None:
+                raise ValueError("Check the custom service port format.")
+            start = int(match[1])
+            end = int(match[2] or match[1])
+            if not start <= end <= 65535:
+                raise ValueError("Check the custom service port limits.")
+            return start, end
+
     @staticmethod
     def validate(record: dict[str, object]) -> tuple[str, list[str]]:
         """Check source matches without applying the destination address rules."""
@@ -169,7 +221,11 @@ class ApplicationServices:
         if not isinstance(mode, str) or mode not in ("apps", "app_categories", "custom"):
             raise ValueError("Unsupported application service type.")
         field = "addresses" if mode == "custom" else mode
-        if set(record) != {"name", "type", field}:
+        required = {"name", "type", field}
+        if mode == "custom" and "specs" in record:
+            ApplicationServices.ProtocolRules.check(record["specs"])
+            required.add("specs")
+        if set(record) != required:
             raise ValueError("Unsupported application service settings.")
         values = record[field]
         if mode != "custom":
@@ -191,7 +247,11 @@ class ApplicationServices:
         field, values = cls.validate(record)
         if field == "addresses":
             values = [GatewayPolicyPlanner.translate(item, subnet) for item in values]
-        return {**record, field: values}
+        result = {**record, field: values}
+        rules = record.get("specs")
+        if isinstance(rules, list):
+            result["specs"] = [rule.copy() for rule in rules]  # Keep the comparison independent of the input.
+        return result
 
     @staticmethod
     def policies(records: object, services: set[str], networks: set[str]) -> list[dict[str, object]]:
@@ -230,7 +290,8 @@ class ServiceDependencies:
         if not index:
             return ()
         networks = NamedRecords.index(settings.get("networks", []))
-        ApplicationServices.policies(settings["service_policies"], set(index), set(networks))
+        local = set(networks).union(GatewayTenants.read(networks).names())
+        ApplicationServices.policies(settings["service_policies"], set(index), local)
         for record in index.values():
             ApplicationServices.validate(record)
         return tuple(json.dumps(record, sort_keys=True, allow_nan=False) for record in index.values())
