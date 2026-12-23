@@ -2158,6 +2158,7 @@ def test_inline_policy_browser(page: Page, campus_server: str, review_login: str
     expect(review).to_contain_text("Verified service references only")
     expect(review).to_contain_text("172.20.1.64/26")
     expect(review).not_to_contain_text("10.0.0.64/26")
+    assert re.findall(r'"action": "([^"]+)"', review.inner_text()) == ["deny", "allow"]
     page.get_by_test_id("campus-switch-answer").fill("CONFIRM")
     page.get_by_test_id("campus-switch-apply").click()
     expect(page.get_by_test_id("campus-switch-status")).to_contain_text("Created and verified one unattached template")
