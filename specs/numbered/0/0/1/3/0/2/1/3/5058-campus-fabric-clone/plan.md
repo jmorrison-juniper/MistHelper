@@ -258,6 +258,10 @@ For T134, project direct port roles from the existing private device reads. Comp
 Return one status per lab device ID. Verify the complete set before either interface displays the review.
 Keep the original device fingerprints for late changes. Do not alter the generation request or the saved result.
 
+For T138, use the same private role projection for each override and device. Bind each override to its verified member and origin.
+Compare each source map with the direct lab map. Retain a private fingerprint even for unsupported settings.
+Reconstruct both comparisons before generation. Never combine the two maps or send them to Mist.
+
 For T129, require `1,3,4,5,7` for a separate pair with inline policies. Verify the selected switches and gateways.
 Derive the gateway request from the one switch scope. Keep the same service evidence and address map through both submissions.
 Reject a site or profile request. Keep the independent switch option for unresolved lab service matches.

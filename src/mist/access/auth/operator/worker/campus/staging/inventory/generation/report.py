@@ -27,7 +27,17 @@ class ReportFields:
         "models",
         "pod_names",
         "port_roles",
+        "port_overrides",
     }
+
+    @staticmethod
+    def statuses(value: object, keys: set[str]) -> dict[str, str]:
+        """Accept only a complete set of requested device or origin comparisons."""
+        if not isinstance(value, dict) or value.keys() != keys:
+            raise ValueError("Incomplete EVPN port comparison.")
+        if any(status not in PortRoles.STATUSES for status in value.values()):
+            raise ValueError("Invalid EVPN port comparison.")
+        return value
 
     @staticmethod
     def prefixes(value: object) -> str:
@@ -79,7 +89,8 @@ class BuildReport:
             f"Source: {source[0]} ({self.request.source.org_id}) / {source[1]} ({self.request.source.site_id})",
             f"Lab: {lab[0]} ({self.request.destination.org_id}) / {lab[1]} ({self.request.destination.site_id})",
             f"Source topology: {topology}. Lab build: {self.request.name}. overwrite=false.",
-            *self._pairs(value["port_roles"]),
+            *self._pairs(value["port_roles"], value["port_overrides"]),
+            "The review compares each override separately. It does not determine which setting takes priority.",
             "Direct roles exclude inherited settings and cabling. The generation result excludes the port comparison.",
             *settings,
             "Pod names: " + ("not supplied" if names is None else json.dumps(dict(names))),
@@ -88,15 +99,18 @@ class BuildReport:
             "It excludes ports, member overrides, tenant networks, and policies. It cannot verify connectivity.",
         )
 
-    def _pairs(self, roles: object) -> tuple[str, ...]:
+    def _pairs(self, roles: object, overrides: object) -> tuple[str, ...]:
         """Require one recognized status for every mapped lab switch before displaying any pair."""
-        if not isinstance(roles, dict) or roles.keys() != set(self.request.targets):
+        targets = set(self.request.targets)
+        direct = ReportFields.statuses(roles, targets)
+        if not isinstance(overrides, dict) or overrides.keys() != targets:
             raise ValueError("Incomplete EVPN port comparison.")
-        if any(status not in PortRoles.STATUSES for status in roles.values()):
-            raise ValueError("Invalid EVPN port comparison.")
+        comparisons = {key: ReportFields.statuses(row, set(PortRoles.ORIGINS)) for key, row in overrides.items()}
         pairs = zip(self.request.members, self.request.targets, self.models, strict=True)
         return tuple(
-            f"{model}: {member} -> {target}. Direct fabric port roles: {roles[target]}."
+            f"{model}: {member} -> {target}. Direct fabric port roles: {direct[target]}. "
+            f"Source overrides against direct lab roles: member {comparisons[target]['member']}, "
+            f"topology {comparisons[target]['topology']}."
             for member, target, model in pairs
         )
 

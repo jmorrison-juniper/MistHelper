@@ -96,6 +96,7 @@ class BuildReview:
         rows = self.switches(private=False)
         for row in rows:
             row["device"] = row.pop("mac")
+        overrides = {(item.mac, item.origin): item.ports for item in self.design.source.settings.overrides}
         return {
             "labels": [list(pair) for pair in self.labels],
             "topology": self.design.source.topology_id.lower(),
@@ -107,6 +108,10 @@ class BuildReview:
             "models": [item.model for item in self.devices[0]],
             "port_roles": {
                 target: source.ports.compare(lab.ports)
+                for target, source, lab in zip(self.request.targets, *self.devices, strict=True)
+            },
+            "port_overrides": {
+                target: lab.ports.overrides(source.mac, overrides)
                 for target, source, lab in zip(self.request.targets, *self.devices, strict=True)
             },
         }

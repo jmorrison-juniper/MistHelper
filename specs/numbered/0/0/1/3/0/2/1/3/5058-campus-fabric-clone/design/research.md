@@ -372,6 +372,8 @@ The build with `overwrite=false` did not store the topology. The stored topology
 The same measurements showed that opposite EVPN port roles determine routed link addressing. Two uplinks did not form a session.
 The Mist `wired_port_config` map uses `junos_port_config` values. Compare explicit usage, aggregation, aggregate index, and ESI-LAG participation.
 These fields do not prove which ports share a cable. Do not change the roles to correct a source design.
+The Mist `evpn_topology_switch_config` schema also accepts `port_config`. The detail can supply member settings or a map keyed by MAC.
+The address projection does not establish port equality. Neither origin alone proves the effective configuration.
 The VMM workflow supplies routed VLAN addresses in `switches[].config.other_ip_configs`.
 The Mist contract also permits overrides in `switch_configs` by MAC address. Neither observation establishes precedence over device settings.
 The VMM `evpn_options` builder uses no `vs_instances` for its routed interface example.

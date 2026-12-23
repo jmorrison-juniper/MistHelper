@@ -114,6 +114,12 @@ class CampusTransport:
                 "xe-0/0/41": {"usage": f"evpn_{usage}", "description": "PRIVATE-PORT"}
             }
         self.fabric["pod_names"] = {"1": "Building A", "2": "Distribution"}
+        self.members[0]["config"] = {"port_config": {"xe-0/0/41": {"usage": "evpn_uplink"}}}
+        self.fabric["switch_configs"] = {
+            "02:00:00:00:00:AB": {
+                "port_config": {"xe-0/0/41": {"usage": "evpn_downlink", "description": "PRIVATE-OVERRIDE"}}
+            }
+        }
         self.members[0].update(pods=[3, 1], router_id="10.2.0.9", downlink_ips=["10.1.0.5/31"])
         self.options.pop("vs_instances")
         self.options.update(routed_at="edge", overlay={"as": 64530}, auto_router_id_subnet="10.2.0.0/24")

@@ -3,80 +3,41 @@
 from __future__ import annotations
 
 import logging
-import re
 from dataclasses import dataclass
 
+from src.interfaces.campus_clone.discovery.evpn.schemas.checks.overrides import PortProjection
 from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsSchema
 
 LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
-class PortRoles:
-    """Compare direct port roles in private, independently of the generated topology."""
+class PortRoles(PortProjection):
+    """Compare each source origin with the mapped lab device without assuming precedence."""
 
-    state: str
-    records: tuple[tuple[str, str, int | None, bool | None], ...] = ()
     STATUSES = ("matching", "different", "none reported", "unavailable", "unsupported")
+    ORIGINS = ("member", "topology")
 
-    @classmethod
-    def read(cls, device: dict[str, object]) -> PortRoles:
-        """Never treat an unverified selector as evidence that a switch has no fabric ports."""
-        if "port_config" not in device:
-            return cls("unavailable")
-        ports = device["port_config"]
-        LOGGER.info("Checking direct fabric port roles.")
-        if not isinstance(ports, dict) or len(ports) > 256:
-            LOGGER.debug("Unsupported direct port map.")
-            return cls("unsupported")
-        records = []
-        for selector, row in ports.items():
-            if not cls._supported(selector, row):
-                LOGGER.debug("A direct port role cannot be compared.")
-                return cls("unsupported")
-            usage = row["usage"]
-            if row.get("aggregated") or usage in ("evpn_uplink", "evpn_downlink"):
-                records.append((selector, usage, row.get("ae_idx"), row.get("esilag")))
-        LOGGER.debug("Found %d direct fabric port roles.", len(records))
-        return cls("reported", tuple(sorted(records)))
-
-    @staticmethod
-    def _supported(selector: object, row: object) -> bool:
-        """Exclude ranges, dynamic selection, and ambiguous aggregate settings."""
-        if not isinstance(selector, str) or not re.fullmatch(
-            r"(?:ge|xe|et)-[0-9]{1,3}/[0-9]{1,3}/[0-9]{1,3}", selector
-        ):
-            return False
-        if not isinstance(row, dict) or "error" in row or row.get("dynamic_usage") is not None:
-            return False
-        usage = row.get("usage")
-        if not isinstance(usage, str) or not re.fullmatch(r"[a-zA-Z0-9_.-]{1,128}", usage):
-            return False
-        return PortRoles._aggregate(row, usage)
-
-    @staticmethod
-    def _aggregate(row: dict[str, object], usage: str) -> bool:
-        """Require an explicit aggregate index before comparing aggregate membership."""
-        if any(not isinstance(row[key], bool) for key in ("aggregated", "esilag") if key in row):
-            return False
-        if not row.get("aggregated"):
-            return "ae_idx" not in row and not row.get("esilag")
-        index = row.get("ae_idx")
-        return (
-            isinstance(index, int)
-            and not isinstance(index, bool)
-            and index >= 0
-            and usage not in ("evpn_uplink", "evpn_downlink")
-        )
-
-    def compare(self, lab: PortRoles) -> str:
+    def compare(self, other: PortProjection) -> str:
         """Return a bounded status, not port names, custom usage names, or private settings."""
         for state in ("unsupported", "unavailable"):
-            if state in (self.state, lab.state):
+            if state in (self.state, other.state):
                 return state
-        if self.records != lab.records:
+        if self.records != other.records:
             return "different"
         return "matching" if self.records else "none reported"
+
+    def overrides(self, mac: str, maps: dict[tuple[str, str], PortProjection]) -> dict[str, str]:
+        """Report a missing source map separately even when the lab map is unsupported."""
+        LOGGER.info("Comparing source port overrides with the lab device.")
+        statuses = {}
+        for origin in self.ORIGINS:
+            source = maps.get((mac, origin))
+            statuses[origin] = (
+                "unavailable" if source is None or source.state == "unavailable" else self.compare(source)
+            )
+        LOGGER.debug("Compared %d port override origins.", len(statuses))
+        return statuses
 
 
 class BuildOptions:

@@ -213,6 +213,8 @@ Verify both translated networks in the review. Verify that the first router reta
 Map two lab switches in reverse order. Review the infrastructure separately. Check that a dry run and lowercase confirmation make no submission.
 Use identical direct uplinks on one pair. Reverse the direct role on the other pair. Verify `matching` and `different` against the correct lab IDs.
 Change a port after review. Confirm that no submission occurs. Restore the original setting and request another review.
+Give one source switch a member uplink and a topology downlink on the same port. Verify the two separate comparisons.
+Change only an override description after review. Verify that the old approval cannot start generation.
 Confirm with the synthetic transport. Check the lab MAC order, translated pools, peer direction, and Boolean false `overwrite`.
 Simulate unexpected persistence. Verify an uncertain result after a new login and refusal of another build for the same site.
 

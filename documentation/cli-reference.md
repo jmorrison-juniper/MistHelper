@@ -87,6 +87,10 @@ Mist generates member addresses. The worker compares these addresses with report
 
 Check **Direct fabric port roles** for each switch pair. The worker compares explicit EVPN uplinks, downlinks, and aggregate ports by port name.
 It checks the aggregate index, usage name, and ESI-LAG flag. It does not compare inherited settings, cable connections, or profile contents.
+Check **Source overrides against direct lab roles** for the same pair. Each comparison uses the direct lab settings.
+`member` refers to the source switch entry. `topology` refers to the separate source map for that switch.
+If the statuses differ, inspect both sources in Mist. The review does not select a winning setting.
+If an override changes after review, request a new review. The worker sends no port settings.
 `matching` and `different` describe only these direct roles. `none reported` means both explicit maps lack these roles.
 `unavailable` means a device omitted the map. `unsupported` identifies a map the worker cannot compare, such as a port range.
 The generation result excludes this comparison. If a device changes after review, request a new review.

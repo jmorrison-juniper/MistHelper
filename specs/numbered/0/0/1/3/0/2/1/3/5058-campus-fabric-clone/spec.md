@@ -142,6 +142,7 @@ An operator follows detailed progress in the CLI or web portal and receives a re
 - **FR-056**: Preserve organization policy links without overrides in unattached gateway reviews. Require matching lab policies and verified site records. Never copy a source policy ID.
 - **FR-057**: Compare explicit service and client limits, failover behavior, SLE measurement, and SSR TCP state options. Preserve zero and false without adding defaults. Block mismatched settings.
 - **FR-058**: Before EVPN generation, compare direct routed and aggregate port roles for each switch pair. Distinguish missing, unsupported, and empty evidence. Never assign ports or infer cabling.
+- **FR-059**: Compare source member and topology port overrides separately with each mapped lab device. Never infer precedence. Refuse generation if either map changes after review.
 
 ### Mist Cloud Transport Requirements *(include if feature uses Mist Cloud)*
 

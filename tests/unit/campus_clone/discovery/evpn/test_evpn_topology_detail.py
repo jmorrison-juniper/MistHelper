@@ -86,6 +86,18 @@ def _forbidden_site_get(mist_session: Any, site_id: str, evpn_topology_id: str) 
 class TestDetailHappyPath:
     """A valid body becomes one record with normalized MAC addresses and no switch configuration."""
 
+    def test_port_override_identity(self) -> None:
+        """Detect private changes without storing descriptions in the role or address evidence."""
+        port = {"usage": "evpn_uplink", "description": SECRET_TEXT}
+        body = topology_body([switch(config={"port_config": {"xe-0/0/1": port}})])
+        first = read(FakeResponse(data=body))[0].settings.overrides[0]
+        assert first.ports.records == (("xe-0/0/1", "evpn_uplink", None, None),)
+        assert SECRET_TEXT.encode() not in first.evidence and SECRET_TEXT not in repr(first.ports)
+        port["description"] = "changed"
+        second = read(FakeResponse(data=body))[0].settings.overrides[0]
+        assert first.ports == second.ports and first.port_fingerprint != second.port_fingerprint
+        assert first != second
+
     def test_pod_names_remain_private_and_immutable(self) -> None:
         """Keep omission, an empty map, and numbered labels distinct."""
         labels = {"3": "Distribution", "1": "Building A"}

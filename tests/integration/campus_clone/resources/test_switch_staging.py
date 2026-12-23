@@ -1971,6 +1971,11 @@ def test_evpn_build(tmp_path: Path, case: str, monkeypatch: pytest.MonkeyPatch) 
     assert reply["ok"] is True and reply["reference"].startswith("build-")
     assert [row["device"] for row in reply["build"]["switches"]] == [USER, NEW]
     assert reply["build"]["port_roles"] == {NEW: "matching", USER: "different"}
+    assert reply["build"]["port_overrides"] == {
+        NEW: {"member": "unavailable", "topology": "unavailable"},
+        USER: {"member": "matching", "topology": "different"},
+    }
+    assert "PRIVATE-OVERRIDE" not in json.dumps(reply)
     assert "PRIVATE-PORT" not in json.dumps(reply) and "xe-0/0/41" not in json.dumps(reply)
     assert "02000000" not in json.dumps(reply)
     change_build(cloud, case, monkeypatch)
@@ -1983,6 +1988,32 @@ def test_evpn_build(tmp_path: Path, case: str, monkeypatch: pytest.MonkeyPatch) 
         assert result == {"ok": True, "status": "generated" if case == "success" else "blocked"}
     assert cloud.session.mist_post.call_count == int(case == "success")
     assert exchange(commands, "apply", **args) == {"ok": False, "reason": "invalid_switch_review"}
+
+
+@pytest.mark.parametrize("change", ["member", "topology", "unsupported", "removed"])
+def test_evpn_build_override_change(tmp_path: Path, change: str) -> None:
+    """Bind both origins even when a private change leaves the displayed comparison unchanged."""
+    cloud = Cloud(tmp_path)
+    args = build_inputs(cloud)
+    commands = SwitchCommands(cloud.staging)
+    member = cloud.members[0]["config"]
+    topology = cloud.fabric["switch_configs"]["02:00:00:00:00:AB"]
+    member["port_config"] = {}
+    if change == "unsupported":
+        topology["port_config"] = {"xe-0/0/0-2": {"usage": "PRIVATE-RANGE"}}
+    review = exchange(commands, "build_review", **args)
+    expected = "unsupported" if change == "unsupported" else "different"
+    assert review["build"]["port_overrides"][USER] == {"member": "different", "topology": expected}
+    assert "PRIVATE-" not in json.dumps(review)
+    if change == "removed":
+        del member["port_config"]
+    elif change == "member":
+        member["port_config"]["xe-0/0/3"] = {"usage": "default"}
+    else:
+        next(iter(topology["port_config"].values()))["description"] = "changed"
+    result = exchange(commands, "apply", reference=review["reference"], answer="CONFIRM")
+    assert result == {"ok": True, "status": "blocked"}
+    cloud.session.mist_post.assert_not_called()
 
 
 def change_build(cloud: Cloud, case: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2125,7 +2156,23 @@ def test_evpn_build_reservation_race(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "case",
-    ["peer", "member", "private", "model", "reference", "pool", "routing", "tenant", "missing", "foreign", "text"],
+    [
+        "peer",
+        "member",
+        "private",
+        "model",
+        "reference",
+        "pool",
+        "routing",
+        "tenant",
+        "missing",
+        "foreign",
+        "text",
+        "origin",
+        "override",
+        "extra",
+        "absent",
+    ],
 )
 def test_evpn_build_report_limits(tmp_path: Path, case: str) -> None:
     """A changed review may not expose a private address or authorize a different generation."""
@@ -2138,6 +2185,10 @@ def test_evpn_build_report_limits(tmp_path: Path, case: str) -> None:
     assert BuildDisplay.parse(report, reply).reference == reply["reference"]
     data = reply["build"]
     changes = {
+        "origin": lambda: data["port_overrides"][USER].pop("member"),
+        "override": lambda: data["port_overrides"][USER].update(topology="PRIVATE-OVERRIDE"),
+        "extra": lambda: data["port_overrides"][NEW].update(other="matching"),
+        "absent": lambda: data["port_overrides"].pop(NEW),
         "missing": lambda: data["port_roles"].pop(USER),
         "foreign": lambda: data["port_roles"].update({FLOOR: "matching"}),
         "text": lambda: data["port_roles"].update({USER: "PRIVATE-PORT"}),

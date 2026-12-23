@@ -151,6 +151,8 @@ description: "Tasks for the campus fabric clone"
 
 - [X] T134 [US3] Compare `device_switch.port_config` and validate `build.port_roles` per [data-model.md](design/data-model.md). Verify both reviews, pair order, private data, and late changes. (#5676)
 
+- [X] T138 [US3] Project `evpn_topology_switch_config.port_config` and validate `build.port_overrides` per [data-model.md](design/data-model.md). Check origin, order, privacy, and changes after review in the worker and both interfaces. (#5679)
+
 ## Phase 6: User Story 4 - Inspect progress and results
 
 **Independent test**: Interrupt a simulated job and verify that both interfaces show completed and unknown actions.

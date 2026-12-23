@@ -2040,6 +2040,11 @@ def test_evpn_build_browser(page: Page, campus_server: str, review_login: str, a
     assert "overwrite=false" in review.inner_text() and "02000000" not in review.inner_text()
     assert f"{staging.USER}. Direct fabric port roles: different." in review.inner_text()
     assert f"{staging.NEW}. Direct fabric port roles: matching." in review.inner_text()
+    assert "Source overrides against direct lab roles: member matching, topology different." in review.inner_text()
+    assert (
+        "member unavailable, topology unavailable." in review.inner_text()
+        and "PRIVATE-OVERRIDE" not in review.inner_text()
+    )
     assert "PRIVATE-PORT" not in review.inner_text() and "xe-0/0/41" not in review.inner_text()
     assert "172.20.1.0/24" in review.inner_text() and "downlinks" in review.inner_text()
     assert "Building A" in review.inner_text()
