@@ -202,7 +202,9 @@ With no other overlapping exclusions, the preview gives these results.
 
 The preview follows routing references from the selected topology. It excludes unrelated networks from the translated settings.
 The allocator protects reported lab organization subnets, organization and site EVPN pools, possible EVPN defaults, and your protected prefixes.
-The comparison shows the number of distinct organization EVPN prefixes. It does not reveal organization topology names or members.
+The comparison shows the number of distinct EVPN prefixes for both lab scopes. It does not reveal organization topology names or members.
+The allocator protects explicit router IDs and downlink addresses, even outside automatic pools.
+If a downlink has a mask, the allocator excludes its entire subnet. A bare address protects one host.
 The worker checks up to five organization topologies and five topologies at the selected lab site.
 If either list is incomplete or larger, the worker refuses allocation. Protect routes from other sites separately.
 It also excludes direct and inherited lab switch and gateway template subnets, even without a template comparison.

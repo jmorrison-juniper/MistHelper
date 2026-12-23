@@ -432,7 +432,7 @@ class SwitchFlow:
         exclusions = LabPrefixes(
             self._lab_prefixes(survey.scope, "template_prefixes"),
             self._lab_prefixes(survey.scope, "management_prefixes"),
-            self._lab_prefixes(survey.scope, "organization_prefixes"),
+            self._lab_prefixes(survey.scope, "fabric_prefixes"),
         )
         settings = FabricSettings(production, destination, exclusions, templates)
         lines, plan = self._translated(survey, selection, settings, networks)
@@ -735,8 +735,8 @@ class SwitchFlow:
             result = SitePrefixes.parse(reply, site)
         except (ValueError, TypeError, RecursionError):
             LOGGER.error("Cannot verify the lab address exclusions for %s.", name)
-            if name == "organization_prefixes":
-                raise PreviewError("Check the lab organization EVPN pools and MSP access.") from None
+            if name == "fabric_prefixes":
+                raise PreviewError("Check lab EVPN pools, member addresses, and MSP access in both scopes.") from None
             if name == "management_prefixes":
                 raise PreviewError(
                     "Check lab interface addresses, masks, routes, VRFs, owners, and MSP access. "

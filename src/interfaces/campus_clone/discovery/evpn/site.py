@@ -161,10 +161,15 @@ class FabricPools:
         return cls(site.details + organization.details)
 
     def protected_prefixes(self) -> set[str]:
-        """Protect reported pools and possible defaults without changing the source settings."""
+        """Protect explicit member addresses, reported pools, and possible defaults."""
+        LOGGER.info("Checking EVPN pools and member addresses in the lab.")
         prefixes: set[str] = set()
         for options in self.options().values():
             prefixes.update(EvpnOptionsSchema.protected_prefixes(options))
+        for detail in self.details:
+            for member in detail.switches:
+                prefixes.update(member.protected_prefixes())
+        LOGGER.debug("Checked %d distinct lab EVPN prefixes.", len(prefixes))
         return prefixes
 
     def options(self) -> dict[str, dict[str, object]]:

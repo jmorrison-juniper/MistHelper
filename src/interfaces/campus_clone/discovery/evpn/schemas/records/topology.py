@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Literal
+from ipaddress import ip_interface
+from typing import Literal, NamedTuple
 
 from ..foundation.claims import DETAIL_NOT_PROVEN, LIST_NOT_PROVEN
 
@@ -35,13 +36,27 @@ class EvpnListResult:
 class EvpnSwitchMember:
     """One switch member of a topology. Optional fields are None when the response omitted them."""
 
+    class Links(NamedTuple):
+        """Preserve the three peer lists in the order used by the private report."""
+
+        uplinks: tuple[str, ...] | None
+        downlinks: tuple[str, ...] | None
+        esilag: tuple[str, ...] | None
+
     mac: str  # Switch MAC address in lowercase hex without separators
     role: str  # EVPN role from the fixed enum
     pod: int | None  # Pod number, or None when the response omitted it
     evpn_id: int | None  # Topology identifier number, or None when the response omitted it
-    uplink_macs: tuple[str, ...] | None  # Uplink MAC addresses, or None when the response omitted the list
-    downlink_macs: tuple[str, ...] | None  # Downlink MAC addresses, or None when the response omitted the list
-    esilag_macs: tuple[str, ...] | None  # ESI-LAG MAC addresses, or None when the response omitted the list
+    links: Links = field(repr=False)
+    router_id: str | None = field(default=None, repr=False)
+    downlink_ips: tuple[str, ...] | None = field(default=None, repr=False)
+
+    def protected_prefixes(self) -> set[str]:
+        """Exclude reported addresses even if no device matches the topology member."""
+        prefixes = {str(ip_interface(value).network) for value in self.downlink_ips or ()}
+        if self.router_id is not None:
+            prefixes.add(f"{self.router_id}/32")
+        return prefixes
 
 
 @dataclass(frozen=True)

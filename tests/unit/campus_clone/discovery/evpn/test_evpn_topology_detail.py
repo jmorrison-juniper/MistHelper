@@ -86,6 +86,37 @@ def _forbidden_site_get(mist_session: Any, site_id: str, evpn_topology_id: str) 
 class TestDetailHappyPath:
     """A valid body becomes one record with normalized MAC addresses and no switch configuration."""
 
+    def test_member_addresses_stay_private(self) -> None:
+        """Preserve host offsets for drift checks even when two addresses share a subnet."""
+        addresses = ["192.0.2.13/31", "2001:db8::2", "198.51.100.1"]
+        member = switch(router_id="192.0.2.1", downlink_ips=addresses)
+        detail, _ = read(FakeResponse(data=topology_body([member])))
+        addresses.clear()
+        assert detail.switches[0].downlink_ips == ("192.0.2.13/31", "2001:db8::2", "198.51.100.1")
+        assert detail.switches[0].router_id == "192.0.2.1"
+        assert "192.0.2." not in repr(detail) and "2001:db8:" not in repr(detail)
+
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            {"router_id": None},
+            {"router_id": "192.0.2.1/32"},
+            {"router_id": "2001:db8::1"},
+            {"downlink_ips": None},
+            {"downlink_ips": "192.0.2.1"},
+            {"downlink_ips": [True]},
+            {"downlink_ips": ["192.0.2.1", SECRET_TEXT]},
+            {"downlink_ips": ["fe80::1%eth0"]},
+            {"downlink_ips": ["192.0.2.1/33"]},
+            {"downlink_ips": ["192.0.2.1"] * (MAX_SWITCHES + 1)},
+        ],
+    )
+    def test_invalid_member_addresses(self, fields: dict[str, object]) -> None:
+        """Do not lose an exclusion or expose its input when any member field is invalid."""
+        with pytest.raises(EvpnDiscoveryError) as caught:
+            read(FakeResponse(data=topology_body([switch(**fields)])))
+        assert SECRET_TEXT not in str(caught.value) and "address" in str(caught.value)
+
     def test_switch_members_are_normalized_and_config_is_not_copied(self) -> None:
         """MAC text loses separators and case, and the switch config never enters the record."""
         body = topology_body([switch(mac="5C:5B:35:00:00:03", role="border", evpn_id=4)])  # Colon form, uppercase
@@ -106,9 +137,10 @@ class TestDetailHappyPath:
         detail, _ = read(FakeResponse(data=body))  # Read the topology
 
         member = detail.switches[0]  # The only switch member
-        assert member.uplink_macs is None  # The absent list stays None
-        assert member.downlink_macs is None  # The absent list stays None
-        assert member.esilag_macs is None  # The absent list stays None
+        assert member.links.uplinks is None
+        assert member.links.downlinks is None
+        assert member.links.esilag is None
+        assert member.router_id is None and member.downlink_ips is None
         assert member.pod is None  # The absent pod stays None
 
     def test_not_proven_names_the_limits_of_one_read(self) -> None:

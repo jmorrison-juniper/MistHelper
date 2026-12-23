@@ -57,18 +57,18 @@ class LabPrefixes:
 
     templates: frozenset[str]
     management: frozenset[str]
-    organization: frozenset[str]
+    fabric: frozenset[str]
 
     def combined(self) -> set[str]:
-        """Return a new exclusion set so the caller can include the selected site's pools."""
-        return set(self.templates.union(self.management, self.organization))
+        """Combine the lab protections without exposing topology membership."""
+        return set(self.templates.union(self.management, self.fabric))
 
     def lines(self) -> tuple[str, ...]:
         """Show coverage without disclosing the private network names."""
         return (
             f"Distinct lab switch and gateway template prefixes checked: {len(self.templates)}.",
             f"Lab interface, route, VRF, DNS, NTP, and DHCP relay prefixes checked: {len(self.management)}.",
-            f"Lab organization EVPN prefixes checked: {len(self.organization)}.",
+            f"Lab site and organization EVPN prefixes checked: {len(self.fabric)}.",
         )
 
 

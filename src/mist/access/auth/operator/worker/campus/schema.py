@@ -84,7 +84,7 @@ class CampusRequest:
         "networks": ("msp_id", "org_id", "site_id"),
         "template_prefixes": ("msp_id", "org_id", "site_id"),
         "management_prefixes": ("msp_id", "org_id", "site_id"),
-        "organization_prefixes": ("msp_id", "org_id", "site_id"),
+        "fabric_prefixes": ("msp_id", "org_id", "site_id"),
         "switch_plan": ("msp_id", "org_id", "site_id"),
         "gateway_plan": ("msp_id", "org_id", "site_id"),
         "router_plan": ("msp_id", "org_id", "site_id", "first", "second"),

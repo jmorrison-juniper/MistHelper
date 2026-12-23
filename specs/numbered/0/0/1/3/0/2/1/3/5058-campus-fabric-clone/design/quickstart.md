@@ -175,6 +175,9 @@ Check for `172.20.1.128/25` with the same attributes. Change the preference afte
 
 ### Check organization EVPN pools
 
+Set a lab switch router ID to `172.20.1.9` outside the automatic ranges. Verify that neither interface allocates `172.20.1.0/24`.
+Repeat with a lab site downlink. Change its host after review. Verify that the worker refuses the submission.
+
 Use a synthetic lab organization topology with `172.20.1.0/24` as its underlay. Leave the lab site topology list empty.
 With the example pool, verify that the users gateway moves to `172.20.2.9`.
 Change the organization topology after review. Verify that the worker does not submit a request.

@@ -157,8 +157,8 @@ class ScopeReads:
         if request.name == "management_prefixes":
             return request.site_report({"prefixes": sorted(self.management(request.scope, admin=False))})
         msp, organization, site = request.scope
-        if request.name == "organization_prefixes":
-            pools = FabricPools.organization(self._session, lambda: self.verify_site(msp, organization, site))
+        if request.name == "fabric_prefixes":
+            pools = FabricPools.laboratory(self._session, lambda: self.verify_site(msp, organization, site))
             return request.site_report({"prefixes": sorted(pools.protected_prefixes())})
         page_read = self._device_reader(request.scope, admin=False)
         if request.name in {"fabric", "fabric_plan", "fabric_interfaces", "fabric_targets"}:
@@ -243,7 +243,7 @@ class CampusReads:
             "fabric_interfaces",
             "fabric_targets",
             "management_prefixes",
-            "organization_prefixes",
+            "fabric_prefixes",
             "router_plan",
         }:
             return scope.devices(request)
