@@ -117,6 +117,8 @@ description: "Tasks for the campus fabric clone"
 - [X] T101 [US2] Create a separate lab site with two new verified templates in the private worker. Test the CLI, portal, conflict checks, single submission, and saved results. (#5571)
 - [X] T102 [US2] Offer the separate site decision after a device comparison with two eligible templates. Test changed source evidence before the third submission. (#5571)
 - [X] T103 [US1] Defer licensing portal registration until a caller requests the blueprint. Verify private startup and all existing licensing routes. (#5559, #5575)
+- [X] T104 [US2] Verify the two source routers and rebuild the translated profile bodies inside the private worker. Test collisions, drift, and partial results. (#5580)
+- [X] T105 [US2] Offer a distinct profile decision in the CLI and portal. Verify both results, dry run, exact confirmation, and recovery. (#5580)
 - [X] T029 [US3] Report supported reference-design deviations without changing the source design in `src/interfaces/campus_clone/planning/`. Compare the explicit local AS, group hold time, and BFD multiplier for two IPv4 eBGP groups. Report absent evidence separately.
 
 ## Phase 6: User Story 4 - Inspect progress and results

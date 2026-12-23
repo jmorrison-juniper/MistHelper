@@ -7,14 +7,16 @@ from dataclasses import asdict, dataclass
 from threading import Lock
 from typing import Any
 
-from src.interfaces.campus_clone.domain.plan.source import SourceEvidence
+from src.interfaces.campus_clone.domain.plan.source import SourceEvidence, SwitchIds
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.mist.access.auth.operator.worker.campus.schema import CampusRows, TemplateRefusal
 from src.mist.access.auth.operator.worker.campus.staging import READ_ERRORS, STORE_ERRORS, SwitchStaging
 from src.mist.access.auth.operator.worker.campus.staging.history import ReservedTemplate
+from src.mist.access.auth.operator.worker.campus.staging.inventory.profile_schema import ProfileReview
 from src.mist.access.auth.operator.worker.campus.staging.schema import (
     Allocation,
     PairedReview,
+    ProfileRequest,
     SiteReview,
     SwitchRequest,
     SwitchReview,
@@ -38,7 +40,7 @@ class Decision:
         reference = args.get("reference")
         if set(args) != fields or not isinstance(reference, str):
             raise ValueError("Invalid decision fields.")
-        if not re.fullmatch("(?:pair-|site-)?[0-9a-f]{64}", reference):
+        if not re.fullmatch("(?:pair-|site-|profiles-)?[0-9a-f]{64}", reference):
             raise ValueError("Invalid switch review reference.")
         if name == "cancel":
             return cls(reference, None)
@@ -84,9 +86,11 @@ class SwitchCommand:
             raise ValueError("Invalid switch command.")
         if name in ("apply", "cancel"):
             return Decision.parse(name, args)
-        if name not in ("review", "pair_review", "site_review", "result"):
+        if name not in ("review", "pair_review", "site_review", "profile_review", "result"):
             raise ValueError("Unknown switch command.")
         fields = {"msp", "source", "destination", "name", "family"}
+        if name == "profile_review":
+            fields.update(("topology", "members"))
         cls.fields(args, fields if name == "result" else fields | {"allocation"})
         source = SiteScope(**cls.fields(args["source"], {"org_id", "site_id"}))
         target = SiteScope(**cls.fields(args["destination"], {"org_id", "site_id"}))
@@ -96,6 +100,17 @@ class SwitchCommand:
         allocation = Allocation(
             inputs["sources"], inputs["pool"], inputs["protected"], SourceEvidence.parse(inputs["evidence"])
         )
+        if name == "profile_review":
+            return ProfileRequest(
+                args["msp"],
+                source,
+                target,
+                args["name"],
+                allocation,
+                args["topology"],
+                SwitchIds.required(args["members"]),
+                family=args["family"],
+            )
         request = SwitchRequest(args["msp"], source, target, args["name"], allocation, family=args["family"])
         return request if name == "review" else PairRequest(request, new_site=name == "site_review")
 
@@ -106,19 +121,24 @@ class PendingReview:
     def __init__(self, staging: SwitchStaging) -> None:
         """Bind the reference and the pending review to the same login lifetime."""
         self._staging = staging
-        self._pending: tuple[str, SwitchReview | PairedReview] | None = None
+        self._pending: tuple[str, SwitchReview | PairedReview | ProfileReview] | None = None
 
     def discard(self) -> None:
         """Invalidate both copies when the caller abandons a review."""
         self._pending = None
         self._staging.discard()
 
-    def prepare(self, command: SwitchRequest | PairRequest) -> dict[str, object]:
+    def prepare(self, command: SwitchRequest | PairRequest | ProfileRequest) -> dict[str, object]:
         """Publish a reference only when the entire translated review fits in one reply."""
         self._pending = None
-        review: SwitchReview | PairedReview
+        review: SwitchReview | PairedReview | ProfileReview
+        fields: dict[str, object]
         reference = secrets.token_hex(32)
-        if isinstance(command, PairRequest):
+        if isinstance(command, ProfileRequest):
+            review = self._staging.prepare_profiles(command)
+            reference = "profiles-" + reference
+            fields = {"profiles": review.public()}
+        elif isinstance(command, PairRequest):
             review = self._staging.prepare_pair(command.switch, new_site=command.new_site)
             reference = ("site-" if isinstance(review, SiteReview) else "pair-") + reference
             fields = {"review": asdict(review.switch), "gateway": asdict(review.gateway)}
@@ -140,6 +160,8 @@ class PendingReview:
             self._staging.discard()
             LOGGER.info("Canceled the pending template review.")
             return {"ok": True, "status": "canceled"}
+        if isinstance(pending[1], ProfileReview):
+            return {"ok": True, **self._staging.apply_profiles(pending[1], command.answer)}
         if isinstance(pending[1], PairedReview):
             return {"ok": True, **self._staging.apply_pair(pending[1], command.answer)}
         return {"ok": True, "status": self._staging.apply(pending[1], command.answer)}
@@ -183,7 +205,7 @@ class SwitchCommands:
         """Only a new review can return a specific reason for refusal."""
         if isinstance(command, Decision):
             return self._review.decide(command)
-        if isinstance(command, (SwitchRequest, PairRequest)):
+        if isinstance(command, (SwitchRequest, PairRequest, ProfileRequest)):
             try:
                 return self._review.prepare(command)
             except ReservedTemplate:
@@ -196,6 +218,6 @@ class SwitchCommands:
                 return refusal.reply()
         status = self._staging.result(command)
         reply: dict[str, object] = {"ok": True, "status": status}
-        if status == "unknown" and command.family != "site":
+        if status == "unknown" and command.family in ("switch", "gateway"):
             reply["observation"] = self._staging.observe(command)
         return reply

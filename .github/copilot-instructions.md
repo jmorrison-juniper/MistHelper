@@ -325,6 +325,7 @@ Menu 306 restores firmware policies from complete private backups. It requires e
 The scope, deletion limits, and graphical workflow are in `documentation/backup-restoration.md`.
 
 Menu 310 requires an MSP administrator review and exact `CONFIRM` to create lab switch or standalone gateway templates.
+The separate gateway profile review requires the same approval. Never assign the two profiles to devices.
 Only a separate site review can assign both new templates to a new lab site. Never change an existing site.
 Use `--dry-run` for a terminal review without creation. See `documentation/cli-reference.md`.
 

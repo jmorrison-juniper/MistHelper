@@ -90,6 +90,14 @@ It rejects unknown fields and does not establish a safe destination or authorize
 5. Repeat the comparison. Review the switch with `lab-floor` and enter `CONFIRM`.
 6. Verify one switch creation and no gateway or service submission.
 
+### Check independent gateway profiles
+
+1. Select a source fabric switch, two gateways, and components `1,5,6,8`.
+2. Review the translated router IDs, peers, networks, and different actions for the same policy name.
+3. Use `lab-edge` in the synthetic lab. Verify both suffixes before confirmation.
+4. Check each saved result with `profile-result`. Verify that no assignment request occurred.
+5. Repeat with a conflicting AP profile and a changed second router. Verify zero submissions.
+
 ### Check a new site
 
 Repeat the test after a device comparison with components `1,3,4,5`. Check the underlay range in the final review.

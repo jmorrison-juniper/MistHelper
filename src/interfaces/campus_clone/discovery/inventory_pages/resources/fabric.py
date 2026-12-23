@@ -300,7 +300,7 @@ class FabricSettings:
     def _lines(self, topology: str, selected: set[str], pool: FabricPool, result: LabPreview) -> tuple[str, ...]:
         """Report the proposed map and its scope without granting permission to write."""
         return (
-            f"Address preview for source topology {topology}. No write is available.",
+            f"Address preview for source topology {topology}. This comparison makes no changes.",
             *self.source.dependencies.lines(topology, selected),
             f"Lab pool: {pool.pool}. Operator protections: {pool.protected}.",
             *self.exclusions.lines(),

@@ -391,6 +391,14 @@ Report each result separately. Do not remove a successful template if the site f
 For T102, bind the available review choices to the comparison. Require a separate site reference before confirmation.
 Preserve the complete allocation and original source evidence through the third check. Never promote an independent switch review.
 
+### Independent gateway profiles
+
+Use the routing comparison without templates for T104 and T105. Rebuild both profiles from fresh private reads.
+Keep the source order and the common address map. Compare each body with the corresponding operator proposal.
+Check the three profile collections and both names. Retain each successful identifier only for verification.
+Permit the second request after a definite first rejection. Stop after a failed check or an unknown result.
+Require a separate review and a new decision for any site or template. Do not assign the profiles.
+
 ### Worker startup
 
 The licensing API and history services run in the worker. They must not load Flask routes during login.

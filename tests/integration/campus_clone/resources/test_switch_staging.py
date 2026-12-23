@@ -20,8 +20,10 @@ from mistapi.__api_request import APIRequest
 
 from src.interfaces.campus_clone.cli.requests.review import SwitchDisplay
 from src.interfaces.campus_clone.cli.requests.switch import SavedTemplate, SwitchFlow, SwitchOutcome
+from src.interfaces.campus_clone.domain.plan.source import RouterEvidence, SourceEvidence
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import PreviewError
+from src.mist.access.auth.operator.worker.campus.composition import CampusReads
 from src.mist.access.auth.operator.worker.campus.staging import SwitchStaging
 from src.mist.access.auth.operator.worker.campus.staging.commands import SwitchCommands
 from src.mist.access.auth.operator.worker.campus.staging.history import SwitchHistory
@@ -40,6 +42,7 @@ from tests.support.campus.cloud import (
     NEW_SITE,
     OTHER,
     PROD,
+    PROFILES,
     SITES,
     TRANSLATED,
     USER,
@@ -1580,6 +1583,179 @@ def exchange(commands: SwitchCommands, operation: str, **args: object) -> dict:
     """Exercise the same JSON value boundary in both directions as the process pipe."""
     message = {"op": "campus_switch", "name": operation, "args": args}
     return json.loads(json.dumps(commands.run(json.loads(json.dumps(message)))))
+
+
+def profile_inputs(cloud: Cloud) -> dict[str, object]:
+    """Obtain all four source fingerprints through the read-only worker contract."""
+    cloud.dual_routers()
+    reads = CampusReads(cloud.session, cloud.identity)
+
+    def fingerprint(name: str, **extra: str) -> str:
+        """Include the exact site report envelope in the reviewed evidence."""
+        args = {"msp_id": MSP, "org_id": PROD, "site_id": WEST, **extra}
+        reply = reads.run({"op": "campus", "name": name, "args": args})
+        assert reply["ok"] is True
+        return SourceEvidence.fingerprint(reply)
+
+    routers = RouterEvidence(OTHER, USER, fingerprint("router_plan", first=OTHER, second=USER))
+    evidence = SourceEvidence(fingerprint("devices"), fingerprint("networks"), fingerprint("fabric_plan"), routers)
+    allocation = replace(POOL, sources="10.0.0.0/24,10.1.0.0/24", evidence=evidence)
+    return {
+        **asdict(REQUEST),
+        "family": "profile",
+        "topology": OTHER,
+        "members": [FLOOR],
+        "allocation": asdict(allocation),
+    }
+
+
+@pytest.mark.parametrize(
+    "case", ["switch", "duplicate", "partial", "missing", "foreign", "extra", "long", "topology", "type", "member"]
+)
+def test_profile_review_limits(tmp_path: Path, case: str) -> None:
+    """Reject mixed commands and incomplete inventories, even when the gateway list is empty."""
+    cloud = Cloud(tmp_path)
+    args = profile_inputs(cloud)
+    record = {"id": NEW, "org_id": LAB, "type": "switch", "name": "LAB-FLOOR-1" if case == "switch" else "other"}
+    cloud.profiles.append(record)
+    if case == "duplicate":
+        cloud.profiles.append({**record, "type": "ap", "name": "unique"})
+    if case == "foreign":
+        record["org_id"] = PROD
+    if case in ("partial", "missing"):
+        cloud.session.mist_get.side_effect = profile_read(cloud, case)
+    changes = {
+        "extra": {"body": {}},
+        "long": {"name": "lab-" + "x" * 58},
+        "topology": {"topology": WEST},
+        "member": {"members": [FLOOR, USER]},
+    }
+    result = exchange(
+        SwitchCommands(cloud.staging),
+        "review" if case == "type" else "profile_review",
+        **(args | changes.get(case, {})),
+    )
+    assert result == {
+        "ok": False,
+        "reason": "invalid_switch_request" if case in ("extra", "long", "type") else "switch_unavailable",
+    }
+    cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("prefix", ["", "pair-", "site-"])
+def test_profile_decision_namespace(tmp_path: Path, prefix: str) -> None:
+    """Consume the pending decision even when a template or site prefix replaces the profile prefix."""
+    cloud = Cloud(tmp_path)
+    commands = SwitchCommands(cloud.staging)
+    reply = exchange(commands, "profile_review", **profile_inputs(cloud))
+    reference = reply["reference"]
+    for supplied in (prefix + reference.removeprefix("profiles-"), reference):
+        result = exchange(commands, "apply", reference=supplied, answer="CONFIRM")
+        assert result == {"ok": False, "reason": "invalid_switch_review"}
+    cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("first,second", [("unknown", "created"), ("blocked", "failed"), ("created", None)])
+def test_profile_response_sequence(first: str, second: str | None) -> None:
+    """Do not treat a contradictory or truncated worker reply as proof of creation."""
+    result = SwitchOutcome.profiles({"ok": True, "first": first, "second": second})
+    assert result.successful is False
+    assert result.text == SwitchOutcome.UNKNOWN + " Check both saved profile results."
+
+
+def profile_read(cloud: Cloud, case: str) -> Callable[..., SimpleNamespace]:
+    """Change only the private page or detail that the test selects."""
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Keep the creation response distinct from the independent lookup."""
+        response = cloud.read(uri, query)
+        if case == "partial" and uri == PROFILES:
+            response.headers["X-Page-Total"] = "20"
+        if case == "missing" and uri == PROFILES:
+            del response.headers
+        if case == "detail" and uri.startswith(PROFILES + "/"):
+            response.data = {**response.data, "router_id": "172.20.1.99"}
+        if uri == PROFILES and cloud.profiles and query["type"] == "gateway":
+            if case == "between":
+                cloud.lab_settings["ntp_servers"] = ["172.20.1.61"]
+            if case == "changed":
+                cloud.profiles[0]["router_id"] = "172.20.1.88"
+        return response
+
+    return read
+
+
+@pytest.mark.parametrize(
+    "case,first,second,count",
+    [
+        ("success", "created", "created", 2),
+        ("second", "created", "failed", 2),
+        ("between", "created", "blocked", 1),
+        ("changed", "created", "blocked", 1),
+        ("lab", "blocked", "skipped", 0),
+        ("expired", "blocked", "skipped", 0),
+        ("access", "blocked", "skipped", 0),
+        ("detail", "unknown", "skipped", 1),
+        ("timeout", "unknown", "skipped", 1),
+        ("server", "unknown", "skipped", 1),
+        ("limit", "unknown", "skipped", 1),
+        ("empty", "unknown", "skipped", 1),
+        ("proxy", "unknown", "skipped", 1),
+    ],
+)
+def test_profile_recovery(tmp_path: Path, case: str, first: str, second: str, count: int) -> None:
+    """Keep independent restart-safe results and prevent replay of a consumed decision."""
+    cloud = Cloud(tmp_path)
+    commands = SwitchCommands(cloud.staging)
+    args = profile_inputs(cloud)
+    reply = exchange(commands, "profile_review", **args)
+    assert reply["ok"] is True and reply["reference"].startswith("profiles-")
+    cloud.session.mist_get.side_effect = profile_read(cloud, case)
+    cloud.session.mist_post.side_effect = profile_post(cloud, case)
+    if case == "lab":
+        cloud.lab_settings["dns_servers"] = ["172.20.1.11"]
+    if case == "access":
+        cloud.grant["role"] = "read"
+    if case == "expired":
+        cloud.staging._deadline = 0
+    decision = {"reference": reply["reference"], "answer": "CONFIRM"}
+    assert exchange(commands, "apply", **decision) == {"ok": True, "first": first, "second": second}
+    assert exchange(commands, "apply", **decision) == {"ok": False, "reason": "invalid_switch_review"}
+    assert cloud.session.mist_post.call_count == count
+    verify_profile_history(tmp_path, args, first, second)
+
+
+def profile_post(cloud: Cloud, case: str) -> Callable[..., SimpleNamespace]:
+    """Separate a definite second refusal from proxy and server uncertainty."""
+
+    def submit(uri: str, body: dict[str, object]) -> SimpleNamespace:
+        """Model a single API response, not a retry."""
+        assert uri == PROFILES
+        if case == "timeout":
+            raise requests.Timeout("PRIVATE-DEVICE")
+        if case in ("empty", "proxy"):
+            return SimpleNamespace(status_code=400 if case == "proxy" else 200, proxy_error=case == "proxy", data=None)
+        if case in ("server", "limit"):
+            return SimpleNamespace(status_code=500 if case == "server" else 429, proxy_error=False)
+        if case == "second" and cloud.profiles:
+            return SimpleNamespace(status_code=400, proxy_error=False)
+        return cloud.create(uri, body)
+
+    return submit
+
+
+def verify_profile_history(tmp_path: Path, args: dict[str, object], first: str, second: str) -> None:
+    """Use a new worker with an empty cloud inventory to prove local reservations survive."""
+    restarted = Cloud(tmp_path)
+    restarted.dual_routers()
+    commands = SwitchCommands(restarted.staging)
+    scope = {key: args[key] for key in ("msp", "source", "destination", "family")}
+    for suffix, expected in enumerate((first, second), 1):
+        result = exchange(commands, "result", **scope, name=f"lab-floor-{suffix}")
+        assert result == {"ok": True, "status": expected}
+    if first in ("created", "unknown"):
+        assert exchange(commands, "profile_review", **args) == {"ok": False, "reason": "switch_reserved"}
+    restarted.session.mist_post.assert_not_called()
 
 
 @pytest.mark.parametrize("case", ["success", "collision", "late", "drift", "changed", "rejected", "uncertain", "wrong"])

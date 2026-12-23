@@ -12,7 +12,7 @@ from src.foundation.support.utils.input_utils import InputUtils
 from src.interfaces.campus_clone.cli.requests.component_selection import ComponentSelectionCli
 from src.interfaces.campus_clone.cli.requests.device_selection import DeviceSelectionCli
 from src.interfaces.campus_clone.cli.requests.directory import Choices, PreviewDirectory
-from src.interfaces.campus_clone.cli.requests.review import SelectedPlan, SwitchDisplay
+from src.interfaces.campus_clone.cli.requests.review import ProfileDisplay, ProfilePlan, SelectedPlan, SwitchDisplay
 from src.interfaces.campus_clone.cli.requests.switch import SwitchFlow
 from src.interfaces.campus_clone.cli.validation import ChoiceValidator, SelectionValidationError
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import (
@@ -117,13 +117,24 @@ class CampusConsole:
         print("Enter sites for preview labels. Enter switch or gateway to review one unattached lab template.")
         print("Enter pair to review both unattached templates with the same name and address map.")
         print("Enter new-site to create both templates and a separate site. Enter site-result to check the site.")
+        print("Use devices and 1,5,6,8 for two unattached gateway profiles. Use profile-result for each name.")
         print("For these site actions, select the existing lab site to protect. It will not change.")
         print("Enter result for a switch result or gateway-result for a gateway result.")
         print("Enter devices to compare source and lab device counts by type and model without changes.")
         sources = cls.ask(
             "Source prefixes (1-32), sites, devices, switch, gateway, pair, new-site, or result command: "
         )
-        if sources in ("devices", "switch", "gateway", "pair", "new-site", "result", "gateway-result", "site-result"):
+        if sources in (
+            "devices",
+            "switch",
+            "gateway",
+            "pair",
+            "new-site",
+            "result",
+            "gateway-result",
+            "site-result",
+            "profile-result",
+        ):
             SwitchConsole.run(directory, sources, dry_run=dry_run)
             return
         selection = cls.select(directory) if sources == "sites" else ()
@@ -202,7 +213,7 @@ class InventoryConsole:
         request = DeviceRequest(scope.source.site_id, selection.device_ids, ())
         return DeviceChoices(request, components.components, pool)
 
-    def compare(self, flow: SwitchFlow, scope: CampusScope) -> SwitchDisplay | None:
+    def compare(self, flow: SwitchFlow, scope: CampusScope) -> SwitchDisplay | ProfileDisplay | None:
         """Repeat the selected comparison before requesting an independent administrator review."""
         print("Reading all device types at the source and lab sites.")
         survey = flow.inventory(scope)
@@ -210,12 +221,7 @@ class InventoryConsole:
         print("Checking both site inventories again.")
         if flow.inventory(scope) != survey:
             raise PreviewError("The device inventory changed. Select the sites and devices again.")
-        if "networks" in choices.components:
-            print("Reading both organization network lists. Checking routing references and conflicts.")
-        if choices.pool:
-            print("Checking lab EVPN pools, switch and gateway subnets, and router IDs before allocation.")
-        if {"switch_templates", "gateway_templates"}.intersection(choices.components):
-            print("Reading direct and derived template IDs at both sites.")
+        self._progress(choices)
         lines, plan = flow.compare(survey, choices)
         for line in lines:
             print(line.encode("ascii", "backslashreplace").decode("ascii"))
@@ -227,12 +233,26 @@ class InventoryConsole:
         print("Checking both inventories, the selected settings, and the address map again.")
         if flow.inventory(scope) != survey or flow.compare(survey, choices) != (lines, plan):
             raise PreviewError("The comparison changed. Select the sites and devices again.")
+        if isinstance(plan, ProfilePlan):
+            return flow.profile_review(plan, name)
         return flow.selected_review(plan, name, new_site=new_site)
 
     @staticmethod
-    def _offer(plan: SelectedPlan) -> tuple[str, bool]:
+    def _progress(choices: DeviceChoices) -> None:
+        """Describe only the reads required by the selected components."""
+        if "networks" in choices.components:
+            print("Reading both organization network lists. Checking routing references and conflicts.")
+        if choices.pool:
+            print("Checking lab EVPN pools, switch and gateway subnets, and router IDs before allocation.")
+        if {"switch_templates", "gateway_templates"}.intersection(choices.components):
+            print("Reading direct and derived template IDs at both sites.")
+
+    @staticmethod
+    def _offer(plan: SelectedPlan | ProfilePlan) -> tuple[str, bool]:
         """Keep a normal lab name limited to templates, even when a new site is available."""
         print(f"Review only the unattached {plan.label}. Devices, networks, and EVPN remain unchanged.")
+        if isinstance(plan, ProfilePlan):
+            print("Use at most 61 characters. The worker adds -1 and -2 in source gateway order.")
         if plan.site_eligible:
             print("Alternatively, enter new-site to review a separate lab site with both new templates.")
         name = CampusConsole.ask("Enter a new lab- name for a separate review or - to finish: ")
@@ -264,10 +284,10 @@ class SwitchConsole:
     def _direct(flow: SwitchFlow, sites: CampusScope, operation: str) -> SwitchDisplay | str:
         """Keep a direct template review or result lookup independent of a device comparison."""
         family = "gateway" if operation in ("gateway", "gateway-result") else "switch"
-        if operation == "site-result":
-            family = "site"
+        if operation in ("site-result", "profile-result"):
+            family = operation.removesuffix("-result")
         label = "switch and gateway" if operation == "pair" else family
-        resource = {"new-site": "new site and both templates", "site-result": "site"}.get(
+        resource = {"new-site": "new site and both templates", "site-result": "site", "profile-result": "profile"}.get(
             operation, f"{label} template"
         )
         name = CampusConsole.ask(f"Lab {resource} name (starts with lab-): ")
@@ -291,7 +311,7 @@ class SwitchConsole:
         """Use the same exact decision prompt for all paths to an administrator review."""
         flow = SwitchFlow(directory.service, directory.token)
         sites = SwitchConsole.select(flow, directory)
-        result: SwitchDisplay | str | None
+        result: SwitchDisplay | ProfileDisplay | str | None
         if operation == "devices":
             result = InventoryConsole().compare(flow, sites)
         else:
@@ -311,7 +331,7 @@ class SwitchConsole:
 
 def main(*, dry_run: bool = False) -> int:
     """Own the complete session lifetime, including cancellation and sign-in failure."""
-    print("Campus fabric preview. Only a template or new site review with exact CONFIRM can change Mist.")
+    print("Campus fabric preview. Only a template, profile, or new site review with exact CONFIRM can change Mist.")
     try:
         service = CampusConsole.service()
         try:
@@ -337,6 +357,8 @@ def main(*, dry_run: bool = False) -> int:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Preview campus settings or review lab templates and a new site.")
+    parser = argparse.ArgumentParser(
+        description="Preview campus settings or review lab templates, profiles, and a site."
+    )
     parser.add_argument("--dry-run", action="store_true", help="Show the review without an approval prompt.")
     raise SystemExit(main(dry_run=parser.parse_args().dry_run))

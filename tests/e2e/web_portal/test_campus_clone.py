@@ -20,7 +20,7 @@ from src.mist.access.auth.operator.sessions.session_store import SESSION_COOKIE_
 from src.mist.access.auth.operator.worker.campus.composition import CampusReads
 from src.mist.access.auth.operator.worker.campus.staging.commands import SwitchCommands
 from tests.integration.campus_clone.resources import test_switch_staging as staging
-from tests.integration.campus_clone.resources.test_dispatch import private_client
+from tests.integration.campus_clone.resources.test_dispatch import private_client, router_client
 from tests.integration.web_portal.licensing_comparison.access.test_operator_routes import SyntheticLicensingWorker
 
 PAGE = "/operations/campus-clone"
@@ -826,6 +826,92 @@ def test_discovered_gateway_pair(
     switch_cloud.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "case", ["create", "collision", "drift", "cancel", "rejected", "unknown", "late", "proof", "site", "template"]
+)
+def test_gateway_profiles(operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str) -> None:
+    """Keep local policies separate and bind the decision to both refreshed devices."""
+    client, _ = operator_client
+    cloud = switch_cloud
+    cloud.dual_routers()
+    fields = selected_fields(client)
+    fields["component"] = ["fabric_topology", "networks", "routing", "routing_policies"]
+    page = client.post(PAGE, data=fields)
+    assert b"campus-selected-profiles" in page.data and b"campus-selected-review" not in page.data
+    proof = re.findall(rb'name="selection_proof" value="([^"]+)"', page.data)[0].decode()
+    fields.update(switch="profile_review", name="lab-edge", selection_proof=proof)
+    if case == "collision":
+        cloud.profiles.append({"id": staging.NEW, "org_id": staging.LAB, "type": "ap", "name": "LAB-EDGE-2"})
+    if case == "proof":
+        fields["fabric_pool"] = "172.20.0.0/21"
+    if case in ("site", "template"):
+        fields["switch"] = "selected_site_review" if case == "site" else "selected_review"
+    review = client.post(PAGE, data=fields)
+    cloud.session.mist_post.assert_not_called()
+    if case in ("collision", "proof", "site", "template"):
+        assert review.status_code == 422 and b"campus-switch-apply" not in review.data
+        return
+    assert b"lab-edge-1" in review.data and b"lab-edge-2" in review.data and b"PRIVATE-DEVICE" not in review.data
+    submit_gateway_profiles(client, cloud, review.data, case)
+
+
+def submit_gateway_profiles(client: FlaskClient, cloud: staging.Cloud, review: bytes, case: str) -> None:
+    """Simulate a stopped pair, an independent rejection, and a change between submissions."""
+    decision = form_proofs(review)
+    for key in ("reference", "review_proof"):
+        decision[key] = re.findall(rf'name="{key}" value="([^"]+)"'.encode(), review)[0].decode()
+    assert decision["reference"].startswith("profiles-")
+
+    def submit(uri: str, body: dict[str, object]) -> object:
+        """An ambiguous response cannot authorize a second creation."""
+        if case == "rejected" and body["name"] == "lab-edge-1":
+            return SimpleNamespace(proxy_error=False, status_code=400)
+        reply = cloud.create(uri, body)
+        if case == "unknown":
+            reply.data["org_id"] = staging.PROD
+        if case == "late":
+            cloud.devices[staging.WEST][1]["router_id"] = "10.0.0.4"
+        return reply
+
+    cloud.session.mist_post.side_effect = submit
+    if case == "drift":
+        cloud.devices[staging.WEST][2]["bgp_config"]["inside"]["bfd_multiplier"] = 9
+    decision.update(switch="apply", answer="confirm" if case == "cancel" else "CONFIRM")
+    result = client.post(PAGE, data=decision)
+    assert result.status_code == 200 and b"PRIVATE-DEVICE" not in result.data
+    check_profile_results(cloud, case, result.data)
+
+
+def check_profile_results(cloud: staging.Cloud, case: str, result: bytes) -> None:
+    """Check actual destination bodies instead of relying on the operator status alone."""
+    calls = {"drift": 0, "cancel": 0, "unknown": 1, "late": 1}.get(case, 2)
+    assert cloud.session.mist_post.call_count == calls
+    if case == "cancel":
+        assert b"Canceled" in result
+        return
+    if case in ("unknown", "drift", "late"):
+        assert (b"check failed" if case == "drift" else b"Unknown") in result
+        assert b"Profile 2: Skipped" in result
+        return
+    assert len(cloud.profiles) == (1 if case == "rejected" else 2)
+    assert b"Created and verified" in result
+    for profile in cloud.profiles:
+        check_profile_body(profile)
+
+
+def check_profile_body(profile: dict) -> None:
+    """Check that each name retains its own router, peer, and policy action."""
+    offset = int(profile["name"][-1]) + 1
+    assert profile["router_id"] == f"172.20.1.{offset}"
+    assert profile["networks"] == [{"name": "users", "vlan_id": 40, "subnet": "172.20.1.0/24", "gateway": "172.20.1.9"}]
+    group = profile["bgp_config"]["inside"]
+    assert group["local_as"] == 64510 + offset and group["bfd_multiplier"] == offset + 1
+    assert list(group["neighbors"]) == [f"172.20.1.{offset + 10}"]
+    term = profile["routing_policies"]["edge"]["terms"][0]
+    assert term["actions"]["accept"] is (offset == 2) and term["matching"]["prefix"] == ["172.20.1.128/25"]
+    assert "PRIVATE-DEVICE" not in json.dumps(profile) and "10.0.0." not in json.dumps(profile)
+
+
 def test_changed_device_policy_stops_template_review(
     operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud
 ) -> None:
@@ -1385,10 +1471,12 @@ def test_device_browser_selection(
 
 
 @pytest.fixture
-def review_login(flask_app: Flask, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[str]:
+def review_login(
+    flask_app: Flask, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, request: pytest.FixtureRequest
+) -> Iterator[str]:
     """Give each browser its own worker and result database, even for identical lab names."""
     service = flask_app.extensions[RUNTIME_KEY].bridge.service
-    monkeypatch.setattr(service, "_worker_factory", private_client)
+    monkeypatch.setattr(service, "_worker_factory", getattr(request, "param", private_client))
     monkeypatch.setattr(service, "_export_root", tmp_path / "operator_exports")
     opened = service.open("operator@example.invalid", "synthetic-password", cloud_host="api.mist.com")
     assert opened.ok is True
@@ -1480,6 +1568,47 @@ def test_switch_browser_review(page: Page, campus_server: str, review_login: str
     assert page.url == campus_server + PAGE
     for family in ("pair",) if paired else ("switch", "gateway"):
         confirm_and_check_result(page, family)
+
+
+@pytest.mark.parametrize("review_login", [router_client], indirect=True)
+def test_gateway_profile_browser(page: Page, campus_server: str, review_login: str) -> None:
+    """Use the real login worker and recover the second profile by its exact name."""
+    page.context.add_cookies([{"name": SESSION_COOKIE_NAME, "value": review_login, "url": campus_server}])
+    page.goto(campus_server + PAGE)
+    page.get_by_test_id("campus-switch-start").click()
+    select_sites(page)
+    page.get_by_test_id("campus-devices").click()
+    page.get_by_test_id("campus-device-" + staging.FLOOR).check()
+    page.get_by_test_id("campus-type-gateway").check()
+    for component in ("fabric_topology", "networks", "routing", "routing_policies"):
+        page.get_by_test_id("campus-component-" + component).check()
+    page.get_by_test_id("campus-fabric-pool").fill("172.20.0.0/21")
+    page.get_by_test_id("campus-fabric-protected").fill(staging.POOL.protected)
+    page.get_by_test_id("campus-compare").click()
+    page.get_by_test_id("campus-selected-name").fill("lab-edge")
+    page.get_by_test_id("campus-selected-profiles").click()
+    review = page.get_by_test_id("campus-switch-review")
+    expect(review).to_contain_text("172.20.4.12/26")
+    assert "lab-edge-1" in review.inner_text() and "lab-edge-2" in review.inner_text()
+    page.get_by_test_id("campus-switch-answer").fill("CONFIRM")
+    page.get_by_test_id("campus-switch-apply").click()
+    expect(page.get_by_test_id("campus-switch-status")).to_contain_text("Profile 2: Created and verified")
+    for suffix in ("1", "2"):
+        check_browser_profile(page, "lab-edge-" + suffix)
+
+
+def check_browser_profile(page: Page, name: str) -> None:
+    """Return to the scope picker and read the saved outcome without address fields."""
+    page.get_by_test_id("campus-switch-back").click()
+    page.get_by_test_id("campus-switch-start").click()
+    select_sites(page)
+    page.get_by_test_id("campus-switch-name").fill(name)
+    page.get_by_test_id("campus-profile-result").click()
+    saved = page.get_by_test_id("campus-switch-status")
+    expect(saved).to_contain_text(f"Saved profile result for {name}")
+    assert saved.inner_text() == (
+        f"Saved profile result for {name}: Created and verified the gateway profile. No device assignment occurred."
+    )
 
 
 def select_site_comparison(page: Page) -> None:

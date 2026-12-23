@@ -113,6 +113,8 @@ An operator follows detailed progress in the CLI or web portal and receives a re
 - **FR-027**: The system MUST require a new plan when it cannot prove that the reviewed source and destination evidence remains current.
 - **FR-028**: A separate new site decision MAY create a lab site with two templates from that same decision. The existing destination site supplies protection evidence only. Never assign a device or change an existing site.
 - **FR-029**: A site review after device selection MUST retain the complete comparison and address map. Offer it only for two eligible templates.
+- **FR-030**: A routing review MUST preserve each selected gateway in a separate new profile. Never assign a profile or change a device.
+- **FR-031**: Verify the source pair, translated network dependencies, lab protections, and all profile names before each submission. Report both outcomes separately.
 
 ### Mist Cloud Transport Requirements *(include if feature uses Mist Cloud)*
 

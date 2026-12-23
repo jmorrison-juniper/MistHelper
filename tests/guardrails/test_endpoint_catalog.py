@@ -545,8 +545,8 @@ class TestMenuText:
             (
                 "MistHelper.py",
                 310,
-                "bd588930c924e3d549c5a44ba5ce2557cd239f7e7e73472bbf5f8973b11c75db",
-            ),  # Menu 310 names the separate site action and retains the destructive flag.
+                "d8e9577a38e7287781d44bb5a0d1e0ba823b60f1629eec5f4f2fc16343942330",
+            ),  # Menu 310 names the profile action and retains the destructive flag.
             (
                 "web_portal/menu_registry.py",
                 192,

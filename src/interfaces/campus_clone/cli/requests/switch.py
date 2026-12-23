@@ -9,7 +9,7 @@ from typing import Protocol, runtime_checkable
 
 from src.interfaces.campus_clone.cli.requests.component_selection import ComponentSelectionCli
 from src.interfaces.campus_clone.cli.requests.directory import Choices, DirectoryPage
-from src.interfaces.campus_clone.cli.requests.review import SelectedPlan, SwitchDisplay
+from src.interfaces.campus_clone.cli.requests.review import ProfileDisplay, ProfilePlan, SelectedPlan, SwitchDisplay
 from src.interfaces.campus_clone.cli.validation import ChoiceValidator
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.fabric import (
     DeviceRouting,
@@ -70,6 +70,8 @@ class SwitchOutcome:
     SITE_CREATED = "Created and verified the new site and both template assignments. No device moved."
     SITE_SKIPPED = "Skipped the site. Check both template results and private storage."
     SKIPPED = "Skipped. Check the switch result first."
+    PROFILE_CREATED = "Created and verified the gateway profile. No device assignment occurred."
+    PROFILE_SKIPPED = "Skipped. Check the first profile result and private storage."
     MESSAGES = {
         "created": "Created and verified one unattached template. No site or device changed.",
         "failed": "Mist rejected the request. Check the account and settings before a new review.",
@@ -131,6 +133,22 @@ class SwitchOutcome:
             return cls(cls.UNKNOWN + " Check both saved template results.", False)
 
     @classmethod
+    def profiles(cls, reply: object) -> SwitchOutcome:
+        """Never convert an invalid pair or an interrupted reply into success."""
+        try:
+            fields = SwitchCommand.fields(reply, {"ok", "first", "second"})
+            first, second = fields["first"], fields["second"]
+            allowed = ("created", "failed", "unknown", "blocked")
+            expected = ("skipped",) if first in ("blocked", "unknown") else (*allowed, "skipped")
+            if fields["ok"] is not True or first not in allowed or second not in expected:
+                raise ValueError("Invalid gateway profile sequence.")
+        except ValueError:
+            LOGGER.error("Cannot verify both gateway profile outcomes.")
+            return cls(cls.UNKNOWN + " Check both saved profile results.", False)
+        messages = {**cls.MESSAGES, "created": cls.PROFILE_CREATED, "skipped": cls.PROFILE_SKIPPED}
+        return cls(f"Profile 1: {messages[first]} Profile 2: {messages[second]}", first == second == "created")
+
+    @classmethod
     def site(cls, reply: object) -> SwitchOutcome:
         """Reject an impossible site result and report partial success without implying a rollback."""
         if reply == {"ok": False, "reason": "invalid_switch_review"}:
@@ -165,12 +183,12 @@ class SavedTemplate:
         """Never accept a skipped switch or an observation for a successful action."""
         if not isinstance(reply, dict) or reply.get("ok") is not True:
             raise ValueError("Invalid saved result.")
-        if family != "site" and reply.get("status") == "unknown":
+        if family in ("switch", "gateway") and reply.get("status") == "unknown":
             observation = SwitchCommand.fields(reply, {"ok", "status", "observation"})["observation"]
             if not isinstance(observation, str) or observation not in cls.OBSERVATIONS:
                 raise ValueError("Invalid destination observation.")
             return "unknown", observation
-        if family in ("gateway", "site") and reply == {"ok": True, "status": "skipped"}:
+        if family in ("gateway", "site", "profile") and reply == {"ok": True, "status": "skipped"}:
             return "skipped", None
         return SwitchOutcome.validate("result", reply), None
 
@@ -182,8 +200,10 @@ class SavedTemplate:
         except ValueError:
             LOGGER.error("Cannot verify the private template result.")
             raise PreviewError("Cannot verify the saved result. Check the lab. Do not submit again.") from None
-        resource = "site" if scope.family == "site" else f"{scope.family} template"
+        resource = scope.family if scope.family in ("site", "profile") else f"{scope.family} template"
         label = f"Saved {resource} result for {scope.name}: "
+        if scope.family == "profile" and status in ("created", "skipped"):
+            return label + (SwitchOutcome.PROFILE_CREATED if status == "created" else SwitchOutcome.PROFILE_SKIPPED)
         if observation is not None:
             return f"{label}{SwitchOutcome.UNKNOWN} {cls.OBSERVATIONS[observation]}"
         return label + cls._message(status, scope.family == "site")
@@ -272,7 +292,9 @@ class SwitchFlow:
         lab = self._devices(scope.msp, scope.destination)
         return DeviceSurvey(scope, source, lab)
 
-    def compare(self, survey: DeviceSurvey, choices: DeviceChoices) -> tuple[tuple[str, ...], SelectedPlan | None]:
+    def compare(
+        self, survey: DeviceSurvey, choices: DeviceChoices
+    ) -> tuple[tuple[str, ...], SelectedPlan | ProfilePlan | None]:
         """Validate the choices before requesting any additional private observations."""
         components = choices.components
         labels = dict(ComponentSelectionCli.CATEGORIES)
@@ -289,7 +311,7 @@ class SwitchFlow:
         if "fabric_topology" not in components:
             return (*counts, *references), None
         fabric, plan = self._fabric_plan(survey, selection, networks, templates)
-        if plan is not None:
+        if isinstance(plan, SelectedPlan):
             fabric, plan = self._review_scope(plan, selection, fabric, complete=not unavailable)
         return (*counts, *fabric, *references), plan
 
@@ -299,7 +321,7 @@ class SwitchFlow:
         selection: SelectedDevices,
         networks: tuple[NetworkReport, NetworkReport] | None,
         templates: tuple[AssignedTemplate, ...],
-    ) -> tuple[tuple[str, ...], SelectedPlan | None]:
+    ) -> tuple[tuple[str, ...], SelectedPlan | ProfilePlan | None]:
         """Use one verified topology for the full comparison and any separate review."""
         selected = selection.selected
         pool = selection.choices.pool
@@ -323,7 +345,7 @@ class SwitchFlow:
         selection: SelectedDevices,
         settings: FabricSettings,
         networks: tuple[NetworkReport, NetworkReport],
-    ) -> tuple[tuple[str, ...], SelectedPlan | None]:
+    ) -> tuple[tuple[str, ...], SelectedPlan | ProfilePlan | None]:
         """Only a translated plan with the original source evidence can enter review."""
         pool = selection.choices.pool
         if pool is None:
@@ -333,8 +355,6 @@ class SwitchFlow:
         preview, lines = settings.preview(selection.selected, networks, pool, secondary)
         if routers:
             lines = (*lines, *DeviceRouting.lines(routers, preview))
-        if not settings.templates:
-            return lines, None
         evidence = SourceEvidence(
             survey.source_fingerprint(),
             networks[0].fingerprint,
@@ -342,6 +362,13 @@ class SwitchFlow:
             pair,
             selection.interface_switches,
         )
+        if not settings.templates:
+            components = {"fabric_topology", "networks", "routing", "routing_policies"}
+            if routers is None or set(selection.choices.components) != components:
+                return lines, None
+            topology = settings.selected_topology(selection.selected)
+            members = tuple(item.identifier for item in selection.selected if item.device_type == "switch")
+            return lines, ProfilePlan(survey.scope, pool, preview, evidence, topology, members, routers)
         return lines, SelectedPlan(survey.scope, pool, preview, settings.templates, evidence)
 
     def _review_scope(
@@ -399,6 +426,26 @@ class SwitchFlow:
         except (ValueError, TypeError, RecursionError):
             LOGGER.error("Cannot verify the lab application service comparison.")
         raise PreviewError("Check lab service access and the complete service list. Repeat the comparison.")
+
+    def profile_review(self, plan: ProfilePlan, name: str) -> ProfileDisplay:
+        """Cancel a changed routing proposal before the operator can confirm it."""
+        request = plan.request(name)
+        args = asdict(request)
+        args["members"] = list(request.members)  # The parent validates the wire schema before JSON serialization.
+        reply = self._send({"op": "campus_switch", "name": "profile_review", "args": args})
+        if reply.get("reason") == "switch_reserved":
+            raise PreviewError("A previous submission reserves a profile name. Check both saved results.")
+        reference = None
+        try:
+            reference = Decision.parse("cancel", {"reference": reply.get("reference")}).reference
+            if not reference.startswith("profiles-"):
+                raise ValueError("Expected a gateway profile review.")
+            return ProfileDisplay(reference, plan.verify(request, reply))
+        except (ValueError, TypeError, RecursionError):
+            LOGGER.error("Cannot verify the selected gateway profiles.")
+            if reference is not None:
+                self.decide(reference, "")
+        raise PreviewError("Check MSP access, both routers, lab protections, and both names across all profile types.")
 
     def selected_review(self, plan: SelectedPlan, name: str, *, new_site: bool = False) -> SwitchDisplay:
         """Cancel any worker reference that would change the displayed allocation or template."""
@@ -629,6 +676,11 @@ class SwitchFlow:
         if not isinstance(command, Decision):
             raise PreviewError("A template decision is required.")
         reply = self._send(message)
+        if command.reference.startswith("profiles-"):
+            if command.answer is not None:
+                return SwitchOutcome.profiles(reply)
+            SwitchOutcome.validate("cancel", reply)
+            return SwitchOutcome("Canceled the review. No gateway profile was submitted.", True)
         if command.answer is not None and command.reference.startswith("site-"):
             return SwitchOutcome.site(reply)
         if command.answer is not None and command.reference.startswith("pair-"):

@@ -15,6 +15,7 @@ GATEWAYS = f"/api/v1/orgs/{LAB}/gatewaytemplates"
 LAB_NETWORKS = f"/api/v1/orgs/{LAB}/networks"
 LAB_DERIVED = f"/api/v1/sites/{EAST}/networktemplates/derived"
 SITES = f"/api/v1/orgs/{LAB}/sites"
+PROFILES = f"/api/v1/orgs/{LAB}/deviceprofiles"
 NEW_SITE = str(UUID(int=101))
 TRANSLATED = {"name": "lab-floor", "networks": {"users": {"vlan_id": 40, "subnet": "172.20.1.0/24"}}}
 
@@ -44,6 +45,8 @@ class CampusTransport:
             "networks": [{"name": "users", "subnet": "10.0.0.0/24", "gateway": "10.0.0.1"}],
         }
         self.gateways: list[dict[str, object]] = []
+        self.profiles: list[dict[str, object]] = []
+        self.profile_reads: list[str] = []
         self.lab_gateways: list[dict[str, object]] = []
         self.services: list[dict[str, object]] = []
         self.lab_services: list[dict[str, object]] = []
@@ -157,6 +160,9 @@ class CampusTransport:
     def read(self, uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
         """Refuse any path outside the selected MSP and both sites."""
         self.paths.append(uri)
+        if uri == PROFILES:
+            assert query and query["type"] in ("ap", "gateway", "switch")
+            self.profile_reads.append(query["type"])
         if uri == f"/api/v1/orgs/{LAB}/evpn_topologies":
             assert query == {"for_site": "false", "limit": "6", "page": "1"}
         profile = {"id": self.identity.mist_user_id, "email": self.identity.email, "privileges": [self.grant]}
@@ -171,6 +177,8 @@ class CampusTransport:
             DESTINATION: self.target,
             f"/api/v1/orgs/{PROD}/gatewaytemplates/{OTHER}": self.gateway,
             GATEWAYS: self.gateways,
+            PROFILES: [row for row in self.profiles if row["type"] == (query or {}).get("type")],
+            **{f"{PROFILES}/{row['id']}": row for row in self.profiles},
             **{f"{GATEWAYS}/{row['id']}": row for row in self.gateways},
             f"/api/v1/orgs/{PROD}/networks": self.source_networks,
             f"/api/v1/orgs/{PROD}/services": self.services,
@@ -185,10 +193,15 @@ class CampusTransport:
 
     def create(self, uri: str, body: dict[str, object]) -> SimpleNamespace:
         """Prove that a single POST uses the translated body and never attaches a device."""
-        assert self.paths[-1] == uri and uri in (DESTINATION, GATEWAYS, SITES)
+        assert self.paths[-1] == uri and uri in (DESTINATION, GATEWAYS, SITES, PROFILES)
         assert self.session._MAX_429_RETRIES == self.session._session.max_redirects == 0
         row = {"org_id": LAB, "id": NEW, **body}
-        if uri == SITES:
+        if uri == PROFILES:
+            assert self.profile_reads[-3:] == ["ap", "switch", "gateway"]
+            assert body["type"] == "gateway" and "id" not in body and "org_id" not in body
+            row["id"] = str(UUID(int=201 + len(self.profiles)))
+            self.profiles.append(row.copy())
+        elif uri == SITES:
             assert body == {
                 "name": "lab-floor",
                 "networktemplate_id": self.target[0]["id"],

@@ -36,6 +36,7 @@ from src.mist.access.auth.operator.worker.campus.staging.schema import (
     Allocation,
     LabAssignments,
     LabEvidence,
+    ProfileRequest,
     Snapshot,
     SourceSnapshot,
     SwitchRequest,
@@ -56,7 +57,7 @@ class LabNetworks:
     exclusions: tuple[str, ...]
 
     @classmethod
-    def read(cls, session: APISession, grants: OperatorGrants, request: SwitchRequest) -> LabNetworks:
+    def read(cls, session: APISession, grants: OperatorGrants, request: SwitchRequest | ProfileRequest) -> LabNetworks:
         """Authorize each page independently and never follow a supplied continuation URL."""
         scope = request.destination
 
@@ -225,7 +226,7 @@ class Inventory:
         settings = json.dumps(Record.settings(detail), sort_keys=True, allow_nan=False)
         return "matching" if hashlib.sha256(settings.encode()).hexdigest() == fingerprint else "different"
 
-    def lab_sites(self, request: SwitchRequest) -> tuple[tuple[str, str], LabAssignments]:
+    def lab_sites(self, request: SwitchRequest | ProfileRequest) -> tuple[tuple[str, str], LabAssignments]:
         """Capture both direct references from each authorized lab site page."""
         switches = DirectAssignments("networktemplate_id")
         gateways = DirectAssignments("gatewaytemplate_id")
@@ -236,7 +237,7 @@ class Inventory:
         listed = frozenset(switches.entries.items()).union(gateways.entries.items())
         return labels, LabAssignments(selected, listed)
 
-    def lab_evidence(self, request: SwitchRequest, assignment: LabAssignments) -> LabEvidence:
+    def lab_evidence(self, request: SwitchRequest | ProfileRequest, assignment: LabAssignments) -> LabEvidence:
         """Require administrator access for site and organization topology reads."""
         scope = request.destination
         reads = ScopeReads(self.session, self.grants)
@@ -297,29 +298,33 @@ class Inventory:
         require_free(request)
         return target
 
-    def verify_comparison(self, request: SwitchRequest) -> None:
+    def verify_comparison(self, request: SwitchRequest | ProfileRequest) -> dict[str, dict[str, object]]:
         """Repeat only fixed source reads before the final destination checks."""
         evidence = request.allocation.evidence
         if evidence is None:
-            return
+            return {}
         scope = (request.msp, request.source.org_id, request.source.site_id)
         reads = ScopeReads(self.session, self.grants)
-        LOGGER.info("Checking source devices, networks, EVPN, and selected routing before template creation.")
+        LOGGER.info("Checking source devices, networks, EVPN, and selected routing before creation.")
         fabric = "fabric_interfaces" if evidence.switches else "fabric_plan"
         checks = (
             (CampusRequest("devices", scope), evidence.devices, reads.devices),
             (CampusRequest("networks", scope), evidence.networks, reads.networks),
             (CampusRequest(fabric, scope, switches=evidence.switches), evidence.fabric_plan, reads.devices),
         )
+        verified = {}
         for command, expected, read in checks:
-            if SourceEvidence.fingerprint(read(command)) != expected:
+            verified[command.name] = read(command)
+            if SourceEvidence.fingerprint(verified[command.name]) != expected:
                 raise ValueError("The source comparison changed.")
         pair = evidence.router_plan
         if pair is not None:
             routers = CampusRequest("router_plan", (*scope, pair.first, pair.second))
-            if SourceEvidence.fingerprint(reads.routers(routers)) != pair.fingerprint:
+            verified["router_plan"] = reads.routers(routers)
+            if SourceEvidence.fingerprint(verified["router_plan"]) != pair.fingerprint:
                 raise ValueError("The selected source routing changed.")
         LOGGER.debug("Checked %d source projections.", len(checks) + int(pair is not None))
+        return verified
 
     def source(self, request: SwitchRequest) -> SourceTemplate:
         """Do not flatten unresolved inheritance or trust a stale assignment."""
