@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
 import redis
 import requests
-from flask import Flask
 
 from src.interfaces.portals.wan_dashboard.services.worker import (
     RedisWorkerStore,
@@ -166,6 +164,10 @@ class TestWorkerSettings:
 
     def test_disabled_status_carries_the_reason_for_the_refresh_route(self) -> None:
         """The blueprint hook publishes the first disabled setting in the status envelope."""
+        from types import SimpleNamespace  # Local import keeps the module-level names unchanged.
+
+        from flask import Flask  # Local import keeps the module-level names unchanged.
+
         app = Flask("wan-dashboard-status-test")
         app.config["WAN_DASHBOARD_LOAD_TEST_APPROVED"] = "true"  # Approved, so only the switch blocks collection.
         app.config["WAN_DASHBOARD_REFRESH_ENABLED"] = "false"  # Keep the worker switched off.
