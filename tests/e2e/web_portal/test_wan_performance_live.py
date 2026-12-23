@@ -3,15 +3,32 @@
 import json
 import re
 import threading
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Locator, Page, expect
 from werkzeug.serving import make_server
 
 from src.interfaces.wan_performance.collection.live_service import LiveService
+
+SCREENSHOT_ATTEMPTS = 3  # Chromium can fail one full-page capture transiently, so retry a bounded number of times.
+TRANSIENT_CAPTURE_MARKER = "Unable to capture screenshot"  # Match only the transient browser capture error.
+
+
+def capture_screenshot(capture: Callable[..., None], path: Path, **options: object) -> None:
+    """Save one evidence screenshot and retry only the transient Chromium capture error."""
+    for attempt in range(1, SCREENSHOT_ATTEMPTS + 1):  # Try the same capture a bounded number of times.
+        try:
+            capture(path=str(path), **options)  # Save the evidence file at the requested path.
+            return  # Stop after the first successful capture.
+        except PlaywrightError as error:  # Playwright reports browser-side capture failures this way.
+            if TRANSIENT_CAPTURE_MARKER not in str(error) or attempt == SCREENSHOT_ATTEMPTS:
+                raise  # Re-raise unrelated errors and the final failed attempt.
+            time.sleep(0.25)  # Give the browser a short moment before the next attempt.
 
 
 @pytest.fixture
@@ -459,7 +476,9 @@ def test_browser_operator_declaration_and_export(
     page.set_viewport_size({"width": viewport[0], "height": viewport[1]})
     page.goto(live_browser_url + "/wan-performance/live/replacements")
     expect(page.get_by_test_id("wan-replacement-lifetime")).to_contain_text("A restart removes declarations")
-    page.screenshot(path=str(wan_browser_artifacts / f"operator-declaration-before-{viewport[0]}.png"), full_page=True)
+    capture_screenshot(
+        page.screenshot, wan_browser_artifacts / f"operator-declaration-before-{viewport[0]}.png", full_page=True
+    )
     page.get_by_test_id("wan-declaration-json").fill(operator_json)
     page.get_by_test_id("wan-declaration-confirmation").fill("DECLARE")
     page.get_by_test_id("wan-declaration-submit").click()
@@ -469,7 +488,9 @@ def test_browser_operator_declaration_and_export(
     artifact = wan_browser_artifacts / f"operator-declaration-{viewport[0]}.json"
     download.value.save_as(str(artifact))
     assert json.loads(artifact.read_text())["declarations"] == [json.loads(operator_json)]
-    page.screenshot(path=str(wan_browser_artifacts / f"operator-declaration-after-{viewport[0]}.png"), full_page=True)
+    capture_screenshot(
+        page.screenshot, wan_browser_artifacts / f"operator-declaration-after-{viewport[0]}.png", full_page=True
+    )
     live_service.history.upsert.assert_not_called()
     live_service.session.assert_not_called()
 
@@ -547,7 +568,9 @@ def test_browser_ranking_controls_change_numeric_order_without_acquisition(
     expect(page.get_by_test_id("wan-ranking-counts")).to_contain_text("Population: 2. Eligible: 1.")
     expect(page.get_by_test_id("wan-ranking-rows")).to_contain_text("org_id=org-one")
     expect(page.get_by_test_id("wan-ranking-rows")).to_contain_text("40")
-    page.screenshot(path=str(wan_browser_artifacts / f"replacement-ranking-{viewport[0]}.png"), full_page=True)
+    capture_screenshot(
+        page.screenshot, wan_browser_artifacts / f"replacement-ranking-{viewport[0]}.png", full_page=True
+    )
     live_service.store.acquire.assert_not_called()
     live_service.history.read.assert_not_called()
 
@@ -632,7 +655,9 @@ def test_browser_cached_gateway_statistics_remain_read_only(
     cached_gateway_statistics.history.upsert.assert_not_called()
     cached_gateway_statistics.store.acquire.assert_not_called()
     cached_gateway_statistics.session.assert_not_called()
-    page.screenshot(path=str(wan_browser_artifacts / f"cached-gateway-statistics-{viewport[0]}.png"), full_page=True)
+    capture_screenshot(
+        page.screenshot, wan_browser_artifacts / f"cached-gateway-statistics-{viewport[0]}.png", full_page=True
+    )
 
 
 @pytest.fixture
@@ -746,7 +771,9 @@ def test_replacement_statistics_browser_controls_preserve_retained_records(
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     statistics_history.read_samples.assert_not_called()
     statistics_history.upsert.assert_not_called()
-    page.screenshot(path=str(wan_browser_artifacts / f"replacement-statistics-{viewport[0]}.png"), full_page=True)
+    capture_screenshot(
+        page.screenshot, wan_browser_artifacts / f"replacement-statistics-{viewport[0]}.png", full_page=True
+    )
 
 
 @pytest.mark.parametrize("path", ["/wan-performance/live/site/site-one", "/wan-performance/live/?site_id=site-one"])
@@ -941,7 +968,7 @@ def test_browser_cached_site_and_retained_window_journey(page: Page, live_browse
     )
     evidence_directory = Path(__file__).resolve().parents[3] / "test-artifacts" / "wan-performance"
     evidence_directory.mkdir(parents=True, exist_ok=True)
-    page.screenshot(path=str(evidence_directory / f"retained-{viewport[0]}.png"), full_page=True)
+    capture_screenshot(page.screenshot, evidence_directory / f"retained-{viewport[0]}.png", full_page=True)
     reads = retained_history.read.call_count
     page.get_by_test_id("wan-live-back-link").click()
     expect(page.get_by_test_id("wan-retained-unavailable")).to_contain_text(
@@ -1049,7 +1076,7 @@ def test_browser_retained_plot_controls_are_local_and_keyboard_accessible(
     retained_history.read.assert_called_once()
     retained_history.read_samples.assert_not_called()
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-    chart.screenshot(path=str(wan_browser_artifacts / f"retained-chart-{viewport[0]}.png"))
+    capture_screenshot(chart.screenshot, wan_browser_artifacts / f"retained-chart-{viewport[0]}.png")
 
 
 @pytest.fixture
@@ -1160,7 +1187,7 @@ def test_browser_retained_visibility_preserves_other_metrics(
     expect(charts.last.get_by_test_id("wan-retained-point")).to_be_visible()
     expect(charts.last.get_by_test_id("wan-retained-point")).to_have_attribute("data-value", "0")
     RetainedVisibilityJourney.export(page, charts.first, wan_browser_artifacts, viewport[0])
-    charts.first.screenshot(path=str(wan_browser_artifacts / f"retained-hidden-chart-{viewport[0]}.png"))
+    capture_screenshot(charts.first.screenshot, wan_browser_artifacts / f"retained-hidden-chart-{viewport[0]}.png")
     charts.first.get_by_test_id("wan-retained-toggle-points").click()
     expect(charts.first.get_by_test_id("wan-retained-point")).to_be_visible()
     assert page.get_by_test_id("wan-retained-records").inner_text() == table
@@ -1332,7 +1359,7 @@ def test_browser_retained_rectangle_is_local_and_accessible(
     RetainedRectangleJourney.unchanged(page, rectangle_history, table, requests)
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     page.evaluate("window.scrollTo(0,0)")
-    page.screenshot(path=str(wan_browser_artifacts / f"retained-rectangle-{viewport[0]}.png"), full_page=True)
+    capture_screenshot(page.screenshot, wan_browser_artifacts / f"retained-rectangle-{viewport[0]}.png", full_page=True)
 
 
 @pytest.mark.parametrize("bounds", [("", "100", "0", "100"), ("80", "20", "0", "100"), ("0", "101", "0", "100")])
@@ -1782,7 +1809,7 @@ def test_browser_sle_local_sorting_and_display_pages(
     impacted.assert_called_once()
     assert requests == []
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-    page.screenshot(path=str(wan_browser_artifacts / f"sle-display-{viewport[0]}.png"), full_page=True)
+    capture_screenshot(page.screenshot, wan_browser_artifacts / f"sle-display-{viewport[0]}.png", full_page=True)
 
 
 @pytest.mark.parametrize("count", [0, 5])
