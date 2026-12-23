@@ -20,7 +20,7 @@ from src.interfaces.campus_clone.planning.routing.network_source import Aggregat
 from src.interfaces.campus_clone.planning.routing.schema import NetworkDependencyResolver, NetworkReferenceNames
 
 LOGGER = logging.getLogger(__name__)
-FIELDS = frozenset({"name", "vlan_id", "subnet", "gateway", "subnet6", "gateway6", "routed_for_networks"})
+FIELDS = frozenset({"name", "vlan_id", "subnet", "gateway", "subnet6", "gateway6", "routed_for_networks", "tenants"})
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -124,7 +124,7 @@ class RoutingInstances:
 
 @dataclass(frozen=True, slots=True, repr=False)
 class NetworkObservation:
-    """Keep only the name, VLAN, address ranges, and explicit routing links for one network."""
+    """Keep the network identity, ranges, tenant matches, and explicit routing links for comparison."""
 
     identifier: str
     name: str

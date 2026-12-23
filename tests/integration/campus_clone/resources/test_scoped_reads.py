@@ -253,7 +253,7 @@ def test_gateway_pair_scope(inherited_lab: cloud.CampusTransport, case: str, cap
     lab.session.mist_post.assert_not_called()
 
 
-@pytest.mark.parametrize("case", ["valid", "missing", "extra", "empty"])
+@pytest.mark.parametrize("case", ["valid", "missing", "extra", "empty", "tenant", "family", "outside"])
 def test_gateway_interface_projection(inherited_lab: cloud.CampusTransport, case: str) -> None:
     """Do not send arbitrary device networks or private details to the client."""
     lab = inherited_lab
@@ -265,6 +265,10 @@ def test_gateway_interface_projection(inherited_lab: cloud.CampusTransport, case
         device["networks"] = [{"name": "users", "subnet": "10.0.0.0/24", "notes": "PRIVATE"}, {"name": "PRIVATE"}]
     if case == "extra":
         settings["notes"] = "PRIVATE"
+    if case in ("tenant", "family", "outside"):
+        address = {"tenant": "10.0.0.77", "family": "2001:db8::1", "outside": "10.0.1.77"}[case]
+        device["networks"][0]["tenants"] = {"tools": {"addresses": [address]}}
+        device["networks"][1]["tenants"] = {"PRIVATE": {"addresses": ["10.1.0.1"]}}
     args = {
         "msp_id": cloud.MSP,
         "org_id": cloud.PROD,
@@ -274,7 +278,9 @@ def test_gateway_interface_projection(inherited_lab: cloud.CampusTransport, case
     }
     result = CampusReads(lab.session, lab.identity).run({"op": "campus", "name": "router_plan", "args": args})
     assert "PRIVATE" not in str(result)
-    if case in ("valid", "empty"):
+    if case == "tenant":
+        assert result["routers"][0]["networks"][0]["tenants"] == {"tools": {"addresses": ["10.0.0.77"]}}
+    elif case in ("valid", "empty"):
         first, second = result["routers"]
         assert first["ip_configs"] == device["ip_configs"] and "ip_configs" not in second
         assert first["networks"] == ([] if case == "empty" else [{"name": "users", "subnet": "10.0.0.0/24"}])

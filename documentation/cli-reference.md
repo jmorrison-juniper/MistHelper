@@ -141,6 +141,9 @@ The preview follows explicit virtual switch references, selected static interfac
 The switch and gateway interfaces can identify networks without `vs_instances`. The worker does not add a virtual switch.
 For two gateways, the worker also checks the network names in each BGP session and routing policy.
 Each referenced network needs an exact source organization record. The worker does not translate unrelated organization networks.
+Gateway profiles include tenants from the selected organization networks, including networks that only BGP or a routing policy names.
+If the device and organization both specify tenants on one network, the maps and address order must agree.
+The worker checks up to 256 address matches per gateway profile. It does not copy tenant maps to switch profiles.
 See [the address example and limits](wiki/Campus-Fabric-Preview.md#address-example).
 
 For additional static switch interfaces, select source switches and enter `1,2,5`.
@@ -186,6 +189,10 @@ Use literal AS numbers and decimal or `number:number` communities. The planner r
 Without a pool, the template comparison shows template IDs only.
 
 To compare device routing, select one or more switches on one topology and exactly two gateways.
+For each static interface network, check the translated tenant hosts and subnets on each gateway separately.
+The same tenant name can have different matches on the two gateways.
+Each match requires a static interface of the same address family and a matching fabric subnet.
+The profile excludes tenants on device networks without a selected static interface.
 Enter `1,5,6,8` and supply the lab pool and protected prefixes.
 The CLI checks explicit router IDs, named LAN sessions, BFD settings, and routing policies on both gateways.
 The report translates each gateway's explicit static `ip_configs` separately.

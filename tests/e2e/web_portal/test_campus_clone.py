@@ -686,6 +686,19 @@ def selected_fields(client: FlaskClient) -> dict[str, object]:
     }
 
 
+def test_lab_tenant_privacy(operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud) -> None:
+    """Reserve the entire lab parent without rendering its private matches."""
+    client, _ = operator_client
+    tenant = {"private-staff": {"addresses": ["172.20.1.94"]}}
+    switch_cloud.networks.append(
+        {"id": staging.NEW, "org_id": staging.LAB, "name": "guest", "subnet": "172.20.1.0/24", "tenants": tenant}
+    )
+    page = client.post(PAGE, data=selected_fields(client))
+    assert page.status_code == 200 and b"172.20.2.9" in page.data
+    assert b"172.20.1.94" not in page.data and b"private-staff" not in page.data
+    switch_cloud.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("case", ["complete", "partial", "changed", "unreported"])
 def test_selected_derived_only(
     operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str
@@ -2021,6 +2034,14 @@ def test_gateway_profile_browser(page: Page, campus_server: str, review_login: s
     page.get_by_test_id("campus-selected-profiles").click()
     review = page.get_by_test_id("campus-switch-review")
     expect(review).to_contain_text("172.20.4.12/26")
+    expect(review).to_contain_text("local-tools")
+    expect(review).to_contain_text("bgp-only-clients")
+    expect(review).to_contain_text("172.20.4.73")
+    expect(review).to_contain_text("172.20.4.89")
+    expect(review).not_to_contain_text("10.3.0.9")
+    expect(review).to_contain_text("172.20.2.101")
+    expect(review).to_contain_text("172.20.2.102")
+    expect(review).not_to_contain_text("10.0.0.101")
     expect(review).to_contain_text("fd00:0:0:1::61")
     expect(review).to_contain_text("fd00:0:0:1::62")
     assert "lab-edge-1" in review.inner_text() and "lab-edge-2" in review.inner_text()

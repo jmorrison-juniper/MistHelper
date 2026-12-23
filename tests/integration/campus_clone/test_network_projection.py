@@ -14,6 +14,40 @@ NETWORK = "22222222-2222-4222-8222-222222222222"
 OTHER = "33333333-3333-4333-8333-333333333333"
 
 
+def test_organization_tenant_snapshot() -> None:
+    """Freeze ordered tenant matches and translate them without allocating a second range."""
+    values = ["10.1.0.8", "10.1.0.64/26"]
+    record = {"id": NETWORK, "org_id": ORG, "name": "users", "subnet": "10.1.0.0/24"}
+    source = {**record, "tenants": {"staff": {"addresses": values}}}
+    snapshot = NetworkSourceProjector(NetworkFields.validate).project(source, ORG)
+    values.reverse()
+    snapshot.configuration()["tenants"]["staff"]["addresses"].clear()
+    translation = AddressTranslation("10.1.0.0/24", "192.0.2.0/24")
+    preview = NetworkPreviewPlanner().preview(
+        snapshot.configuration(), translation.translate_subnet, translation.translate_address
+    )
+    assert preview.network["tenants"] == {"staff": {"addresses": ["192.0.2.8", "192.0.2.64/26"]}}
+    assert snapshot.configuration()["tenants"] == {"staff": {"addresses": ["10.1.0.8", "10.1.0.64/26"]}}
+    assert "staff" not in repr(snapshot) and "10.1.0.8" not in repr(preview)
+
+
+def test_tenant_validator_cannot_reorder_source_matches() -> None:
+    """Refuse a changed validator result without sharing tenant lists with the caller."""
+    values = ["10.1.0.8", "10.1.0.64/26"]
+    record = {"id": NETWORK, "org_id": ORG, "name": "users", "subnet": "10.1.0.0/24"}
+    source = {**record, "tenants": {"staff": {"addresses": values}}}
+
+    def mutate(configuration: object) -> dict[str, object]:
+        """Change the validated copy without changing the source."""
+        assert isinstance(configuration, dict)
+        configuration["tenants"]["staff"]["addresses"].reverse()
+        return configuration
+
+    with pytest.raises(NetworkSourceError, match="configuration") as failure:
+        NetworkSourceProjector(mutate).project(source, ORG)
+    assert failure.value.__context__ is None and values == ["10.1.0.8", "10.1.0.64/26"]
+
+
 def test_projected_network_can_enter_preview_without_source_metadata() -> None:
     """Keep source metadata outside the translated configuration."""
     record = {
@@ -72,6 +106,10 @@ def test_projected_network_can_enter_preview_without_source_metadata() -> None:
     "change",
     [
         {"org_id": OTHER},
+        {"tenants": {"staff": {"addresses": ["10.1.0.8"]}}},
+        {"tenants": {"staff": {"addresses": [False]}}},
+        {"tenants": {"staff": {"addresses": ["10.1.0.8"]}}, "subnet": "10.2.0.0/24"},
+        {"tenants": {"users": {"addresses": ["10.1.0.8"]}}, "subnet": "10.1.0.0/24"},
         {"org_id": None},
         {"id": "invalid"},
         {"created_time": -1},

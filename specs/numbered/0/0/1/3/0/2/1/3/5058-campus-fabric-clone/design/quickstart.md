@@ -273,6 +273,10 @@ Repeat with two unrelated destination names that differ only in case. Do not exp
 5. Repeat with a policy that names `printers`. Verify the comparison without a gateway creation offer.
 6. Give the custom service a TCP rule for `8080,8443` and a UDP rule for `5000-5010`.
 7. Change only the lab UDP ports. Verify the `different` result without exposing the lab ports.
+8. Select two gateways with the same tenant name but different static interface network matches.
+9. Check each profile separately. Reverse the second gateway match list after review. Verify that neither profile reaches Mist.
+10. Supply the tenant on the organization network only. Check both translated profiles.
+11. Add a conflicting explicit device map. Verify that the profile review stops.
 
 ### Check static gateway interfaces
 

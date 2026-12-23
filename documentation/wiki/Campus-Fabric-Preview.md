@@ -109,6 +109,8 @@ The switch network must match a reachable fabric network by name, VLAN, and each
 Selected static switch and gateway interfaces can identify networks even if Mist reports no virtual switches.
 Each selected gateway can also reference a network in a BGP session or a routing policy.
 The worker follows their routing references. A missing organization network stops the comparison.
+Gateway profiles include the translated tenants of these networks. A conflicting device tenant map stops the review.
+The worker protects the entire lab subnet. The report does not show lab tenant names or matches.
 For a switch with both static address families on one VLAN, enter both pools and both sets of protected prefixes.
 Check both translated hosts before confirmation. A change to either host stops the submission.
 An absent interface map does not prove that the switch has no inherited addresses.
@@ -121,6 +123,8 @@ Type `CONFIRM` to create the unattached profiles. No device receives a profile. 
 If a result is unknown, the worker stops. Select **Check profile result** for each full name, including its numbered suffix.
 
 To see device routing, select exactly two gateways in addition to switches on the selected topology.
+Compare the tenant addresses on each static interface network. The two gateway profiles keep separate matches even for the same tenant name.
+The profiles exclude tenants on other device networks. A change to a reviewed match stops the next submission.
 Select **Routing, BGP, and BFD** and **Routing policies** with **Fabric topology**, **Networks**, and the lab pool.
 The report shows explicit LAN sessions and local policies separately for each gateway.
 It also translates static device interfaces when the device and the reachable fabric specify the same network name and subnet.

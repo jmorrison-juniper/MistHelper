@@ -233,6 +233,10 @@ Use the parent network allocation for each tenant address. Do not allocate a sec
 Include the original and translated tenant maps in the existing template checks.
 Resolve local names for comparison only. A name does not prove external service or user identity.
 For T125, validate each custom service rule before the worker releases it. Keep the original strings in the translated comparison.
+For T126, include only the tenants of verified static interface networks in the private router report.
+Use the matching translated fabric parent for each gateway. Build a separate network list for each profile.
+For T127, share the immutable tenant address schema across organization networks, templates, and devices.
+Verify the namespace after network selection. Compare translated device and organization maps before either profile can enter a review.
 Use the existing service fingerprint for the complete match list. Do not change the approval rules.
 Do not infer a new source network from a service match. Do not offer creation without verified lab services.
 
