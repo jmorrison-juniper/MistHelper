@@ -78,6 +78,20 @@ def test_collect_uses_only_supported_peer_filters_and_retains_raw_fields() -> No
     assert samples[0].metrics["mos"].missing_reason is None
 
 
+def test_targeted_lookup_skips_a_row_without_a_complete_path():
+    """Match the selected full path even when another returned row lacks its remote site."""
+    session, admission = MagicMock(), MagicMock()
+    incomplete = deepcopy(SOURCE_ROW)  # Copy the source row before removing a required field.
+    del incomplete["peer_site_id"]  # Model a returned row that cannot form a full path identity.
+    with patch(
+        "src.interfaces.wan_performance.collection.peer_insights.searchOrgPeerPathStats",
+        return_value=response([incomplete, deepcopy(SOURCE_ROW)], total=2),
+    ):
+        samples = PeerQualityStats(session, admission).collect(TARGET)  # Run the bounded local match.
+    assert len(samples) == 1  # Keep only the selected full path.
+    assert samples[0].identity == TARGET  # Preserve the selected identity.
+
+
 def test_collect_filters_multiple_paths_by_complete_identity() -> None:
     """Select the requested local and remote path when one gateway has multiple peers."""
     other_path = deepcopy(SOURCE_ROW)

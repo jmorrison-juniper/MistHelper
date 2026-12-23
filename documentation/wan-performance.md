@@ -418,6 +418,8 @@ The collector follows at most five `search_after` pages, then matches the full p
 The API schema defines scalar peer `loss` in percent and `latency` and `jitter` in milliseconds.
 The schema bounds MOS from zero through five but gives no quality categories or metric timestamp.
 The collector validates these bounds and retains the dimensionless score without inferred history or health labels.
+A VPN peer row without a complete path identity is excluded from records, raw samples, states, and targeted peer lookups.
+The overview states how many rows were excluded. Valid port and peer observations remain. An excluded row is never reported as healthy.
 The collector stores each scalar as a raw poll sample and keeps epoch-second `last_seen` separate.
 It preserves a partial state when the page limit leaves results unseen.
 It rejects duplicate rows for one full path because the response has no sample timestamp to disambiguate them.

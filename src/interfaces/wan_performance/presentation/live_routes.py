@@ -165,6 +165,7 @@ class LivePages:
         retained: RetainedWindow | None = None
         gateway_statistics: GatewayStatistics | None = None
         history_error, instant, partial = None, None, False
+        incomplete_peers = 0  # Count VPN peer rows that the cached page excluded.
         options = TableOptions.from_request()
         window = ObservationWindow.from_request()
         threshold = ObservationStatistics.from_request()
@@ -176,6 +177,7 @@ class LivePages:
                 if snapshot.get("org_id") != service.org_id:
                     raise ValueError("The cached WAN organization does not match the portal.")
                 records = SnapshotRecords.build(snapshot)
+                incomplete_peers = SnapshotRecords.partition_peers(snapshot)[1]  # Count rows excluded from this page.
                 states = SnapshotStates.build(snapshot, records)
                 gateways = SnapshotStates.gateways(records)
                 instant = datetime.fromisoformat(str(snapshot["collected_at_utc"]))
@@ -217,6 +219,7 @@ class LivePages:
             history_error=history_error,
             instant=instant,
             partial=partial,
+            incomplete_peers=incomplete_peers,  # Show how many peer rows were excluded.
             filters=filters or {},
             stale=instant is not None and datetime.now(UTC) - instant > timedelta(minutes=5),
         )

@@ -5,7 +5,8 @@ from datetime import datetime
 
 import pytest
 
-from src.interfaces.wan_performance.collection.snapshot_records import SnapshotRates, SnapshotRecords
+from src.interfaces.wan_performance.collection.snapshot_records import SnapshotRates, SnapshotRecords, SnapshotStates
+from src.interfaces.wan_performance.domain.identity import CircuitIdentity, PeerPathIdentity
 from src.interfaces.wan_performance.integration.record_codec import RecordCodec
 
 
@@ -60,6 +61,50 @@ def test_snapshot_samples_keep_raw_scalars_and_full_identity():
     assert samples[1].identity == SnapshotRecords.build(data)[1].identity
     assert samples[1].raw_fields == {"loss": 0, "latency": None, "jitter": None, "mos": None, "last_seen": None}
     assert samples[1].metrics["loss"].value == 0
+
+
+def incomplete_peer(data):
+    """Return the complete peer row without its remote site, as the live response can omit it."""
+    row = dict(data["peers"][0])  # Copy the complete row so the source snapshot stays valid.
+    del row["peer_site_id"]  # Remove one required path field to model the incomplete row.
+    return row
+
+
+def test_incomplete_peer_row_keeps_port_and_complete_peer_records():
+    """Exclude one incomplete VPN peer row while keeping valid port and peer observations."""
+    data = snapshot()
+    data["peers"].append(incomplete_peer(data))  # Add the incomplete row beside the complete peer.
+
+    records = SnapshotRecords.build(data)  # Build records from the mixed snapshot.
+    states = SnapshotStates.build(data, records)  # Pair each retained row with its record.
+
+    assert len(records) == 2  # Keep the valid port and the complete peer only.
+    assert isinstance(records[0].identity, CircuitIdentity)  # Keep the valid port observation.
+    assert isinstance(records[1].identity, PeerPathIdentity)  # Keep the complete peer observation.
+    assert len(states) == 2  # Attach state only to retained observations.
+    assert SnapshotRecords.partition_peers(data)[1] == 1  # Count the excluded row for the operator notice.
+
+
+def test_incomplete_peer_row_adds_no_raw_sample():
+    """Keep raw poll samples for retained rows only, so an excluded row never becomes a value."""
+    data = snapshot()
+    data["peers"].append(incomplete_peer(data))  # Add the incomplete row beside the complete peer.
+
+    samples = SnapshotRecords.build_samples(data)  # Build raw samples from the mixed snapshot.
+
+    assert len(samples) == 2  # One port sample and one complete peer sample remain.
+
+
+def test_peer_identity_separates_missing_fields_from_a_foreign_organization():
+    """Mark a missing peer path field as incomplete, while a row from another organization stays fatal."""
+    from src.interfaces.wan_performance.domain.identity import IncompleteSourceRowError
+
+    row = dict(snapshot()["peers"][0])  # Start from the complete peer row in the synthetic snapshot.
+    with pytest.raises(IncompleteSourceRowError):  # Classify the missing field as an incomplete row.
+        PeerPathIdentity.from_stats_row({**row, "peer_site_id": None}, "org-one")
+    with pytest.raises(ValueError, match="organization") as foreign:  # Keep a foreign organization fatal.
+        PeerPathIdentity.from_stats_row({**row, "org_id": "org-two"}, "org-one")
+    assert not isinstance(foreign.value, IncompleteSourceRowError)  # Never hide a tenant mismatch as incomplete.
 
 
 def test_quality_sample_survives_when_no_rate_samples_exist():

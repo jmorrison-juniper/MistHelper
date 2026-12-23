@@ -91,6 +91,27 @@ def test_unknown_gateway_returns_not_found(client, live_service):
     assert response.status_code == 404
 
 
+def test_overview_states_excluded_incomplete_peer_rows(client, live_service):
+    """Show the excluded VPN peer count instead of silently dropping the incomplete row."""
+    live_service.store.cached.return_value["peers"].append(  # Add a row without a remote site.
+        {
+            "org_id": "org-one",
+            "site_id": "site-one",
+            "mac": "aabbccddeeff",
+            "port_id": "ge-0/0/0",
+            "peer_mac": "11:22:33:44:55:66",
+            "peer_port_id": "ge-0/0/3",
+            "type": "ipsec",
+        }
+    )
+    response = client.get("/wan-performance/live/")  # Render the cached overview without any live call.
+    text = response.get_data(as_text=True)  # Read the rendered page text for the explicit notice.
+    assert response.status_code == 200
+    assert 'data-testid="wan-live-incomplete-peers"' in text
+    assert "Excluded VPN peer rows without a complete path identity: 1." in text
+    live_service.store.acquire.assert_not_called()
+
+
 @pytest.fixture
 def operator_json(client, live_service):
     """Supply independently authored declarations only to a temporary application-process store."""

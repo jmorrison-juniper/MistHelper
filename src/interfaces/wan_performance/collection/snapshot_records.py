@@ -90,7 +90,8 @@ class SnapshotRecords:
         instant = datetime.fromisoformat(snapshot["collected_at_utc"])
         logger.info("Normalize WAN snapshots into observation-hour records.")
         ports = tuple(cls._port(row, snapshot["org_id"], instant) for row in snapshot["ports"])
-        peers = tuple(cls._peer(row, snapshot["org_id"], instant) for row in snapshot["peers"])
+        complete_peers = cls.partition_peers(snapshot)[0]  # Keep only peers with a complete path identity.
+        peers = tuple(cls._peer(row, snapshot["org_id"], instant) for row in complete_peers)  # Record retained peers.
         insights = cls._insights(snapshot.get("insights", {}), snapshot["org_id"], instant)
         logger.debug("Normalized %d WAN observation records.", len(ports) + len(peers) + len(insights))
         return ports + peers + insights
@@ -107,14 +108,28 @@ class SnapshotRecords:
             PortSnapshotMetrics.sample(row, org_id, instant, instant, snapshot.get("ports_partial", False))
             for row in snapshot["ports"]
         )
+        complete_peers = cls.partition_peers(snapshot)[0]  # Sample only peers with a complete path identity.
         peers = tuple(
             PeerSnapshotMetrics.sample(row, org_id, instant, instant, snapshot.get("peers_partial", False))
-            for row in snapshot["peers"]
+            for row in complete_peers
         )
         insights = SnapshotRates.samples(snapshot.get("insights", {}), org_id, instant)
         samples = ports + peers + insights
         logger.debug("Built %d timestamped raw WAN samples.", len(samples))
         return samples
+
+    @classmethod
+    def partition_peers(cls, snapshot: dict[str, Any]) -> tuple[tuple[dict[str, Any], ...], int]:
+        """Keep VPN peer rows with a complete path identity and count each row that lacks one."""
+        logger.info("Check VPN peer rows for a complete path identity.")  # Log before the identity checks.
+        complete = tuple(  # Keep rows whose full path identity can be formed.
+            row for row in snapshot["peers"] if PeerPathIdentity.try_from_stats_row(row, snapshot["org_id"]) is not None
+        )
+        excluded = len(snapshot["peers"]) - len(complete)  # Count rows that lack a complete path identity.
+        if excluded:  # Warn only when at least one incomplete row was excluded.
+            logger.warning("Excluded %d VPN peer rows without a complete path identity.", excluded)
+        logger.debug("Kept %d VPN peer rows with a complete path identity.", len(complete))  # Report the kept count.
+        return complete, excluded  # Return the kept rows with the excluded count.
 
     @classmethod
     def _insights(cls, insight: dict[str, Any], org_id: str, instant: datetime) -> tuple[HourlyMeasurement, ...]:
@@ -390,7 +405,7 @@ class SnapshotStates:
     ) -> dict[tuple[str, ...], dict[str, str]]:
         """Join validated source rows to their complete observation identities."""
         logger.info("Validate current WAN snapshot state metadata.")
-        rows = snapshot["ports"] + snapshot["peers"]
+        rows = snapshot["ports"] + list(SnapshotRecords.partition_peers(snapshot)[0])  # Pair rows with records.
         states = {}
         for row, record in zip(rows, records[: len(rows)], strict=True):
             values = {"Current link state": cls._boolean(row.get("up"), "Up", "Down")}

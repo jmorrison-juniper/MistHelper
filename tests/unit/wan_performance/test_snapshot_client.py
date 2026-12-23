@@ -20,6 +20,14 @@ def isolated_gateway_insights():
         yield
 
 
+def test_scope_keeps_missing_values_for_record_checks_and_refuses_another_site():
+    """Let rows with missing scope values reach record checks, while a named foreign site stays refused."""
+    target = GatewayIdentity(SiteIdentity("org-one", "site-one"), "aabbccddeeff")  # Select one gateway.
+    SnapshotClient._scope([{"site_id": None, "mac": None}, {"site_id": "site-one", "mac": "aabbccddeeff"}], target)
+    with pytest.raises(ValueError, match="do not match"):  # Refuse a row that names another site.
+        SnapshotClient._scope([{"site_id": "site-two", "mac": "aabbccddeeff"}], target)
+
+
 @pytest.mark.parametrize("status", [400, 401, 403, 429, 500, 503])
 def test_http_errors_stop_collection(status):
     """Do not persist partial success or retry a rejected request."""

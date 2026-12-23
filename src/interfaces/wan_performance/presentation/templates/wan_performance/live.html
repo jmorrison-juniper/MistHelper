@@ -12,6 +12,7 @@
         Unknown values do not mean healthy service.</p>
     {% if instant %}<p>Collected at {{ instant.isoformat() }} UTC.</p>{% endif %}
     {% if partial %}<div role="alert">Partial results. A fixed page cap excluded records or link-event history.</div>{% endif %}
+    {% if incomplete_peers %}<div role="alert" data-testid="wan-live-incomplete-peers">Excluded VPN peer rows without a complete path identity: {{ incomplete_peers }}. Excluded rows are never reported as healthy.</div>{% endif %}
     {% if error %}<div class="alert alert-warning" role="alert" data-testid="wan-live-error">{{ error }}</div>{% endif %}
     <nav aria-label="Cached site navigation" data-testid="wan-cached-sites">
         <form method="get" action="{{ url_for('wan_performance.live.overview') }}">

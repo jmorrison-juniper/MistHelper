@@ -104,11 +104,15 @@ class SnapshotClient(SnapshotSession):
 
     @staticmethod
     def _scope(rows: list[dict[str, object]], target: GatewayIdentity | None) -> None:
-        """Refuse returned rows outside the explicitly selected gateway and site."""
-        if target is not None and any(
-            (row.get("site_id"), row.get("mac")) != (target.site.site_id, target.gateway_id) for row in rows
-        ):
-            raise ValueError("WAN snapshot rows do not match the selected site and gateway.")
+        """Refuse rows that name another site or gateway. Missing scope values go to record checks."""
+        if target is None:  # An unscoped organization call has no gateway to compare.
+            return
+        for row in rows:  # Check each returned row against the selected gateway.
+            site_id, mac = row.get("site_id"), row.get("mac")  # Read the scope fields without assuming they exist.
+            if not IdentityValidator.is_missing(site_id) and site_id != target.site.site_id:  # Refuse another site.
+                raise ValueError("WAN snapshot rows do not match the selected site and gateway.")
+            if not IdentityValidator.is_missing(mac) and mac != target.gateway_id:  # Refuse another gateway.
+                raise ValueError("WAN snapshot rows do not match the selected site and gateway.")
 
 
 class GatewayInsights(SnapshotSession):

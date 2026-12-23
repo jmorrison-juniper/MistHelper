@@ -57,5 +57,6 @@ class PeerQualityStats:
 
     @staticmethod
     def _matching_rows(rows: list[dict[str, Any]], target: PeerPathIdentity) -> list[dict[str, Any]]:
-        """Keep exact local and remote path fields from the supported result set."""
-        return [row for row in rows if PeerPathIdentity.from_stats_row(row, target.gateway.site.org_id) == target]
+        """Keep exact full path matches; a row without a complete path cannot match the target."""
+        org_id = target.gateway.site.org_id  # Scope to the target organization.
+        return [row for row in rows if PeerPathIdentity.try_from_stats_row(row, org_id) == target]  # Keep exact paths.
