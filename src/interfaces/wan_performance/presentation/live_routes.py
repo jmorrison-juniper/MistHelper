@@ -2,6 +2,7 @@
 
 import logging
 import sqlite3
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from arango.exceptions import ArangoError
@@ -135,6 +136,39 @@ class LiveHistory:
         return gateway if gateway.site.org_id == service.org_id else None
 
 
+@dataclass(frozen=True)
+class CachedSnapshotView:
+    """Hold the page facts that one cached snapshot supplies to the live pages."""
+
+    records: tuple[HourlyMeasurement, ...] = ()
+    states: dict[tuple[str, ...], dict[str, str]] = field(default_factory=dict)
+    gateways: tuple[GatewayIdentity, ...] = ()
+    instant: datetime | None = None
+    partial: bool = False
+    incomplete_peers: int = 0
+    mos_out_of_range: int = 0
+    scope: str = "organization"
+
+    @classmethod
+    def read(cls, org_id: str, snapshot: dict[str, object] | None) -> CachedSnapshotView:
+        """Derive page facts from one cached snapshot, refusing a snapshot from another organization."""
+        if snapshot is None:  # Render an empty page when no cached snapshot exists.
+            return cls()
+        if snapshot.get("org_id") != org_id:  # Refuse a cache entry that belongs to another organization.
+            raise ValueError("The cached WAN organization does not match the portal.")
+        records = SnapshotRecords.build(snapshot)
+        return cls(
+            records=records,
+            states=SnapshotStates.build(snapshot, records),
+            gateways=SnapshotStates.gateways(records),
+            instant=datetime.fromisoformat(str(snapshot["collected_at_utc"])),
+            partial=bool(snapshot.get("partial")),
+            incomplete_peers=SnapshotRecords.partition_peers(snapshot)[1],  # Count rows excluded from this page.
+            mos_out_of_range=PeerSnapshotMetrics.out_of_range_count(snapshot),  # Count unknown MOS scores.
+            scope="gateway" if snapshot.get("scope") == "gateway" else "organization",  # Name the snapshot source.
+        )
+
+
 class LivePages:
     """Use server-selected org context and public storage boundaries only."""
 
@@ -169,15 +203,11 @@ class LivePages:
         """Read cached data, validate route membership, and never start a Mist request."""
         records: tuple[HourlyMeasurement, ...] = ()
         summaries: tuple[PeriodSummary, ...] = ()
-        states: dict[tuple[str, ...], dict[str, str]] = {}
-        gateways: tuple[GatewayIdentity, ...] = ()
+        cached = CachedSnapshotView()  # Empty page facts until one cached snapshot is read.
         retained: RetainedWindow | None = None
         gateway_statistics: GatewayStatistics | None = None
         port_details: PortDetails | None = None  # Cached port configuration and VPN path counts for the gateway page.
-        history_error, instant, partial = None, None, False
-        incomplete_peers = 0  # Count VPN peer rows that the cached page excluded.
-        mos_out_of_range = 0  # Count VPN peer MOS scores that the cached page marks unknown.
-        snapshot_scope = "organization"  # Name the source of the displayed snapshot.
+        history_error: str | None = None
         options = TableOptions.from_request()
         window = ObservationWindow.from_request()
         threshold = ObservationStatistics.from_request()
@@ -186,19 +216,8 @@ class LivePages:
             service = cls.service()
             selected_gateway = cls._selected_gateway(service, filters)  # Name the gateway only for a complete identity.
             snapshot = service.store.cached(service.org_id, selected_gateway)  # Prefer that gateway's current snapshot.
-            if snapshot is not None and snapshot.get("scope") == "gateway":  # Label the selected gateway entry.
-                snapshot_scope = "gateway"
-            if snapshot is not None:
-                if snapshot.get("org_id") != service.org_id:
-                    raise ValueError("The cached WAN organization does not match the portal.")
-                records = SnapshotRecords.build(snapshot)
-                incomplete_peers = SnapshotRecords.partition_peers(snapshot)[1]  # Count rows excluded from this page.
-                mos_out_of_range = PeerSnapshotMetrics.out_of_range_count(snapshot)  # Count unknown scores.
-                states = SnapshotStates.build(snapshot, records)
-                gateways = SnapshotStates.gateways(records)
-                instant = datetime.fromisoformat(str(snapshot["collected_at_utc"]))
-                partial = bool(snapshot.get("partial"))
-            records = cls.select(records, kind, filters)
+            cached = CachedSnapshotView.read(service.org_id, snapshot)  # Read page facts from the selected snapshot.
+            records = cls.select(cached.records, kind, filters)
             if filters and not records:
                 abort(404, description="The requested WAN identity is absent from the cached organization.")
             gateway_filters = filters if kind == "gateway" else None  # Limit gateway-only details to the gateway page.
@@ -228,19 +247,19 @@ class LivePages:
             observation_threshold=threshold,
             ranking=ObservationRanking.build(records, retained, ranking_options, current_app.config.get("ORG_ID")),
             summaries=summaries,
-            states=states,
-            gateways=gateways,
+            states=cached.states,
+            gateways=cached.gateways,
             gateway_statistics=gateway_statistics,
             port_details=port_details,
             error=error,
             history_error=history_error,
-            instant=instant,
-            partial=partial,
-            incomplete_peers=incomplete_peers,  # Show how many peer rows were excluded.
-            mos_out_of_range=mos_out_of_range,  # Show how many MOS scores are unknown.
-            snapshot_scope=snapshot_scope,  # Tell the operator which snapshot the page shows.
+            instant=cached.instant,
+            partial=cached.partial,
+            incomplete_peers=cached.incomplete_peers,  # Show how many peer rows were excluded.
+            mos_out_of_range=cached.mos_out_of_range,  # Show how many MOS scores are unknown.
+            snapshot_scope=cached.scope,  # Tell the operator which snapshot the page shows.
             filters=filters or {},
-            stale=instant is not None and datetime.now(UTC) - instant > timedelta(minutes=5),
+            stale=cached.instant is not None and datetime.now(UTC) - cached.instant > timedelta(minutes=5),
         )
 
     @staticmethod
