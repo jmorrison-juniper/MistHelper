@@ -545,8 +545,8 @@ Verified source behavior:
 - Capacity and units: the source converts Mbps speed and bits-per-second rates to a percentage, uses the larger of receive and transmit, and caps the result at 100 (`run_dashboard.py:393-406`). A speed of zero or less returns `0.0` (`run_dashboard.py:393-394`).
 - Region: the source assigns the first site group (`run_dashboard.py:135-139`, `445-449`, `889-893`, `1070-1075`) and labels a missing group `Unassigned`. Summaries join the current site map and label a missing region `Unknown` (`data_provider.py:59`, `751`, `927`). The utilization record stores no region, so a later region change applies to stored history.
 - Role: the source sets `primary` when `"0"` appears in the port identifier and `secondary` otherwise (`run_dashboard.py:774`). It stores no role effective time. Summaries count the current run's circuits.
-- History span: the Redis history TTL is 31 days (`src/cache/redis_cache.py:89`). History reads default to that span (`redis_cache.py:757`). The docs claim 13 months (`docs/operations.md:201`, `233`).
-- Backfill: the source uses the word "backfill" only for never-collected sites in the SLE refresh (`src/cache/background_refresh.py:835-841`). This pass found no historical backfill.
+- History span: the Redis history TTL is 31 days (MistWANPerformance `cache/redis_cache.py:89`, under its `src` directory). History reads default to that span (`cache/redis_cache.py:757`). The docs claim 13 months (`docs/operations.md:201`, `233`).
+- Backfill: the source uses the word "backfill" only for never-collected sites in the SLE refresh (MistWANPerformance `cache/background_refresh.py:835-841`, under its `src` directory). This pass found no historical backfill.
 - One-hour sample: MistCircuitStats uses a 10-minute, or 600-second, sample for its one-hour view (`docs/guide.md:821`, `854`, `tests/test_time_windows.py:28`). Its specification records a 14-day API retention limit for one-hour data (`specs/001-wan-insights-metrics/spec.md:129`). This pass found no 300-second one-hour sample.
 - Peer-quality sampling: the source reads `loss_samples`, `jitter_samples`, and `latency_samples`, with single-value fallbacks. Its own comment says the field names depend on the API response (`quality_collector.py`, `_create_quality_record_from_wan_interface`). The fallbacks use `or`, which turns a measured zero into a missing value.
 - Server labels: some server strings carry a UTC label (`src/dashboard/app.py:1572`, `2691`). The browser-time report is not verified in this pass.
@@ -646,6 +646,22 @@ The coordinator asked for MistCircuitStats evidence first. Read-only clones were
 - Cumulative duration: the count of observed hours at or above the threshold, with each hour counted once. It is not an elapsed-time estimate.
 - Configurable thresholds: an integer from 0 through 100 (`live.html` range input, `windows.py` validation, default 80). The threshold applies to percentage metrics only.
 - Evidence: `test_calendar_summaries.py` and `test_threshold_boundary.py`.
+
+## Source-only inventory counts and worker surface (2026-12-23)
+
+The coordinator reported these values from a same-session browser capture of the source page. This worktree did not reproduce that capture, so the values are reported observations, not verified results. The pinned MistCircuitStats-Redis clone at `0652fa79a81f6a52f5d19cee07eeee769579d7a0` shows how each value is computed. No code or asset was copied. MistCircuitStats-Redis stays outside migration scope unless the user authorizes it.
+
+| Metric | Source behavior | Destination status | Decision |
+|---|---|---|---|
+| Sites (48) | `redis_cache.py` lines 790-792 count the cached list from `get_sites()`. Line 807 publishes the count as `sites_count`. The page displays it at `templates/index.html` line 1165. | The destination caches the authorized organization site list (`src/interfaces/portals/wan_dashboard/services/__init__.py` line 456). No site total appears in the WAN Performance views searched. | Not copied as a Mist inventory total. The source value counts cached sites, not the complete organization inventory. Owner decision if a total is required. |
+| VPN peers (58) | `redis_cache.py` lines 755-767 sum the peer rows in every cached VPN entry. Line 808 publishes the sum as `vpn_peers_count`. The total depends on which gateways are cached. | Per-gateway and per-port VPN path counts exist (`src/interfaces/wan_performance/presentation/inspection/table.py` lines 340-418). No organization-wide VPN total was found. | Not copied as a total. It is a cache-row total, not an organization total. Owner decision if a total is required. |
+| Profiles (9) and templates (8) | `redis_cache.py` lines 796-797 list `mist:profiles:*` and `mist:templates:*` keys. Lines 810-811 publish their lengths. The counts are key counts, which can differ from the number of Mist objects. | None found in the WAN Performance source tree. | Not copied. Outside migration scope. |
+| Insights (169) | `redis_cache.py` line 795 lists `mist:insights:*` keys. Line 809 publishes their count. The key format is `mist:insights:{gateway_id}:{port_id}` (`.github/copilot-instructions.md` line 52), so the count is a count of gateway-port keys, not of individual insight records. | None found in the WAN Performance source tree. | Not copied. Outside migration scope. |
+| Worker status Running | `redis_cache.py` line 660 reads `mist:metadata:worker_status`. `templates/index.html` lines 1110-1111 show the capitalized stored status, with `idle` as the default. | The WAN worker reports a disabled reason only when settings disable it (`src/interfaces/portals/wan_dashboard/services/worker.py` line 305). The coordinator observed a live refresh fail with `http_unknown` at sites with zero completed pages, which the coordinator traced to the container DNS path. | Blocked by the DNS blocker. The destination must not present the source worker status as its own state. |
+| Stale snapshot | Not a source metric. | The coordinator observed a stale-snapshot label after the failed refresh. | Keep the label visible. No new behavior is claimed. |
+| Synthetic card | Owned by PR #5405. | Not edited in this PR. | Outside this PR's files. |
+
+Limit: the counts above are reported observations, and this worktree did not verify them live. In the views searched, the destination does not publish the sites, VPN peer, profile, template, or insight counts as Mist totals.
 
 ## Required assertion matrix
 
