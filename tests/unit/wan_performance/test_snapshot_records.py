@@ -7,6 +7,7 @@ import pytest
 
 from src.interfaces.wan_performance.collection.snapshot_records import SnapshotRates, SnapshotRecords, SnapshotStates
 from src.interfaces.wan_performance.domain.identity import CircuitIdentity, IdentityValidator, PeerPathIdentity
+from src.interfaces.wan_performance.domain.measurement import SampleMeasurement
 from src.interfaces.wan_performance.integration.record_codec import RecordCodec
 
 
@@ -147,7 +148,7 @@ def test_rate_samples_reject_conflicting_duplicate_values():
     collected_at = datetime.fromisoformat("2024-01-01T12:34:00+00:00")  # Separate collection time from source time.
 
     with pytest.raises(  # Reject silently overwritten data before storage.
-        ValueError, match="two values for one metric and timestamp"
+        SampleMeasurement.ConflictError, match="two values for one metric and timestamp"
     ) as error:
         SnapshotRates.samples(insight, "org-one", collected_at)  # Build before storage.
 

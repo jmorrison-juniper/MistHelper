@@ -151,7 +151,7 @@ The Radon gate initially reported `ArangoHistory.upsert` at CC 11. Moving stored
 | A live API response gives two values for one metric and timestamp. | `_rate_samples` rejects that response. | Decision D-3 keeps the rule. Identical duplicates still pass (test N5). |
 | A driver returns a value other than True from the commit. | A write fails after a successful commit. | The pin RC-28 and the upstream source RC-63 fix the return type. Test N1 covers the False case. |
 | Mocked Arango tests return a non-True commit. | Three existing tests fail. | Task T009 sets the commit mock to return True in those tests. |
-| The portal shows generic text for a conflict. | The operator cannot tell the cause from the page. | Unresolved item U-1 in `analysis.md`. Open a follow-up issue. |
+| The portal shows generic text for a conflict. | The operator cannot tell the cause from the page. | Item U-1 in `analysis.md` was resolved by issue #5593. |
 | The unfinished #4200 feature reaches `main`. | Users see incomplete WAN pages. | The owner approved PR #4208 only after all required checks pass. Keep publication blocked while pip-audit fails. |
 | Structure debt grows. | Review effort rises. | Complexity Tracking names each touched violation with a remediation action. |
 

@@ -16,7 +16,7 @@
 - Q: What happens when a changed source value reaches an existing sample key? A: The whole write stops. Prior rows stay unchanged. The error names the source time. Decisions D-2 and D-6.
 - Q: What happens when one API response gives two values for one metric and timestamp? A: The sample builder rejects the response before any write. Identical duplicates collapse to one sample. Decision D-3.
 - Q: Does the Arango writer report success before its commit is confirmed? A: No. A commit result other than True raises an error. Decision D-4.
-- Q: Does the portal show the conflict text to the operator? A: Not in this change. The generic 503 text stays. A follow-up issue adds the conflict text. Decision D-6.
+- Q: Does the portal show the conflict text to the operator? A: Not in this change. Issue #5593 adds the conflict text. Decision D-6.
 - Q: Does this work need a live ArangoDB or a live Mist call? A: No. Tests use real SQLite under `tmp_path` and mocks. Decision D-7.
 
 ## User Scenarios & Testing *(mandatory)*
@@ -152,7 +152,7 @@ Caution: a force push moves the candidate branch head. Confirm the head SHA agai
 
 ## Out of Scope
 
-- The operator-visible conflict text in the portal. Decision D-6 defers it.
+- The operator-visible conflict text in the portal. Decision D-6 defers it to issue #5593.
 - A live ArangoDB test or a live Mist test. Decision D-7 excludes both.
 - Changes to hourly summary calculations or to summary weighting.
 - Remediation of existing structure debt. `plan.md` records each debt item.

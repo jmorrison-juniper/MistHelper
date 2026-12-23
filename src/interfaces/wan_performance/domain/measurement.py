@@ -168,6 +168,9 @@ class SampleMeasurementValidator:
 class SampleMeasurement:
     """Keep one source observation with its full identity and exact UTC time."""
 
+    class ConflictError(ValueError):
+        """Report two different source values for one sample key without exposing identity or metric values."""
+
     identity: MeasurementIdentity
     sampled_at_utc: datetime
     collected_at_utc: datetime

@@ -257,7 +257,7 @@ class SnapshotRates:
                 metrics = grouped.setdefault(timestamp, {})  # Reuse one metric map for each source time.
                 previous = metrics.get(metric_name)  # Detect a repeated metric at the same source time.
                 if previous is not None and previous != measurement:  # Reject conflicting source values.
-                    raise ValueError(  # Name the source time without exposing identity or metric values.
+                    raise SampleMeasurement.ConflictError(  # Name the source time without identity or values.
                         f"WAN API response gives two values for one metric and timestamp at "
                         f"{timestamp.isoformat()}."
                     )

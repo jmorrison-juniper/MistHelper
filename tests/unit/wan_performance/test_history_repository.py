@@ -698,7 +698,9 @@ def test_sqlite_rejects_changed_api_sample_without_replacing_prior_rows(history)
     )
     history.upsert((original_hour,), (first,))
 
-    with pytest.raises(ValueError, match="conflicts with stored source data"):
+    with pytest.raises(  # Reject changed source data under the stored sample key.
+        SampleMeasurement.ConflictError, match="conflicts with stored source data"
+    ):
         history.upsert((updated_hour,), (changed,))
 
     start = record.hour_start_utc
@@ -714,10 +716,24 @@ def test_changed_sample_error_names_source_time(history):
     changed = replace(first, raw_fields={"loss": 1.0})  # Change source data without changing the sample key.
     history.upsert((), (first,))  # Persist the original API observation before the conflict.
 
-    with pytest.raises(ValueError) as error:  # Require changed source data to stop the write.
+    with pytest.raises(SampleMeasurement.ConflictError) as error:  # Require changed source data to stop the write.
         history.upsert((), (changed,))  # Submit the same key with a changed source payload.
 
     assert first.sampled_at_utc.isoformat() in str(error.value)  # Expose the timestamp without identity data.
+
+
+def test_sqlite_rejects_two_different_copies_in_one_batch_before_any_table_write(history):
+    """Reject two different copies of one sample key in one batch before the store creates any table."""
+    first = live_sample(live_record())  # Use one deterministic poll sample as the first batch copy.
+    changed = replace(first, raw_fields={"loss": 1.0})  # Change source data at the same sample key.
+
+    with pytest.raises(  # Require the batch to stop before any write.
+        SampleMeasurement.ConflictError, match="conflicts with stored source data"
+    ):
+        history.upsert((), (first, changed))  # Submit both copies in one batch.
+
+    with closing(sqlite3.connect(history.path)) as connection:  # Inspect the file without writing to it.
+        assert connection.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()[0] == 0  # Create no table.
 
 
 def test_half_open_query_and_identity_isolation(history):
@@ -926,7 +942,9 @@ def test_arango_api_sample_replay_is_idempotent_and_rejects_changes():
 
     history.upsert((), (first,))  # Store the first API sample.
     history.upsert((), (replay,))  # Accept the unchanged sample at a later collection time.
-    with pytest.raises(ValueError, match="conflicts with stored source data"):  # Reject a changed source payload.
+    with pytest.raises(  # Reject a changed source payload.
+        SampleMeasurement.ConflictError, match="conflicts with stored source data"
+    ):
         history.upsert((), (changed,))  # Submit the changed source data at the existing natural key.
 
     assert samples.insert.call_count == 1  # Keep the original sample as the only inserted document.

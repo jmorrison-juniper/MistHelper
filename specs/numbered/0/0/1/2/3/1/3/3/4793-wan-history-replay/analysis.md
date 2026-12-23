@@ -72,7 +72,7 @@ Each requirement maps to at least one task and at least one test or gate row.
 
 ## Unresolved Items
 
-- U-1: The operator-visible conflict text is deferred. A new exception class in `record_codec.py` would make a sixth child in a module that already holds five. A follow-up issue must add the text.
+- U-1: The operator-visible conflict text was deferred to issue #5593, which adds the text. The typed error nests in `SampleMeasurement`, so no module gains a top-level name.
 - U-2: Live ArangoDB persistence is unverified. This work uses mocks and real SQLite only.
 - U-3: The claim that the live API repeats a retained timestamp is unverified. This work makes no Mist request. The local OpenAPI copy has no located `points` schema.
 - U-4: The rebase result of PR #4208 is unknown. The current merge state is `CONFLICTING`.

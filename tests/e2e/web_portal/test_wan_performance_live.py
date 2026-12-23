@@ -2009,6 +2009,76 @@ def test_operator_refresh_failure_is_explicit(client, live_service):
     assert "cooldown" in response.get_data(as_text=True)
 
 
+def test_operator_sample_conflict_stops_refresh_without_publication(client, live_service, tmp_path):
+    """Name a batch sample conflict, publish no snapshot, and keep source values out of the page."""
+    import sqlite3
+    from contextlib import closing
+    from datetime import UTC, datetime
+
+    from src.interfaces.wan_performance.integration.sqlite_history import SQLiteHistory
+
+    path = tmp_path / "application.db"  # Use an isolated application database for the refused write.
+    sqlite3.connect(path).close()  # Create the existing file that the history writer expects.
+    live_service.history = SQLiteHistory(path)  # Route the real history writer to the isolated file.
+    port = {"org_id": "org-one", "site_id": "site-conflict", "mac": "aabbccddeeff", "port_id": "ge-0/0/9"}
+    conflicting = {
+        "org_id": "org-one",
+        "provenance": "live",
+        "collected_at_utc": datetime.now(UTC).isoformat(),
+        "ports": [{**port, "rx_bps": 987654}, {**port, "rx_bps": 123456}],  # Two copies of one port sample.
+        "peers": [],
+        "insights": {"samples": []},
+    }
+    page = client.get("/wan-performance/live/").get_data(as_text=True)
+    token = re.findall(r'name="csrf_token" value="([^"]+)"', page)[0]
+    with patch(
+        "src.interfaces.wan_performance.collection.live_service.SnapshotClient.collect", return_value=conflicting
+    ):
+        response = client.post("/wan-performance/live/refresh", data={"csrf_token": token})
+
+    text = response.get_data(as_text=True)
+    assert response.status_code == 503
+    assert "A sample conflict stopped the WAN refresh." in text
+    assert "The portal did not publish the new snapshot." in text
+    assert "Do not treat the previous snapshot as current." in text
+    assert "WAN refresh failed" not in text
+    for private_value in ("site-conflict", "ge-0/0/9", "987654", "123456"):  # Never echo source values or identifiers.
+        assert private_value not in text
+    live_service.store.publish.assert_not_called()
+    with closing(sqlite3.connect(path)) as connection:  # Inspect the file after the refused batch.
+        assert connection.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()[0] == 0
+
+
+def test_unrelated_value_error_keeps_the_generic_refresh_message(client, live_service):
+    """Keep the generic refresh message for a value error that is not a sample conflict."""
+    live_service.store.acquire.side_effect = ValueError("unrelated validation failure")
+    page = client.get("/wan-performance/live/").get_data(as_text=True)
+    token = re.findall(r'name="csrf_token" value="([^"]+)"', page)[0]
+    response = client.post("/wan-performance/live/refresh", data={"csrf_token": token})
+    text = response.get_data(as_text=True)
+    assert response.status_code == 503
+    assert "WAN refresh failed" in text
+    assert "sample conflict" not in text
+
+
+def test_port_history_sample_conflict_keeps_source_text_out_of_the_message(client, live_service):
+    """Name a port sample conflict without echoing its source text or implying a new snapshot."""
+    from src.interfaces.wan_performance.domain.measurement import SampleMeasurement
+
+    page = client.get("/wan-performance/live/port/site-one/ge-0/0/0?gateway_id=aabbccddeeff").get_data(as_text=True)
+    token = re.findall(r'name="csrf_token" value="([^"]+)"', page)[0]
+    fields = {"csrf_token": token, "gateway_id": "aabbccddeeff", "site_id": "site-one", "port_name": "ge-0/0/0"}
+    conflict = SampleMeasurement.ConflictError("WAN API response gives two values for private-marker-4471 at 2024")
+    with patch.object(live_service, "refresh_port", side_effect=conflict):
+        response = client.post("/wan-performance/live/refresh-port", data=fields)
+    text = response.get_data(as_text=True)
+    assert response.status_code == 503
+    assert "A sample conflict stopped the port history refresh." in text
+    assert "The portal did not save any new port history." in text
+    assert "private-marker-4471" not in text
+    assert "Port history refresh failed" not in text
+
+
 @pytest.fixture
 def live_browser_url(client, live_service) -> Iterator[str]:
     """Serve mocked live journeys within the existing test portal process."""

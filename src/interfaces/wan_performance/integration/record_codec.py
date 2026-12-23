@@ -425,7 +425,7 @@ class SampleReplayPolicy:
         if (  # Reject changes under an immutable source key.
             cls._source_payload(previous) != cls._source_payload(current)
         ):
-            raise ValueError(  # Include source time while keeping identity and metric values private.
+            raise SampleMeasurement.ConflictError(  # Name the source time without identity or values.
                 f"WAN sample replay conflicts with stored source data for the "
                 f"same natural key at {current.sampled_at_utc.isoformat()}."
             )

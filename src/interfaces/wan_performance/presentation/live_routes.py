@@ -21,7 +21,7 @@ from src.interfaces.wan_performance.domain.identity import (
     PeerPathIdentity,
     SiteIdentity,
 )
-from src.interfaces.wan_performance.domain.measurement import HourlyMeasurement, MeasurementIdentity
+from src.interfaces.wan_performance.domain.measurement import HourlyMeasurement, MeasurementIdentity, SampleMeasurement
 from src.interfaces.wan_performance.domain.summary import CalendarSummaries, PeriodSummary
 from src.interfaces.wan_performance.integration.history_repository import HistoryRepository, HistorySelection
 from src.interfaces.wan_performance.integration.refresh_store import RefreshStore
@@ -318,6 +318,19 @@ def refresh() -> tuple[str | Response, int] | Response:
         service = LivePages.service()
         target = LivePages.refresh_target(service.org_id)
         service.refresh(target)
+    except SampleMeasurement.ConflictError:  # Report the sample conflict without its source values.
+        logger.exception("The operator WAN refresh stopped at a sample conflict.")  # Keep the full error context.
+        return (  # Keep the previous cache and return the explicit conflict message.
+            LivePages.render(
+                "overview",
+                error=(  # Say the new snapshot is unpublished and the previous snapshot is not current.
+                    "Caution: A sample conflict stopped the WAN refresh. Two versions of one sample have different "
+                    "source data. The portal did not publish the new snapshot. Do not treat the previous snapshot "
+                    "as current."
+                ),
+            ),
+            503,
+        )
     except STORE_ERRORS:
         logger.exception("The operator WAN refresh failed.")
         return (
@@ -343,6 +356,18 @@ def refresh_port() -> tuple[str | Response, int] | Response:
             raise ValueError("Port history refresh requires a site and gateway.")
         target = CircuitIdentity(gateway_target, request.form.get("port_name", ""))
         service.refresh_port(target)
+    except SampleMeasurement.ConflictError:  # Report the sample conflict without its source values.
+        logger.exception("The operator port refresh stopped at a sample conflict.")  # Keep the full error context.
+        return (  # Keep the previous history and return the explicit conflict message.
+            LivePages.render(
+                "overview",
+                error=(  # Say that no new port history was saved.
+                    "Caution: A sample conflict stopped the port history refresh. Two versions of one sample have "
+                    "different source data. The portal did not save any new port history."
+                ),
+            ),
+            503,
+        )
     except STORE_ERRORS:
         logger.exception("The operator port history refresh failed.")
         return (
