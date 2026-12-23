@@ -68,6 +68,8 @@ Independent test: approved quality results and SLE impacts preserve identity and
 ## Phase 6 - US4: Windows, history, and audiences
 
 - [ ] T027 [US4] Define region/site/circuit weighting, canonical hours, UTC boundaries, short windows, and daily/weekly/monthly coverage in design/contracts/parity.md.
+  - Evidence recorded in `design/contracts/parity.md` under "Window, weighting, and coverage contract (T027)". Destination defaults: UTC hour buckets, half-open short windows, strictly-above thresholds, complete six-sample hours, no weighted aggregates, and no 13-month claim.
+  - Still open: the source weighting contract, source rollup semantics, source threshold equivalence, source one-hour resolution, the source p95 methods, and source bucket-label semantics. These need source-equivalence evidence or an approved product contract. No live Mist read is permitted under #5460.
 - [ ] T028 [US4] Test 3h/12h/24h and calendar rollups in tests/unit/wan_performance/test_calendar_summaries.py before repairing src/interfaces/wan_performance/domain/calendar.py and src/interfaces/wan_performance/domain/summary.py after E3 and interval E7 pass.
 - [ ] T029 [US4] Verify 13-month reads, source backfill, storage capacity, retention, and incomplete-history rules in design/contracts/parity.md.
 - [ ] T030 [US4] Test both stores in tests/unit/wan_performance/test_history_repository.py before updating src/interfaces/wan_performance/integration/sqlite_history.py and src/interfaces/wan_performance/integration/arango_history.py after retention E7 passes.

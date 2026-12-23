@@ -513,6 +513,24 @@ No verified refresh-policy failure requires a production-code repair.
 The tests above prove bounded ownership, retry, and failure behavior with mocks.
 They do not use a production Redis store or a live Mist session.
 
+## Window, weighting, and coverage contract (T027)
+
+Source evidence is the source research reported to the coordinator at MistWANPerformance `2d1c2199fa1e31c129ef1e051c5389349a207785`, MistCircuitStats-Redis `0652fa79a81f6a52f5d19cee07eeee769579d7a0`, and MistCircuitStats `24f57f653953e2e3984d617909ad5d224f5a64e2`. Source behavior was not re-read in this worktree. No live Mist read or simulated data supports this section.
+
+| Topic | Destination contract | Source status | Evidence |
+|---|---|---|---|
+| Canonical hour | UTC hour bucket start (`hour_start_utc`) | Source assigns the hour at processing time (reported) | `snapshot_records.py` `_port` and `_peer` |
+| Short windows | 6h, 12h, 24h, and 7d half-open UTC views that end before the current UTC hour, reading at most 168 hourly projections | Source docs name 3h, 12h, and 24h; the live UI offers 6h, 12h, 24h, and 168h; the 3h aggregator has no caller (reported) | Lines 203 and 204 above |
+| Threshold | Strictly above: `value > threshold`. Equality does not exceed. | Source code uses `>=`; source docs say "above" (reported) | `domain/summary.py` `_count`; `presentation/inspection/windows.py` `_runs`; `live.html` |
+| Congestion duration | Six complete 10-minute samples per hour. Minutes equal the count times 10. Otherwise unknown. | Source one-hour resolution is 300 seconds or 600 seconds (reported conflict) | `collection/snapshot_client.py` `_congestion_metric` |
+| Missing values | Unknown remains unknown. No 100 placeholder. Missing hours break a run. | Source reports availability 100 for no data (reported) | Lines 319 and 525 above; `live.html` |
+| Weighting | No region, site, or circuit weighted aggregate is published | Source uses record-weighted means, a maximum per circuit, and an equal-weight fleet mean (reported) | Lines 168 and 209 above |
+| Daily, weekly, and monthly coverage | Complete-hour counts. Missing hours stay uncovered. | Source rollups have no coverage field, and some weight unequal days equally (reported) | `domain/summary.py` `ThresholdObservations` and `CongestionDurations` |
+| History span | No 13-month claim. Retention remains unverified. | Source Redis TTL is 31 days, which conflicts with a 13-month claim (reported) | Line 169 above |
+| Labels | UTC labels for retained windows and plots | Source browser times show local time without a zone label (reported) | Lines 55, 196, and 203 above |
+
+Open evidence gaps keep T027 open: the source weighting contract, source rollup semantics, source threshold equivalence (`>=` against "above"), source one-hour resolution (300 seconds against 600 seconds), the three source p95 methods, and source bucket-label semantics. Each gap needs source-equivalence evidence or an approved product contract. The destination defaults above need no user decision.
+
 ## Required assertion matrix
 
 | Scenario | Required assertion | Evidence destination |
