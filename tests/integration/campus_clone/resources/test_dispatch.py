@@ -64,6 +64,10 @@ if sys.argv[2:] == ["profiles"]:
     cloud.expected_switch["vrf_instances"]["users"]["evpn_auto_loopback_subnet6"] = "fd00:0:0:1::/64"
     cloud.detail["dns_servers"] = ["10.0.0.53"]
     cloud.expected_switch["dns_servers"] = ["172.20.1.53"]
+    term = {"name": "fabric-in", "actions": {"local_preference": 180, "accept": True}}
+    for document, prefix in ((cloud.detail, "10.0.0.64/26"), (cloud.expected_switch, "172.20.1.64/26")):
+        match = {"protocol": ["evpn"], "prefix": [prefix]}
+        document["routing_policies"] = {"edge": {"terms": [{**term, "matching": match}]}}
     cloud.gateway["vrf_instances"] = {"lab-routing": {"networks": ["users"]}}
     relay = {"type": "relay", "type6": "none", "servers": ["10.0.0.67"]}
     cloud.gateway["dhcpd_config"] = {"enabled": True, "users": relay}
@@ -478,6 +482,7 @@ def test_cli_selected_review(
     assert output.count("Prefix: 2001:db8:1::/64 -> fd00:0:0:1::/64") == 2
     assert '"evpn_auto_loopback_subnet6": "fd00:0:0:1::/64"' in output
     assert "172.20.1.53" in output and "10.0.0.53" not in output
+    assert "fabric-in" in output and "172.20.1.64/26" in output and "10.0.0.64/26" not in output
     assert "Lab interface, route, VRF, DNS, NTP, and DHCP relay prefixes checked: 1." in output
     assert "PRIVATE-SITE" not in output and "192.0.2.123" not in output
     assert "private-lab-core" not in output and "Lab organization EVPN prefixes checked:" in output

@@ -113,6 +113,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T096 [US3] Translate gateway DHCP relay hosts and protect lab relay hosts. Verify the order, modes, dependencies, and independent read. (#5552)
 - [X] T097 [US1] Verify a single derived source template without a direct assignment. Bind the origin to selection, review, and creation. (#5555)
 - [X] T098 [US2] Offer a separate switch review after a complete comparison of both templates and application policies. Keep the dependent gateway blocked. (#5560)
+- [X] T100 [US3] Preserve named EVPN switch terms and BGP path attributes in the routing policy schema. Verify both interfaces, drift, and the exact template request. (#5568)
 - [X] T029 [US3] Report supported reference-design deviations without changing the source design in `src/interfaces/campus_clone/planning/`. Compare the explicit local AS, group hold time, and BFD multiplier for two IPv4 eBGP groups. Report absent evidence separately.
 
 ## Phase 6: User Story 4 - Inspect progress and results

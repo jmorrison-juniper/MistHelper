@@ -357,6 +357,10 @@ For T098, offer a separate switch review when both templates and application pol
 Require both device types and a standalone gateway. Keep both original templates in the signed comparison.
 Use the same prefix map and the existing single switch command. State the gateway restriction before confirmation.
 Never reduce an existing paired approval or create a gateway from a service comparison.
+For T100, select the routing term schema by template family before discovery and translation.
+Preserve switch term names and EVPN matches. Retain gateway network matches and continuation flags only on gateways.
+Translate prefixes with the original address map. Preserve literal BGP attributes and reject unresolved variables.
+Test the complete request, changes before confirmation, and the independent destination response.
 Refuse missing or unsupported options. Treat changes after submission as an unknown outcome.
 
 1. Verify SDK signatures, authentication, resource schemas, dependency closure, destination mutation semantics, and available atomic create protection.

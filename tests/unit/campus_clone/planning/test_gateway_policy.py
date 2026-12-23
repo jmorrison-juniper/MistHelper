@@ -11,6 +11,54 @@ from src.interfaces.campus_clone.planning.routing.gateway.policy import GatewayP
 class TestGatewayPolicyPreview:
     """Verify policy translation and safe rejection of unsupported settings."""
 
+    def test_literal_bgp_attributes(self) -> None:
+        """Preserve repeated AS numbers and both standard community representations."""
+        match = {"as_path": [64512, 64512, 4294967294], "community": ["3900062", "64512:80"]}
+        actions = {"local_preference": 180, "prepend_as_path": ["64512 64512"], "community": ["64512:90"]}
+        policy = {"terms": [{"matching": match, "actions": actions}]}
+        result = GatewayPolicyPlanner.preview(policy, str).configuration
+        assert result == policy
+        match["as_path"].clear()
+        assert result["terms"][0]["matching"]["as_path"] == [64512, 64512, 4294967294]
+
+    @pytest.mark.parametrize(
+        "term",
+        [
+            {"name": "switch-only"},
+            {"matching": {"protocol": ["evpn"]}},
+            {"matching": {"as_path": [True]}},
+            {"matching": {"as_path": [4294967295]}},
+            {"matching": {"community": ["65536:1"]}},
+            {"matching": {"community": ["4294967296"]}},
+            {"actions": {"community": ["{{site}}"]}},
+            {"actions": {"local_preference": False}},
+            {"actions": {"local_preference": 0}},
+            {"actions": {"prepend_as_path": ["64512  64513"]}},
+            {"actions": {"prepend_as_path": ["64512 {{asn}}"]}},
+        ],
+    )
+    def test_invalid_bgp_attributes(self, term: dict[str, object]) -> None:
+        """Reject invalid or unresolved attributes before the gateway preview."""
+        with pytest.raises(GatewayPolicyError):
+            GatewayPolicyPlanner.preview({"terms": [term]}, str)
+
+    @pytest.mark.parametrize(
+        "terms",
+        [
+            [],
+            [{"actions": {"accept": True}}],
+            [{"name": "fabric"}, {"name": "FABRIC"}],
+            [{"name": "{{term}}"}],
+            [{"name": "leaf", "matching": {"protocol": ["aggregate"]}}],
+            [{"name": "leaf", "matching": {"network": ["users"]}}],
+            [{"name": "leaf", "actions": {"next_term": False}}],
+        ],
+    )
+    def test_switch_term_constraints(self, terms: list[object]) -> None:
+        """Do not apply gateway defaults or anonymous terms to switch policies."""
+        with pytest.raises(GatewayPolicyError):
+            GatewayPolicyPlanner.preview({"terms": terms}, str, switch=True)
+
     def test_preserves_order_explicit_fields_and_source(self) -> None:
         """Translate policy prefixes without changing the source or authorizing writes."""
         source = {

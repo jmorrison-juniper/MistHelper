@@ -341,6 +341,13 @@ Repeat the comparison before review. Reject changes to either template, the serv
 Display the blocked gateway before the switch decision. Require exact `CONFIRM` for the single switch action.
 Do not submit services, policies, or the gateway. Do not convert an existing paired review to a switch review.
 
+### Routing policy terms
+
+Require one to 128 ordered, named terms for each switch policy. Reject ambiguous names.
+Only switches accept `evpn`. Only gateways accept `aggregate`, network matches, `next_policy`, and `next_term`.
+Keep explicit decisions and missing fields distinct. Preserve literal AS paths, communities, local preference, and repeated AS numbers.
+Compare all term fields before submission and after creation. Never infer session health from stored configuration.
+
 ### Automatic switch source prefixes
 
 Only `campus_switch` review accepts `auto` in `allocation.sources`. Keep the original request in the review.

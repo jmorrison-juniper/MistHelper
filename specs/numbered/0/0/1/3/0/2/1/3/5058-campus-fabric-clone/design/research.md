@@ -214,6 +214,13 @@ The site derived endpoints do not establish precedence between records.
 Require one record and compare its complete settings with the organization detail when no direct assignment exists.
 This verifies a template copy, not the effective configuration of a device.
 
+## Routing policy terms
+
+The Mist `sw_routing_policy_term` requires `name`. The gateway schema does not permit it.
+The switch protocol list includes `evpn` instead of `aggregate`. Only the gateway supports network matches and continuation flags.
+The local preference description stops at 4294967294, but its integer schema ends at 4294967295.
+Use the common range of 1 through 4294967294. Do not resolve variables or change the order of an AS path.
+
 ## Gateway DHCP relay
 
 The local OpenAPI schemas `gateway_template` and `device_gateway` reference `dhcpd_config`.

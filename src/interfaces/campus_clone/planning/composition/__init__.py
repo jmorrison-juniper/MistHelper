@@ -73,9 +73,7 @@ class AssignedTemplate:
         """Validate source fields without applying the destination disjointness rule to the source."""
         policies = TemplateFields.named(raw.get("routing_policies", {}))
         for rule in policies.values():
-            policy = GatewayPolicySchema.validate(rule)
-            if switch:
-                TemplateFields.switch_terms(policy)
+            GatewayPolicySchema.validate(rule, switch=switch)
         schema = SwitchBgpSchema if switch else GatewayBgpSchema
         for session in TemplateFields.named(raw.get("bgp_config", {})).values():
             schema.validate(session)
