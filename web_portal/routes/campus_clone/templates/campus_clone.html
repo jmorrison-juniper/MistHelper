@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% block title %}Campus fabric address preview - {{ config.PORTAL.title }}{% endblock %}
+{% block content %}
+<section class="portal-card mx-auto col-xl-9" aria-labelledby="campus-heading">
+  <a href="{{ url_for('operations.operations_page') }}" data-testid="campus-back">Operations</a>
+  {% if switch %}
+  <h1 class="h3 mt-3" id="campus-heading">Campus devices, lab templates, switch and gateway profiles, and new sites</h1>
+  {% else %}
+  <h1 class="h3 mt-3" id="campus-heading">Campus fabric address preview</h1>
+  <p>This preview uses only the addresses you supply. It does not read device settings, reserve addresses, or change Mist.</p>
+  {% endif %}
+  {% if message %}<p class="alert alert-warning" role="alert" data-testid="campus-notice">{{ message }}</p>{% endif %}
+  {% if status == 401 %}
+  <a class="btn btn-primary" href="{{ url_for('licensing_comparison.operator_sign_in') }}" target="_blank" rel="noopener" data-testid="campus-sign-in">Open MSP sign-in in a new tab</a>
+  <a class="btn btn-outline-secondary" href="{{ url_for('.preview') }}" data-testid="campus-recheck">Check MSP access</a>
+  {% elif status in (200, 400, 422) %}
+  <p role="alert" class="alert alert-warning" data-testid="campus-expired" hidden>
+    The portal cannot verify the original MSP session. Open a new preview from Operations.
+  </p>
+  <noscript>Enable JavaScript to check the MSP session before you use this form.</noscript>
+  <div id="campus-private" data-session-url="{{ url_for('.session') }}" hidden>
+  <p role="status" aria-live="polite" class="alert alert-info sticky-top" data-testid="campus-progress" hidden></p>
+  {% if switch %}
+  {% include "campus_switch.html" %}
+  {% else %}
+  {% if can_review %}
+  <form method="post" autocomplete="off" action="{{ url_for('.preview') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="campus_binding" value="{{ binding }}">
+    <button class="btn btn-outline-primary mb-3" type="submit" name="switch" value="msps"
+            data-testid="campus-switch-start">Compare devices, review lab templates, profiles, or a site, or check a result</button>
+  </form>
+  {% endif %}
+  <p>Optional: Select site labels from the MSP directory for this login. The labels do not verify lab connectivity.</p>
+  {% if not directory or preview %}
+  <form method="post" autocomplete="off" action="{{ url_for('.preview') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="campus_binding" value="{{ binding }}">
+    <button class="btn btn-outline-primary mb-3" type="submit" name="scope" value="organizations"
+            data-testid="campus-select-sites">Select organizations and sites</button>
+  </form>
+  {% endif %}
+  <form method="post" autocomplete="off" action="{{ url_for('.preview') }}" data-testid="campus-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="campus_binding" value="{{ binding }}">
+    {% if directory and not preview %}
+    {% set kind = 'site' if directory.sites else 'org' %}
+    {% for side in ['source', 'destination'] %}
+    {% set org = directory.organizations[loop.index0] %}
+    {% if directory.sites %}
+    <input type="hidden" name="{{ side }}_org" value="{{ org.scope_id }}">
+    {% endif %}
+    <label class="form-label" for="campus-{{ side }}-{{ kind }}">
+      {{ side|capitalize }} {{ 'site in ' ~ org.name ~ ' (' ~ org.scope_id ~ ')' if directory.sites else 'organization' }}
+    </label>
+    <select class="form-select mb-3" required id="campus-{{ side }}-{{ kind }}" name="{{ side }}_{{ kind }}"
+            data-testid="campus-{{ side }}-{{ kind }}">
+      <option value="">Select one</option>
+      {% for item in (directory.sites[loop.index0] if directory.sites else directory.organizations) %}
+      <option value="{{ item.scope_id }}">{{ item.name }} ({{ item.scope_id }})</option>
+      {% endfor %}
+    </select>
+    {% endfor %}
+    <a class="btn btn-link" data-testid="campus-reset-sites" href="{{ url_for('.preview') }}">Cancel site selection</a>
+    {% if not directory.sites %}
+    <button class="btn btn-primary" type="submit" name="scope" value="sites" data-testid="campus-list-sites">Read sites</button>
+    {% else %}
+    <input type="hidden" name="scope" value="preview">
+    {% endif %}
+    {% endif %}
+    {% if not directory or directory.sites %}
+    <p>Enter one pool and at least one protected prefix per IP family. Separate entries with commas.
+      Include management and transit routes in the protected list.</p>
+    {% for key, label, example in [
+        ('sources', 'Source prefixes (up to 32)', '10.10.0.0/24, 10.20.0.0/24'),
+        ('pool', 'Lab pool', '192.0.0.0/16'),
+        ('protected', 'Protected lab prefixes (1 to 128)', '192.0.0.0/24'),
+        ('hosts', 'Router or peer addresses (optional, up to 128)', '10.10.0.1, 10.20.0.2')] %}
+    <label class="form-label" for="campus-{{ key }}">{{ label }}</label>
+    <input class="form-control mb-3" id="campus-{{ key }}" data-testid="campus-{{ key }}" name="{{ key }}"
+           maxlength="8192" placeholder="{{ example }}" spellcheck="false" {% if key != 'hosts' %}required{% endif %}>
+    {% endfor %}
+    <label class="form-label" for="campus-routing">Fabric, LAN gateways, and templates (optional JSON)</label>
+    <p id="campus-routing-help">Supply EVPN and networks, two LAN gateways with policies, templates, or a combination.
+      Include the networks and routing policies for each template. Include each service that an application rule references.
+      To compare devices, add <code>device_pairs</code> under <code>templates</code>.
+      Use a different alias for each device. Match the type, model, and switch role.
+      To check existing names, add <code>destination_names</code> under <code>templates</code>.
+      Supply a list for each selected type: <code>switch</code>, <code>gateway</code>, or both.
+      Do not enter passwords, keys, or full device exports.</p>
+    <textarea id="campus-routing" class="form-control mb-3 font-monospace" rows="4" maxlength="8192"
+              data-testid="campus-routing" aria-describedby="campus-routing-help" name="routing" spellcheck="false"
+              placeholder="Enter campus settings in the format below."></textarea>
+    <details class="mb-3" data-testid="campus-routing-example">
+      <summary data-testid="campus-routing-summary">Show an example for the two source prefixes above</summary>
+      <pre>{"fabric":{
+  "options":{"underlay":{"subnet":"10.20.0.128/25","as_base":64512}},
+  "networks":[{"name":"users","vlan_id":40,"subnet":"10.10.0.0/24","gateway":"10.10.0.1"}]
+},"gateways":{
+  "10.10.0.1":{"via":"lan","type":"external","local_as":65001,"bfd_multiplier":3,"networks":["users"],
+    "neighbors":{"10.20.0.2":{"neighbor_as":65002}}},
+  "10.20.0.2":{"via":"lan","type":"external","local_as":65002,
+    "neighbors":{"10.10.0.1":{"neighbor_as":65001}}}
+},"policies":{},"templates":{
+  "destination_names":{"switch":["existing-switch"],"gateway":[]},
+  "network_templates":[{"name":"floor","networks":{"users":{"vlan_id":40,"subnet":"10.10.0.0/24"}}}],
+  "gateway_templates":[{"name":"branch","router_id":"10.20.0.2",
+    "networks":[{"name":"users","subnet":"10.10.0.0/24"}],
+    "service_policies":[{"name":"lab","action":"allow","services":["tools"],"tenants":["users"]}]}],
+  "services":[{"name":"tools","type":"custom","addresses":["10.20.0.64/26"]}],
+  "device_pairs":[{"template":"floor",
+    "source":{"name":"live-access","type":"switch","model":"EX4400-48P","role":"access"},
+    "destination":{"name":"lab-access","type":"switch","model":"EX4400-48P","role":"access"}}]
+}}</pre>
+    </details>
+    <button type="submit" class="btn btn-primary" data-testid="campus-preview">Calculate address pairs</button>
+    {% endif %}
+  </form>
+  {% if preview %}
+  <div class="table-responsive mt-4" role="status" data-testid="campus-result">
+    <h2 class="h5">Proposed translations</h2>
+    {% if directory %}
+    {% for label in directory.labels %}<p>{{ label }}</p>{% endfor %}
+    {% endif %}
+    <table class="table">
+      <thead><tr><th>Type</th><th>Source</th><th>Proposed lab address</th></tr></thead>
+      <tbody>
+      {% for kind, pairs in [('Prefix', preview.prefixes), ('Host', preview.hosts)] %}
+        {% for source, destination in pairs %}<tr><td>{{ kind }}</td><td>{{ source }}</td><td>{{ destination }}</td></tr>{% endfor %}
+      {% endfor %}
+      </tbody>
+    </table>
+    {% if preview.routing %}
+    <h3 class="h5">Proposed campus settings</h3>
+    <p>The preview checks only your input. It does not verify hardware compatibility, template inheritance, lab inventory, or connectivity.</p>
+    <p>Warning: Another client can use a proposed name after the check. The preview reserves nothing.</p>
+    <pre data-testid="campus-routing-result">{{ preview.routing }}</pre>
+    <aside aria-labelledby="campus-design-title" data-testid="campus-design">
+      <h3 class="h5" id="campus-design-title">Reference design comparison</h3>
+      <p>The proposal stays unchanged.</p>
+      <ul>{% for note in preview.advisories %}<li>{{ note }}</li>{% endfor %}</ul>
+    </aside>
+    {% endif %}
+    <p>Check each proposal against the current destination routes. This preview cannot authorize a clone.</p>
+  </div>
+  {% endif %}
+  {% endif %}
+  </div>
+  {% endif %}
+</section>
+{% endblock %}
+{% block extra_scripts %}
+{% if binding %}<script defer src="{{ url_for('.static', filename='session.js') }}"></script>{% endif %}
+{% endblock %}

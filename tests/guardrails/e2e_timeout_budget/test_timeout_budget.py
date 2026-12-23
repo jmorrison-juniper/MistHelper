@@ -438,6 +438,27 @@ def test_teardown_budget_still_ends_an_overrun(tight_budget_run: PytestRunResult
     assert teardown_seconds < TEARDOWN_SLEEP_SECONDS, "The overrun ran the full teardown, so no bound fired."
 
 
+def assert_stop_point_matches_control(run: PytestRunResult, control: PytestRunResult) -> None:
+    """Compare the stop points after teardown starts, not the total process times."""
+    run_stop = run.execution_seconds - run.teardown_offset_seconds()
+    control_stop = control.execution_seconds - control.teardown_offset_seconds()
+    difference = run_stop - control_stop
+    assert abs(difference) < TEST_BUDGET_SECONDS / 2, f"The stop point moved by {difference:.2f} seconds."
+
+
+def test_stop_point_check_rejects_startup_counted_in_execution(tmp_path: Path) -> None:
+    """The stop-point comparison rejects an execution clock that includes startup."""
+    (tmp_path / "execution-start.marker").write_text("100.0", encoding="ascii")
+    (tmp_path / "teardown-start.marker").write_text("103.5", encoding="ascii")
+    trail = tmp_path / "phase-trail.jsonl"
+    control = PytestRunResult("control", 1, "", 9.0, trail, 5.0)
+    clean = PytestRunResult("clean", 1, "", 9.1, trail, 5.1)
+    counted = PytestRunResult("counted", 1, "", 13.0, trail, 5.0 + TEST_BUDGET_SECONDS)
+    assert_stop_point_matches_control(clean, control)
+    with pytest.raises(AssertionError, match="stop point moved"):
+        assert_stop_point_matches_control(counted, control)
+
+
 def test_phase_trail_survives_the_stop(shared_budget_run: PytestRunResult) -> None:
     """The durable phase records of the red case survive the process stop."""
     records = shared_budget_run.trail_records()  # Read the trail that the stopped run wrote.
@@ -450,7 +471,9 @@ def test_phase_trail_survives_the_stop(shared_budget_run: PytestRunResult) -> No
     assert str(failed[0]["timestamp_utc"]).endswith("+00:00"), "The timestamp is not UTC ISO 8601."
 
 
-def test_startup_does_not_consume_execution_budget(tmp_path: Path, run_recorder: PytestRunRecorder) -> None:
+def test_startup_does_not_consume_execution_budget(
+    tmp_path: Path, run_recorder: PytestRunRecorder, shared_budget_run: PytestRunResult
+) -> None:
     """A slow session start must not consume the bound for test execution."""
     root = build_project(tmp_path, with_repair=False)  # Keep the original shared-budget failure.
     conftest = root / "conftest.py"  # Delay a phase before pytest arms any item timer.
@@ -463,7 +486,10 @@ def test_startup_does_not_consume_execution_budget(tmp_path: Path, run_recorder:
     assert result.teardown_started(), "The delayed startup prevented the session teardown."
     assert not result.teardown_finished(), "The shared budget did not stop the session teardown."
     assert result.elapsed_seconds > TEARDOWN_SLEEP_SECONDS, "The control did not exceed the old wall-clock bound."
-    assert result.execution_seconds < TEARDOWN_SLEEP_SECONDS, "Startup consumed the execution bound."
+    assert (
+        result.elapsed_seconds - result.execution_seconds >= TEST_BUDGET_SECONDS
+    ), "The execution interval included the delayed startup."
+    assert_stop_point_matches_control(result, shared_budget_run)
 
 
 def test_setup_still_consumes_execution_budget(tmp_path: Path, run_recorder: PytestRunRecorder) -> None:

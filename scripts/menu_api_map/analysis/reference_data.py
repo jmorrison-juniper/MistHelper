@@ -17,6 +17,7 @@ import logging  # Records each file action for the operator.
 import re  # Finds the API document link in a docstring.
 from dataclasses import dataclass  # Holds one SDK row as an immutable value.
 from pathlib import Path  # Builds the portable data file paths.
+from typing import Any  # Only the JSON boundary accepts mixed values.
 
 LOGGER = logging.getLogger(__name__)  # Keeps the log records tied to this module.
 
@@ -35,7 +36,7 @@ class JsonDataFile:
     """Read one data file, and stop with a clear message when the file cannot give a JSON object."""
 
     @staticmethod
-    def read(path: Path, fix: str) -> dict:
+    def read(path: Path, fix: str) -> dict[str, Any]:
         """Return the JSON object in the file, or stop the command with the reason and the repair."""
         LOGGER.info("Reading the data file %s", path)  # Log before the file read.
         try:  # A missing file is an operator error, not a crash.
@@ -224,12 +225,13 @@ class DynamicCall:
     reason: str  # The reason that the analysis cannot follow the call.
     route_handlers_under: str = ""  # Add every route handler below this module prefix.
     sdk_prefix: str = ""  # Add every SDK function below this dotted prefix.
+    sdk_functions: tuple[str, ...] = ()  # A private worker can expose a subset of a package.
 
 
 class CuratedRules:
     """The rules that a maintainer writes by hand in reference/curated.json."""
 
-    def __init__(self, payload: dict) -> None:
+    def __init__(self, payload: dict[str, Any]) -> None:
         """Read the rule tables from the decoded file."""
         self.helper_classes: dict[str, str] = dict(payload["helper_classes"])  # Class name to its purpose.
         self.generic_names = frozenset(payload["generic_names"])  # Method names that match too many classes.

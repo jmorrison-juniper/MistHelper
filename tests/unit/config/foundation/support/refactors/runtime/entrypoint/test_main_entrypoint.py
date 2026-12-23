@@ -155,6 +155,14 @@ def _menu_entry(menu_id: str, handler, title: str) -> MenuEntry:
 class TestMainEntrypointRun:
     """`MainEntrypoint.run` drives the eight-step pipeline in declared order."""
 
+    def test_process_arguments_select_private_preview(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Use the process arguments when the CLI host supplies no explicit argument list."""
+        monkeypatch.setattr("sys.argv", ["MistHelper.py", "--menu", "310"])
+        bootstrap = ApplicationBootstrap(argv=None)
+        monkeypatch.setattr("sys.argv", ["MistHelper.py", "--menu", "1"])
+        assert bootstrap.parsed_args.menu == "310"
+        assert MainEntrypoint._needs_startup_session(bootstrap.parsed_args) is False
+
     def test_empty_argument_list_reaches_normal_startup(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """An empty parser input follows normal startup instead of the help exit path."""
         startup = MagicMock(side_effect=RuntimeError("Normal startup was reached"))  # WHY: stop at context setup.
@@ -198,6 +206,21 @@ class TestMainEntrypointRun:
 
         assert isinstance(MainEntrypoint.context, AppContext)  # WHY: legacy readers still need an AppContext view.
         assert MainEntrypoint.context is not old_context  # WHY: one run must not reuse prior invocation state.
+
+    @pytest.mark.parametrize("mode", [None, "test", "testinteractive", "tui", "web_portal", "metrics_gateway"])
+    def test_private_preview_respects_mode_priority(self, wired_misthelper: dict[str, Any], mode: str | None) -> None:
+        """Only the one-shot campus preview must bypass a configured shared account."""
+        args = wired_misthelper["_parsed_args"]
+        args.menu, args.testinteractive, args.tui = "310", False, False
+        if mode:
+            setattr(args, mode, True)
+        MainEntrypoint.run()
+        if mode:
+            wired_misthelper["establish_mist_session"].assert_called_once_with(args)
+        else:
+            wired_misthelper["_systematic_test_has_api_token"].assert_not_called()
+            wired_misthelper["establish_mist_session"].assert_not_called()
+        wired_misthelper["dispatch_main_mode"].assert_called_once_with(args)
 
     def test_run_skips_startup_session_for_offline_safe_test(self, wired_misthelper: dict[str, Any]) -> None:
         """A no-token `--test` run reaches the test dispatcher without Mist session startup."""

@@ -29,6 +29,41 @@
   ],
   "dynamic_calls": [
     {
+      "function": "src.interfaces.campus_clone.cli.__main__:SwitchConsole.run",
+      "reason": "The private operator process runs these selection, review, submission, and verification calls.",
+      "sdk_functions": [
+        "api.v1.self.self.getSelf",
+        "api.v1.msps.orgs.listMspOrgs",
+        "api.v1.orgs.sites.listOrgSites",
+        "api.v1.orgs.sites.createOrgSite",
+        "api.v1.orgs.deviceprofiles.listOrgDeviceProfiles",
+        "api.v1.orgs.deviceprofiles.getOrgDeviceProfile",
+        "api.v1.orgs.deviceprofiles.createOrgDeviceProfile",
+        "api.v1.sites.sites.getSiteInfo",
+        "api.v1.sites.setting.getSiteSetting",
+        "api.v1.sites.devices.listSiteDevices",
+        "api.v1.sites.evpn_topologies.listSiteEvpnTopologies",
+        "api.v1.sites.evpn_topologies.getSiteEvpnTopology",
+        "api.v1.sites.evpn_topologies.createSiteEvpnTopology",
+        "api.v1.orgs.evpn_topologies.listOrgEvpnTopologies",
+        "api.v1.orgs.evpn_topologies.getOrgEvpnTopology",
+        "api.v1.orgs.networks.listOrgNetworks",
+        "api.v1.orgs.services.listOrgServices",
+        "api.v1.sites.services.listSiteServicesDerived",
+        "api.v1.orgs.servicepolicies.listOrgServicePolicies",
+        "api.v1.sites.servicepolicies.listSiteServicePoliciesDerived",
+        "api.v1.sites.gatewaytemplates.listSiteGatewayTemplatesDerived",
+        "api.v1.sites.networktemplates.listSiteNetworkTemplatesDerived",
+        "api.v1.sites.sitetemplates.listSiteSiteTemplatesDerived",
+        "api.v1.orgs.gatewaytemplates.listOrgGatewayTemplates",
+        "api.v1.orgs.gatewaytemplates.getOrgGatewayTemplate",
+        "api.v1.orgs.gatewaytemplates.createOrgGatewayTemplate",
+        "api.v1.orgs.networktemplates.listOrgNetworkTemplates",
+        "api.v1.orgs.networktemplates.getOrgNetworkTemplate",
+        "api.v1.orgs.networktemplates.createOrgNetworkTemplate"
+      ]
+    },
+    {
       "function": "src.operations.exporting.export.const_definitions_exporter:ConstDefinitionsExporter._discover_endpoints",
       "reason": "The exporter walks the mistapi const package with pkgutil and calls each function that it finds.",
       "sdk_prefix": "api.v1.const."

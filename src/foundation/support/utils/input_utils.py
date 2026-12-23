@@ -19,6 +19,7 @@ Issue: https://github.com/jmorrison-juniper/MistHelper/issues/433 (Phase C).
 from __future__ import annotations  # Enable PEP 604 union syntax on Python 3.13.
 
 import logging  # Used by every action-log line below per the project's NON-NEGOTIABLE rule.
+import sys
 from collections.abc import Generator  # Type the scoped prompt-answer context.
 from contextlib import contextmanager  # Keep browser answers scoped to one operation.
 from contextvars import ContextVar  # Keep concurrent operation answers isolated.
@@ -63,9 +64,13 @@ class InputUtils:
         default_value: str = "",
         allow_empty: bool = True,
         context: str = "unknown",
+        *,
+        exact_terminal: bool = False,
     ) -> str:
-        """Return trimmed user input, degrading to ``default_value`` on EOF/empty."""
+        """Trim ordinary input. Exact terminal decisions never use defaults or queued answers."""
         logger.debug("safe_input entered (context=%s)", context)  # Action-log entry per project rule.
+        if exact_terminal:
+            return InputUtils._terminal_line(prompt)
         context_answers = _CONTEXT_ANSWERS.get()  # Read only the answers scoped to this operation.
         if context_answers is not None and context not in context_answers:
             raise EOFError(f"No browser answer supplied for prompt context: {context}")
@@ -82,6 +87,25 @@ class InputUtils:
             return InputUtils._handle_empty(default_value, allow_empty, context)  # Return default/empty per policy.
         logger.debug("safe_input returned non-empty value (context=%s)", context)  # Action-log normal path.
         return user_input  # Normal path: return the trimmed user response.
+
+    @staticmethod
+    def _terminal_line(prompt: str) -> str:
+        """Read a complete terminal line without the portal hook on builtins.input."""
+        logger.info("Requesting an exact terminal decision.")
+        try:
+            if _CONTEXT_ANSWERS.get() is not None or not sys.stdin or not sys.stdout:
+                raise EOFError
+            if not sys.stdin.isatty() or not sys.stdout.isatty():
+                raise EOFError
+            print(prompt, end="", flush=True)
+            line = sys.stdin.readline()
+            if not line.endswith("\n"):  # A disconnect can leave an apparently valid partial line.
+                raise EOFError
+        except (EOFError, KeyboardInterrupt, OSError, ValueError) as error:
+            logger.error("The terminal decision stopped with %s.", type(error).__name__)
+            return ""
+        logger.debug("Received one complete terminal line.")
+        return line[:-1]
 
     @staticmethod
     @contextmanager

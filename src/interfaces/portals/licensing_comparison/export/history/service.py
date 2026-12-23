@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = (  # Login needs the export contract but does not render a file.
+    "src.interfaces.portals.licensing_comparison.export.history.writers",
+)
+
 import logging
 import re
 import uuid
@@ -65,6 +69,14 @@ class SnapshotFactory:
     """Build the one in-memory snapshot that every writer reads."""
 
     @staticmethod
+    def discovery_errors(outcomes: list[ApiOutcome]) -> list[dict[str, Any]]:
+        """Exclude response data from both the export and the operator report."""
+        logger.info("Preparing %d license discovery errors for the report.", len(outcomes))
+        errors = [_safe_outcome(outcome) for outcome in outcomes]  # Retain only the approved diagnostic fields.
+        logger.debug("Prepared %d license discovery errors.", len(errors))
+        return errors
+
+    @staticmethod
     def build(
         resolved: ResolvedSelection,
         entries: list[dict[str, Any]],
@@ -82,7 +94,7 @@ class SnapshotFactory:
                 "requested_count": resolved.requested_count,  # Number the operator asked for.
                 "exported_count": len(entries),  # Number that was read.
             },
-            "discovery_errors": [_safe_outcome(outcome) for outcome in discovery_errors],  # Generic failures only.
+            "discovery_errors": SnapshotFactory.discovery_errors(discovery_errors),  # Generic failures only.
             "organizations": entries,  # One entry for each selected organization.
         }
         logger.debug("Built the snapshot with %d organization entries.", len(entries))  # After the build.
@@ -167,4 +179,4 @@ class LicenseHistoryService:
             snapshot, chosen_formats
         )  # Same snapshot, every format.
         logger.info("Completed the export of %d organizations into %d files.", len(entries), len(files))  # After.
-        return ExportResult(len(entries), files, [_safe_outcome(outcome) for outcome in discovery_errors])
+        return ExportResult(len(entries), files, snapshot["discovery_errors"])  # Report the same filtered errors.

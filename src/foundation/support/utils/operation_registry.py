@@ -540,6 +540,10 @@ class OperationRegistry:
                 "Opens a shell on every connected EX switch - resource intensive, requires a typed confirmation"
             ),
         },
+        "310": {
+            "category": "destructive",
+            "skip_reason": "DESTRUCTIVE: Lab templates, profiles, or a site require an MSP login and typed CONFIRM.",
+        },
         "238": {"category": "interactive_safe", "skip_reason": "Requires an MSP ID"},
         "240": {
             "category": "interactive_safe",

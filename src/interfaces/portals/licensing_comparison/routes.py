@@ -5,27 +5,31 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from flask import Response, current_app, jsonify, request
+from flask import Blueprint, Response, current_app, jsonify, request
 
-from src.interfaces.portals.licensing_comparison import licensing_comparison_bp
-from src.interfaces.portals.licensing_comparison.api import ServiceContext
 from src.interfaces.portals.licensing_comparison.export import ComparisonExportRows, CsvExportService
-from src.interfaces.portals.licensing_comparison.export.operator_access.operator_routes import OperatorPortalRuntime
+from src.interfaces.portals.licensing_comparison.export.history import routes as history
+from src.interfaces.portals.licensing_comparison.export.history.selection import LicenseHistoryError
+from src.interfaces.portals.licensing_comparison.export.operator_access.operator_routes import (
+    OperatorPortalRuntime,
+    OperatorPortalSetup,
+)
 from src.interfaces.portals.licensing_comparison.service import LicensingComparisonService
-from src.mist.access.api import api_usage_cache
 
 logger = logging.getLogger(__name__)
+
+licensing_comparison_bp = Blueprint(
+    "licensing_comparison",
+    __package__,  # Keep the original package root for templates and static files.
+    template_folder="templates",
+    static_folder="static",
+    static_url_path="/licensing-comparison/static",
+)
 
 
 def _service() -> LicensingComparisonService:
     """Build the service from the shared Mist session and rate-limit cache."""
-    context = ServiceContext(
-        current_app.config.get("APISESSION"),
-        current_app.config.get("ORG_ID"),
-        current_app.config.get("ORG_NAME"),
-        api_usage_cache.api_usage_cache,
-    )
-    return LicensingComparisonService(context)
+    return LicensingComparisonService(history.shared_context())  # Use the active request, not a cached login.
 
 
 @licensing_comparison_bp.get("/license-comparison")
@@ -91,3 +95,12 @@ def export_comparison() -> Response | tuple[Response, int]:
         logger.error("The CSV export completed without a download response.")
         return jsonify({"error": "The CSV export failed. Try again."}), 500
     return response
+
+
+# Register history here so its views can load without importing a partially initialized blueprint.
+licensing_comparison_bp.get("/license-history")(history.history_page)
+licensing_comparison_bp.post("/api/license-history/export")(history.export_history)
+licensing_comparison_bp.get("/api/license-history/download/<filename>")(history.download_history)
+licensing_comparison_bp.record_once(OperatorPortalSetup.register)
+licensing_comparison_bp.after_request(OperatorPortalSetup.no_store)
+licensing_comparison_bp.register_error_handler(LicenseHistoryError, OperatorPortalSetup.refused)

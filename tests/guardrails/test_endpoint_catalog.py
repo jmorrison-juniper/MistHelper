@@ -544,9 +544,9 @@ class TestMenuText:
         (
             (
                 "MistHelper.py",
-                309,
-                "7f83e65239b0e830f971f8f24892256714c190fc928efdc76bd1ad77dcfe935d",
-            ),  # Preserve the command-line source identity across Python AST changes. Issue #4933 renamed menu 309.
+                310,
+                "e9d7a58dfb1a13cfa0057a35f872a78864d27bfb4cb0160d41c7b488155f5890",
+            ),  # Only the menu 310 title changes. EVPN generation does not activate the fabric.
             (
                 "web_portal/menu_registry.py",
                 192,

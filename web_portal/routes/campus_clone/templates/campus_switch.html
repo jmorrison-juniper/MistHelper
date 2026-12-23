@@ -1,0 +1,92 @@
+{% macro select_choice(key, label, choices) %}
+<label class="form-label" for="campus-switch-{{ key }}">{{ label }}</label>
+<select class="form-select mb-3" id="campus-switch-{{ key }}" data-testid="campus-switch-{{ key }}" name="{{ key }}" required>
+  <option value="">Select one</option>
+  {% for item in choices %}<option value="{{ item.scope_id }}">{{ item.name }} ({{ item.scope_id }})</option>{% endfor %}
+</select>
+{% endmacro %}
+<form method="post" autocomplete="off" action="{{ url_for('.preview') }}" data-testid="campus-switch-form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="campus_binding" value="{{ binding }}">
+  {% if switch.inventory %}
+  {% include "campus_inventory.html" %}
+  {% elif switch.result %}
+  <p class="alert alert-info" role="status" data-testid="campus-switch-status">{{ switch.result }}</p>
+  {% elif switch.review %}
+  <section data-testid="campus-switch-review" aria-labelledby="campus-switch-title">
+    <h2 class="h4" id="campus-switch-title">Check the source, destination, and exact settings</h2>
+    {% for line in switch.review.lines() %}
+    {% if loop.last %}<p class="alert alert-warning" role="alert">{{ line }}</p>
+    {% else %}<pre class="text-wrap text-break">{{ line }}</pre>{% endif %}
+    {% endfor %}
+  </section>
+  <input type="hidden" name="reference" value="{{ switch.review.reference }}">
+  <input type="hidden" name="review_proof" value="{{ proof }}">
+  {% set profiles = switch.review.subject is defined %}
+  {% set build = switch.review.reference.startswith("build-") %}
+  {% if build %}
+  <label class="form-label" for="campus-switch-answer">Type CONFIRM to generate EVPN infrastructure without storage. Any other answer cancels the review.</label>
+  {% else %}
+  <label class="form-label" for="campus-switch-answer">Type CONFIRM to create {{ switch.review.subject if profiles else "both templates and the new site" if switch.review.new_site else "both templates" if switch.review.gateway else "this template" }}. Any other answer cancels the review.</label>
+  {% endif %}
+  <input class="form-control mb-3" id="campus-switch-answer" data-testid="campus-switch-answer"
+         name="answer" maxlength="128" spellcheck="false" autocapitalize="off">
+  <button class="btn btn-secondary" type="submit" name="switch" value="cancel" data-testid="campus-switch-cancel"
+          data-progress="{{ switch.review.progress('cancel') }}">Cancel review</button>
+  <button class="btn btn-danger" type="submit" name="switch" value="apply" data-testid="campus-switch-apply"
+          data-progress="{{ switch.review.progress('apply') }}">{{ "Generate without storage" if build else "Create " ~ switch.review.subject if profiles else "Create both templates and the new site" if switch.review.new_site else "Create two unattached templates" if switch.review.gateway else "Create one unattached template" }}</button>
+  {% elif not switch.msp %}
+  {{ select_choice("msp", "MSP that manages both organizations", switch.choices) }}
+  <button class="btn btn-primary" type="submit" name="switch" value="organizations" data-testid="campus-switch-organizations">Read organizations</button>
+  {% else %}
+  <p>MSP: {{ switch.msp }}</p>
+  <input type="hidden" name="msp" value="{{ switch.msp }}">
+  {% if not switch.directory %}
+  {{ select_choice("source_org", "Source organization (read only)", switch.choices) }}
+  {{ select_choice("destination_org", "Destination lab organization", switch.choices) }}
+  <button class="btn btn-primary" type="submit" name="switch" value="sites" data-testid="campus-switch-sites">Read sites</button>
+  {% else %}
+  {% for side in ["source", "destination"] %}
+  {% set org = switch.directory.organizations[loop.index0] %}
+  <input type="hidden" name="{{ side }}_org" value="{{ org.scope_id }}">
+  {{ select_choice(side ~ "_site", side|capitalize ~ " site in " ~ org.name ~ " (" ~ org.scope_id ~ ")", switch.directory.sites[loop.index0]) }}
+  {% endfor %}
+  <h2 class="h5">Compare devices and select components</h2>
+  <p>For two gateway profiles, select a fabric switch and two gateways. Select only fabric topology, networks, routing, and routing policies.</p>
+  <p>For switch profiles, select one to five switches from one topology. Select only fabric topology, device configuration, and networks. Each switch needs an additional static interface.</p>
+  <p>For one address map, select those switches and two gateways. Select fabric topology, device configuration, networks, routing, and routing policies. The switch profiles come first.</p>
+  <p>To include a new site in the profile review, also select switch templates and gateway templates.</p>
+  <p>This read-only report needs only the two sites. Leave the template and address fields empty.</p>
+  <button class="btn btn-outline-primary mb-3" type="submit" name="switch" value="devices"
+          formnovalidate data-testid="campus-devices">Read both device lists</button>
+  <h2 class="h5">Review a switch template, a standalone gateway template, or both</h2>
+  <label class="form-label" for="campus-switch-name">Lab name for a template, site, or saved profile (lab- followed by a letter or number, then letters, numbers, hyphens, or underscores)</label>
+  <input class="form-control mb-3" id="campus-switch-name" data-testid="campus-switch-name" name="name" required maxlength="63">
+  <p>For a saved result, leave the address fields empty. Use the same account, original sites, and lab name.</p>
+  <p>For a review, supply all three fields. Enter one pool and at least one protected prefix per IP family.
+    Separate entries with commas.</p>
+  <p>In Source prefixes, enter <code>auto</code> to use the explicit subnets from the assigned template.
+    This includes each secondary gateway IPv4 subnet.
+    If a peer or policy needs another range, enter the full source list instead.</p>
+  {% for key, label in [("sources", "Source prefixes"), ("pool", "Lab pool"), ("protected", "Protected lab prefixes, including management and transit routes")] %}
+  <label class="form-label" for="campus-switch-{{ key }}">{{ label }}</label>
+  <input class="form-control mb-3" id="campus-switch-{{ key }}" data-testid="campus-switch-{{ key }}" name="{{ key }}" maxlength="8192">
+  {% endfor %}
+  <button class="btn btn-primary" type="submit" name="switch" value="review" data-testid="campus-switch-prepare">Review switch template</button>
+  <button class="btn btn-outline-primary" type="submit" name="switch" value="result" data-testid="campus-switch-result">Check switch result</button>
+  <button class="btn btn-primary" type="submit" name="switch" value="gateway_review" data-testid="campus-gateway-prepare">Review gateway template</button>
+  <button class="btn btn-outline-primary" type="submit" name="switch" value="gateway_result" data-testid="campus-gateway-result">Check gateway result</button>
+  <p class="mt-3">Both templates use one new name and one address map. Enter <code>auto</code> to combine their explicit subnets. The map includes each shared subnet once.</p>
+  <button class="btn btn-primary" type="submit" name="switch" value="pair_review" data-testid="campus-pair-prepare">Review both templates</button>
+  <h2 class="h5 mt-3">Create a separate lab site</h2>
+  <p>The existing destination site supplies address protection only. The new site and both new templates use the same name above.
+    The worker assigns both templates only to the new site. It does not move devices or deploy EVPN.</p>
+  <button class="btn btn-primary" type="submit" name="switch" value="site_review" data-testid="campus-site-prepare">Review new site and both templates</button>
+  <button class="btn btn-outline-primary" type="submit" name="switch" value="site_result" data-testid="campus-site-result">Check site result</button>
+  <p class="mt-3">For a device profile result, include the numbered suffix in the lab name.</p>
+  <button class="btn btn-outline-primary" type="submit" name="switch" value="profile_result" data-testid="campus-profile-result">Check profile result</button>
+  <button class="btn btn-outline-primary" type="submit" name="switch" value="build_result" data-testid="campus-build-result">Check EVPN build result</button>
+  {% endif %}
+  {% endif %}
+  {% if not switch.review %}<a class="btn btn-link" href="{{ url_for('.preview') }}" data-testid="campus-switch-back">Return to the address preview</a>{% endif %}
+</form>

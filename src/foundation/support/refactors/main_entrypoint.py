@@ -360,8 +360,7 @@ class ApplicationBootstrap:  # Explicit startup step for CLI and web hosts
         if MainEntrypoint._needs_startup_session(self.parsed_args):  # Use the stored args for the session decision.
             _MH.establish_mist_session(self.parsed_args)  # Authenticate before live API modes use Mist Cloud.
             return  # Avoid the offline-test log when a session was created.
-        logger.info("SYSTEMATIC_TEST: No API token found; deferring Mist session for offline safe tests")  # Explain.
-        logger.debug("SYSTEMATIC_TEST: Mist session was not built for offline --test")  # Confirm no session work.
+        logger.info("The selected mode does not need a shared Mist session.")
 
 
 class MainEntrypoint:  # CLI main entry-point seam
@@ -385,6 +384,9 @@ class MainEntrypoint:  # CLI main entry-point seam
     def _needs_startup_session(cls, args: Any) -> bool:
         """Return whether this invocation must build a Mist API session before dispatch."""
         logger.info("Checking whether startup needs a Mist API session")  # Explain the branch decision before it runs.
+        if getattr(args, "menu", None) == "310" and _MH._select_main_mode(args) is _MH._run_cli_mode:
+            logger.debug("Menu 310 uses a private MSP session.")
+            return False
         is_systematic_test = bool(  # Detect both test modes because both can report credential skips.
             getattr(args, "test", False) or getattr(args, "testinteractive", False)
         )

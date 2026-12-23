@@ -29,6 +29,7 @@ from src.mist.access.auth.operator.sessions.operator_sessions import (
 )
 from src.mist.access.auth.operator.sessions.session_store import OperatorSessionStore
 from src.mist.access.auth.operator.worker.licensing import LICENSING_COMMAND_DEADLINES
+from src.mist.access.auth.operator.worker.worker import MSP_SITE_READ_TIMEOUT_SECONDS
 from src.mist.access.auth.operator.worker.worker_client import WorkerClient
 from tests.unit.mist_access_auth_operator.worker.test_operator_worker import (
     CHILD_WORKER_SCRIPT,
@@ -80,9 +81,23 @@ def _operator_routes(
         "privileges": privileges,
         "private_note": RAW_MARKER,
     }
-    sites = [{"id": f"site-{user_id[:4]}", "name": f"name-{user_id[:4]}", "nested": {"secret": RAW_MARKER}}]
+    sites = [
+        {"id": user_id, "org_id": org_id, "name": f"name-{user_id[:4]}", "nested": {"secret": RAW_MARKER}}
+    ]  # Supply the valid site and organization identifiers the worker requires.
     login = [200, {}] if password_ok else [401, {"detail": RAW_MARKER}]  # Password accepted or rejected
-    return {"/api/v1/login": login, "/api/v1/self": [200, self_body], f"/api/v1/orgs/{org_id}/sites": [200, sites]}
+    routes = {
+        "/api/v1/login": login,
+        "/api/v1/self": [200, self_body],
+        "/api/v1/self/usage": [200, {"requests": 0, "request_limit": 5000}],
+        f"/api/v1/orgs/{org_id}/sites": [200, sites],
+    }  # Keep all discovery calls in the synthetic transport.
+    if msp:  # Each operator's complete MSP list contains only its own organization.
+        routes[f"/api/v1/msps/{MSP_ID}/orgs"] = [
+            200,
+            [{"id": org_id, "name": f"org-{user_id[:4]}"}],
+            {"X-Page-Total": "1", "X-Page-Limit": "1", "X-Page-Page": "1"},
+        ]
+    return routes
 
 
 class SpyClient(WorkerClient):
@@ -92,12 +107,14 @@ class SpyClient(WorkerClient):
         """Start with an empty operation log."""
         super().__init__(*args, **kwargs)  # The real client behavior
         self.operations: list[dict[str, Any]] = []  # Every operation sent through request
+        self.deadlines: list[float | None] = []  # Record the parent deadline for each operation.
 
     def request(
         self, session_id: str, operation: dict[str, Any], timeout_seconds: float | None = None
     ) -> dict[str, Any]:
         """Record the operation, then run it through the real client."""
         self.operations.append(operation)  # Keep the evidence before the call
+        self.deadlines.append(timeout_seconds)  # Verify that discovery can finish before the parent times out.
         return super().request(session_id, operation, timeout_seconds)  # Real request path
 
 
@@ -163,16 +180,33 @@ def test_a_token_cannot_reach_another_operators_organization(tmp_path: Path) -> 
     harness.service.close(opened_b.token)
 
 
-def test_authorization_runs_before_any_worker_request(tmp_path: Path) -> None:
-    """A denied or empty organization sends no read to the worker."""
+def test_authorization_checks_msp_grants_in_worker(tmp_path: Path) -> None:
+    """A foreign MSP organization reaches only the worker's authorization check."""
     harness = Harness(tmp_path, _profiles())
     opened = harness.service.open(EMAIL_A, GOOD_PASSWORD)
     worker = harness.clients[EMAIL_A]
     before = len(worker.operations)  # Operations recorded after the login
     assert harness.service.read_org_sites(opened.token, ORG_B)["reason"] == REASON_ORG_NOT_PERMITTED  # Foreign org
     assert harness.service.read_org_sites(opened.token, "")["reason"] == REASON_ORG_NOT_PERMITTED  # Blank org
-    assert len(worker.operations) == before  # Neither refusal reached the worker
+    assert len(worker.operations) == before + 1  # Only the foreign organization needs worker discovery.
     harness.service.close(opened.token)
+
+
+def test_msp_only_operator_reads_only_a_discovered_organization(tmp_path: Path) -> None:
+    """A parent session permits an MSP-only site read only after worker discovery."""
+    profiles = _profiles()  # Each synthetic operator has separate transport responses.
+    profiles[EMAIL_A]["/api/v1/self"][1]["privileges"] = [{"scope": "msp", "msp_id": MSP_ID, "role": "read"}]
+    harness = Harness(tmp_path, profiles)  # Use a real child worker with no live network access.
+    opened = harness.service.open(EMAIL_A, GOOD_PASSWORD)  # Bind the worker to the verified operator.
+    try:
+        reply = harness.service.read_org_sites(opened.token, ORG_A)  # The organization is in the MSP list.
+        assert reply["ok"] is True  # Complete worker discovery permits the site read.
+        assert reply["data"][0]["name"] == f"name-{USER_A[:4]}"  # Return only the selected organization's sites.
+        assert harness.clients[EMAIL_A].deadlines[-1] == MSP_SITE_READ_TIMEOUT_SECONDS + GRACE_SECONDS
+        denied = harness.service.read_org_sites(opened.token, ORG_B)  # The other organization is not in the list.
+        assert denied == {"ok": False, "reason": REASON_ORG_NOT_PERMITTED}
+    finally:
+        harness.service.close(opened.token)  # Reap the synthetic worker on both success and failure.
 
 
 def test_forged_or_absent_tokens_reach_no_worker(tmp_path: Path) -> None:

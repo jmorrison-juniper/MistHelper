@@ -14,10 +14,12 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from mistapi import APISession
+from mistapi.__api_response import APIResponse
 
 from src.mist.access.auth.operator.worker.worker import (
     DEFAULT_REQUEST_TIMEOUT_SECONDS,
     run_stdio_worker,
+    silence_sdk_output,
     validated_cloud_host,
 )
 
@@ -36,6 +38,15 @@ class OperatorApiSession(APISession):  # type: ignore[misc]  # The SDK does not 
         if not self._apitoken:  # Password sessions have no token to rotate after HTTP 429.
             raise RuntimeError("The operator session has no API token to rotate")
         super()._next_apitoken()  # Preserve the SDK rotation behavior when tokens exist.
+
+
+class PrivateReadSession(OperatorApiSession):
+    """Apply the process-wide SDK output policy only inside the dedicated operator process."""
+
+    def mist_get(self, uri: str, query: dict[str, str] | None = None) -> APIResponse:
+        """Protect each identity, inventory, and continuation read even if the SDK resets its logger."""
+        silence_sdk_output()  # The SDK can log both the request URL and the response body.
+        return super().mist_get(uri, query)
 
 
 def clear_shared_environment() -> int:
@@ -70,7 +81,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     clear_shared_environment()  # Inherited MIST_* settings must not reach the SDK client
     export_directory = Path(arguments.export_dir) if arguments.export_dir else None  # Parent-chosen directory only
-    api_session = OperatorApiSession(
+    api_session = PrivateReadSession(
         host=arguments.host, show_cli_notif=False, console_log_level=0
     )  # No token is loaded.
     return run_stdio_worker(

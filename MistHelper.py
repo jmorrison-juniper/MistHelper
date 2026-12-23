@@ -4841,6 +4841,14 @@ menu_actions: dict[str, Any] = {
         destructive=False,  # The command is read-only, and a typed phrase starts the run.
         supports_fast=False,  # Shell concurrency is bounded by PORTAL_WS_HARDWARE_CONCURRENCY.
     ),
+    "310": GlobalImportManager.MenuEntry(
+        menu_id="310",
+        handler=lambda dry_run=None: _preview_campus_addresses(dry_run),
+        title="Plan a campus clone, preview EVPN, or create lab templates, device profiles, or a new site",
+        category=OperationRegistry.skip_category("310"),
+        destructive=True,
+        supports_fast=False,
+    ),
     "238": GlobalImportManager.MenuEntry(  # Use named fields for menu 238.
         menu_id="238",  # Store key for drift checks.
         handler=MSPLicenseExporter.licenses,
@@ -7814,10 +7822,24 @@ def _run_tui_event_loop(
         _handle_tui_exception(args.debug, error)  # Log + print + exit(1)
 
 
+def _preview_campus_addresses(dry_run: bool | None = None) -> int:
+    """Load the operator worker only after startup checks the Mist SDK."""
+    from src.interfaces.campus_clone.cli.__main__ import main
+
+    logger.info("Starting the private campus operation.")
+    if dry_run is None:
+        dry_run = getattr(globals().get("args"), "dry_run", False)
+    status = main(dry_run=bool(dry_run))
+    logger.debug("The campus operation returned status %d.", status)
+    return status
+
+
 def _run_cli_mode(args: argparse.Namespace) -> None:  # Preserve the existing behavior during the compliance refactor.
     """Resolve org/site/device IDs from CLI args, dispatch to the target menu function, and exit."""
     # The application context owns this state, so no global declaration is needed.
     logger.info("CLI arguments detected, running in non-interactive mode.")  # Log before CLI dispatch.
+    if args.menu == "310":  # The private session must not resolve or log shared account targets.
+        sys.exit(menu_actions["310"].handler(dry_run=args.dry_run))
     _log_cli_invocation(args)  # Verbose log of every parsed CLI flag for diagnostics.
     MainEntrypoint.context.org_id = _resolve_cli_org_id(args)  # Use --org if given, otherwise prompt/cache.
     site_id = _resolve_cli_site_id(args, MainEntrypoint.context.org_id)  # Resolve --site name -> site_id (or None).
@@ -8229,10 +8251,8 @@ def _run_metrics_gateway_mode(
 _SORTED_MENU_KEYS_CACHE: tuple[tuple[str, ...], tuple[str, ...]] | None = None  # Cache the sorted menu key order.
 
 
-def dispatch_main_mode(
-    args: argparse.Namespace,
-) -> None:  # Preserve the existing behavior during the compliance refactor.
-    """Dispatch to the appropriate mode entry point based on parsed CLI flags."""
+def _select_main_mode(args: argparse.Namespace) -> Callable[[argparse.Namespace], None]:
+    """Use one mode order for the startup session decision and the actual dispatch."""
     modes: tuple[tuple[Callable[[argparse.Namespace], bool], Callable[[argparse.Namespace], None]], ...] = (
         (lambda a: bool(a.test), _run_systematic_test_mode),
         (lambda a: bool(a.testinteractive), _run_interactive_test_mode),
@@ -8251,9 +8271,13 @@ def dispatch_main_mode(
     )  # Resolve real handlers per dispatch so rebinding remains visible without a string or getter registry.
     for predicate, handler in modes:  # Stop on the first predicate that matches.
         if predicate(args):  # Preserve the existing behavior during the compliance refactor.
-            handler(args)  # Preserve the existing behavior during the compliance refactor.
-            return  # Most handlers call sys.exit. The return is defensive for _run_cli_mode
-    _run_interactive_mode(args)  # Fallback: interactive menu loop
+            return handler
+    return _run_interactive_mode
+
+
+def dispatch_main_mode(args: argparse.Namespace) -> None:
+    """Run the first mode that matches the parsed flags."""
+    _select_main_mode(args)(args)
 
 
 _MEANINGFUL_CLI_ATTRS: tuple[str, ...] = (

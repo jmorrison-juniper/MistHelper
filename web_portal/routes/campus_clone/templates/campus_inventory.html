@@ -1,0 +1,128 @@
+{% set inventory = switch.inventory %}
+{% set survey = inventory.survey %}
+{% if not inventory.report or inventory.offer %}
+<input type="hidden" name="inventory_proof" value="{{ inventory.proof }}">
+<input type="hidden" name="msp" value="{{ survey.scope.msp }}">
+{% for side, site in [("source", survey.scope.source), ("destination", survey.scope.destination)] %}
+<input type="hidden" name="{{ side }}_org" value="{{ site.org_id }}">
+<input type="hidden" name="{{ side }}_site" value="{{ site.site_id }}">
+{% endfor %}
+{% endif %}
+{% if inventory.report %}
+<section data-testid="campus-device-report" aria-labelledby="campus-device-title">
+  <h2 id="campus-device-title" class="h4">Device comparison and requested components</h2>
+  {% for line in inventory.report %}
+  {% if line.startswith('{') %}<pre class="text-break">{{ line }}</pre>
+  {% else %}<p class="text-break mb-1">{{ line }}</p>{% endif %}
+  {% endfor %}
+</section>
+{% if inventory.offer %}
+{% set choices = inventory.offer.choices %}
+<input type="hidden" name="selection_proof" value="{{ inventory.offer.proof }}">
+<input type="hidden" name="fabric_pool" value="{{ choices.pool.pool }}">
+<input type="hidden" name="fabric_protected" value="{{ choices.pool.protected }}">
+{% for key, values in [("device", choices.request.device_ids), ("device_type", choices.request.device_types), ("component", choices.components)] %}
+{% for value in values %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+{% endfor %}
+<h2 class="h4 mt-3">Review the selected {{ inventory.offer.label }}</h2>
+<p>The review checks the comparison and address map again. It does not create devices, organization networks, or an EVPN topology.</p>
+{% if inventory.offer.profiles %}
+<p>The worker adds a suffix starting at -1 in source device order. No profile changes a device.</p>
+<label class="form-label" for="campus-selected-name">New profile base name (start with lab-)</label>
+<input class="form-control mb-3" id="campus-selected-name" data-testid="campus-selected-name" name="name" required maxlength="61">
+<button class="btn btn-primary" type="submit" name="switch" value="profile_review"
+        data-testid="campus-selected-profiles">Review {{ inventory.offer.label }}</button>
+{% else %}
+<p>The template review leaves the templates unattached.</p>
+<label class="form-label" for="campus-selected-name">New template name (start with lab-)</label>
+<input class="form-control mb-3" id="campus-selected-name" data-testid="campus-selected-name" name="name" required maxlength="63">
+<button class="btn btn-primary" type="submit" name="switch" value="selected_review"
+        data-testid="campus-selected-review">Review selected {{ inventory.offer.label }}</button>
+{% endif %}
+{% if inventory.offer.site_eligible %}
+<p class="mt-3">Alternatively, review a separate site with both new templates and the same name.
+  The existing lab site supplies protection only. No device moves.</p>
+<button class="btn btn-outline-primary" type="submit" name="switch" value="selected_site_review"
+        data-testid="campus-selected-site">Review a new site with the selected templates</button>
+{% if inventory.offer.campus_label %}
+<p class="mt-3">For one address map across all resources, use a new base name of at most 61 characters.
+  The worker numbers the switch profiles first, then the two gateways. It uses the base name for both templates and the new site.</p>
+<button class="btn btn-outline-primary" type="submit" name="switch" value="site_profiles_review"
+        data-testid="campus-selected-site-profiles">Review {{ inventory.offer.campus_label }}, both templates, and a new site</button>
+{% endif %}
+{% endif %}
+{% endif %}
+{% else %}
+<p>MSP: {{ survey.scope.msp }}</p>
+{% for side, site in [("source", survey.scope.source), ("destination", survey.scope.destination)] %}
+<p>{{ side|capitalize }} organization: {{ site.org_id }} / site: {{ site.site_id }}</p>
+{% endfor %}
+<p>Select source devices, device types, or both. The report counts each device once.</p>
+<fieldset class="mb-3">
+  <legend class="h5">Source devices ({{ survey.source|length }})</legend>
+  {% for device in survey.source %}
+  <label class="d-block text-break"><input type="checkbox" name="device" value="{{ device.identifier }}"
+    data-testid="campus-device-{{ device.identifier }}"> {{ loop.index }}. {{ device.label }}</label>
+  {% endfor %}
+</fieldset>
+<fieldset class="mb-3">
+  <legend class="h5">All source devices of a type</legend>
+  {% for kind in survey.types %}
+  <label class="d-block"><input type="checkbox" name="device_type" value="{{ kind }}"
+    data-testid="campus-type-{{ kind }}"> {{ kind }}</label>
+  {% endfor %}
+</fieldset>
+<fieldset class="mb-3">
+  <legend class="h5">Requested components</legend>
+  {% for key, label in inventory.categories %}
+  <label class="d-block"><input type="checkbox" name="component" value="{{ key }}"
+    data-testid="campus-component-{{ key }}"> {{ label }}</label>
+  {% endfor %}
+</fieldset>
+<p>Choose at least one component. Select switch or gateway templates to read template IDs at both sites.
+  Select Fabric topology to compare the site EVPN roles of selected switches with lab roles.
+  Select Networks to compare organization networks and routing references. This does not establish site use.
+  This report does not copy settings or change Mist.</p>
+<fieldset class="mb-3">
+  <legend class="h5">Optional EVPN address preview</legend>
+  <p>Select Fabric topology, Networks, and switches from one source topology.
+    Select switch or gateway templates to translate their assigned settings with the same address map.
+    The preview includes supported routing settings in those templates, not device overrides.
+    The preview checks lab switch and gateway template subnets and router IDs even without a template comparison.
+    For comparison only, leave both fields empty.
+    For translation, enter one pool and at least one protected prefix per IP family. Separate entries with commas.</p>
+  <label for="campus-fabric-pool">Lab pool</label>
+  <input id="campus-fabric-pool" data-testid="campus-fabric-pool" name="fabric_pool" class="form-control"
+         maxlength="8192" placeholder="172.20.0.0/22">
+  <label for="campus-fabric-protected">Protected prefixes, including management, transit, and inherited routes</label>
+  <input id="campus-fabric-protected" data-testid="campus-fabric-protected" name="fabric_protected" class="form-control"
+         maxlength="8192" placeholder="172.20.0.0/24">
+</fieldset>
+<button class="btn btn-primary" type="submit" name="switch" value="compare"
+        data-testid="campus-compare">Check both lists again and compare devices</button>
+<fieldset class="mt-4">
+  <legend class="h5">Map devices without changes</legend>
+  <p>Leave all checkboxes and address fields empty. Use the source numbers above and the lab numbers below.
+    Match each model exactly. For switches, include all members of one source topology.</p>
+  <div data-testid="campus-lab-devices">
+    {% for device in survey.lab %}
+    <p class="mb-1 text-break">{{ loop.index }}. {{ device.label }}</p>
+    {% else %}<p>The lab has no devices to map.</p>{% endfor %}
+  </div>
+  {% if survey.lab %}
+  <label for="campus-pairs">Source:lab pairs, separated by commas</label>
+  <input id="campus-pairs" data-testid="campus-pairs" name="pairs" class="form-control mb-2"
+         maxlength="2048" placeholder="1:2,2:1">
+  <button class="btn btn-outline-primary" type="submit" name="switch" value="map" data-testid="campus-map"
+          data-progress="Checking both inventories and the selected EVPN links.">Map devices and EVPN links</button>
+  <h3 class="h5 mt-4">Generate EVPN infrastructure without storage</h3>
+  <p>For this separate review, leave the checkboxes empty. Enter the lab pool and protected prefixes above.
+    Map all switches in one routed topology, from 2 to 100 pairs. The lab site must have no EVPN topology.
+    This build excludes tenant networks, policies, ports, and member overrides. It does not activate EVPN.</p>
+  <label for="campus-build-name">Build name (start with lab-)</label>
+  <input id="campus-build-name" data-testid="campus-build-name" name="build_name" class="form-control mb-2" maxlength="63">
+  <button class="btn btn-outline-primary" type="submit" name="switch" value="build_review"
+          data-testid="campus-build-review" data-progress="Checking both sites, mapped switches, and lab protections.">Review EVPN generation</button>
+  {% endif %}
+</fieldset>
+{% endif %}
