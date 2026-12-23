@@ -545,8 +545,8 @@ class TestMenuText:
             (
                 "MistHelper.py",
                 310,
-                "924c62a7dcbb06900c27c93ae01a92d52cc8a66864c3ed65f654112ce723e5dd",
-            ),  # Menu 310 names both unattached template types and retains the destructive flag.
+                "bd588930c924e3d549c5a44ba5ce2557cd239f7e7e73472bbf5f8973b11c75db",
+            ),  # Menu 310 names the separate site action and retains the destructive flag.
             (
                 "web_portal/menu_registry.py",
                 192,

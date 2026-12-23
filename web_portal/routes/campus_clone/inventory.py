@@ -26,6 +26,7 @@ class ReviewOffer:
     choices: DeviceChoices
     label: str
     proof: str
+    site_eligible: bool
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -54,7 +55,7 @@ class InventoryForm:
             if all(form.get(key) == "" for key in empty):
                 fixed.update(empty)
             groups.clear()
-        elif step == "selected_review":
+        elif step in ("selected_review", "selected_site_review"):
             fixed.update(("inventory_proof", "selection_proof", "name", "fabric_pool", "fabric_protected"))
         else:
             fixed.add("inventory_proof")
@@ -115,11 +116,13 @@ class InventoryForm:
         if plan is None:
             raise PreviewError("No selected template is available for review. Repeat the comparison.")
         evidence: dict[str, object] = {"choices": asdict(choices), "report": page.report, "plan": asdict(plan)}
+        evidence["site_eligible"] = plan.site_eligible
         proof = cls._proof(flow, page.survey, evidence)
         if request.form["switch"] == "compare":
-            offer = ReviewOffer(choices, plan.label, proof)
+            offer = ReviewOffer(choices, plan.label, proof, plan.site_eligible)
             return InventoryPage(page.survey, page.proof, page.report, offer)
         supplied = request.form["selection_proof"]
         if not supplied.isascii() or not hmac.compare_digest(supplied, proof):
             raise PreviewError("The selection or comparison changed. Repeat the device comparison.")
-        return flow.selected_review(plan, request.form["name"])
+        new_site = request.form["switch"] == "selected_site_review"
+        return flow.selected_review(plan, request.form["name"], new_site=new_site)

@@ -87,6 +87,33 @@ def decision_fields(client: FlaskClient, operation: str = "review") -> dict[str,
     return {**proofs, **fields, "switch": "apply", "answer": "CONFIRM"}
 
 
+@pytest.mark.parametrize("case", ["confirm", "cancel", "proof", "scope", "body"])
+def test_site_confirmation_limits(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str
+) -> None:
+    """Do not accept another review type, user-selected associations, or an inexact confirmation."""
+    client, _ = operator_client
+    fields = decision_fields(client, "site_review")
+    if case == "cancel":
+        fields["switch"] = "cancel"
+    elif case == "confirm":
+        fields["answer"] = case
+    elif case == "scope":
+        fields["reference"] = fields["reference"].replace("site-", "pair-")
+    elif case == "body":
+        fields["gatewaytemplate_id"] = staging.OTHER
+    else:
+        fields["review_proof"] = "invalid"
+    reply = client.post(PAGE, data=fields)
+    if case in ("confirm", "cancel"):
+        assert reply.status_code == 200 and b"Canceled" in reply.data
+        replay = client.post(PAGE, data={**fields, "switch": "apply", "answer": "CONFIRM"})
+        assert b"Created and verified" not in replay.data
+    else:
+        assert reply.status_code in (400, 403, 422)
+    switch_cloud.session.mist_post.assert_not_called()
+
+
 def test_source_template_usage(operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud) -> None:
     """Show both counts without naming other sites in the review."""
     client, _ = operator_client
@@ -674,6 +701,7 @@ def test_independent_switch_review(
         assert b"selection_proof" not in page.data and b"campus-selected-review" not in page.data
         return
     assert page.status_code == 200 and b"Review selected switch template" in page.data
+    assert b"campus-selected-site" not in page.data
     assert b"Gateway template blocked" in page.data and b"No service or template will change." not in page.data
     assert b"172.20.1.64/26" in page.data and page.data.index(b"deny") < page.data.index(b"allow")
     fields.update(switch="selected_review", name="lab-floor")
@@ -1046,6 +1074,59 @@ def test_source_after_review(
     assert switch_cloud.session.mist_post.call_count == expected
 
 
+@pytest.mark.parametrize("case", ["create", "changed", "single", "proof", "blocked", "pool"])
+def test_site_from_comparison(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str
+) -> None:
+    """The third action needs both templates and fresh selected device evidence."""
+    client, _ = operator_client
+    fields = selected_fields(client)
+    if case == "single":
+        fields["component"] = ["fabric_topology", "networks", "switch_templates"]
+    if case == "blocked":
+        switch_cloud.application_policy()
+        fields["component"] = [
+            "fabric_topology",
+            "networks",
+            "switch_templates",
+            "gateway_templates",
+            "application_policies",
+        ]
+    page = client.post(PAGE, data=fields)
+    assert (b"campus-selected-site" in page.data) == (case not in ("single", "blocked"))
+    proof = re.findall(rb'name="selection_proof" value="([^"]+)"', page.data)[0].decode()
+    if case == "pool":
+        fields["fabric_pool"] = "172.20.0.0/21"
+    fields.update(switch="selected_site_review", name="lab-floor", selection_proof="bad" if case == "proof" else proof)
+    review = client.post(PAGE, data=fields)
+    if case in ("single", "proof", "blocked", "pool"):
+        assert review.status_code == 422 and b"campus-switch-apply" not in review.data
+        switch_cloud.session.mist_post.assert_not_called()
+        return
+    assert b"Create both templates and the new site" in review.data and b"selected fabric comparison" in review.data
+    confirm_selected_site(client, switch_cloud, review.data, case == "changed")
+
+
+def confirm_selected_site(client: FlaskClient, cloud: staging.Cloud, review: bytes, changed: bool) -> None:
+    """Change only source topology evidence after the two independent template submissions."""
+    decision = form_proofs(review)
+    for key in ("reference", "review_proof"):
+        decision[key] = re.findall(rf'name="{key}" value="([^"]+)"'.encode(), review)[0].decode()
+
+    def submit(uri: str, body: dict[str, object]) -> object:
+        """A late topology change must prevent the site without deleting the templates."""
+        reply = cloud.create(uri, body)
+        if changed and uri == staging.GATEWAYS:
+            cloud.options["underlay"]["as_base"] = 64513
+        return reply
+
+    cloud.session.mist_post.side_effect = submit
+    response = client.post(PAGE, data={**decision, "switch": "apply", "answer": "CONFIRM"})
+    assert response.status_code == 200 and cloud.session.mist_post.call_count == (2 if changed else 3)
+    assert (b"Created and verified the new site" in response.data) == (not changed)
+    assert len(cloud.target) == len(cloud.gateways) == 1
+
+
 def expire_during_source_read(cloud: staging.Cloud, monkeypatch: pytest.MonkeyPatch) -> None:
     """Cross the review deadline during the new source preflight, not during the lab read."""
     clock = Mock(return_value=0.0)
@@ -1399,6 +1480,45 @@ def test_switch_browser_review(page: Page, campus_server: str, review_login: str
     assert page.url == campus_server + PAGE
     for family in ("pair",) if paired else ("switch", "gateway"):
         confirm_and_check_result(page, family)
+
+
+def select_site_comparison(page: Page) -> None:
+    """Request a new site from both selected templates without supplying any template IDs."""
+    select_sites(page)
+    page.get_by_test_id("campus-devices").click()
+    page.get_by_test_id("campus-device-" + staging.FLOOR).check()
+    page.get_by_test_id("campus-type-gateway").check()
+    for component in ("fabric_topology", "networks", "switch_templates", "gateway_templates"):
+        page.get_by_test_id("campus-component-" + component).check()
+    page.get_by_test_id("campus-fabric-pool").fill(staging.POOL.pool)
+    page.get_by_test_id("campus-fabric-protected").fill(staging.POOL.protected)
+    page.get_by_test_id("campus-compare").click()
+    page.get_by_test_id("campus-selected-name").fill("lab-floor")
+    page.get_by_test_id("campus-selected-site").click()
+    expect(page.get_by_test_id("campus-switch-review")).to_contain_text("10.1.0.0/24 -> 172.20.2.0/24")
+
+
+@pytest.mark.parametrize("selected", [False, True])
+def test_new_site_browser(page: Page, campus_server: str, review_login: str, selected: bool) -> None:
+    """A separate review names the protected site and the new site before the decision."""
+    page.context.add_cookies([{"name": SESSION_COOKIE_NAME, "value": review_login, "url": campus_server}])
+    page.goto(campus_server + PAGE)
+    page.get_by_test_id("campus-switch-start").click()
+    if selected:
+        select_site_comparison(page)
+    else:
+        select_switch_scope(page, automatic=True, family="site")
+    review = page.get_by_test_id("campus-switch-review")
+    expect(review).to_contain_text("Protected site: Test")
+    expect(review).to_contain_text("New site: lab-floor")
+    expect(review).to_contain_text("172.20.1.2")
+    page.get_by_test_id("campus-switch-answer").fill("CONFIRM")
+    page.get_by_test_id("campus-switch-apply").click()
+    expect(page.get_by_test_id("campus-switch-status")).to_contain_text("Created and verified the new site")
+    page.get_by_test_id("campus-switch-back").click()
+    page.get_by_test_id("campus-switch-start").click()
+    select_switch_scope(page, lookup=True, family="site")
+    expect(page.get_by_test_id("campus-switch-status")).to_contain_text("Saved site result for lab-floor")
 
 
 def confirm_and_check_result(page: Page, family: str) -> None:

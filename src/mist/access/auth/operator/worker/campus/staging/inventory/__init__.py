@@ -1,4 +1,4 @@
-"""Collect the evidence needed to copy a single unattached template."""
+"""Collect private evidence for creation of lab templates and a separate site."""
 
 import hashlib
 import json

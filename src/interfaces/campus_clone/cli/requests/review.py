@@ -23,6 +23,7 @@ from src.mist.access.auth.operator.worker.campus.staging.commands import Decisio
 from src.mist.access.auth.operator.worker.campus.staging.schema import (
     Allocation,
     PairedReview,
+    SiteReview,
     SwitchRequest,
     SwitchReview,
     TemplateOrigin,
@@ -63,6 +64,16 @@ class SelectedPlan:
             elif "gateway" not in kinds or template.record().get("type") != "standalone":
                 return False
         return True
+
+    @property
+    def site_eligible(self) -> bool:
+        """Never promote a partial comparison or an unresolved gateway into a site review."""
+        families = tuple(template.collection for template in self.templates)
+        return (
+            families == ("network_templates", "gateway_templates")
+            and self.blocked_gateway is None
+            and not any(template.services for template in self.templates)
+        )
 
     @property
     def label(self) -> str:
@@ -181,18 +192,20 @@ class SwitchDisplay:
     BLOCKED_GATEWAY = "Gateway template blocked. The switch review excludes the gateway, services, and policies."
 
     @classmethod
-    def parse(cls, request: SwitchRequest, reply: object, *, paired: bool = False) -> SwitchDisplay:
+    def parse(
+        cls, request: SwitchRequest, reply: object, *, paired: bool = False, new_site: bool = False
+    ) -> SwitchDisplay:
         """Accept a complete, bounded reply for this exact request or return no private detail."""
         LOGGER.info("Checking the private %s review.", request.family)
         try:
             keys = {"ok", "reference", "review", "warning"}
             envelope = SwitchCommand.fields(reply, keys | {"gateway"} if paired else keys)
             CampusRows.bounded(envelope)
-            warning = PairedReview.warning if paired else SwitchReview.warning
+            warning = cls._warning(paired, new_site)
             if envelope["ok"] is not True or envelope["warning"] != warning:
                 raise ValueError("The template review is incomplete.")
             reference = Decision.parse("cancel", {"reference": envelope["reference"]}).reference
-            if reference.startswith("pair-") != paired:
+            if reference.startswith("site-") != new_site or reference.startswith("pair-") != (paired and not new_site):
                 raise ValueError("The review size changed.")
             review = cls._verified(request, envelope["review"])
             gateway = cls._verified(replace(request, family="gateway"), envelope["gateway"]) if paired else None
@@ -203,6 +216,20 @@ class SwitchDisplay:
             LOGGER.debug("Checked %d prefix pairs for the template review.", len(review.prefixes))
             return cls(reference, review, gateway)
         raise PreviewError(f"Cannot verify the {request.family} review. Start a new review.")
+
+    @staticmethod
+    def _warning(paired: bool, new_site: bool) -> str:
+        """Require the operator to request the site explicitly, independent of the worker reply."""
+        if new_site:
+            if not paired:
+                raise ValueError("A new site requires both templates.")
+            return SiteReview.warning
+        return PairedReview.warning if paired else SwitchReview.warning
+
+    @property
+    def new_site(self) -> bool:
+        """Keep the approved scope visible through the final decision."""
+        return self.reference.startswith("site-")
 
     @staticmethod
     def _verified(request: SwitchRequest, raw: object) -> SwitchReview:
@@ -243,11 +270,12 @@ class SwitchDisplay:
         return (
             f"MSP: {request.msp}",
             f"Source: {review.source[0]} ({source.org_id}) / {review.source[1]} ({source.site_id})",
-            f"Destination: {review.destination[0]} ({target.org_id}) / {review.destination[1]} ({target.site_id})",
+            f"{'Protected site' if self.new_site else 'Destination'}: "
+            f"{review.destination[0]} ({target.org_id}) / {review.destination[1]} ({target.site_id})",
             *review.source_template.lines(request.family),
             "The site list does not show inherited use at other sites.",
             "The lab check covers reported direct assignments only. Missing fields leave other site use unknown.",
-            f"Create one unattached {request.family} template: {request.name}",
+            f"Create one {'new' if self.new_site else 'unattached'} {request.family} template: {request.name}",
             "The source is read-only. No existing site, device, or template will change.",
             f"Source prefixes: {origin}.",
             *self._source_checks(request.allocation.evidence),
@@ -288,6 +316,19 @@ class SwitchDisplay:
             lines = (self.BLOCKED_GATEWAY, *lines)
         if self.gateway is None:
             return (*lines, self.review.warning)
+        if self.new_site:
+            return (
+                f"New site: {self.review.request.name} in {self.review.destination[0]} "
+                f"({self.review.request.destination.org_id})",
+                "The selected existing site supplies protection only. It is not the new site.",
+                *lines,
+                *self.gateway.source_template.lines("gateway"),
+                f"Create one new gateway template: {self.gateway.request.name}",
+                "Exact gateway settings:",
+                self.gateway.body,
+                "Set networktemplate_id and gatewaytemplate_id only to the IDs of these two new templates.",
+                SiteReview.warning,
+            )
         return (
             *lines,
             *self.gateway.source_template.lines("gateway"),
@@ -307,6 +348,8 @@ class SwitchDisplay:
         action = f"Waiting for the {self.review.request.family} template result."
         if self.gateway is not None:
             action = "The switch runs first. A failed check or unknown switch result stops the gateway."
+        if self.new_site:
+            action += " The site requires two verified creations. Check all three results."
         return (
             f"Checking the source and lab before each submission. {action} "
             "If interrupted, check the saved results. Do not submit again."
@@ -320,6 +363,8 @@ class SwitchDisplay:
             print("Dry run. The worker will discard this review without a submission.")
             return self.decision(self.reference, "")
         target = "both templates" if self.gateway else "the template"
+        if self.new_site:
+            target = "both templates and the new site"
         answer = InputUtils.safe_input(f"Type CONFIRM to create {target}: ", context="campus", exact_terminal=True)
         return self.decision(self.reference, answer)
 

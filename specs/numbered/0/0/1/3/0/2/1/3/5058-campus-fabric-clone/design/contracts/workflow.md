@@ -341,6 +341,17 @@ Repeat the comparison before review. Reject changes to either template, the serv
 Display the blocked gateway before the switch decision. Require exact `CONFIRM` for the single switch action.
 Do not submit services, policies, or the gateway. Do not convert an existing paired review to a switch review.
 
+### New lab site
+
+`site_review` uses the switch request and returns both template bodies with a distinct `site-` reference.
+After a comparison, `selected_site_review` requires an eligible pair and the original signed evidence.
+The CLI accepts `new-site` instead of a template name and then requests the shared name.
+The site decision requires a new confirmation. A comparison never authorizes a submission.
+Only this reference authorizes the dependent site after exact `CONFIRM`. Never accept template identifiers from either client.
+The worker sends `name`, `networktemplate_id`, and `gatewaytemplate_id` to `createOrgSite` once.
+The reply reports switch, gateway, and site outcomes separately. A site result lookup uses the original scope and name.
+If verification fails after submission, retain the unknown reservation. Never retry or change the selected site.
+
 ### Routing policy terms
 
 Require one to 128 ordered, named terms for each switch policy. Reject ambiguous names.

@@ -4,7 +4,7 @@
 <section class="portal-card mx-auto col-xl-9" aria-labelledby="campus-heading">
   <a href="{{ url_for('operations.operations_page') }}" data-testid="campus-back">Operations</a>
   {% if switch %}
-  <h1 class="h3 mt-3" id="campus-heading">Campus devices and lab templates</h1>
+  <h1 class="h3 mt-3" id="campus-heading">Campus devices, lab templates, and new sites</h1>
   {% else %}
   <h1 class="h3 mt-3" id="campus-heading">Campus fabric address preview</h1>
   <p>This preview uses only the addresses you supply. It does not read device settings, reserve addresses, or change Mist.</p>
@@ -28,7 +28,7 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="campus_binding" value="{{ binding }}">
     <button class="btn btn-outline-primary mb-3" type="submit" name="switch" value="msps"
-            data-testid="campus-switch-start">Compare devices, review switch and gateway templates, or check a result</button>
+            data-testid="campus-switch-start">Compare devices, review templates or a new lab site, or check a result</button>
   </form>
   {% endif %}
   <p>Optional: Select site labels from the MSP directory for this login. The labels do not verify lab connectivity.</p>

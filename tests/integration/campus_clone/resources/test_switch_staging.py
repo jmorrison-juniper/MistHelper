@@ -37,8 +37,10 @@ from tests.support.campus.cloud import (
     LAB_NETWORKS,
     MSP,
     NEW,
+    NEW_SITE,
     OTHER,
     PROD,
+    SITES,
     TRANSLATED,
     USER,
     WEST,
@@ -1578,6 +1580,113 @@ def exchange(commands: SwitchCommands, operation: str, **args: object) -> dict:
     """Exercise the same JSON value boundary in both directions as the process pipe."""
     message = {"op": "campus_switch", "name": operation, "args": args}
     return json.loads(json.dumps(commands.run(json.loads(json.dumps(message)))))
+
+
+@pytest.mark.parametrize("case", ["success", "collision", "late", "drift", "changed", "rejected", "uncertain", "wrong"])
+def test_new_site_execution(tmp_path: Path, case: str) -> None:
+    """Require two fresh IDs and a complete directory before a dependent site submission."""
+    cloud = Cloud(tmp_path)
+    commands = SwitchCommands(cloud.staging)
+    if case == "collision":
+        cloud.lab_sites[0]["name"] = "LAB-FLOOR"
+    reply = exchange(commands, "site_review", **asdict(REQUEST))
+    cloud.session.mist_post.assert_not_called()
+    if case == "collision":
+        assert reply == {"ok": False, "reason": "switch_unavailable"}
+        return
+    assert reply["reference"].startswith("site-") and "new site" in reply["warning"]
+    if case == "late":
+        cloud.lab_sites[0]["name"] = "lab-floor"
+    cloud.session.mist_post.side_effect = site_response(cloud, case)
+    args = {"reference": reply["reference"], "answer": " CONFIRM" if case == "wrong" else "CONFIRM"}
+    result = exchange(commands, "apply", **args)
+    assert exchange(commands, "apply", **args)["reason"] == "invalid_switch_review"
+    expected = {"success": "created", "changed": "unknown", "drift": "blocked"}.get(case, "skipped")
+    assert result["site"] == expected
+    assert cloud.session.mist_post.call_count == {
+        "success": 3,
+        "changed": 3,
+        "drift": 2,
+        "uncertain": 1,
+        "rejected": 2,
+    }.get(case, 0)
+    scope = asdict(REQUEST)
+    del scope["allocation"]
+    saved = exchange(SwitchCommands(Cloud(tmp_path).staging), "result", **{**scope, "family": "site"})
+    assert saved == {"ok": True, "status": None if case == "wrong" else expected}
+
+
+def site_response(cloud: Cloud, case: str) -> Callable[[str, dict[str, object]], SimpleNamespace]:
+    """Keep the two server-issued template IDs distinct to expose swapped associations."""
+
+    def respond(uri: str, body: dict[str, object]) -> SimpleNamespace:
+        """Change a template before attachment or a site assignment after creation."""
+        reply = pair_response(cloud, case)(uri, body)
+        if uri == GATEWAYS:
+            reply.data["id"] = str(UUID(int=111))
+            if case == "drift":
+                cloud.target[0]["networks"] = {}
+        if uri == SITES and case == "changed":
+            assert reply.data["id"] == NEW_SITE
+            cloud.lab_sites[-1]["networktemplate_id"] = FLOOR
+        return reply
+
+    return respond
+
+
+@pytest.mark.parametrize("case", [400, 403, 429, 500, "timeout", "duplicate", "owner", "name", "protected"])
+def test_site_submission_outcomes(tmp_path: Path, case: int | str) -> None:
+    """Do not retry an ambiguous association or discard either verified template on failure."""
+    cloud = Cloud(tmp_path)
+    commands = SwitchCommands(cloud.staging)
+    review = exchange(commands, "site_review", **asdict(REQUEST))
+
+    def submit(uri: str, body: dict[str, object]) -> SimpleNamespace:
+        """Keep a lost response distinct from a definite refusal."""
+        if uri != SITES:
+            return site_response(cloud, "success")(uri, body)
+        if isinstance(case, int):
+            return SimpleNamespace(status_code=case, proxy_error=False, next=None, data={})
+        reply = cloud.create(uri, body)
+        if case == "timeout":
+            raise TimeoutError("private-marker")
+        if case == "protected":
+            cloud.lab_settings["ntp_servers"] = ["192.0.2.15"]
+        else:
+            reply.data.update({"duplicate": {"id": EAST}, "owner": {"org_id": PROD}, "name": {"name": "other"}}[case])
+        return reply
+
+    cloud.session.mist_post.side_effect = submit
+    reply = exchange(commands, "apply", reference=review["reference"], answer="CONFIRM")
+    status = "failed" if case in (400, 403) else "unknown"
+    assert reply == {"ok": True, "switch": "created", "gateway": "created", "site": status}
+    assert cloud.session.mist_post.call_count == 3
+    scope = {key: value for key, value in asdict(REQUEST).items() if key != "allocation"}
+    restarted = SwitchCommands(Cloud(tmp_path).staging)
+    for family, expected in (("switch", "created"), ("gateway", "created"), ("site", status)):
+        assert exchange(restarted, "result", **{**scope, "family": family}) == {"ok": True, "status": expected}
+
+
+@pytest.mark.parametrize("original,replacement", [("pair", "site"), ("site", "pair")])
+def test_site_decision_scope(tmp_path: Path, original: str, replacement: str) -> None:
+    """The action count belongs to the reviewed decision, not to a client-supplied prefix."""
+    cloud = Cloud(tmp_path)
+    commands = SwitchCommands(cloud.staging)
+    reply = exchange(commands, original + "_review", **asdict(REQUEST))
+    with pytest.raises(PreviewError, match="Cannot verify"):
+        SwitchDisplay.parse(REQUEST, reply, paired=True, new_site=replacement == "site")
+    forged = reply["reference"].replace(original, replacement)
+    assert exchange(commands, "apply", reference=forged, answer="CONFIRM")["reason"] == "invalid_switch_review"
+    with pytest.raises(ValueError):
+        replace(REQUEST, family="site")
+    cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("results", [("unknown", "created", "skipped"), ("created", "failed", "created")])
+def test_invalid_site_sequence(results: tuple[str, str, str]) -> None:
+    """Never claim a dependent action succeeded or was skipped on contradictory evidence."""
+    outcome = SwitchOutcome.site({"ok": True, **dict(zip(("switch", "gateway", "site"), results, strict=True))})
+    assert not outcome.successful and outcome.text == SwitchOutcome.UNKNOWN + " Check all three saved results."
 
 
 @pytest.mark.parametrize(

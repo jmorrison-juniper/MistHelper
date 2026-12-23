@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from src.mist.access.auth.operator.worker.campus.staging.schema import SwitchRequest, SwitchReview, SwitchScope
+from src.mist.access.auth.operator.worker.campus.staging.schema import SiteReview, SwitchReview, SwitchScope
 from src.mist.access.auth.operator.worker.campus.staging.storage import ResultStorage
 
 LOGGER = logging.getLogger(__name__)
@@ -29,13 +29,13 @@ class SwitchHistory:
         """An organization template can conflict across sites, MSP grants, or operators."""
         source, destination = request.source, request.destination
         target = [destination.org_id, request.name.casefold()]
-        if request.family == "gateway":  # Keep the original switch keys so an upgrade cannot release a reservation.
-            target.append("gateway")
+        if request.family != "switch":  # Keep existing switch and gateway reservations intact.
+            target.append(request.family)
         owner = [self._operator, request.msp, source.org_id, source.site_id, destination.site_id]
         resource = hashlib.sha256(json.dumps(target).encode()).hexdigest()
         return resource, hashlib.sha256(json.dumps(owner).encode()).hexdigest()
 
-    def require_free(self, request: SwitchRequest) -> None:
+    def require_free(self, request: SwitchScope) -> None:
         """Refuse a fresh review for a name with an unresolved or completed submission."""
         resource, _ = self._keys(request)
         record = self._storage.execute(
@@ -44,10 +44,10 @@ class SwitchHistory:
         if record is not None:
             raise ReservedTemplate("Check the destination for a previous or uncertain creation before another review.")
 
-    def begin(self, *reviews: SwitchReview) -> tuple[str, ...]:
+    def begin(self, *reviews: SwitchReview | SiteReview) -> tuple[str, ...]:
         """Record every confirmed action before a failed check or interruption can hide it."""
         attempts = tuple(str(uuid4()) for _ in reviews)
-        LOGGER.info("Recording %d confirmed template actions.", len(reviews))
+        LOGGER.info("Recording %d confirmed campus actions.", len(reviews))
         with self._storage.transaction() as database:
             for index, (review, attempt) in enumerate(zip(reviews, attempts, strict=True)):
                 resource, owner = self._keys(review.request)
@@ -59,7 +59,7 @@ class SwitchHistory:
                     "INSERT INTO review_evidence VALUES (?, ?, ?)",
                     (attempt, hashlib.sha256(review.body.encode()).hexdigest(), int(index > 0)),
                 )
-        LOGGER.debug("Recorded %d confirmed template actions.", len(attempts))
+        LOGGER.debug("Recorded %d confirmed campus actions.", len(attempts))
         return attempts
 
     def activate(self, attempt: str) -> None:
@@ -69,9 +69,9 @@ class SwitchHistory:
             (attempt,),
         )
         if saved != attempt:
-            raise ValueError("Cannot verify the deferred gateway action.")
+            raise ValueError("Cannot verify the deferred campus action.")
 
-    def reserve(self, review: SwitchReview, attempt: str) -> None:
+    def reserve(self, review: SwitchReview | SiteReview, attempt: str) -> None:
         """Persist uncertainty first so an interruption cannot permit an automatic retry."""
         request = review.request
         resource, owner = self._keys(request)

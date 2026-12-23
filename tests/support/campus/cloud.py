@@ -14,6 +14,8 @@ DESTINATION = f"/api/v1/orgs/{LAB}/networktemplates"
 GATEWAYS = f"/api/v1/orgs/{LAB}/gatewaytemplates"
 LAB_NETWORKS = f"/api/v1/orgs/{LAB}/networks"
 LAB_DERIVED = f"/api/v1/sites/{EAST}/networktemplates/derived"
+SITES = f"/api/v1/orgs/{LAB}/sites"
+NEW_SITE = str(UUID(int=101))
 TRANSLATED = {"name": "lab-floor", "networks": {"users": {"vlan_id": 40, "subnet": "172.20.1.0/24"}}}
 
 
@@ -131,6 +133,7 @@ class CampusTransport:
             f"/api/v1/orgs/{LAB}/sites": self.lab_sites,
             f"/api/v1/sites/{WEST}": self.source_site.copy(),
             f"/api/v1/sites/{EAST}": self.lab_site,
+            **{f"/api/v1/sites/{NEW_SITE}": row for row in self.lab_sites if row["id"] == NEW_SITE},
             f"/api/v1/sites/{EAST}/setting": self.lab_settings,
             **{f"/api/v1/sites/{site}/devices": devices for site, devices in self.devices.items()},
             f"/api/v1/sites/{WEST}/evpn_topologies": [self.fabric],
@@ -182,10 +185,18 @@ class CampusTransport:
 
     def create(self, uri: str, body: dict[str, object]) -> SimpleNamespace:
         """Prove that a single POST uses the translated body and never attaches a device."""
-        assert self.paths[-1] == uri and uri in (DESTINATION, GATEWAYS)
+        assert self.paths[-1] == uri and uri in (DESTINATION, GATEWAYS, SITES)
         assert self.session._MAX_429_RETRIES == self.session._session.max_redirects == 0
         row = {"org_id": LAB, "id": NEW, **body}
-        if uri == GATEWAYS:
+        if uri == SITES:
+            assert body == {
+                "name": "lab-floor",
+                "networktemplate_id": self.target[0]["id"],
+                "gatewaytemplate_id": self.gateways[0]["id"],
+            }
+            row["id"] = NEW_SITE
+            self.lab_sites.append(row.copy())
+        elif uri == GATEWAYS:
             assert body["type"] == "standalone" and body["name"].startswith("lab-")
             self.gateways.append(row)
         else:

@@ -90,6 +90,18 @@ It rejects unknown fields and does not establish a safe destination or authorize
 5. Repeat the comparison. Review the switch with `lab-floor` and enter `CONFIRM`.
 6. Verify one switch creation and no gateway or service submission.
 
+### Check a new site
+
+Repeat the test after a device comparison with components `1,3,4,5`. Check the underlay range in the final review.
+Change the source underlay after the gateway submission. Verify two saved templates and no site request.
+Remove the gateway selection. Verify that neither interface offers site creation.
+
+1. Use synthetic MSP access. Select `new-site` or **Review new site and both templates**.
+2. Verify the protected existing site, new site name, and both translated templates.
+3. Confirm once. Check the two new template IDs in the new site request and independent detail.
+4. Repeat with a changed lab directory. Verify no submission after the conflict.
+5. Change the simulated site response. Verify that a new login reports the unknown result without another submission.
+
 ### Check switch routing terms
 
 1. Supply a named `evpn` term and a final reject term on a test switch template.

@@ -15,6 +15,7 @@ from src.mist.access.auth.operator.worker.campus.staging.history import Reserved
 from src.mist.access.auth.operator.worker.campus.staging.schema import (
     Allocation,
     PairedReview,
+    SiteReview,
     SwitchRequest,
     SwitchReview,
     SwitchScope,
@@ -37,7 +38,7 @@ class Decision:
         reference = args.get("reference")
         if set(args) != fields or not isinstance(reference, str):
             raise ValueError("Invalid decision fields.")
-        if not re.fullmatch("(?:pair-)?[0-9a-f]{64}", reference):
+        if not re.fullmatch("(?:pair-|site-)?[0-9a-f]{64}", reference):
             raise ValueError("Invalid switch review reference.")
         if name == "cancel":
             return cls(reference, None)
@@ -56,6 +57,7 @@ class PairRequest:
     """Use one set of address inputs and never accept a second target from a client."""
 
     switch: SwitchRequest
+    new_site: bool = False
 
     def __post_init__(self) -> None:
         """Reject an ambiguous first action before a worker reads either organization."""
@@ -82,7 +84,7 @@ class SwitchCommand:
             raise ValueError("Invalid switch command.")
         if name in ("apply", "cancel"):
             return Decision.parse(name, args)
-        if name not in ("review", "pair_review", "result"):
+        if name not in ("review", "pair_review", "site_review", "result"):
             raise ValueError("Unknown switch command.")
         fields = {"msp", "source", "destination", "name", "family"}
         cls.fields(args, fields if name == "result" else fields | {"allocation"})
@@ -95,7 +97,7 @@ class SwitchCommand:
             inputs["sources"], inputs["pool"], inputs["protected"], SourceEvidence.parse(inputs["evidence"])
         )
         request = SwitchRequest(args["msp"], source, target, args["name"], allocation, family=args["family"])
-        return PairRequest(request) if name == "pair_review" else request
+        return request if name == "review" else PairRequest(request, new_site=name == "site_review")
 
 
 class PendingReview:
@@ -117,8 +119,8 @@ class PendingReview:
         review: SwitchReview | PairedReview
         reference = secrets.token_hex(32)
         if isinstance(command, PairRequest):
-            review = self._staging.prepare_pair(command.switch)
-            reference = "pair-" + reference
+            review = self._staging.prepare_pair(command.switch, new_site=command.new_site)
+            reference = ("site-" if isinstance(review, SiteReview) else "pair-") + reference
             fields = {"review": asdict(review.switch), "gateway": asdict(review.gateway)}
         else:
             review = self._staging.prepare(command)
@@ -194,6 +196,6 @@ class SwitchCommands:
                 return refusal.reply()
         status = self._staging.result(command)
         reply: dict[str, object] = {"ok": True, "status": status}
-        if status == "unknown":
+        if status == "unknown" and command.family != "site":
             reply["observation"] = self._staging.observe(command)
         return reply

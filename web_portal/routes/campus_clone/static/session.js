@@ -19,11 +19,14 @@
       case "sites": return "Checking both organizations and reading their sites.";
       case "devices": return "Reading both device inventories.";
       case "compare": return "Checking both inventories and comparing the selected components.";
+      case "selected_site_review": return "Repeating the comparison and checking the new site and both templates.";
       case "selected_review": return "Repeating the comparison before the administrator review.";
+      case "site_review": return "Checking the new site name and both templates. No creation request yet.";
       case "review":
       case "gateway_review":
       case "pair_review": return "Checking source templates, lab addresses, and name conflicts. No creation request yet.";
       case "result":
+      case "site_result":
       case "gateway_result": return "Reading the saved result. An unknown result can require a lab comparison.";
       default: return "Checking the supplied address map and settings.";
     }

@@ -58,7 +58,7 @@ class SwitchForm:
         """Accept only the listed fields, including exactly one CSRF token and login proof."""
         form = request.form
         step = form["switch"]
-        if step in ("devices", "compare", "selected_review"):
+        if step in ("devices", "compare", "selected_review", "selected_site_review"):
             InventoryForm.validate(step)
             return step
         orgs = {"msp", "source_org", "destination_org"}
@@ -73,12 +73,14 @@ class SwitchForm:
             "result": scope,
             "gateway_review": scope | address,
             "pair_review": scope | address,
+            "site_review": scope | address,
+            "site_result": scope,
             "gateway_result": scope,
             "cancel": decision,
             "apply": decision,
         }
         keys = set(form)
-        if step in ("result", "gateway_result") and all(form.get(key) == "" for key in address):
+        if step in ("result", "gateway_result", "site_result") and all(form.get(key) == "" for key in address):
             keys -= address  # A browser submits the empty allocation controls with a result lookup.
         if step not in fields or keys != fields[step] | {"csrf_token", "campus_binding", "switch"}:
             raise ValueError("Invalid switch form.")
@@ -90,7 +92,7 @@ class SwitchForm:
     def submit(cls, flow: SwitchFlow, step: str) -> SwitchPage:
         """Never send a browser-supplied template body or operator identifier to the worker."""
         form = request.form
-        if step in ("devices", "compare", "selected_review"):
+        if step in ("devices", "compare", "selected_review", "selected_site_review"):
             page = InventoryForm.submit(flow, step)
             return SwitchPage(review=page) if isinstance(page, SwitchDisplay) else SwitchPage(inventory=page)
         if step == "msps":
@@ -102,14 +104,22 @@ class SwitchForm:
             return SwitchPage(form["msp"], directory=sites)
         if step in ("apply", "cancel"):
             return cls._decision(flow, step)
+        return cls._resource(flow, step)
+
+    @staticmethod
+    def _resource(flow: SwitchFlow, step: str) -> SwitchPage:
+        """Only the separate site button may request the additional association."""
+        form = request.form
         source = SiteScope(form["source_org"], form["source_site"])
         lab = SiteScope(form["destination_org"], form["destination_site"])
         family = "gateway" if step in ("gateway_review", "gateway_result") else "switch"
+        if step == "site_result":
+            family = "site"
         scope = SwitchScope(form["msp"], source, lab, form["name"], family=family)
-        if step in ("review", "gateway_review", "pair_review"):
+        if step in ("review", "gateway_review", "pair_review", "site_review"):
             inputs = Allocation(form["sources"], form["pool"], form["protected"])
             scope = SwitchRequest(scope.msp, source, lab, scope.name, inputs, family=family)
-        result = flow.inspect(scope, paired=step == "pair_review")
+        result = flow.inspect(scope, paired=step == "pair_review", new_site=step == "site_review")
         return SwitchPage(result=result) if isinstance(result, str) else SwitchPage(review=result)
 
     @classmethod

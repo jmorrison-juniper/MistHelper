@@ -542,7 +542,7 @@ class OperationRegistry:
         },
         "310": {
             "category": "destructive",
-            "skip_reason": "DESTRUCTIVE: A new lab switch or gateway template requires an MSP login and typed CONFIRM.",
+            "skip_reason": "DESTRUCTIVE: New lab templates or a new site require an MSP login and typed CONFIRM.",
         },
         "238": {"category": "interactive_safe", "skip_reason": "Requires an MSP ID"},
         "240": {

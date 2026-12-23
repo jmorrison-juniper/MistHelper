@@ -35,6 +35,7 @@
         "api.v1.self.self.getSelf",
         "api.v1.msps.orgs.listMspOrgs",
         "api.v1.orgs.sites.listOrgSites",
+        "api.v1.orgs.sites.createOrgSite",
         "api.v1.sites.sites.getSiteInfo",
         "api.v1.sites.setting.getSiteSetting",
         "api.v1.sites.devices.listSiteDevices",

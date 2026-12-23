@@ -526,6 +526,50 @@ def test_cli_selected_review(
         assert "Switch: Created and verified" in output and "Gateway: Created and verified" in output
 
 
+def test_cli_selected_site(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Use the selected address map for the new site without moving a selected device."""
+    service = OperatorSessionService(OperatorSessionStore(), private_client, tmp_path)
+    prompts = selected_prompts("1,3,4,5", dual_stack=False)
+    prompts.insert(-1, "new-site")
+    with (
+        patch.object(CampusConsole, "service", return_value=service),
+        patch("getpass.getpass", side_effect=[workers.GOOD_PASSWORD, ""]),
+        patch("builtins.input", side_effect=prompts),
+        patch.object(InputUtils, "_terminal_line", return_value="CONFIRM") as terminal,
+    ):
+        assert main() == 0
+    output = capsys.readouterr().out
+    assert output.count("Prefix: 10.1.0.0/24 -> 172.20.2.0/24") == 2
+    assert "Source prefixes: selected fabric comparison." in output
+    assert "New site: lab-floor" in output and "Created and verified the new site" in output
+    terminal.assert_called_once()
+
+
+@pytest.mark.parametrize("answer", ["CONFIRM", "confirm", "dry-run"])
+def test_cli_new_site(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: str) -> None:
+    """Read the site outcome after a separate login without submitting a second creation."""
+    service = OperatorSessionService(OperatorSessionStore(), private_client, tmp_path)
+    location = ["1", "1", "2", "1", "1", "lab-floor"]
+    clouds = [entry["host"] for entry in OperatorCloudCatalog.choices()]
+    login = [str(clouds.index(workers.PINNED_CLOUD_HOST) + 1), "operator@example.invalid"]
+    prompts = [*login, "new-site", *location, "auto", staging.POOL.pool, staging.POOL.protected]
+    with (
+        patch.object(CampusConsole, "service", return_value=service),
+        patch("getpass.getpass", side_effect=[workers.GOOD_PASSWORD, ""] * 2),
+        patch("builtins.input", side_effect=[*prompts, *login, "site-result", *location]),
+        patch.object(InputUtils, "_terminal_line", return_value=answer) as terminal,
+    ):
+        assert main(dry_run=answer == "dry-run") == 0
+        output = capsys.readouterr().out
+        assert "Protected site: Test" in output and "New site: lab-floor" in output
+        assert ("Created and verified the new site" if answer == "CONFIRM" else "Canceled") in output
+        assert main() == 0
+        saved = capsys.readouterr().out
+        assert "Saved site result for lab-floor" in saved
+        assert ("Created and verified the new site" if answer == "CONFIRM" else "No result exists") in saved
+        assert terminal.call_count == int(answer != "dry-run")
+
+
 @pytest.mark.parametrize("family", ["switch", "gateway", "pair"])
 @pytest.mark.parametrize("answer", ["CONFIRM", " CONFIRM", "", "dry-run"])
 def test_cli_switch(

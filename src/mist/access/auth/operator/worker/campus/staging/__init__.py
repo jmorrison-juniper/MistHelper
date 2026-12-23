@@ -1,4 +1,4 @@
-"""Stage independent templates without assigning them to any site or device."""
+"""Stage independent templates or associate both verified creations with a new site."""
 
 import json
 import logging
@@ -19,8 +19,10 @@ from src.mist.access.auth.operator.worker.campus.grants import OperatorGrants
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, TemplateRefusal
 from src.mist.access.auth.operator.worker.campus.staging.history import ReservedTemplate, SwitchHistory
 from src.mist.access.auth.operator.worker.campus.staging.inventory import Inventory
+from src.mist.access.auth.operator.worker.campus.staging.inventory.site import SiteDirectory, SiteRun
 from src.mist.access.auth.operator.worker.campus.staging.schema import (
     PairedReview,
+    SiteReview,
     Snapshot,
     SwitchRequest,
     SwitchReview,
@@ -44,6 +46,7 @@ class SwitchStaging:
         self._lock = Lock()
         self._pending: Snapshot | None = None
         self._gateway: Snapshot | None = None
+        self._site: SiteRun | None = None
         self._deadline = 0.0
         self._history = SwitchHistory(data, operator.mist_user_id)
 
@@ -52,6 +55,7 @@ class SwitchStaging:
         with self._lock:
             self._pending = None
             self._gateway = None
+            self._site = None
 
     def result(self, request: SwitchScope) -> str | None:
         """Recheck both scopes and the administrator grant before reporting a previous result."""
@@ -70,7 +74,7 @@ class SwitchStaging:
         with self._lock, SettingsRequestGuard(self._inventory.session):
             self._authorize_result(request)
             fingerprint = self._history.fingerprint(request)
-            if not fingerprint:
+            if request.family == "site" or not fingerprint:
                 return "unavailable"
             LOGGER.info("Checking the current lab template for an uncertain submission.")
             try:
@@ -89,7 +93,7 @@ class SwitchStaging:
             self._pending, _ = self._collect(request)
             return self._pending.review
 
-    def prepare_pair(self, request: SwitchRequest) -> PairedReview:
+    def prepare_pair(self, request: SwitchRequest, *, new_site: bool = False) -> PairedReview:
         """Publish neither review unless both observations support the same lab plan."""
         with self._lock:
             self._start(request)
@@ -98,13 +102,24 @@ class SwitchStaging:
             first, second = self._collect(request, paired=True)
             if second is None or first.assignment != second.assignment or first.lab != second.lab:
                 raise ValueError("The lab changed during the review.")
-            pair = PairedReview(first.review, second.review)
+            pair: PairedReview
+            if new_site:
+                with SettingsRequestGuard(self._inventory.session):
+                    directory = SiteDirectory(self._inventory, request)
+                    pair = directory.review(first, second)
+                    self._history.require_free(pair.request)
+                    if monotonic() >= self._deadline:
+                        raise ValueError("The site review expired.")
+                    self._site = SiteRun(directory, pair, (first, second))
+            else:
+                pair = PairedReview(first.review, second.review)
             self._pending, self._gateway = first, second
             return pair
 
     def _start(self, request: SwitchRequest) -> None:
         """Keep the age of the first observation as the limit for both actions."""
         self._pending = self._gateway = None
+        self._site = None
         if not isinstance(request, SwitchRequest):
             raise ValueError("Supply a template request.")
         self._deadline = monotonic() + 300
@@ -136,6 +151,7 @@ class SwitchStaging:
         with self._lock:
             pending = self._pending if self._gateway is None else None
             self._pending = self._gateway = None
+            self._site = None
             if pending is None or pending.review is not review or not self._confirmed(answer):
                 LOGGER.error("The template review or confirmation did not match.")
                 return "blocked"
@@ -151,21 +167,58 @@ class SwitchStaging:
         with self._lock:
             first, second = self._pending, self._gateway
             self._pending = self._gateway = None
-            if first is None or second is None or not self._confirmed(answer):
-                LOGGER.error("The paired review or confirmation did not match.")
-                return {"switch": "blocked", "gateway": "skipped"}
-            if first.review is not pair.switch or second.review is not pair.gateway:
-                LOGGER.error("The paired template evidence changed.")
-                return {"switch": "blocked", "gateway": "skipped"}
+            blocked = {"switch": "blocked", "gateway": "skipped"}
+            if isinstance(pair, SiteReview):
+                blocked["site"] = "skipped"
             try:
-                attempts = self._history.begin(pair.switch, pair.gateway)
-            except STORE_ERRORS + (ValueError,) as error:
-                LOGGER.error("Cannot record both confirmed template actions: %s.", type(error).__name__)
-                return {"switch": "blocked", "gateway": "skipped"}
-            switch = self._execute(first, attempts[0], second)
-            gateway = self._gateway_result(second, attempts[1]) if switch in ("created", "failed") else "skipped"
-            LOGGER.debug("Completed the template pair. Switch: %s. Gateway: %s.", switch, gateway)
-            return {"switch": switch, "gateway": gateway}
+                if first is None or second is None or not self._confirmed(answer):
+                    return blocked
+                if first.review is not pair.switch or second.review is not pair.gateway:
+                    return blocked
+                if self._site is not None and self._site.review is not pair:
+                    return blocked
+                if isinstance(pair, SiteReview) != (self._site is not None):
+                    return blocked
+                return self._run_pair(first, second, blocked)
+            finally:
+                self._site = None  # Never reuse IDs after an interruption or a rejected decision.
+
+    def _run_pair(self, first: Snapshot, second: Snapshot, results: dict[str, str]) -> dict[str, str]:
+        """Record every dependent action before the first creation can interrupt the worker."""
+        site = self._site
+        try:
+            extra = (site.review,) if site else ()
+            attempts = self._history.begin(first.review, second.review, *extra)
+        except STORE_ERRORS + (ValueError,) as error:
+            LOGGER.error("Cannot record the campus actions: %s.", type(error).__name__)
+            return results
+        results["switch"] = self._execute(first, attempts[0], second)
+        if results["switch"] in ("created", "failed"):
+            results["gateway"] = self._gateway_result(second, attempts[1])
+        if site and results["switch"] == results["gateway"] == "created":
+            results["site"] = self._site_result(site, attempts[2])
+        LOGGER.debug("Completed the campus actions: %s.", results)
+        return results
+
+    def _site_result(self, site: SiteRun, attempt: str) -> str:
+        """Require a fresh site preflight under the original deadline and transport policy."""
+        try:
+            self._history.activate(attempt)
+        except STORE_ERRORS + (ValueError,) as error:
+            LOGGER.error("Cannot activate the deferred site action: %s.", type(error).__name__)
+            return "skipped"
+        try:
+            with SettingsRequestGuard(self._inventory.session, write=True):
+                transport = self._transport()
+                if monotonic() >= self._deadline or set(site.identifiers) != {"switch", "gateway"}:
+                    raise ValueError("The site approval expired or lacks verified templates.")
+                self._history.require_free(site.review.request)
+                site.preflight()
+                self._history.reserve(site.review, attempt)
+                return self._submit(site, transport, attempt)
+        except READ_ERRORS + STORE_ERRORS as error:
+            LOGGER.error("The site preflight stopped with %s.", type(error).__name__)
+            return "blocked"
 
     @staticmethod
     def _confirmed(answer: object) -> bool:
@@ -194,6 +247,11 @@ class SwitchStaging:
                 if companion is not None:
                     self._recheck(companion)
                 self._recheck(pending)
+                if self._site is not None:
+                    self._history.require_free(self._site.review.request)
+                    self._site.check_directory()
+                    if self._inventory.targets(request) != pending.inventory:
+                        raise ValueError("The template collection changed during the site check.")
                 self._history.reserve(pending.review, attempt)
                 return self._submit(pending, transport, attempt)
         except READ_ERRORS + STORE_ERRORS as error:
@@ -218,19 +276,19 @@ class SwitchStaging:
         OrgUpgradeService.check_write_session(session)
         return transport
 
-    def _submit(self, pending: Snapshot, transport: Session, attempt: str) -> str:
+    def _submit(self, pending: Snapshot | SiteRun, transport: Session, attempt: str) -> str:
         """After the commit, keep uncertainty if a separate read cannot verify the reservation."""
         try:
             if self._history.result(pending.review.request) != "unknown":
-                raise ValueError("Cannot verify the template reservation.")
+                raise ValueError("Cannot verify the campus reservation.")
             if monotonic() >= self._deadline:
                 self._history.finish(attempt, "blocked")
                 return "blocked"
-            result = self._create(pending, transport)
+            result = pending.create(transport) if isinstance(pending, SiteRun) else self._create(pending, transport)
             self._history.finish(attempt, result)
             return result
         except READ_ERRORS + STORE_ERRORS as error:
-            LOGGER.error("The template outcome is uncertain after %s.", type(error).__name__)
+            LOGGER.error("The campus outcome is uncertain after %s.", type(error).__name__)
             return "unknown"
 
     def _create(self, pending: Snapshot, transport: Session) -> str:
@@ -279,6 +337,8 @@ class SwitchStaging:
             raise ValueError("The destination templates, addresses, or site EVPN evidence changed.")
         if self._inventory.lab_sites(request) != (review.destination, pending.assignment):
             raise ValueError("The destination changed during verification.")
+        if self._site is not None:
+            self._site.identifiers[request.family] = identifier  # Only a verified creation can supply a site ID field.
         LOGGER.debug("Verified one new %s template.", request.family)
 
     def _verify_settings(self, pending: Snapshot, identifier: str) -> None:
