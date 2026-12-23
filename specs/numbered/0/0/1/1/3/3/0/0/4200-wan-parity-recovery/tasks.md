@@ -74,7 +74,8 @@ Independent test: approved quality results and SLE impacts preserve identity and
 
 ## Phase 6 - US4: Windows, history, and audiences
 
-- [ ] T027 [US4] Define region/site/circuit weighting, canonical hours, UTC boundaries, short windows, and daily/weekly/monthly coverage in design/contracts/parity.md.
+- [X] T027 [US4] Define region/site/circuit weighting, canonical hours, UTC boundaries, short windows, and daily/weekly/monthly coverage in design/contracts/parity.md.
+  - Evidence and decisions are recorded in `design/contracts/parity.md`, including the "Decision record for open source assumptions (2026-12-23)" section. Each source conflict now has a source-based decision and a stated basis. The remaining owner decisions are listed there and do not block this definition task.
   - Evidence recorded in `design/contracts/parity.md` under "Window, weighting, and coverage contract (T027)". Destination defaults: UTC hour buckets, half-open short windows, strictly-above thresholds, complete six-sample hours, no weighted aggregates, and no 13-month claim.
   - Source verification pass is recorded in the same section. Verified source facts include the `>=` threshold, equal-weight fleet averages, equal-weight daily rollups, three p95 methods, and the consecutive-run bridge. Still open: the 300-second one-hour sample claim, the weighting choice, the p95 choice, the bucket-label convention, and consecutive-run bridging. No live Mist read is permitted under #5460.
 - [ ] T028 [US4] Test 3h/12h/24h and calendar rollups in tests/unit/wan_performance/test_calendar_summaries.py before repairing src/interfaces/wan_performance/domain/calendar.py and src/interfaces/wan_performance/domain/summary.py after E3 and interval E7 pass.

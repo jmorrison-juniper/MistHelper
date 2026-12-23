@@ -934,7 +934,7 @@ The 47 task IDs below were checked against current code, tests, and evidence.
 | T024 | Blocked E5 | Poll samples are tested and retained, but they do not prove source quality history or raw-sample percentiles. |
 | T025 | Blocked E6 | T049 verifies enabled catalog choices, gateway identity fields, and bounded raw-response handling. Source score meanings, classifier mappings, duration units, and source-equivalent impact semantics remain unverified. |
 | T026 | Blocked E6 | T049 implements independent catalog-validated site inspection and raw impacted-gateway results. Source-specific score calculations and equivalent drilldowns remain blocked by missing contracts. |
-| T027 | Blocked E3/E7 | Source threshold, weighting, rollup, missing-value, role, region, and history-span behavior are verified. Open items: the 300-second one-hour claim, weighting, p95 choice, bucket labels, and consecutive-run bridging. |
+| T027 | Complete | Source threshold, weighting, rollup, missing-value, role, region, history-span, and interval conflicts have source-based decisions with stated bases in `design/contracts/parity.md`. Owner decisions remain for utilization window p95, failover view, and ranking scope. |
 | T028 | Blocked E3/E7 | Local 3h, 12h, 24h, and calendar tests pass. Source aggregation and coverage acceptance remain blocked. |
 | T029 | Blocked E7 | Source history reads and the Redis TTL default to 31 days, while the docs claim 13 months. No historical backfill was found. Storage capacity and completeness remain unverified. |
 | T030 | Blocked E7 | Both stores pass append-only replay tests. No retention or backfill policy is approved. |
