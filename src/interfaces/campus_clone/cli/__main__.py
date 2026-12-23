@@ -121,11 +121,13 @@ class CampusConsole:
         print("For these site actions, select the existing lab site to protect. It will not change.")
         print("Enter result for a switch result or gateway-result for a gateway result.")
         print("Enter devices to compare source and lab device counts by type and model without changes.")
+        print("Enter map to pair source and lab devices and translate reported EVPN links without changes.")
         sources = cls.ask(
-            "Source prefixes (1-32), sites, devices, switch, gateway, pair, new-site, or result command: "
+            "Source prefixes (1-32), sites, devices, map, switch, gateway, pair, new-site, or result command: "
         )
         if sources in (
             "devices",
+            "map",
             "switch",
             "gateway",
             "pair",
@@ -212,6 +214,20 @@ class InventoryConsole:
         pool = self._pool(components.components)
         request = DeviceRequest(scope.source.site_id, selection.device_ids, ())
         return DeviceChoices(request, components.components, pool)
+
+    @staticmethod
+    def device_map(flow: SwitchFlow, scope: CampusScope) -> str:
+        """Display the same numbered inventory as the portal without a creation prompt."""
+        survey = flow.inventory(scope)
+        if not survey.lab:
+            raise PreviewError("The lab has no devices to map.")
+        for label, devices in (("Source", survey.source), ("Lab", survey.lab)):
+            print(f"{label} devices:")
+            print("\n".join(DeviceSelectionCli.numbered(devices)))
+        print("Use matching models. Include all switches in one topology if you select switches.")
+        pairs = CampusConsole.ask("Enter source:lab pairs separated by commas, such as 1:2,2:1: ")
+        print("Checking both inventories and any selected EVPN links. No device will change.")
+        return "\n".join(flow.device_map(survey, pairs))
 
     def compare(self, flow: SwitchFlow, scope: CampusScope) -> SwitchDisplay | ProfileDisplay | None:
         """Repeat the selected comparison before requesting an independent administrator review."""
@@ -314,6 +330,8 @@ class SwitchConsole:
         result: SwitchDisplay | ProfileDisplay | str | None
         if operation == "devices":
             result = InventoryConsole().compare(flow, sites)
+        elif operation == "map":
+            result = InventoryConsole.device_map(flow, sites)
         else:
             result = SwitchConsole._direct(flow, sites, operation)
         if result is None:

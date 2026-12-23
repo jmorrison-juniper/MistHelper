@@ -32,6 +32,15 @@ The preview does not create a topology, assign a device, or authorize a change.
 Include all management, transit, inherited, and organization-wide fabric routes in the protected list.
 The preview cannot verify connectivity. It does not read every route or infer addresses from device models.
 
+## Map devices without changes
+
+After step 4 above, leave the checkboxes and address fields empty.
+Under **Map devices without changes**, use the source numbers above and the lab numbers below.
+Enter pairs such as `1:2,2:1` and select **Map devices and EVPN links**.
+Check each proposed lab switch role and the lab IDs for its uplinks, downlinks, and ESI-LAG links.
+This report has no approval button. It does not prove that ports are free or that links operate.
+See [device pairing rules and limits](../cli-reference.md#map-devices-and-evpn-links).
+
 ## Read the comparison
 
 For a device comparison without a topology, select at least one component and omit the pool.

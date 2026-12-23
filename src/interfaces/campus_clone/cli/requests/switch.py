@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass, replace
 from typing import Protocol, runtime_checkable
 
 from src.interfaces.campus_clone.cli.requests.component_selection import ComponentSelectionCli
+from src.interfaces.campus_clone.cli.requests.device_selection import DeviceMap
 from src.interfaces.campus_clone.cli.requests.directory import Choices, DirectoryPage
 from src.interfaces.campus_clone.cli.requests.review import ProfileDisplay, ProfilePlan, SelectedPlan, SwitchDisplay
 from src.interfaces.campus_clone.cli.validation import ChoiceValidator
@@ -291,6 +292,57 @@ class SwitchFlow:
         source = self._devices(scope.msp, scope.source)
         lab = self._devices(scope.msp, scope.destination)
         return DeviceSurvey(scope, source, lab)
+
+    def device_map(self, survey: DeviceSurvey, text: str) -> tuple[str, ...]:
+        """Return a read-only hardware map only while both numbered lists remain current."""
+        mapping = DeviceMap.parse(survey, text)
+        links: tuple[str, ...] = ()
+        if mapping.switches:
+            source_report = self._fabric(survey, "Source", True)
+            links = mapping.links(source_report, self._lab_targets(survey, tuple(mapping.switches.values())))
+        scope = survey.scope
+        if self.inventory(scope) != survey:
+            raise PreviewError("The device inventory changed. Select the sites and devices again.")
+        return (
+            f"MSP: {scope.msp}",
+            f"Source organization: {scope.source.org_id} / site: {scope.source.site_id}",
+            f"Lab organization: {scope.destination.org_id} / site: {scope.destination.site_id}",
+            "Proposed device map only. No device or topology changed.",
+            *(
+                f"{source.device_type} {source.model}: {source.identifier} -> {lab.identifier}"
+                for source, lab in mapping.pairs
+            ),
+            *links,
+            "Check device use, ports, cabling, and management connectivity separately.",
+        )
+
+    def _lab_targets(self, survey: DeviceSurvey, switches: tuple[str, ...]) -> FabricReport:
+        """Require an explicit organization check in addition to site role evidence."""
+        scope = survey.scope.destination
+        args = {
+            "msp_id": survey.scope.msp,
+            "org_id": scope.org_id,
+            "site_id": scope.site_id,
+            "switches": list(switches),
+        }
+        message: dict[str, object] = {"op": "campus", "name": "fabric_targets", "args": args}
+        LOGGER.info("Checking site and organization EVPN membership for lab switches.")
+        try:
+            CampusRequest.parse(message)
+            response = self._send(message)
+            if not isinstance(response, dict):
+                raise ValueError("Invalid lab membership report.")
+            reply = response.copy()
+            if reply.pop("targets", None) != list(switches) or reply.pop("org_id", None) != scope.org_id:
+                raise ValueError("Missing lab membership evidence.")
+            report = FabricReport.parse(reply, scope.site_id, survey.lab)
+        except PreviewError:
+            raise
+        except (ValueError, TypeError, RecursionError):
+            LOGGER.error("Cannot verify the selected lab switches.")
+            raise PreviewError("Check lab switch identities, access, and organization EVPN membership.") from None
+        LOGGER.debug("Verified membership evidence for %d lab switches.", len(switches))
+        return report
 
     def compare(
         self, survey: DeviceSurvey, choices: DeviceChoices

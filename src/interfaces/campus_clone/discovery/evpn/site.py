@@ -52,6 +52,17 @@ class SwitchIndex(ConfigurationPage):
         """Remove each matched member so the worker can count the unmatched members."""
         return {device: roles.pop(mac) for mac, device in self._identifiers.items() if mac in roles}
 
+    def require_targets(self, switches: tuple[str, ...], details: tuple[EvpnTopologyDetail, ...]) -> None:
+        """Compare private MACs only for the selected lab devices, not switches at other sites."""
+        LOGGER.info("Checking lab switch identities against organization EVPN members.")
+        selected = set(switches)
+        addresses = {mac for mac, identifier in self._identifiers.items() if identifier in selected}
+        if len(addresses) != len(selected):
+            raise ValueError("A selected lab switch has no verified address.")
+        if any(member.mac in addresses for detail in details for member in detail.switches):
+            raise ValueError("A selected lab switch belongs to an organization topology.")
+        LOGGER.debug("Checked %d lab switches against %d organization topologies.", len(selected), len(details))
+
     def dependencies(self, details: tuple[EvpnTopologyDetail, ...]) -> dict[str, list[dict[str, object]]]:
         """Replace private switch addresses before the plan leaves this worker."""
         LOGGER.info("Resolving reported EVPN member links.")

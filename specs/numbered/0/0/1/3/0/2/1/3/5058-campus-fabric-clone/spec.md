@@ -115,6 +115,8 @@ An operator follows detailed progress in the CLI or web portal and receives a re
 - **FR-029**: A site review after device selection MUST retain the complete comparison and address map. Offer it only for two eligible templates.
 - **FR-030**: A routing review MUST preserve each selected gateway in a separate new profile. Never assign a profile or change a device.
 - **FR-031**: Verify the source pair, translated network dependencies, lab protections, and all profile names before each submission. Report both outcomes separately.
+- **FR-032**: Accept explicit one-to-one device pairs from current source and lab lists. Require matching known models and types.
+- **FR-033**: Map every member of one selected EVPN topology to a distinct lab switch. Preserve the role, pod, EVPN ID, and ordered peer lists. Reject partial membership and existing lab memberships. A map does not authorize a change.
 
 ### Mist Cloud Transport Requirements *(include if feature uses Mist Cloud)*
 

@@ -119,6 +119,9 @@ description: "Tasks for the campus fabric clone"
 - [X] T103 [US1] Defer licensing portal registration until a caller requests the blueprint. Verify private startup and all existing licensing routes. (#5559, #5575)
 - [X] T104 [US2] Verify the two source routers and rebuild the translated profile bodies inside the private worker. Test collisions, drift, and partial results. (#5580)
 - [X] T105 [US2] Offer a distinct profile decision in the CLI and portal. Verify both results, dry run, exact confirmation, and recovery. (#5580)
+- [X] T106 [US1] Resolve explicit device pairs from both refreshed inventories. Translate all reported EVPN peers. Test changed lists, conflicts, role evidence, and peer order. (#5585)
+- [X] T107 [US1] Show the same map in the CLI and portal without an approval path. Test both interfaces and document their limits. (#5585)
+- [X] T108 [US1] Defer unused SDK operations in the offline child. Verify normal imports after setup and retain the login deadline. (#5559)
 - [X] T029 [US3] Report supported reference-design deviations without changing the source design in `src/interfaces/campus_clone/planning/`. Compare the explicit local AS, group hold time, and BFD multiplier for two IPv4 eBGP groups. Report absent evidence separately.
 
 ## Phase 6: User Story 4 - Inspect progress and results

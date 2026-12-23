@@ -161,7 +161,7 @@ class ScopeReads:
             pools = FabricPools.organization(self._session, lambda: self.verify_site(msp, organization, site))
             return request.site_report({"prefixes": sorted(pools.protected_prefixes())})
         page_read = self._device_reader(request.scope, admin=False)
-        if request.name in {"fabric", "fabric_plan", "fabric_interfaces"}:
+        if request.name in {"fabric", "fabric_plan", "fabric_interfaces", "fabric_targets"}:
             return self._fabric(request, page_read)
         reader = SiteDeviceInventory(page_read, ConfigurationPage(organization).validate_page)
         result = reader.discover(self._session, site, DeviceInventoryBounds())
@@ -173,18 +173,22 @@ class ScopeReads:
     def _fabric(self, request: CampusRequest, page_read: DeviceListFunction) -> dict[str, object]:
         """Use one device inventory for selected addresses, models, and EVPN membership."""
         msp, organization, site = request.scope
-        index = SwitchIndex(organization, request.switches)
+        interfaces = request.switches if request.name == "fabric_interfaces" else ()
+        index = SwitchIndex(organization, interfaces)
         reader = SiteDeviceInventory(page_read, index.validate_page)
         result = reader.discover(self._session, site, DeviceInventoryBounds())
-        planning = request.name != "fabric"
         fabric = SiteFabric.read(
-            self._session, lambda: self.verify_site(msp, organization, site), require_paging=planning
+            self._session, lambda: self.verify_site(msp, organization, site), require_paging=request.name != "fabric"
         )
         reply = fabric.project(result, index)
-        if planning:
+        if request.name == "fabric_targets":
+            pools = FabricPools.organization(self._session, lambda: self.verify_site(msp, organization, site))
+            index.require_targets(request.switches, pools.details)
+            reply.update(targets=list(request.switches), org_id=organization)
+        elif request.name != "fabric":
             reply["options"] = FabricPools(fabric.details).options()
             reply["dependencies"] = index.dependencies(fabric.details)
-        if request.switches:
+        if interfaces:
             reply["interfaces"] = index.interfaces.verified(reply["rows"])
         return CampusRows.bounded(reply)
 
@@ -237,6 +241,7 @@ class CampusReads:
             "fabric",
             "fabric_plan",
             "fabric_interfaces",
+            "fabric_targets",
             "management_prefixes",
             "organization_prefixes",
             "router_plan",

@@ -182,6 +182,13 @@ SDK network GET with explicit page parameters. It is not connected to the operat
 Its result does not prove a consistent snapshot, complete dependencies, or write safety.
 The default representation omits network identifiers. Direct access and serialization expose them.
 
+## Inventory device map
+
+`DeviceMap` holds an ordered tuple of source and lab device pairs from a `DeviceSurvey`.
+The portal signs the survey, not the choices. Each pair requires the same known model and device type.
+Only switch pairs enter the EVPN lookup. Each source member number resolves to one mapped lab switch ID.
+The report retains link direction and order. It cannot serve as an approval or an assignment.
+
 ## Supplied device pairs
 
 `templates.device_pairs` contains 1 to 256 ordered records when present. Each record has `source`, `destination`, and `template`.
