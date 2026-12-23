@@ -1,5 +1,7 @@
 """Bind preparation proofs to durable, current, private, single-use operations."""
 
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -50,10 +52,19 @@ def test_prepared_proof_rechecks_private_recovery_and_current_plan(tmp_path: Pat
     if change == "backup":
         proof.path.write_text("{}")
     elif change == "public":
-        proof.path.chmod(0o644)
+        _make_public(proof.path)
     with pytest.raises(PolicyError):
         apply()
     assert session.writes == []
+
+
+def _make_public(path: Path) -> None:
+    """Grant read access to every account, so the private-access check must reject the file."""
+    if sys.platform == "win32":
+        # chmod does not change a Windows ACL, so grant Everyone read on this one test file.
+        subprocess.run(["icacls", str(path), "/grant", "*S-1-1-0:R"], check=True, capture_output=True)  # Everyone read
+    else:
+        path.chmod(0o644)  # Give other accounts read access on POSIX
 
 
 @pytest.mark.parametrize("kind", ["policy", "restore"])

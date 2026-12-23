@@ -72,10 +72,6 @@ def test_symlink_hardlink_traversal_and_public_files_fail(tmp_path: Path) -> Non
     with pytest.raises(PolicyError):
         files.read("../outside")
     linked = session.path.with_name("11111111-1111-4111-8111-111111111111.json")
-    linked.symlink_to(session.path)
-    with pytest.raises(PolicyError):
-        files.read(linked.stem)
-    linked.unlink()
     os.link(session.path, linked)
     with pytest.raises(PolicyError):
         files.read(session.path.stem)
@@ -84,6 +80,30 @@ def test_symlink_hardlink_traversal_and_public_files_fail(tmp_path: Path) -> Non
         session.path.chmod(0o640)
         with pytest.raises(PolicyError):
             files.read(session.path.stem)
+
+
+def _can_create_symlink(directory: Path) -> bool:
+    """Probe whether this account may create a symbolic link without changing host privileges."""
+    probe = directory / "symlink-probe"  # A throwaway name in the test directory
+    try:
+        probe.symlink_to(directory)  # Attempt the same link type that the safety test needs
+    except OSError:
+        return False  # Windows without the symlink privilege or Developer Mode refuses here
+    probe.unlink()  # Remove the probe link
+    return True
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink"), reason="This platform has no symbolic link support")
+def test_symlink_to_validated_bundle_fails(tmp_path: Path) -> None:
+    """A symbolic link at a bundle name must be refused before its target is read."""
+    if not _can_create_symlink(tmp_path):
+        pytest.skip("This Windows account lacks the symlink privilege; the junction test covers the reparse path.")
+    session = RestoreSession(tmp_path)  # Saved backup that the link would redirect to
+    files = BundleFiles(session.backup)  # Loader under test
+    linked = session.path.with_name("11111111-1111-4111-8111-111111111111.json")  # Checked name that becomes a link
+    linked.symlink_to(session.path)  # Redirect the checked name to the real backup
+    with pytest.raises(PolicyError):
+        files.read(linked.stem)  # Refuse the link instead of following it
 
 
 def test_oversized_record_fails(tmp_path: Path) -> None:
@@ -120,3 +140,17 @@ def test_job_status_directory_is_not_a_backup_selection(tmp_path: Path) -> None:
     session = RestoreSession(tmp_path)
     (session.backup.root / ".portal-jobs").mkdir(mode=0o700)
     assert [row["token"] for row in BundleFiles(session.backup).list()] == [session.path.stem]
+
+
+def test_restored_mtime_same_size_edit_fails_the_next_write_check(tmp_path: Path) -> None:
+    """A same-size edit with a restored modification time must still fail the per-write identity check."""
+    session = RestoreSession(tmp_path)  # Saved backup with a known same-size value "8.8.8.8"
+    files = BundleFiles(session.backup)
+    bundle = files.read(session.path.stem)  # Capture the handle-based identity after validation
+    files.unchanged(bundle)  # An unchanged source passes the write check
+    original = session.path.stat()  # Keep the modification time to restore after the edit
+    text = session.path.read_text(encoding="utf-8")  # Read the complete private backup text
+    session.path.write_text(text.replace('"8.8.8.8"', '"8.8.8.9"'), encoding="utf-8")  # Same-size edit
+    os.utime(session.path, ns=(original.st_atime_ns, original.st_mtime_ns))  # Hide the edit in modification time
+    with pytest.raises(PolicyError):
+        files.unchanged(bundle)  # Change time from the handle must reveal the edit

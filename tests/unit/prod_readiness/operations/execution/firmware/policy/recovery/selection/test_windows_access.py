@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
-import json
+import os
 import stat
-import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from src.operations.execution.firmware_policy.recovery.backup import WINDOWS_ACL_QUERY, BackupAccess
+from src.operations.execution.firmware_policy.recovery.backup import BackupAccess, WindowsAclReader
 from src.operations.execution.firmware_policy.sdk import PolicyError
 
 
@@ -30,34 +29,33 @@ def acl_document() -> dict[str, Any]:
     }
 
 
-def test_windows_query_uses_fixed_script_literal_path_and_bounded_execution(
+def test_windows_document_reads_only_the_bound_handle_and_closes_it(
     tmp_path: Path, monkeypatch: Any, acl_document: dict[str, Any]
 ) -> None:
-    """A path with shell punctuation must never enter the PowerShell command text."""
-    monkeypatch.setenv("SystemRoot", str(tmp_path))
-    path = tmp_path / "a'; Write-Output unwanted;'.json"
-    calls = []
+    """The ACL read must use the descriptor from the no-follow open, and release it afterwards."""
+    path = tmp_path / "a'; Write-Output unwanted;'.json"  # A hostile-looking name that never enters a command
+    path.write_text("{}", encoding="utf-8")  # Create a real file so the descriptor is valid
+    seen: list[int] = []
 
-    def query(command: list[str], **options: Any) -> Any:
-        """Inspect the exact subprocess boundary without starting Windows software."""
-        calls.append(command)
-        assert command == [
-            str(tmp_path / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"),
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            WINDOWS_ACL_QUERY,
-        ]
-        assert str(path) not in command[-1]
-        assert options["env"]["MISTHELPER_BACKUP_ACL_PATH"] == str(path)
-        assert options["timeout"] == 10
-        assert options["check"] is True
-        assert "shell" not in options
-        return SimpleNamespace(stdout=json.dumps(acl_document))
+    def read(descriptor: int) -> dict[str, Any]:
+        """Record the descriptor that the reader received and return the trusted document."""
+        seen.append(descriptor)  # Keep the handle number for the close check
+        return acl_document
 
-    monkeypatch.setattr(subprocess, "run", query)
-    BackupAccess.windows(path)
-    assert len(calls) == 1
+    monkeypatch.setattr(WindowsAclReader, "read_descriptor", read)
+    assert BackupAccess.windows_document(path) == acl_document  # The reader result is returned unchanged
+    assert len(seen) == 1  # Exactly one handle is read
+    with pytest.raises(OSError):
+        os.fstat(seen[0])  # The descriptor is closed after the read
+
+
+def test_windows_owner_rights_rule_is_accepted_only_for_verified_owner(
+    tmp_path: Path, monkeypatch: Any, acl_document: dict[str, Any]
+) -> None:
+    """Accept the default OWNER RIGHTS (S-1-3-4) rule once the owner check has passed."""
+    acl_document["rules"].append({"sid": "S-1-3-4", "allowed": True, "rights": 2032127})
+    monkeypatch.setattr(BackupAccess, "windows_document", lambda path: acl_document)
+    assert BackupAccess.windows(tmp_path) is None  # Accepted without raising, so the rule is allowed
 
 
 @pytest.mark.parametrize(
@@ -85,31 +83,29 @@ def test_windows_owner_and_access_rejections(
         BackupAccess.windows(tmp_path)
 
 
-@pytest.mark.parametrize(
-    "failure", ["missing-root", "relative-root", "unavailable", "timeout", "failure", "empty", "malformed", "oversized"]
-)
+@pytest.mark.parametrize("failure", ["open", "read"])
 def test_windows_acl_unavailable_or_invalid_report_fails(tmp_path: Path, monkeypatch: Any, failure: str) -> None:
     """No platform failure can become permission success or disclose diagnostic text."""
-    monkeypatch.setenv("SystemRoot", str(tmp_path))
-    if failure == "missing-root":
-        monkeypatch.delenv("SystemRoot")
-    elif failure == "relative-root":
-        monkeypatch.setenv("SystemRoot", "relative-system-directory")
+    path = tmp_path / "backup.json"  # The checked name whose descriptor cannot be read
+    path.write_text("{}", encoding="utf-8")  # Create a real file so the failure comes from the read path
 
-    def query(*args: Any, **kwargs: Any) -> Any:
-        """Simulate failures from the fixed security query without external processes."""
-        if failure == "unavailable":
-            raise OSError("private-fixture")
-        if failure == "timeout":
-            raise subprocess.TimeoutExpired("private-fixture", 10)
-        if failure == "failure":
-            raise subprocess.CalledProcessError(1, "private-fixture", stderr="private-fixture")
-        content = {"empty": b"", "malformed": b"bad json", "oversized": b" " * (1024 * 1024 + 1)}
-        return SimpleNamespace(stdout=content.get(failure, b"[]").decode())
+    def open_failure(target: Path) -> int:
+        """Simulate an unavailable handle without a real platform failure."""
+        raise OSError("private-fixture")
 
-    monkeypatch.setattr(subprocess, "run", query)
+    def read_failure(descriptor: int) -> dict[str, Any]:
+        """Simulate a failed in-process security descriptor read."""
+        raise OSError("private-fixture")
+
+    if failure == "open":
+        monkeypatch.setattr(BackupAccess, "open_no_follow", open_failure)
+    else:
+        monkeypatch.setattr(
+            "src.operations.execution.firmware_policy.recovery.backup.WindowsAclReader.read_descriptor",
+            read_failure,
+        )
     with pytest.raises(PolicyError) as error:
-        BackupAccess.windows(tmp_path)
+        BackupAccess.windows_document(path)
     assert "private-fixture" not in str(error.value)
 
 
