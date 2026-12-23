@@ -178,9 +178,18 @@ from src.mist.access.auth.operator.worker.worker import OperatorWorker
 worker = OperatorWorker(None)
 optional = {'src.mist.access.auth.operator.worker.campus.staging', 'src.foundation.support.utils.rate_limiting',
             'src.operations.exporting.export.data_exporter', 'web_portal.services.data_browser',
+            'flask', 'src.interfaces.portals.licensing_comparison.routes',
+            'src.interfaces.portals.licensing_comparison.export.history.routes',
+            'src.interfaces.portals.licensing_comparison.export.operator_access.operator_routes',
             'src.interfaces.portals.licensing_comparison.export.cli',
             'src.interfaces.portals.licensing_comparison.export.history.writers'}
 print('startup:', sorted(optional.intersection(sys.modules)))
+from src.interfaces.portals.licensing_comparison import licensing_comparison_bp
+from flask import Flask
+app = Flask(__name__)
+app.register_blueprint(licensing_comparison_bp)
+for path in sorted(rule.rule for rule in app.url_map.iter_rules() if 'license-history' in rule.rule):
+    print(path)
 """
     child = subprocess.run(
         [sys.executable, "-c", script],
@@ -190,7 +199,15 @@ print('startup:', sorted(optional.intersection(sys.modules)))
         text=True,
         timeout=60,
     )
-    assert child.stdout.strip().splitlines()[-1] == "startup: []"
+    assert child.stdout.strip().splitlines()[-7:] == [
+        "startup: []",
+        "/api/license-history/download/<filename>",
+        "/api/license-history/export",
+        "/api/license-history/export-jobs/<identifier>",
+        "/api/license-history/organizations",
+        "/license-history",
+        "/license-history/state",
+    ]
 
 
 def test_worker_gate(tmp_path: Path) -> None:

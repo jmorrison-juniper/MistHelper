@@ -7,7 +7,6 @@ from pathlib import Path
 
 from flask import Response, abort, current_app, jsonify, request, send_file, url_for
 
-from src.interfaces.portals.licensing_comparison import licensing_comparison_bp
 from src.interfaces.portals.licensing_comparison.api import ServiceContext
 from src.interfaces.portals.licensing_comparison.export.history.selection import LicenseHistoryError
 from src.interfaces.portals.licensing_comparison.export.history.service import (
@@ -27,24 +26,27 @@ def _data_directory() -> Path:
     return Path(current_app.config.get("DATA_DIR", "data"))  # Same directory as the comparison export.
 
 
+def shared_context() -> ServiceContext:
+    """Read the shared account for comparison and history only when the portal needs it."""
+    config = current_app.config  # Each application supplies its own Mist account.
+    return ServiceContext(
+        config.get("APISESSION"),
+        config.get("ORG_ID"),
+        config.get("ORG_NAME"),
+        api_usage_cache.api_usage_cache,  # Both views must account for requests against the same limit.
+    )
+
+
 def _service() -> LicenseHistoryService:
-    """Build the history service around the shared Mist session and rate-limit cache."""
-    context = ServiceContext(
-        current_app.config.get("APISESSION"),
-        current_app.config.get("ORG_ID"),
-        current_app.config.get("ORG_NAME"),
-        api_usage_cache.api_usage_cache,
-    )  # Same session source as the comparison routes.
-    return LicenseHistoryService(context)
+    """Use the shared account only for the shared history workflow."""
+    return LicenseHistoryService(shared_context())
 
 
-@licensing_comparison_bp.get("/license-history")
 def history_page() -> tuple[str, int]:
     """Render the selector with an explicit browser or shared account source."""
     return OperatorPortalRuntime.current().page("license_history.html")
 
 
-@licensing_comparison_bp.post("/api/license-history/export")
 def export_history() -> tuple[Response, int]:
     """Export the selected organizations in the requested formats from one snapshot."""
     payload = request.get_json(silent=True)  # Parse the JSON body without raising on bad input.
@@ -74,7 +76,6 @@ def export_history() -> tuple[Response, int]:
     return jsonify(body), 200
 
 
-@licensing_comparison_bp.get("/api/license-history/download/<filename>")
 def download_history(filename: str) -> Response | tuple[Response, int]:
     """Send one generated export file when its name and location pass the guard."""
     logger.info("Checking access to a licensing export download.")

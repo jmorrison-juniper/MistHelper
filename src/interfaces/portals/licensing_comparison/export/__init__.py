@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 __lazy_modules__ = (  # The operator worker imports license commands before login, but only CSV requests need these.
+    "flask",
     "src.operations.exporting.export.data_exporter",
     "web_portal.services.data_browser",
 )
@@ -47,7 +48,7 @@ class ComparisonExportRows:
         return value
 
     @classmethod
-    def _valid_columns(cls, columns: Any) -> TypeGuard[list[str]]:
+    def valid_columns(cls, columns: Any) -> TypeGuard[list[str]]:
         """Accept only the visible inventory columns and unique license names."""
         return (
             isinstance(columns, list)
@@ -75,7 +76,7 @@ class ComparisonExportRows:
         if not isinstance(payload, dict) or not isinstance(payload.get("rows"), list) or not payload["rows"]:
             return [], "The comparison has no exportable rows."
         columns = payload.get("columns")
-        if not cls._valid_columns(columns):
+        if not cls.valid_columns(columns):
             return [], "The comparison columns are invalid."
         logger.info("Preparing %d licensing comparison rows for CSV export.", len(payload["rows"]))
         rows: list[dict[str, Any]] = []
@@ -105,7 +106,7 @@ class CsvExportService:
             backend_options=ExportBackendOptions(format_override="csv"),
         )
 
-    def _resolve(self, filename: str) -> Path | None:
+    def resolve_download(self, filename: str) -> Path | None:
         """Resolve the CSV through the data browser's path guard."""
         resolved = DataBrowserService(str(self.data_dir)).resolve_safe_path(filename)
         return Path(resolved) if resolved is not None else None
@@ -119,7 +120,7 @@ class CsvExportService:
         if not self._persist(rows, target):
             logger.error("The licensing comparison CSV write failed.")
             return None, "The CSV export failed. Try again."
-        resolved = self._resolve(filename)
+        resolved = self.resolve_download(filename)
         if resolved is None:
             logger.error("The licensing comparison CSV could not be resolved below the data directory.")
             return None, "The CSV export could not be read from the data directory."
