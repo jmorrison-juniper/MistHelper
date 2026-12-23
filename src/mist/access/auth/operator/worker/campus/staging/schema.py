@@ -3,7 +3,7 @@
 import json
 import re
 from dataclasses import dataclass, field, replace
-from typing import ClassVar
+from typing import ClassVar, Literal
 
 from src.interfaces.campus_clone.discovery.evpn.schemas.records.topology import EvpnTopologyDetail
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import CampusScope
@@ -67,7 +67,7 @@ class SwitchRequest(SwitchScope):
 
 @dataclass(frozen=True, slots=True, repr=False)
 class ProfileRequest(SwitchScope):
-    """Require one complete source projection and room for each profile suffix."""
+    """Bind every requested device projection to the numbered profile targets."""
 
     allocation: Allocation
     topology: str
@@ -78,32 +78,43 @@ class ProfileRequest(SwitchScope):
         SwitchScope.__post_init__(self)
         if self.family != "profile" or len(self.name) > 61 or not isinstance(self.allocation, Allocation):
             raise ValueError("Use a lab- profile base name with at most 61 characters.")
-        evidence = self.allocation.evidence
-        if evidence is None or bool(evidence.switches) == (evidence.router_plan is not None):
-            raise ValueError("Select either switch interfaces or two gateways.")
         SwitchIds.required([self.topology])
         if SwitchIds.required(list(self.members)) != self.members:
             raise ValueError("Supply an immutable switch selection.")
+        SwitchIds.required(list(self.identifiers))  # Reject mixed roles for the same source ID.
+
+    @property
+    def identifiers(self) -> tuple[str, ...]:
+        """Number switch interfaces first, then the two routers in source order."""
+        evidence = self.allocation.evidence
+        if evidence is None:
+            raise ValueError("Missing profile evidence.")
         if evidence.switches and (evidence.switches != self.members or len(self.members) > 5):
             raise ValueError("Select one to five switches in the original order.")
+        pair = evidence.router_plan
+        return evidence.switches + ((pair.first, pair.second) if pair else ())
 
     @property
     def kind(self) -> str:
         """Derive the type from the verified selection instead of a separate caller field."""
         evidence = self.allocation.evidence
-        return "switch" if evidence and evidence.switches else "gateway"
+        if not evidence or not evidence.switches:
+            return "gateway"
+        return "combined" if evidence.router_plan else "switch"
 
     @property
     def reference_prefix(self) -> str:
         """Bind the expected outcome count to the private approval."""
-        return f"switches-{len(self.members)}-" if self.kind == "switch" else "profiles-"
+        if self.kind == "gateway":
+            return "profiles-"
+        namespace = "combined" if self.kind == "combined" else "switches"
+        return f"{namespace}-{len(self.identifiers)}-"
 
     def targets(self) -> tuple[SwitchScope, ...]:
         """Reserve each full profile name independently of sites and templates."""
-        count = len(self.members) if self.kind == "switch" else 2
         return tuple(
             SwitchScope(self.msp, self.source, self.destination, f"{self.name}-{number}", family="profile")
-            for number in range(1, count + 1)
+            for number in range(1, len(self.identifiers) + 1)
         )
 
 
@@ -113,6 +124,15 @@ class ProfileAction:
 
     request: SwitchScope
     body: str
+    kind: Literal["switch", "gateway"]
+
+    @classmethod
+    def build(
+        cls, scope: SwitchScope, kind: Literal["switch", "gateway"], settings: dict[str, object]
+    ) -> ProfileAction:
+        """Use the same device type for the request body and the expected directory entry."""
+        body = {**settings, "name": scope.name, "type": kind}
+        return cls(scope, json.dumps(body, sort_keys=True, allow_nan=False), kind)
 
 
 @dataclass(frozen=True, slots=True, repr=False)

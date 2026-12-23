@@ -41,6 +41,7 @@ from src.interfaces.campus_clone.planning.composition.networks import NetworkRep
 from src.interfaces.campus_clone.planning.composition.services import ServiceMatches
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows, TemplateRefusal
 from src.mist.access.auth.operator.worker.campus.staging.commands import Decision, SwitchCommand
+from src.mist.access.auth.operator.worker.campus.staging.inventory.profile_schema import ProfileDevices
 from src.mist.access.auth.operator.worker.campus.staging.schema import SwitchRequest, SwitchScope
 
 LOGGER = logging.getLogger(__name__)
@@ -151,25 +152,25 @@ class SwitchOutcome:
         return cls(f"Profile 1: {messages[first]} Profile 2: {messages[second]}", first == second == "created")
 
     @classmethod
-    def switch_profiles(cls, reply: object, count: int) -> SwitchOutcome:
+    def numbered_profiles(cls, reply: object, count: int) -> SwitchOutcome:
         """Refuse missing outcomes or a submission after an uncertain result."""
         try:
             fields = SwitchCommand.fields(reply, {"ok", "statuses"})
             statuses = fields["statuses"]
             if fields["ok"] is not True or not isinstance(statuses, list) or len(statuses) != count:
-                raise ValueError("The switch profile count changed.")
+                raise ValueError("The device profile count changed.")
             messages = {**cls.MESSAGES, "created": cls.PROFILE_CREATED, "skipped": cls.PROFILE_SKIPPED}
             lines = []
             stopped = False
             for index, status in enumerate(statuses, 1):
                 allowed = ("skipped",) if stopped else ("created", "failed", "unknown", "blocked", "skipped")
                 if status not in allowed or (index == 1 and status == "skipped"):
-                    raise ValueError("Invalid switch profile sequence.")
+                    raise ValueError("Invalid device profile sequence.")
                 stopped = status not in ("created", "failed")
                 lines.append(f"Profile {index}: {messages[status]}")
             return cls(" ".join(lines), statuses == ["created"] * count)
         except ValueError:
-            LOGGER.error("Cannot verify the switch profile results.")
+            LOGGER.error("Cannot verify the device profile results.")
             return cls(cls.UNKNOWN + " Check each saved profile result.", False)
 
     @classmethod
@@ -450,18 +451,32 @@ class SwitchFlow:
     @staticmethod
     def _profile_devices(
         selection: SelectedDevices, interfaces: SwitchInterfaces, routers: RouterPair | None
-    ) -> tuple[RouterPair | SwitchInterfaces | None, tuple[str, ...]]:
+    ) -> tuple[ProfileDevices | None, tuple[str, ...]]:
         """Never silently omit another selected device type from a switch profile decision."""
         components = set(selection.choices.components)
-        if components == {"fabric_topology", "networks", "routing", "routing_policies"}:
-            return routers, ()
-        if components != {"fabric_topology", "networks", "device_configuration"}:
+        routing = {"fabric_topology", "networks", "routing", "routing_policies"}
+        if components == routing:
+            return ProfileDevices(None, routers) if routers else None, ()
+        combined = components == routing | {"device_configuration"}
+        if not combined and components != {"fabric_topology", "networks", "device_configuration"}:
             return None, ()
-        if not 1 <= len(selection.selected) <= 5 or len(selection.interface_switches) != len(selection.selected):
+        if combined and not routers:
+            return None, ("For combined profiles, select one to five switches and two gateways only.",)
+        return SwitchFlow._interface_profiles(selection, interfaces, routers)
+
+    @staticmethod
+    def _interface_profiles(
+        selection: SelectedDevices, interfaces: SwitchInterfaces, routers: RouterPair | None
+    ) -> tuple[ProfileDevices | None, tuple[str, ...]]:
+        """Require an interface for every selected switch and no unaccounted device."""
+        count = len(selection.interface_switches)
+        if not 1 <= count <= 5 or len(selection.selected) != count + (2 if routers else 0):
+            if routers:
+                return None, ("For combined profiles, select one to five switches and two gateways only.",)
             return None, ("For profiles, select only one to five switches.",)
         if not interfaces.devices or not all(addresses for _, addresses in interfaces.devices):
             return None, ("Each profile needs an explicit additional static interface.",)
-        return interfaces, ()
+        return ProfileDevices(interfaces, routers), ()
 
     def _review_scope(
         self, plan: SelectedPlan, selection: SelectedDevices, lines: tuple[str, ...], *, complete: bool
@@ -768,10 +783,10 @@ class SwitchFlow:
         if not isinstance(command, Decision):
             raise PreviewError("A template decision is required.")
         reply = self._send(message)
-        if command.reference.startswith(("profiles-", "switches-")):
+        if command.reference.startswith(("profiles-", "switches-", "combined-")):
             if command.answer is not None:
-                if command.reference.startswith("switches-"):
-                    return SwitchOutcome.switch_profiles(reply, int(command.reference.split("-")[1]))
+                if command.reference.startswith(("switches-", "combined-")):
+                    return SwitchOutcome.numbered_profiles(reply, int(command.reference.split("-")[1]))
                 return SwitchOutcome.profiles(reply)
             SwitchOutcome.validate("cancel", reply)
             return SwitchOutcome("Canceled the review. No device profile was submitted.", True)

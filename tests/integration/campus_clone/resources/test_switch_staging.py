@@ -1590,15 +1590,17 @@ def exchange(commands: SwitchCommands, operation: str, **args: object) -> dict:
     return json.loads(json.dumps(commands.run(json.loads(json.dumps(message)))))
 
 
-def profile_inputs(cloud: Cloud, *, dual: bool = False) -> dict[str, object]:
+def profile_inputs(cloud: Cloud, *, dual: bool = False, combined: bool = False) -> dict[str, object]:
     """Obtain all four source fingerprints through the read-only worker contract."""
-    if dual:
+    if dual or combined:
         cloud.router_interfaces(ipv6=True)
     else:
         cloud.dual_routers()
+    if combined:
+        cloud.shared_switch()
     reads = CampusReads(cloud.session, cloud.identity)
 
-    def fingerprint(name: str, **extra: str) -> str:
+    def fingerprint(name: str, **extra: object) -> str:
         """Include the exact site report envelope in the reviewed evidence."""
         args = {"msp_id": MSP, "org_id": PROD, "site_id": WEST, **extra}
         reply = reads.run({"op": "campus", "name": name, "args": args})
@@ -1606,9 +1608,12 @@ def profile_inputs(cloud: Cloud, *, dual: bool = False) -> dict[str, object]:
         return SourceEvidence.fingerprint(reply)
 
     routers = RouterEvidence(OTHER, USER, fingerprint("router_plan", first=OTHER, second=USER))
-    evidence = SourceEvidence(fingerprint("devices"), fingerprint("networks"), fingerprint("fabric_plan"), routers)
+    fabric = fingerprint("fabric_interfaces", switches=[FLOOR]) if combined else fingerprint("fabric_plan")
+    evidence = SourceEvidence(
+        fingerprint("devices"), fingerprint("networks"), fabric, routers, (FLOOR,) if combined else ()
+    )
     allocation = replace(POOL, sources="10.0.0.0/24,10.1.0.0/24", evidence=evidence)
-    if dual:
+    if dual or combined:
         allocation = Allocation(
             allocation.sources + ",2001:db8:1::/64", POOL.pool + ",fd00::/62", POOL.protected + ",fd00::/64", evidence
         )
@@ -1619,6 +1624,84 @@ def profile_inputs(cloud: Cloud, *, dual: bool = False) -> dict[str, object]:
         "members": [FLOOR],
         "allocation": asdict(allocation),
     }
+
+
+@pytest.mark.parametrize(
+    "kind,count,eligible",
+    [
+        ("ap", 1000, True),
+        ("switch", 999, True),
+        ("switch", 1000, False),
+        ("gateway", 998, True),
+        ("gateway", 999, False),
+    ],
+)
+def test_combined_profile_capacity(tmp_path: Path, kind: str, count: int, eligible: bool) -> None:
+    """Reserve space for each device type independently while retaining one name namespace."""
+    cloud = Cloud(tmp_path)
+    cloud.profiles = [
+        {"id": str(UUID(int=3000 + index)), "org_id": LAB, "type": kind, "name": f"existing-{index}"}
+        for index in range(count)
+    ]
+    args = profile_inputs(cloud, combined=True)
+    result = exchange(SwitchCommands(cloud.staging), "profile_review", **args)
+    assert result["ok"] is eligible
+    cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ["created", "switch", "router", "collision", "late"])
+def test_combined_profiles(tmp_path: Path, case: str) -> None:
+    """Bind both device types to the reviewed map, including the last numbered target."""
+    cloud = Cloud(tmp_path)
+    commands = SwitchCommands(cloud.staging)
+    args = profile_inputs(cloud, combined=True)
+    if case == "collision":
+        cloud.profiles.append({"id": NEW, "org_id": LAB, "type": "ap", "name": "LAB-FLOOR-3"})
+    reply = exchange(commands, "profile_review", **args)
+    if case == "collision":
+        assert reply == {"ok": False, "reason": "switch_unavailable"}
+        cloud.session.mist_post.assert_not_called()
+        return
+    assert reply["ok"] is True and reply["reference"].startswith("combined-3-")
+    if case == "switch":
+        cloud.devices[WEST][0]["other_ip_configs"]["users"]["ip"] = "10.0.0.18"
+    if case == "router":
+        cloud.devices[WEST][2]["ip_configs"]["users"]["ip6"] = "2001:db8:1::63"
+    if case == "late":
+        cloud.session.mist_post.side_effect = change_first_switch(cloud)
+    reference = reply["reference"]
+    check_combined_results(cloud, exchange(commands, "apply", reference=reference, answer="CONFIRM"), case)
+
+
+def change_first_switch(cloud: Cloud) -> Callable[[str, dict[str, object]], SimpleNamespace]:
+    """Change the earlier switch during the first gateway submission."""
+
+    def submit(uri: str, body: dict[str, object]) -> SimpleNamespace:
+        """Keep the original switch name and ID so only the settings check detects the change."""
+        if body["name"] == "lab-floor-2":
+            cloud.profiles[0]["other_ip_configs"]["users"]["ip"] = "172.20.1.18"
+        return cloud.create(uri, body)
+
+    return submit
+
+
+def check_combined_results(cloud: Cloud, result: dict[str, object], case: str) -> None:
+    """Verify cross-type drift, shared dual-stack offsets, and ordered durable actions."""
+    if case in ("switch", "router"):
+        assert result == {"ok": True, "statuses": ["blocked", "skipped", "skipped"]}
+        cloud.session.mist_post.assert_not_called()
+        return
+    if case == "late":
+        assert result == {"ok": True, "statuses": ["created", "unknown", "skipped"]}
+        assert cloud.session.mist_post.call_count == 2
+        return
+    assert result == {"ok": True, "statuses": ["created"] * 3}
+    assert [row["type"] for row in cloud.profiles] == ["switch", "gateway", "gateway"]
+    for index, host in enumerate(("17", "61", "62")):
+        body = cloud.profiles[index]
+        assert body["name"] == f"lab-floor-{index + 1}"
+        settings = body["ip_configs" if index else "other_ip_configs"]["users"]
+        assert settings["ip"] == f"172.20.1.{host}" and settings["ip6"] == f"fd00:0:0:1::{host}"
 
 
 @pytest.mark.parametrize("drift", [False, True])
@@ -1685,14 +1768,15 @@ def test_profile_review_limits(tmp_path: Path, case: str) -> None:
     cloud.session.mist_post.assert_not_called()
 
 
-@pytest.mark.parametrize("prefix", ["", "pair-", "site-"])
+@pytest.mark.parametrize("prefix", ["", "pair-", "site-", "profiles-", "switches-3-", "combined-7-"])
 def test_profile_decision_namespace(tmp_path: Path, prefix: str) -> None:
     """Consume the pending decision even when a template or site prefix replaces the profile prefix."""
     cloud = Cloud(tmp_path)
     commands = SwitchCommands(cloud.staging)
-    reply = exchange(commands, "profile_review", **profile_inputs(cloud))
+    combined = prefix in ("profiles-", "switches-3-", "combined-7-")
+    reply = exchange(commands, "profile_review", **profile_inputs(cloud, combined=combined))
     reference = reply["reference"]
-    for supplied in (prefix + reference.removeprefix("profiles-"), reference):
+    for supplied in (prefix + reference[-64:], reference):
         result = exchange(commands, "apply", reference=supplied, answer="CONFIRM")
         assert result == {"ok": False, "reason": "invalid_switch_review"}
     cloud.session.mist_post.assert_not_called()
@@ -1712,12 +1796,12 @@ def test_profile_response_sequence(first: str, second: str | None) -> None:
 )
 def test_switch_profile_sequence(statuses: list[str]) -> None:
     """Reject a reply with the wrong action count or an impossible submission sequence."""
-    result = SwitchOutcome.switch_profiles({"ok": True, "statuses": statuses}, 2)
+    result = SwitchOutcome.numbered_profiles({"ok": True, "statuses": statuses}, 2)
     assert result.successful is False
     assert result.text == SwitchOutcome.UNKNOWN + " Check each saved profile result."
 
 
-def switch_profile_inputs(cloud: Cloud, count: int) -> dict[str, object]:
+def switch_profile_inputs(cloud: Cloud, count: int, *, combined: bool = False) -> dict[str, object]:
     """Select explicit switch interfaces in reverse order through the real discovery boundary."""
     devices = []
     cloud.members.clear()
@@ -1728,23 +1812,56 @@ def switch_profile_inputs(cloud: Cloud, count: int) -> dict[str, object]:
         device["networks"] = {"users": {"subnet": "10.0.0.0/24", "vlan_id": 40}}
         device["other_ip_configs"] = {"users": {"type": "static", "ip": f"10.0.0.{number}", "netmask": "/24"}}
         devices.append(device)
+    if combined:
+        cloud.dual_routers()
+        devices.extend(cloud.devices[WEST][1:])
     cloud.devices[WEST] = devices
     return switch_evidence(cloud, replace(POOL, sources="10.0.0.0/24,10.1.0.0/24"))
 
 
 def switch_evidence(cloud: Cloud, pool: Allocation) -> dict[str, object]:
     """Fingerprint the final source records before the worker reconstructs the profile bodies."""
-    members = [device["id"] for device in reversed(cloud.devices[WEST])]
+    members = [device["id"] for device in reversed(cloud.devices[WEST]) if device["type"] == "switch"]
     reads = CampusReads(cloud.session, cloud.identity)
     scope = {"msp_id": MSP, "org_id": PROD, "site_id": WEST}
     digests = []
     for name in ("devices", "networks", "fabric_interfaces"):
         args = {**scope, "switches": members} if name == "fabric_interfaces" else scope
         digests.append(SourceEvidence.fingerprint(reads.run({"op": "campus", "name": name, "args": args})))
-    evidence = SourceEvidence(*digests, None, tuple(members))
+    routers = None
+    if len(members) != len(cloud.devices[WEST]):
+        args = {**scope, "first": OTHER, "second": USER}
+        report = reads.run({"op": "campus", "name": "router_plan", "args": args})
+        routers = RouterEvidence(OTHER, USER, SourceEvidence.fingerprint(report))
+    evidence = SourceEvidence(*digests, routers, tuple(members))
     allocation = replace(pool, evidence=evidence)
     fields = {"family": "profile", "topology": OTHER, "members": members, "allocation": asdict(allocation)}
     return {**asdict(REQUEST), **fields}
+
+
+@pytest.mark.parametrize("case", ["seven", "excess", "reordered", "overlap", "duplicate"])
+def test_combined_members(tmp_path: Path, case: str) -> None:
+    """Verify both boundary counts and preserve switch order before the gateway pair."""
+    cloud = Cloud(tmp_path)
+    commands = SwitchCommands(cloud.staging)
+    args = switch_profile_inputs(cloud, 6 if case == "excess" else 5, combined=True)
+    if case == "reordered":
+        args["members"].reverse()
+    if case == "overlap":
+        args["allocation"]["evidence"]["router_plan"]["first"] = args["members"][0]
+    if case == "duplicate":
+        args["members"][1] = args["members"][0]
+    reply = exchange(commands, "profile_review", **args)
+    if case != "seven":
+        assert reply == {"ok": False, "reason": "invalid_switch_request"}
+        cloud.session.mist_post.assert_not_called()
+        return
+    assert reply["reference"].startswith("combined-7-")
+    result = exchange(commands, "apply", reference=reply["reference"], answer="CONFIRM")
+    assert result == {"ok": True, "statuses": ["created"] * 7}
+    assert [row["type"] for row in cloud.profiles] == ["switch"] * 5 + ["gateway"] * 2
+    assert [row["name"] for row in cloud.profiles] == [f"lab-floor-{index}" for index in range(1, 8)]
+    assert cloud.profiles[0]["other_ip_configs"]["users"]["ip"] == "172.20.1.5"
 
 
 @pytest.mark.parametrize("family", ["ipv6", "dual", "drift"])
@@ -1791,11 +1908,12 @@ def test_switch_profile_ipv6(tmp_path: Path, mask: dict[str, str], family: str) 
 @pytest.mark.parametrize(
     "status,expected", [(400, ["failed", "created", "created"]), (500, ["unknown", "skipped", "skipped"])]
 )
-def test_switch_profile_partial(tmp_path: Path, status: int, expected: list[str]) -> None:
+@pytest.mark.parametrize("combined", [False, True])
+def test_switch_profile_partial(tmp_path: Path, status: int, expected: list[str], combined: bool) -> None:
     """Keep the original numbering after rejection and never retry an uncertain submission."""
     cloud = Cloud(tmp_path)
     commands = SwitchCommands(cloud.staging)
-    args = switch_profile_inputs(cloud, 3)
+    args = profile_inputs(cloud, combined=True) if combined else switch_profile_inputs(cloud, 3)
     reply = exchange(commands, "profile_review", **args)
 
     def submit(uri: str, body: dict[str, object]) -> SimpleNamespace:

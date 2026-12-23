@@ -146,6 +146,12 @@ class CampusTransport:
                 settings.update(type6="static", ip6=f"2001:db8:1::6{number}", netmask6="/64")
             router["ip_configs"] = {"users": settings}
 
+    def shared_switch(self) -> None:
+        """Use the same VLAN and both router prefixes for the switch interface."""
+        network = {"vlan_id": 40, "subnet": "10.0.0.0/24", "subnet6": "2001:db8:1::/64"}
+        settings = {"type": "static", "ip": "10.0.0.17", "type6": "static", "ip6": "2001:db8:1::17"}
+        self.devices[WEST][0].update(org_id=PROD, networks={"users": network}, other_ip_configs={"users": settings})
+
     def application_policy(self) -> None:
         """Use explicit service dependencies and one unrelated private record."""
         self.gateway["service_policies"] = [

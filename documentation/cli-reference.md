@@ -172,6 +172,15 @@ After a definite first rejection, the worker can still create the second profile
 An uncertain first result stops the second submission. Do not retry an uncertain submission.
 For each saved result, select `profile-result` with the original scopes and the full name, such as `lab-edge-2`.
 
+**Create switch and gateway profiles together.** Use `devices` and select `1,2,5,6,8`.
+Select one to five switches from one topology and exactly two gateways. Each switch needs an additional static interface.
+Use one pool and protected prefixes per address family. Enter one new `lab-` base name of at most 61 characters.
+The worker maps all networks together, including the secondary router subnets.
+For example, one switch and two gateways become `lab-edge-1`, `lab-edge-2`, and `lab-edge-3`, respectively.
+Check each source, target, and translated address before you type `CONFIRM`.
+The worker creates only unattached profiles. A definite refusal does not change the later numbers.
+An uncertain result stops later submissions. Use `profile-result` for each full name.
+
 For gateway application policies, select `1,4,5,7` and supply the pool and protected prefixes.
 The preview includes services that the assigned gateway template references, even if you omit component `7`.
 It preserves rule order, explicit allow and deny actions, application names, and application categories.

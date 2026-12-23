@@ -117,10 +117,12 @@ An operator follows detailed progress in the CLI or web portal and receives a re
 - **FR-031**: Verify the source pair, translated network dependencies, lab protections, and all profile names before each submission. Report both outcomes separately.
 - **FR-032**: Accept explicit one-to-one device pairs from current source and lab lists. Require matching known models and types.
 - **FR-033**: Map every member of one selected EVPN topology to a distinct lab switch. Preserve the role, pod, EVPN ID, and ordered peer lists. Reject partial membership and existing lab memberships. A map does not authorize a change.
-- **FR-034**: Offer one new unattached profile per selected switch for explicit static interfaces. Require one to five switches from one topology and no other device types.
+- **FR-034**: Offer one new unattached profile per selected switch for explicit static interfaces. A switch-only review requires one to five switches from one topology and no other device types.
 - **FR-035**: Preserve each switch VLAN, translated subnet, host, mask, and anycast setting. Exclude management settings and assignments. Check every earlier success before each submission.
 - **FR-036**: Preserve both static address families on one switch interface. If either family lacks a verified translation, refuse the entire profile.
 - **FR-037**: Preserve both static families on each named gateway interface in templates and independent router profiles. Require matching local masks and ordered secondary IPv4 hosts.
+- **FR-038**: A combined review MUST use one address map for one to five switches and exactly two gateways. Show each numbered target and its source. One confirmation permits only these new unattached profiles.
+- **FR-039**: Verify both device types and all earlier creations before each submission. Preserve the target numbers after a refusal. Stop after an uncertain result.
 
 ### Mist Cloud Transport Requirements *(include if feature uses Mist Cloud)*
 

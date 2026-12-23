@@ -18,7 +18,7 @@ from src.interfaces.campus_clone.planning.composition.networks import NetworkRep
 from src.mist.access.auth.operator.worker.campus.composition import ScopeReads
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest
 from src.mist.access.auth.operator.worker.campus.staging.inventory import Inventory
-from src.mist.access.auth.operator.worker.campus.staging.inventory.profile_schema import ProfileReview
+from src.mist.access.auth.operator.worker.campus.staging.inventory.profile_schema import ProfileDevices, ProfileReview
 from src.mist.access.auth.operator.worker.campus.staging.schema import (
     LabAssignments,
     LabEvidence,
@@ -39,7 +39,7 @@ class ProfileInventory:
     request: ProfileRequest
 
     def directory(self) -> Directory:
-        """Reject partial, ambiguous, or foreign records before checking either proposed name."""
+        """Reject partial, ambiguous, or foreign records before checking the proposed names."""
         scope = self.request.destination
         rows = []
         LOGGER.info("Checking AP, switch, and gateway profile names in the lab.")
@@ -59,17 +59,17 @@ class ProfileInventory:
         return tuple(sorted(rows))
 
     def verify_detail(self, identifier: str, action: ProfileAction, created: dict[str, object] | None = None) -> None:
-        """Check the exact profile at creation and before a second submission."""
+        """Check the exact profile at creation and before each later submission."""
         org = self.request.destination.org_id
         self.inventory.grants.current(admin_msp=self.request.msp)
-        LOGGER.info("Reading the %s profile independently.", self.request.kind)
+        LOGGER.info("Reading the %s profile independently.", action.kind)
         detail = Record.detail(getOrgDeviceProfile(self.inventory.session, org, identifier))
         for row in (detail,) if created is None else (created, detail):
             if row.get("org_id") != org or row.get("id") != identifier:
                 raise ValueError("The profile owner or identifier changed.")
             if json.dumps(Record.settings(row), sort_keys=True, allow_nan=False) != action.body:
                 raise ValueError("The device profile does not match the review.")
-        LOGGER.debug("Verified the %s profile settings.", self.request.kind)
+        LOGGER.debug("Verified the %s profile settings.", action.kind)
 
     def compare(self) -> tuple[ProfileReview, LabAssignments, LabEvidence]:
         """Rebuild the common allocation from both organizations, never from a client body."""
@@ -83,15 +83,13 @@ class ProfileInventory:
         actions = ProfileReview.translate(request, devices, preview)
         return ProfileReview(request, source, target, preview.prefixes, actions), assignment, lab
 
-    def _translate(
-        self, verified: dict[str, dict[str, object]], lab: LabEvidence
-    ) -> tuple[LabPreview, RouterPair | SwitchInterfaces]:
+    def _translate(self, verified: dict[str, dict[str, object]], lab: LabEvidence) -> tuple[LabPreview, ProfileDevices]:
         """Resolve only the reachable networks of a source topology with an actual member."""
         request = self.request
         inputs = request.allocation
         devices = self._devices(verified)
-        secondary = devices.secondary_prefixes() if isinstance(devices, RouterPair) else ()
-        options = self._options(verified["fabric_interfaces" if request.kind == "switch" else "fabric_plan"])
+        secondary = devices.routers.secondary_prefixes() if devices.routers else ()
+        options = self._options(verified["fabric_interfaces" if devices.switches else "fabric_plan"])
         scope = request.destination
         command = CampusRequest("networks", (request.msp, scope.org_id, scope.site_id))
         reads = ScopeReads(self.inventory.session, self.inventory.grants)
@@ -104,15 +102,17 @@ class ProfileInventory:
             raise ValueError("The original fabric ranges changed.")
         return preview, devices
 
-    def _devices(self, verified: dict[str, dict[str, object]]) -> RouterPair | SwitchInterfaces:
-        """Use only the projection that the worker just checked against the original evidence."""
-        if self.request.kind == "switch":
-            return SwitchInterfaces.parse(verified["fabric_interfaces"].get("interfaces"), self.request.members)
+    def _devices(self, verified: dict[str, dict[str, object]]) -> ProfileDevices:
+        """Use each projection that the worker just checked against the original evidence."""
         evidence = self.request.allocation.evidence
-        if evidence is None or evidence.router_plan is None:
-            raise ValueError("The router evidence is missing.")
+        if evidence is None:
+            raise ValueError("The profile evidence is missing.")
+        switches = None
+        if evidence.switches:
+            switches = SwitchInterfaces.parse(verified["fabric_interfaces"].get("interfaces"), evidence.switches)
         pair = evidence.router_plan
-        return RouterPair.checked(verified["router_plan"]["routers"], (pair.first, pair.second))
+        routers = RouterPair.checked(verified["router_plan"]["routers"], (pair.first, pair.second)) if pair else None
+        return ProfileDevices(switches, routers)
 
     def _options(self, fabric: dict[str, object]) -> dict[str, object]:
         """Require a listed switch with a real role on the requested source topology."""
@@ -156,7 +156,7 @@ class ProfileRun:
         """Send one create request without retry or redirection. Never call the assignment endpoint."""
         scope = self.review.request
         previous = transport.max_redirects
-        LOGGER.info("Submitting one new %s profile without a device assignment.", self.reader.request.kind)
+        LOGGER.info("Submitting one new %s profile without a device assignment.", self.review.kind)
         try:
             transport.max_redirects = 0
             reply = createOrgDeviceProfile(
@@ -178,21 +178,22 @@ class ProfileRun:
         if identifier in {row[0] for row in self.expected}:
             raise ValueError("Mist returned an existing profile identifier.")
         self.reader.verify_detail(identifier, self.review, created)
-        self.expected = tuple(sorted((*self.expected, (identifier, self.reader.request.kind, scope.name))))
+        self.expected = tuple(sorted((*self.expected, (identifier, self.review.kind, scope.name))))
         self.check()
         self.reader.inventory.grants.current(admin_msp=scope.msp)
         self.verified[identifier] = self.review  # A name cannot prove that the earlier settings still match.
-        LOGGER.debug("Verified one new %s profile.", self.reader.request.kind)
+        LOGGER.debug("Verified one new %s profile.", self.review.kind)
 
     @classmethod
     def prepare(cls, reader: ProfileInventory) -> ProfileRun:
-        """Require both proposed names to be free before presenting either one."""
+        """Require every proposed name to be available in all three collections."""
         comparison = reader.compare()
         directory = reader.directory()
         names = [action.request.name for action in comparison[0].actions]
         for kind in ("ap", "switch", "gateway"):
             existing = [name for _, family, name in directory if family == kind]
             TemplateNames.require_free("profile", names, existing)
-            if kind == reader.request.kind and len(existing) + len(names) > 1000:
+            additions = sum(action.kind == kind for action in comparison[0].actions)
+            if len(existing) + additions > 1000:
                 raise ValueError("The new profiles would exceed the verified profile page.")
         return cls(reader, comparison, directory, comparison[0].actions[0])

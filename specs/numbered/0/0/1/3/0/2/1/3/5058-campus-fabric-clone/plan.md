@@ -393,6 +393,14 @@ Report each result separately. Do not remove a successful template if the site f
 For T102, bind the available review choices to the comparison. Require a separate site reference before confirmation.
 Preserve the complete allocation and original source evidence through the third check. Never promote an independent switch review.
 
+### Combined device profiles
+
+Use the existing device selection and private profile command for components `1,2,5,6,8`.
+Collect switch interfaces and both routers before allocation. Include the secondary router networks in the shared map.
+Create the switch profiles first, then the two gateway profiles. Each profile remains independent.
+Check all names across all types. Check the page capacity of each type separately.
+Repeat both source projections and verify earlier settings before each creation.
+
 ### Independent gateway profiles
 
 Use the routing comparison without templates for T104 and T105. Rebuild both profiles from fresh private reads.

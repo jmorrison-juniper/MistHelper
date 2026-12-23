@@ -346,6 +346,12 @@ The private worker retains immutable organization topology details beside the la
 Each detail identifies its scope. The comparison receives a separate set of organization prefixes without names or members.
 The operator must still protect unreported routes and other sites.
 
+## Combined device profiles
+
+`ProfileDevices` holds the verified switch interfaces, the router pair, or both.
+Both projections use the same immutable prefix map. Each action has a type, a numbered name, and a canonical body.
+The reservation key excludes the device type because all profile types share the name check.
+
 ## Gateway profile pair
 
 Bind the base name, source topology, ordered gateway evidence, address inputs, and two sites to the login.

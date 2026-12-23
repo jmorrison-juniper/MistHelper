@@ -952,6 +952,57 @@ def test_gateway_profiles(operator_client: tuple[FlaskClient, Mock], switch_clou
     submit_gateway_profiles(client, cloud, review.data, case)
 
 
+@pytest.mark.parametrize("case", ["one", "three", "ap", "empty", "proof", "cancel"])
+def test_combined_profile_refusal(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str
+) -> None:
+    """A mixed selection cannot silently become a smaller profile review."""
+    client, _ = operator_client
+    cloud = switch_cloud
+    cloud.router_interfaces(ipv6=True)
+    cloud.shared_switch()
+    devices = cloud.devices[staging.WEST]
+    if case == "one":
+        devices.pop()
+    if case in ("three", "ap"):
+        devices.append(
+            {"site_id": staging.WEST, "id": str(UUID(int=9001)), "type": "ap" if case == "ap" else "gateway"}
+        )
+    if case == "empty":
+        devices[0]["other_ip_configs"] = {}
+    fields = selected_fields(client)
+    fields.update(fabric_pool="172.20.0.0/21,fd00::/62", fabric_protected=staging.POOL.protected + ",fd00::/64")
+    fields["component"] = ["fabric_topology", "device_configuration", "networks", "routing", "routing_policies"]
+    if case == "ap":
+        fields["device_type"] = ["gateway", "ap"]
+    page = client.post(PAGE, data=fields)
+    if case in ("proof", "cancel"):
+        check_combined_refusal(client, fields, page.data, case)
+    else:
+        assert b"campus-selected-profiles" not in page.data and b"campus-switch-apply" not in page.data
+        reason = b"additional static interface" if case == "empty" else b"For combined profiles"
+        assert reason in page.data
+    cloud.session.mist_post.assert_not_called()
+
+
+def check_combined_refusal(client: FlaskClient, fields: dict[str, object], report: bytes, case: str) -> None:
+    """Refuse a changed selection or an answer that does not match the confirmation word."""
+    proof = re.findall(rb'name="selection_proof" value="([^"]+)"', report)[0].decode()
+    fields.update(switch="profile_review", name="lab-edge", selection_proof=proof)
+    if case == "proof":
+        fields["component"] = ["fabric_topology", "networks", "routing", "routing_policies"]
+    review = client.post(PAGE, data=fields)
+    if case == "proof":
+        assert review.status_code == 422 and b"campus-switch-apply" not in review.data
+        return
+    decision = form_proofs(review.data)
+    for key in ("reference", "review_proof"):
+        decision[key] = re.findall(rf'name="{key}" value="([^"]+)"'.encode(), review.data)[0].decode()
+    assert decision["reference"].startswith("combined-3-")
+    result = client.post(PAGE, data={**decision, "switch": "apply", "answer": "confirm"})
+    assert result.status_code == 200 and b"Canceled" in result.data
+
+
 def submit_gateway_profiles(client: FlaskClient, cloud: staging.Cloud, review: bytes, case: str) -> None:
     """Simulate a stopped pair, an independent rejection, and a change between submissions."""
     decision = form_proofs(review)
@@ -1785,7 +1836,8 @@ def test_switch_profile_browser(page: Page, campus_server: str, review_login: st
 
 
 @pytest.mark.parametrize("review_login", [router_client], indirect=True)
-def test_gateway_profile_browser(page: Page, campus_server: str, review_login: str) -> None:
+@pytest.mark.parametrize("combined", [False, True])
+def test_gateway_profile_browser(page: Page, campus_server: str, review_login: str, combined: bool) -> None:
     """Use the real login worker and recover the second profile by its exact name."""
     page.context.add_cookies([{"name": SESSION_COOKIE_NAME, "value": review_login, "url": campus_server}])
     page.goto(campus_server + PAGE)
@@ -1794,6 +1846,8 @@ def test_gateway_profile_browser(page: Page, campus_server: str, review_login: s
     page.get_by_test_id("campus-devices").click()
     page.get_by_test_id("campus-device-" + staging.FLOOR).check()
     page.get_by_test_id("campus-type-gateway").check()
+    if combined:
+        page.get_by_test_id("campus-component-device_configuration").check()
     for component in ("fabric_topology", "networks", "routing", "routing_policies"):
         page.get_by_test_id("campus-component-" + component).check()
     page.get_by_test_id("campus-fabric-pool").fill("172.20.0.0/21,fd00::/62")
@@ -1806,10 +1860,15 @@ def test_gateway_profile_browser(page: Page, campus_server: str, review_login: s
     expect(review).to_contain_text("fd00:0:0:1::61")
     expect(review).to_contain_text("fd00:0:0:1::62")
     assert "lab-edge-1" in review.inner_text() and "lab-edge-2" in review.inner_text()
+    if combined:
+        assert f"Source switch {staging.FLOOR} -> new unattached switch profile lab-edge-1" in review.inner_text()
+        assert f"Source gateway {staging.USER} -> new unattached gateway profile lab-edge-3" in review.inner_text()
+        expect(review).to_contain_text("fd00:0:0:1::17")
     page.get_by_test_id("campus-switch-answer").fill("CONFIRM")
     page.get_by_test_id("campus-switch-apply").click()
-    expect(page.get_by_test_id("campus-switch-status")).to_contain_text("Profile 2: Created and verified")
-    for suffix in ("1", "2"):
+    last = 3 if combined else 2
+    expect(page.get_by_test_id("campus-switch-status")).to_contain_text(f"Profile {last}: Created and verified")
+    for suffix in (("1", "2", "3") if combined else ("1", "2")):
         check_browser_profile(page, "lab-edge-" + suffix)
 
 

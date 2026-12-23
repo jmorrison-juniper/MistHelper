@@ -9,9 +9,33 @@ from src.interfaces.campus_clone.discovery.site.devices.schema.routers import Ro
 from src.interfaces.campus_clone.planning.addressing.placement.preview import LabPreview
 from src.interfaces.campus_clone.planning.composition import GatewayPairComposition
 from src.interfaces.campus_clone.planning.routing.gateway.schema import FabricDocument
-from src.mist.access.auth.operator.worker.campus.staging.schema import ProfileAction, ProfileRequest
+from src.mist.access.auth.operator.worker.campus.staging.schema import ProfileAction, ProfileRequest, SwitchScope
 
 LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ProfileDevices:
+    """Keep both source projections together until the worker verifies their shared map."""
+
+    switches: SwitchInterfaces | None
+    routers: RouterPair | None
+
+    @staticmethod
+    def label(count: int, *, combined: bool) -> str:
+        """Use the same switch count and device types in the offer and final decision."""
+        switches = f"{count} unattached switch profile" + ("s" if count != 1 else "")
+        return switches + " and two unattached gateway profiles" if combined else switches
+
+    def check(self, request: ProfileRequest) -> None:
+        """Prevent a partial projection or a changed order from dropping an approved device."""
+        switches = tuple(key for key, _ in self.switches.devices) if self.switches else ()
+        routers = tuple(row["id"] for row in self.routers.rows()) if self.routers else ()
+        if (
+            switches != (request.members if request.kind != "gateway" else ())
+            or switches + routers != request.identifiers
+        ):
+            raise ValueError("The selected profile devices changed.")
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -27,6 +51,13 @@ class ProfileReview:
     @property
     def warning(self) -> str:
         """State which settings the operator can approve for this type."""
+        if self.request.kind == "combined":
+            return (
+                "Warning: Another client can create a conflict after each check. Some profiles can succeed alone. "
+                "All profiles use one address map. Only switch static interfaces, gateway routing, and local "
+                "network dependencies are included. No assignments, port changes, management changes, "
+                "organization access policies, or EVPN deployment occur."
+            )
         if self.request.kind == "switch":
             return (
                 "Warning: Another client can create a conflict after each check. Some profiles can succeed alone. "
@@ -41,38 +72,42 @@ class ProfileReview:
         )
 
     @staticmethod
-    def translate(
-        request: ProfileRequest, pair: RouterPair | SwitchInterfaces, preview: LabPreview
+    def translate(request: ProfileRequest, devices: ProfileDevices, preview: LabPreview) -> tuple[ProfileAction, ...]:
+        """Use the same validated prefix map for all numbered targets."""
+        devices.check(request)
+        fabric = FabricDocument.parse(json.loads(preview.routing)["fabric"])
+        targets = request.targets()
+        actions: tuple[ProfileAction, ...] = ()
+        if devices.switches:
+            actions = ProfileReview._switches(targets[: len(request.members)], devices.switches, preview, fabric)
+        if devices.routers:
+            actions += ProfileReview._gateways(targets[-2:], devices.routers, preview, fabric)
+        return actions
+
+    @staticmethod
+    def _gateways(
+        targets: tuple[SwitchScope, ...], pair: RouterPair, preview: LabPreview, fabric: FabricDocument
     ) -> tuple[ProfileAction, ...]:
         """Discard source device IDs and keep each router's policy dictionary in its own body."""
-        if isinstance(pair, SwitchInterfaces):
-            return ProfileReview._switches(request, pair, preview)
-        if request.kind != "gateway":
-            raise ValueError("The routing evidence does not match the requested profiles.")
         LOGGER.info("Building two gateway profiles from the selected routing comparison.")
-        fabric = FabricDocument.parse(json.loads(preview.routing)["fabric"])
         routes = GatewayPairComposition(preview.prefixes).device_routes(pair.rows(), fabric)
         actions = []
-        for scope, route in zip(request.targets(), routes, strict=True):
+        for scope, route in zip(targets, routes, strict=True):
             route.pop("id")  # Mist assigns the destination ID. A source device is never an assignment target.
-            body = {**route, "name": scope.name, "type": "gateway", "networks": fabric.networks}
-            actions.append(ProfileAction(scope, json.dumps(body, sort_keys=True, allow_nan=False)))
+            actions.append(ProfileAction.build(scope, "gateway", {**route, "networks": fabric.networks}))
         LOGGER.debug("Built %d gateway profile bodies.", len(actions))
         return actions[0], actions[1]
 
     @staticmethod
     def _switches(
-        request: ProfileRequest, interfaces: SwitchInterfaces, preview: LabPreview
+        targets: tuple[SwitchScope, ...], interfaces: SwitchInterfaces, preview: LabPreview, fabric: FabricDocument
     ) -> tuple[ProfileAction, ...]:
         """Include only the local VLAN and address families that each static interface needs."""
         LOGGER.info("Building independent switch profiles from the reviewed interface maps.")
-        if request.kind != "switch" or tuple(key for key, _ in interfaces.devices) != request.members:
-            raise ValueError("The selected switch order changed.")
-        fabric = FabricDocument.parse(json.loads(preview.routing)["fabric"])
         prefixes = dict(preview.prefixes)
         translated = interfaces.translate(list(fabric.networks), prefixes)
         actions = []
-        for scope, (identifier, addresses) in zip(request.targets(), interfaces.devices, strict=True):
+        for scope, (identifier, addresses) in zip(targets, interfaces.devices, strict=True):
             settings = translated[identifier]
             if not settings or not addresses:
                 raise ValueError("Every switch requires an explicit static interface.")
@@ -80,8 +115,7 @@ class ProfileReview:
             for address in addresses:
                 fields = {"subnet" + suffix: prefixes[subnet] for suffix, subnet in address.subnets}
                 networks[address.name] = {"vlan_id": address.vlan, **fields}
-            body = {"name": scope.name, "type": "switch", "networks": networks, "other_ip_configs": settings}
-            actions.append(ProfileAction(scope, json.dumps(body, sort_keys=True, allow_nan=False)))
+            actions.append(ProfileAction.build(scope, "switch", {"networks": networks, "other_ip_configs": settings}))
         LOGGER.debug("Built %d switch profile bodies.", len(actions))
         return tuple(actions)
 

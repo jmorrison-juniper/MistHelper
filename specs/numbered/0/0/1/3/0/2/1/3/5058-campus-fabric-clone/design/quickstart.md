@@ -90,6 +90,14 @@ It rejects unknown fields and does not establish a safe destination or authorize
 5. Repeat the comparison. Review the switch with `lab-floor` and enter `CONFIRM`.
 6. Verify one switch creation and no gateway or service submission.
 
+### Check combined profiles
+
+1. Select a switch and two gateways with a shared dual-stack network. Use `1,2,5,6,8`.
+2. Compare all three translated networks. Check each host offset and the secondary router subnet.
+3. Change one source address after review. Verify that the worker submits nothing.
+4. Repeat the review with unchanged evidence. Confirm the three names and inspect the saved results after a restart.
+5. Simulate a definite switch refusal and then a timeout in separate runs. Only the definite refusal permits both gateway requests.
+
 ### Check independent gateway profiles
 
 1. Select a source fabric switch, two gateways, and components `1,5,6,8`.

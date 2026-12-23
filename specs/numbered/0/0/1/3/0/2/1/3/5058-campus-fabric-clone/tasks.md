@@ -126,6 +126,8 @@ description: "Tasks for the campus fabric clone"
 - [X] T110 [US2] Bind both interfaces to the same switch profile review. Test confirmation, cancellation, and recovery. Document the scope. (#5594)
 - [X] T111 [US3] Translate both static address families on one switch VLAN. Verify both interfaces, the exact profile, and refusal after a change to either family. (#5601)
 - [X] T112 [US3] Preserve both static families on gateway interfaces. Verify template creation, separate router profiles, secondary addresses, and source changes in both interfaces. (#5603)
+- [X] T113 [US2] Bind both source projections to one allocation and one numbered profile review. Check conflicts, source changes, and independent results. (#5605)
+- [X] T114 [US2] Verify the combined decision, cancellation, and recovery in the CLI and portal. Document the new selection. (#5605)
 - [X] T029 [US3] Report supported reference-design deviations without changing the source design in `src/interfaces/campus_clone/planning/`. Compare the explicit local AS, group hold time, and BFD multiplier for two IPv4 eBGP groups. Report absent evidence separately.
 
 ## Phase 6: User Story 4 - Inspect progress and results
