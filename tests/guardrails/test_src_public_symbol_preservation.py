@@ -112,8 +112,20 @@ INTENTIONAL_SYMBOL_REMOVALS: dict[str, set[str]] = {
     "src/mist/realtime/websocket_streams/web/services/assembly/factory.py": {"BatchTargetPickerService"},
     # Issue #5219 moves licensing page rendering to OperatorPortalRuntime.page.
     # The route modules no longer use or expose Flask's rendering helper.
-    "src/interfaces/portals/licensing_comparison/routes.py": {"render_template"},
-    "src/interfaces/portals/licensing_comparison/export/history/routes.py": {"render_template"},
+    # Issue #5576 moves registration to routes and account construction to history.routes.
+    # No caller uses these internal imports. The package still exports licensing_comparison_bp.
+    "src/interfaces/portals/licensing_comparison/__init__.py": {
+        "Blueprint",
+        "LicenseHistoryError",
+        "_history_routes",
+        "_operator_routes",
+        "_routes",
+    },
+    "src/interfaces/portals/licensing_comparison/routes.py": {"render_template", "ServiceContext", "api_usage_cache"},
+    "src/interfaces/portals/licensing_comparison/export/history/routes.py": {
+        "render_template",
+        "licensing_comparison_bp",
+    },
     # Issue #5240 removes unused JSON envelope serialization from the visible-table CSV writer.
     # No caller imports this standard-library name from the export package.
     "src/interfaces/portals/licensing_comparison/export/__init__.py": {"json"},
