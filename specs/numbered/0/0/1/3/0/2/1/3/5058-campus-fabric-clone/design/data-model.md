@@ -332,6 +332,16 @@ The private worker retains immutable organization topology details beside the la
 Each detail identifies its scope. The comparison receives a separate set of organization prefixes without names or members.
 The operator must still protect unreported routes and other sites.
 
+## New lab site
+
+`SelectedPlan.site_eligible` requires an ordered switch and gateway pair without unresolved services.
+`ReviewOffer` binds that choice to the original login, both device lists, selections, translated settings, and complete prefix map.
+The offer cannot authorize creation. Only the separate `site-` decision can do that.
+
+The protected site remains the destination scope for inventory and recovery. The new name identifies the separate site.
+Keep the original site list and verified template identifiers private. Store a separate site reservation and the plan fingerprint.
+Keep the existing switch and gateway keys unchanged. The site depends on both verified template results.
+
 ## Routing policy attributes
 
 Each switch policy has one to 128 ordered terms. Use normalized names only for collision checks.

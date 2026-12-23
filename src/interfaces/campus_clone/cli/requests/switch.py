@@ -67,6 +67,8 @@ class SwitchOutcome:
     successful: bool
 
     UNKNOWN = "Unknown result. Check the lab and the saved result. Do not submit again."
+    SITE_CREATED = "Created and verified the new site and both template assignments. No device moved."
+    SITE_SKIPPED = "Skipped the site. Check both template results and private storage."
     SKIPPED = "Skipped. Check the switch result first."
     MESSAGES = {
         "created": "Created and verified one unattached template. No site or device changed.",
@@ -106,22 +108,46 @@ class SwitchOutcome:
         return cls(cls.MESSAGES[status], status in ("created", "canceled"))
 
     @classmethod
+    def _pair(cls, reply: object) -> SwitchOutcome:
+        """Reject impossible ordering before interpreting any dependent site result."""
+        fields = SwitchCommand.fields(reply, {"ok", "switch", "gateway"})
+        first, second = fields["switch"], fields["gateway"]
+        allowed = ("created", "failed", "unknown", "blocked")
+        expected = ("skipped",) if first in ("blocked", "unknown") else (*allowed, "skipped")
+        if fields["ok"] is not True or first not in allowed or second not in expected:
+            raise ValueError("Invalid action sequence.")
+        message = cls.SKIPPED if second == "skipped" else cls.MESSAGES[second]
+        return cls(f"Switch: {cls.MESSAGES[first]} Gateway: {message}", first == second == "created")
+
+    @classmethod
     def paired(cls, reply: object) -> SwitchOutcome:
-        """Require a result for each action and a possible sequence before reporting either success."""
+        """Report uncertainty for the entire pair if either result is invalid."""
         if reply == {"ok": False, "reason": "invalid_switch_review"}:
             raise PreviewError("The paired review expired or was already used. Check both results.")
         try:
-            fields = SwitchCommand.fields(reply, {"ok", "switch", "gateway"})
-            first, second = fields["switch"], fields["gateway"]
-            allowed = ("created", "failed", "unknown", "blocked")
-            expected = ("skipped",) if first in ("blocked", "unknown") else (*allowed, "skipped")
-            if fields["ok"] is not True or first not in allowed or second not in expected:
-                raise ValueError("Invalid action sequence.")
+            return cls._pair(reply)
         except ValueError:
             LOGGER.error("The template pair has no verified result.")
             return cls(cls.UNKNOWN + " Check both saved template results.", False)
-        message = cls.SKIPPED if second == "skipped" else cls.MESSAGES[second]
-        return cls(f"Switch: {cls.MESSAGES[first]} Gateway: {message}", first == second == "created")
+
+    @classmethod
+    def site(cls, reply: object) -> SwitchOutcome:
+        """Reject an impossible site result and report partial success without implying a rollback."""
+        if reply == {"ok": False, "reason": "invalid_switch_review"}:
+            raise PreviewError("The site review expired or was already used. Check all three results.")
+        try:
+            fields = SwitchCommand.fields(reply, {"ok", "switch", "gateway", "site"})
+            pair = cls._pair({key: fields[key] for key in ("ok", "switch", "gateway")})
+            status = fields["site"]
+            if status == "skipped":
+                return cls(f"{pair.text} {cls.SITE_SKIPPED}", False)
+            if not pair.successful or status not in ("created", "failed", "blocked", "unknown"):
+                raise ValueError("The site requires both templates.")
+        except ValueError:
+            LOGGER.error("Cannot verify the three campus results.")
+            return cls(cls.UNKNOWN + " Check all three saved results.", False)
+        message = cls.SITE_CREATED if status == "created" else cls.MESSAGES[status]
+        return cls(f"Switch and gateway templates: created and verified. Site: {message}", status == "created")
 
 
 class SavedTemplate:
@@ -139,31 +165,41 @@ class SavedTemplate:
         """Never accept a skipped switch or an observation for a successful action."""
         if not isinstance(reply, dict) or reply.get("ok") is not True:
             raise ValueError("Invalid saved result.")
-        if reply.get("status") == "unknown":
+        if family != "site" and reply.get("status") == "unknown":
             observation = SwitchCommand.fields(reply, {"ok", "status", "observation"})["observation"]
             if not isinstance(observation, str) or observation not in cls.OBSERVATIONS:
                 raise ValueError("Invalid destination observation.")
             return "unknown", observation
-        if family == "gateway" and reply == {"ok": True, "status": "skipped"}:
+        if family in ("gateway", "site") and reply == {"ok": True, "status": "skipped"}:
             return "skipped", None
         return SwitchOutcome.validate("result", reply), None
 
     @classmethod
     def describe(cls, scope: SwitchScope, reply: object) -> str:
         """Keep all private evidence out of the recovery message."""
-        label = f"Saved {scope.family} template result for {scope.name}: "
         try:
             status, observation = cls.validate(scope.family, reply)
         except ValueError:
             LOGGER.error("Cannot verify the private template result.")
             raise PreviewError("Cannot verify the saved result. Check the lab. Do not submit again.") from None
+        resource = "site" if scope.family == "site" else f"{scope.family} template"
+        label = f"Saved {resource} result for {scope.name}: "
         if observation is not None:
             return f"{label}{SwitchOutcome.UNKNOWN} {cls.OBSERVATIONS[observation]}"
+        return label + cls._message(status, scope.family == "site")
+
+    @staticmethod
+    def _message(status: str | None, site: bool) -> str:
+        """A completed template can have a later site assignment."""
         if status == "skipped":
-            return label + SwitchOutcome.SKIPPED
+            return SwitchOutcome.SITE_SKIPPED if site else SwitchOutcome.SKIPPED
         if status is None:
-            return label + "No result exists for this operator, scope, and name. Check the lab before a new review."
-        return label + SwitchOutcome.MESSAGES[status]
+            return "No result exists for this operator, scope, and name. Check the lab before a new review."
+        if status == "created":
+            if site:
+                return SwitchOutcome.SITE_CREATED
+            return "Created and verified the template. Check the site result for any later assignment."
+        return SwitchOutcome.MESSAGES[status]
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -364,9 +400,11 @@ class SwitchFlow:
             LOGGER.error("Cannot verify the lab application service comparison.")
         raise PreviewError("Check lab service access and the complete service list. Repeat the comparison.")
 
-    def selected_review(self, plan: SelectedPlan, name: str) -> SwitchDisplay:
+    def selected_review(self, plan: SelectedPlan, name: str, *, new_site: bool = False) -> SwitchDisplay:
         """Cancel any worker reference that would change the displayed allocation or template."""
-        result = self.inspect(plan.request(name), paired=len(plan.templates) == 2)
+        if new_site and not plan.site_eligible:
+            raise PreviewError("A new site requires both eligible templates. Repeat the device comparison.")
+        result = self.inspect(plan.request(name), paired=len(plan.templates) == 2, new_site=new_site)
         if isinstance(result, str):
             raise PreviewError("The selected templates require a new review.")
         if not plan.matches(result.review, result.gateway):
@@ -541,9 +579,12 @@ class SwitchFlow:
             return "pair_review"
         return "review" if isinstance(scope, SwitchRequest) else "result"
 
-    def inspect(self, scope: SwitchScope, *, paired: bool = False) -> SwitchDisplay | str:
+    def inspect(self, scope: SwitchScope, *, paired: bool = False, new_site: bool = False) -> SwitchDisplay | str:
         """Only a complete allocation can request a new review. A result never authorizes a submission."""
+        paired = paired or new_site
         operation = self._operation(scope, paired)
+        if new_site:
+            operation = "site_review"
         reply = self._send({"op": "campus_switch", "name": operation, "args": asdict(scope)})
         if not isinstance(scope, SwitchRequest):
             return SavedTemplate.describe(scope, reply)
@@ -553,8 +594,10 @@ class SwitchFlow:
         if reason == "switch_reserved":
             raise PreviewError("A previous submission reserves this name. Check the saved result and the lab.")
         if reason == "switch_unavailable":
+            if new_site:
+                raise PreviewError("Check the new site name, both template names, the lab directory, and MSP access.")
             self._unverified_review(scope, paired)
-        return SwitchDisplay.parse(scope, reply, paired=paired)
+        return SwitchDisplay.parse(scope, reply, paired=paired, new_site=new_site)
 
     @staticmethod
     def _unverified_review(scope: SwitchRequest, paired: bool) -> None:
@@ -586,6 +629,8 @@ class SwitchFlow:
         if not isinstance(command, Decision):
             raise PreviewError("A template decision is required.")
         reply = self._send(message)
+        if command.answer is not None and command.reference.startswith("site-"):
+            return SwitchOutcome.site(reply)
         if command.answer is not None and command.reference.startswith("pair-"):
             return SwitchOutcome.paired(reply)
         return SwitchOutcome.describe(str(message["name"]), reply)

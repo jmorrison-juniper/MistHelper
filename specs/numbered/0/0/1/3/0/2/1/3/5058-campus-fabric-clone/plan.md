@@ -380,6 +380,23 @@ Refuse missing or unsupported options. Treat changes after submission as an unkn
 9. Add integration, negative, concurrency, browser, and secret-redaction tests. Verify both interfaces.
 10. Update operator documentation, generated menu references, and a unique changelog fragment. Run applicable local gates, commit, push, and inspect remote CI.
 
+### Separate new site decision
+
+For T101, keep the staging inventory import path and logger in the inventory package initializer.
+Put the new site contract and verification in a separate module in that package.
+Use one review deadline for the two templates and the dependent site. Reserve each name in its own collection.
+Check the complete site directory before either template. Repeat the source, lab, and template checks before site creation.
+Compare the site directory last. Verify the new site detail and both direct references before reporting success.
+Report each result separately. Do not remove a successful template if the site fails.
+For T102, bind the available review choices to the comparison. Require a separate site reference before confirmation.
+Preserve the complete allocation and original source evidence through the third check. Never promote an independent switch review.
+
+### Worker startup
+
+The licensing API and history services run in the worker. They must not load Flask routes during login.
+Keep the existing blueprint import, endpoint names, template paths, error handlers, and account checks.
+Verify the import boundary in a new interpreter. Keep the original worker deadlines.
+
 ## Complexity Tracking
 
 The shared worker must not load the switch planner or the CSV export backends to authenticate an operator.

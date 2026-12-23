@@ -114,6 +114,9 @@ description: "Tasks for the campus fabric clone"
 - [X] T097 [US1] Verify a single derived source template without a direct assignment. Bind the origin to selection, review, and creation. (#5555)
 - [X] T098 [US2] Offer a separate switch review after a complete comparison of both templates and application policies. Keep the dependent gateway blocked. (#5560)
 - [X] T100 [US3] Preserve named EVPN switch terms and BGP path attributes in the routing policy schema. Verify both interfaces, drift, and the exact template request. (#5568)
+- [X] T101 [US2] Create a separate lab site with two new verified templates in the private worker. Test the CLI, portal, conflict checks, single submission, and saved results. (#5571)
+- [X] T102 [US2] Offer the separate site decision after a device comparison with two eligible templates. Test changed source evidence before the third submission. (#5571)
+- [X] T103 [US1] Defer licensing portal registration until a caller requests the blueprint. Verify private startup and all existing licensing routes. (#5559, #5575)
 - [X] T029 [US3] Report supported reference-design deviations without changing the source design in `src/interfaces/campus_clone/planning/`. Compare the explicit local AS, group hold time, and BFD multiplier for two IPv4 eBGP groups. Report absent evidence separately.
 
 ## Phase 6: User Story 4 - Inspect progress and results

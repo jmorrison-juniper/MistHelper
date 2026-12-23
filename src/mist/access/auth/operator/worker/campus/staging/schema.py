@@ -1,5 +1,6 @@
 """Keep the reviewed template family and its two site scopes immutable inside one worker."""
 
+import json
 import re
 from dataclasses import dataclass, field, replace
 from typing import ClassVar
@@ -38,14 +39,16 @@ class SwitchScope(CampusScope):
     def __post_init__(self) -> None:
         """Require two different organizations and sites before building any SDK path."""
         CampusScope.__post_init__(self)  # A slotted dataclass replaces its class during decoration.
-        if self.family not in ("switch", "gateway"):
-            raise ValueError("Select a switch or gateway template.")
+        if self.family not in ("switch", "gateway", "site"):
+            raise ValueError("Select a switch, gateway, or site result.")
         if not isinstance(self.name, str) or not re.fullmatch(r"lab-[A-Za-z0-9][A-Za-z0-9_-]{0,58}", self.name):
             raise ValueError("Use a new lab- template name.")
 
     @property
     def collection(self) -> str:
         """Use the same document section for translation and independent display checks."""
+        if self.family == "site":
+            raise ValueError("A site is not a template collection.")
         return "network_templates" if self.family == "switch" else "gateway_templates"
 
 
@@ -58,7 +61,7 @@ class SwitchRequest(SwitchScope):
     def __post_init__(self) -> None:
         """Verify both sites before accepting the allocation for translation."""
         SwitchScope.__post_init__(self)  # A slotted dataclass replaces its class during decoration.
-        if not isinstance(self.allocation, Allocation):
+        if self.family == "site" or not isinstance(self.allocation, Allocation):
             raise ValueError("Supply the lab address inputs.")
 
 
@@ -120,6 +123,29 @@ class PairedReview:
             raise ValueError("The organization or site labels changed.")
         if first.prefixes != second.prefixes or first.exclusions != second.exclusions:
             raise ValueError("The two address plans do not match.")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class SiteReview(PairedReview):
+    """Bind a separate site decision to both exact template bodies and the original directory."""
+
+    directory: tuple[tuple[str, str], ...]
+    warning: ClassVar[str] = (
+        "Warning: Another client can create a conflict after each check. "
+        "Only two verified templates permit the new site. If creation stops, successful templates remain. "
+        "The new site can inherit organization defaults. No device moves. This does not deploy EVPN."
+    )
+
+    @property
+    def request(self) -> SwitchScope:
+        """Keep site history separate from both template reservations."""
+        scope = self.switch.request
+        return SwitchScope(scope.msp, scope.source, scope.destination, scope.name, family="site")
+
+    @property
+    def body(self) -> str:
+        """Fingerprint the reviewed dependencies before Mist assigns the two identifiers."""
+        return json.dumps((self.switch.body, self.gateway.body, self.directory), allow_nan=False)
 
 
 @dataclass(frozen=True, slots=True, repr=False)

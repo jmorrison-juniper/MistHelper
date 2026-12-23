@@ -111,6 +111,8 @@ An operator follows detailed progress in the CLI or web portal and receives a re
 - **FR-025**: The system MUST protect credentials, session material, and configuration data from unauthorized access and must not expose secrets in reports.
 - **FR-026**: The system MUST identify unsupported resources and fields explicitly. It MUST NOT report a full clone when any selected resource is unsupported.
 - **FR-027**: The system MUST require a new plan when it cannot prove that the reviewed source and destination evidence remains current.
+- **FR-028**: A separate new site decision MAY create a lab site with two templates from that same decision. The existing destination site supplies protection evidence only. Never assign a device or change an existing site.
+- **FR-029**: A site review after device selection MUST retain the complete comparison and address map. Offer it only for two eligible templates.
 
 ### Mist Cloud Transport Requirements *(include if feature uses Mist Cloud)*
 

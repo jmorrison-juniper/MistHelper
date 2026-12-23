@@ -11,7 +11,7 @@ It checks the original MSP session when you return and every 15 seconds while th
 If the session changes, expires, or fails verification, the portal removes the form and results.
 Open a new preview from **Operations**.
 
-For inventory or template operations, select **Compare devices, review switch and gateway templates, or check a result**.
+Select **Compare devices, review templates or a new lab site, or check a result**.
 If the private service lacks campus commands, use only the [manual preview](#preview-supplied-addresses).
 
 ## Preview a selected campus topology
@@ -117,6 +117,25 @@ If a source check fails, the worker blocks that creation. It keeps any template 
 Check both saved results before you repeat the comparison.
 Review the exact settings before you type `CONFIRM`. To stop without a change, select **Cancel review**.
 This action creates only unattached templates. It does not create organization networks, attach devices, or deploy the topology.
+
+## Create a separate lab site
+
+Warning: Another client can create a conflict after the last check. The new site can inherit organization defaults.
+
+1. Select the source and the existing lab site. The existing site supplies protection only.
+2. Enter a new `lab-` name and the address inputs. Select **Review new site and both templates**.
+3. Alternatively, after a device comparison, enter the name and select **Review a new site with the selected templates**.
+4. Check the source, protected site, new site, full address map, and both translated templates.
+5. Type `CONFIRM`. Select **Create both templates and the new site**.
+
+Only an eligible switch and standalone gateway pair permits a site review.
+The worker checks the source and lab again before each request. All three resources use the same new name.
+The site requires both template IDs from this review. The worker never selects existing templates by name.
+If a check fails, the worker keeps each successful template. No device moves. The worker does not deploy EVPN or test connectivity.
+
+For recovery, use the same account, MSP, organizations, original sites, and lab name. Leave the address fields empty.
+Select **Check site result**. Check both template results separately.
+If the site result is unknown, inspect the lab and both assignments. Do not submit again.
 
 ## Address example
 

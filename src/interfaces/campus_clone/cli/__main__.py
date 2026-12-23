@@ -1,4 +1,4 @@
-"""Preview lab settings or review one unattached template in a private MSP session."""
+"""Preview settings or review new templates and an optional new site in a private MSP session."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from src.foundation.support.utils.input_utils import InputUtils
 from src.interfaces.campus_clone.cli.requests.component_selection import ComponentSelectionCli
 from src.interfaces.campus_clone.cli.requests.device_selection import DeviceSelectionCli
 from src.interfaces.campus_clone.cli.requests.directory import Choices, PreviewDirectory
-from src.interfaces.campus_clone.cli.requests.review import SwitchDisplay
+from src.interfaces.campus_clone.cli.requests.review import SelectedPlan, SwitchDisplay
 from src.interfaces.campus_clone.cli.requests.switch import SwitchFlow
 from src.interfaces.campus_clone.cli.validation import ChoiceValidator, SelectionValidationError
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import (
@@ -116,10 +116,14 @@ class CampusConsole:
         print("An empty answer cancels.")
         print("Enter sites for preview labels. Enter switch or gateway to review one unattached lab template.")
         print("Enter pair to review both unattached templates with the same name and address map.")
+        print("Enter new-site to create both templates and a separate site. Enter site-result to check the site.")
+        print("For these site actions, select the existing lab site to protect. It will not change.")
         print("Enter result for a switch result or gateway-result for a gateway result.")
         print("Enter devices to compare source and lab device counts by type and model without changes.")
-        sources = cls.ask("Source prefixes (1-32), sites, devices, switch, gateway, pair, result, or gateway-result: ")
-        if sources in ("devices", "switch", "gateway", "pair", "result", "gateway-result"):
+        sources = cls.ask(
+            "Source prefixes (1-32), sites, devices, switch, gateway, pair, new-site, or result command: "
+        )
+        if sources in ("devices", "switch", "gateway", "pair", "new-site", "result", "gateway-result", "site-result"):
             SwitchConsole.run(directory, sources, dry_run=dry_run)
             return
         selection = cls.select(directory) if sources == "sites" else ()
@@ -217,14 +221,24 @@ class InventoryConsole:
             print(line.encode("ascii", "backslashreplace").decode("ascii"))
         if plan is None:
             return None
-        print(f"Review only the unattached {plan.label}. Devices, networks, and EVPN remain unchanged.")
-        name = CampusConsole.ask("Enter a new lab- name for a separate review or - to finish: ")
+        name, new_site = self._offer(plan)
         if name == "-":
             return None
         print("Checking both inventories, the selected settings, and the address map again.")
         if flow.inventory(scope) != survey or flow.compare(survey, choices) != (lines, plan):
             raise PreviewError("The comparison changed. Select the sites and devices again.")
-        return flow.selected_review(plan, name)
+        return flow.selected_review(plan, name, new_site=new_site)
+
+    @staticmethod
+    def _offer(plan: SelectedPlan) -> tuple[str, bool]:
+        """Keep a normal lab name limited to templates, even when a new site is available."""
+        print(f"Review only the unattached {plan.label}. Devices, networks, and EVPN remain unchanged.")
+        if plan.site_eligible:
+            print("Alternatively, enter new-site to review a separate lab site with both new templates.")
+        name = CampusConsole.ask("Enter a new lab- name for a separate review or - to finish: ")
+        if plan.site_eligible and name == "new-site":
+            return CampusConsole.ask("New lab- name for the site and both templates: "), True
+        return name, False
 
 
 class SwitchConsole:
@@ -250,10 +264,15 @@ class SwitchConsole:
     def _direct(flow: SwitchFlow, sites: CampusScope, operation: str) -> SwitchDisplay | str:
         """Keep a direct template review or result lookup independent of a device comparison."""
         family = "gateway" if operation in ("gateway", "gateway-result") else "switch"
+        if operation == "site-result":
+            family = "site"
         label = "switch and gateway" if operation == "pair" else family
-        name = CampusConsole.ask(f"Lab {label} template name (starts with lab-): ")
+        resource = {"new-site": "new site and both templates", "site-result": "site"}.get(
+            operation, f"{label} template"
+        )
+        name = CampusConsole.ask(f"Lab {resource} name (starts with lab-): ")
         scope = SwitchScope(sites.msp, sites.source, sites.destination, name, family=family)
-        if operation in ("switch", "gateway", "pair"):
+        if operation in ("switch", "gateway", "pair", "new-site"):
             if operation != "switch":
                 print("Include each secondary IPv4 subnet in the source list. The auto option includes these subnets.")
             allocation = Allocation(
@@ -262,10 +281,10 @@ class SwitchConsole:
                 CampusConsole.ask("Protected prefixes, including all lab management and transit routes: "),
             )
             scope = SwitchRequest(scope.msp, scope.source, scope.destination, scope.name, allocation, family=family)
-            print(f"Reading the source {label} settings. Checking lab networks, assignments, and template names.")
+            print(f"Reading settings for the {resource}. Checking lab networks, assignments, and names.")
         else:
-            print(f"Reading the saved {family} template result. An unknown result can require a lab comparison.")
-        return flow.inspect(scope, paired=operation == "pair")
+            print(f"Reading the saved {resource} result. An unknown result can require a lab comparison.")
+        return flow.inspect(scope, paired=operation == "pair", new_site=operation == "new-site")
 
     @staticmethod
     def run(directory: PreviewDirectory, operation: str, *, dry_run: bool) -> None:
@@ -292,7 +311,7 @@ class SwitchConsole:
 
 def main(*, dry_run: bool = False) -> int:
     """Own the complete session lifetime, including cancellation and sign-in failure."""
-    print("Campus fabric preview. Only a switch or gateway template review with exact CONFIRM can change Mist.")
+    print("Campus fabric preview. Only a template or new site review with exact CONFIRM can change Mist.")
     try:
         service = CampusConsole.service()
         try:
@@ -318,6 +337,6 @@ def main(*, dry_run: bool = False) -> int:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Preview campus settings or review a lab switch or gateway template.")
-    parser.add_argument("--dry-run", action="store_true", help="Show the template without an approval prompt.")
+    parser = argparse.ArgumentParser(description="Preview campus settings or review lab templates and a new site.")
+    parser.add_argument("--dry-run", action="store_true", help="Show the review without an approval prompt.")
     raise SystemExit(main(dry_run=parser.parse_args().dry_run))

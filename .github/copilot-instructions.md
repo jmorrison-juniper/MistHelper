@@ -324,7 +324,8 @@ The dedicated portal workflow and backup rules are in `documentation/org-auto-up
 Menu 306 restores firmware policies from complete private backups. It requires exact `RESTORE` and complete verified recovery backups.
 The scope, deletion limits, and graphical workflow are in `documentation/backup-restoration.md`.
 
-Menu 310 can create one unattached lab switch template after an MSP review and exact `CONFIRM`.
+Menu 310 requires an MSP administrator review and exact `CONFIRM` to create lab switch or standalone gateway templates.
+Only a separate site review can assign both new templates to a new lab site. Never change an existing site.
 Use `--dry-run` for a terminal review without creation. See `documentation/cli-reference.md`.
 
 A destructive operation asks the operator to type a word such as `UPGRADE`, `REBOOT`, `CONVERT`,

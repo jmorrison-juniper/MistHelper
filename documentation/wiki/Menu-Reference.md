@@ -343,7 +343,7 @@ never runs in an automated test pass.
 | 307 | Export AP warning and error codes across all sites | Safe org exports | `ApWarningReport.run` |
 | 308 | Export cross-org subscription, entitlement, and stock inventory report | Safe org exports | `CrossOrgSubscriptionInventoryReport.run` |
 | 309 | Collect EX switch hardware inventory into one CSV report and one XML file | Resource intensive | `ExHardwareInventoryReport.run` |
-| 310 | Preview campus fabric settings or create an unattached lab switch or gateway template | Destructive | `lambda dry_run=None: _preview_campus_addresses(dry_run)` |
+| 310 | Preview campus fabric settings, create lab templates, or create a new lab site with both templates | Destructive | `lambda dry_run=None: _preview_campus_addresses(dry_run)` |
 
 ### Endpoint family sub-menus (259-268)
 

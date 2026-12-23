@@ -214,6 +214,13 @@ The site derived endpoints do not establish precedence between records.
 Require one record and compare its complete settings with the organization detail when no direct assignment exists.
 This verifies a template copy, not the effective configuration of a device.
 
+## New site associations
+
+The Mist `createOrgSite` request permits `name`, `networktemplate_id`, and `gatewaytemplate_id` together.
+Use only these fields. The two identifiers must come from verified template creations in this review.
+The worker must not use a site update, membership change, device assignment, or EVPN overwrite.
+The API cannot prevent concurrent changes. The new site does not prove that a fabric operates.
+
 ## Routing policy terms
 
 The Mist `sw_routing_policy_term` requires `name`. The gateway schema does not permit it.

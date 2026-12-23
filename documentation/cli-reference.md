@@ -145,13 +145,15 @@ If the comparison changes before review, repeat the selection.
 Only `CONFIRM` creates the new unattached switch template. No device or EVPN topology changes.
 
 To finish after the preview, enter `-` at the name prompt.
-For a separate review, enter a new name that starts with `lab-`.
+For templates without a site, enter a new name that starts with `lab-`.
+If both templates qualify, enter `new-site` instead to review a separate site with both templates.
+Then enter one new `lab-` name for all three resources.
 The CLI repeats the comparison and checks the proposed templates against the address map.
 Before each creation from this comparison, the worker checks source devices, networks, and EVPN again.
 If the comparison includes gateway routing, the worker also checks the two routing reports.
 If a check fails after the first creation, the first template remains in the lab. Check both saved results.
 If the comparison changes, repeat the selection. If you use `--dry-run`, the CLI cancels after the review.
-Only `CONFIRM` after the review permits creation. The worker creates only the reviewed unattached templates.
+Only `CONFIRM` after the review permits creation. A switch review alone cannot create a site.
 
 The review counts source sites with a direct assignment to each template.
 The count excludes the selected site if the review shows `derived only`.
@@ -171,6 +173,25 @@ It lists direct and derived IDs separately for gateway, switch, router, and site
 `none` means the derived list was empty. `unavailable` means the worker cannot verify derived router IDs.
 The report identifies direct IDs absent from a derived list. The list does not show inheritance order.
 If either site read fails, check your MSP access before you repeat the comparison.
+
+### Create a separate lab site
+
+Warning: Another client can create a conflict after the last check. The new site can inherit organization defaults.
+
+1. At the first prefix prompt, enter `new-site`. Alternatively, use `new-site` after the device comparison.
+2. For a direct review, select the source and the existing lab site. Enter the new `lab-` name and address inputs.
+3. Check the protected site, new site name, source, prefix map, and both translated templates.
+4. To create all three resources, type `CONFIRM`. With `--dry-run`, the CLI cancels the review.
+5. Check each result. If the connection ends, do not repeat the request.
+
+The existing lab site supplies protection only. The worker checks the site list and assignments before each creation.
+It uses only the two template IDs that it verifies during this review. A name match cannot replace an ID.
+If either template fails verification, the worker skips the site. It never removes a successful template.
+The worker verifies the new site and both assignments independently. It does not move devices, deploy EVPN, or test connectivity.
+
+For recovery, use the same login, MSP, organizations, original sites, and `lab-` name.
+Enter `result`, `gateway-result`, or `site-result` for the switch, gateway, or site.
+If the site result is unknown, inspect the lab and both assignments. Do not submit again.
 
 ### Copy switch and standalone gateway templates
 
