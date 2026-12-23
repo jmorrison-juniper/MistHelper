@@ -7,12 +7,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 
-class IncompleteSourceRowError(ValueError):
-    """Report a source row with a missing required field, so the caller can exclude and expose it."""
-
-
 class IdentityValidator:
     """Validate opaque source identifiers without changing their values."""
+
+    class IncompleteRowError(ValueError):
+        """Report a source row with a missing required field, so the caller can exclude and expose it."""
 
     IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
     PEER_MAC_PATTERN = re.compile(r"^(?:(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}|[0-9A-Fa-f]{12})$")
@@ -85,12 +84,16 @@ class GatewayIdentity:
     def from_stats_row(cls, row: Mapping[str, object], org_id: str) -> GatewayIdentity:
         """Build a gateway identity from verified organization-stat fields."""
         if IdentityValidator.is_missing(row.get("org_id")):  # No tenant, no record.
-            raise IncompleteSourceRowError("WAN row organization is missing.")  # Exclude the row instead of guessing.
+            raise IdentityValidator.IncompleteRowError(  # Exclude the row instead of guessing.
+                "WAN row organization is missing."
+            )
         if row.get("org_id") != org_id:  # A present foreign tenant must stay fatal.
             raise ValueError("WAN row organization does not match the selected organization.")
         site_id, gateway_id = row.get("site_id"), row.get("mac")  # Read the gateway fields once.
         if IdentityValidator.is_missing(site_id) or IdentityValidator.is_missing(gateway_id):  # Missing gateway fields.
-            raise IncompleteSourceRowError("WAN gateway stats require site_id and mac values.")  # Exclude the row.
+            raise IdentityValidator.IncompleteRowError(  # Exclude the row.
+                "WAN gateway stats require site_id and mac values."
+            )
         if not isinstance(site_id, str) or not isinstance(gateway_id, str):  # Reject malformed present values.
             raise ValueError("WAN gateway stats require site_id and mac strings.")
         return cls(SiteIdentity(org_id, site_id), gateway_id)  # Build the verified gateway identity.
@@ -170,7 +173,7 @@ class PeerPathIdentity:
         peer_mac = row.get("peer_mac")  # Remote router MAC of this peer path.
         required = (*path_fields, port_name, peer_port_id, peer_mac)  # Every field that the path identity needs.
         if any(IdentityValidator.is_missing(value) for value in required):  # Exclude a row with a missing field.
-            raise IncompleteSourceRowError(  # Signal an incomplete row so callers can exclude and report it.
+            raise IdentityValidator.IncompleteRowError(  # Mark the row incomplete.
                 "WAN peer path requires peer_site_id, peer_port_id, type, port_id, and peer_mac."
             )
         if not all(isinstance(value, str) for value in path_fields):  # Reject malformed remote path values.
@@ -192,5 +195,5 @@ class PeerPathIdentity:
         """Return the full path key, or None when the source row lacks a required field."""
         try:  # Attempt the strict identity build first.
             return cls.from_stats_row(row, org_id)
-        except IncompleteSourceRowError:  # Only a missing field becomes None. Other errors stay fatal.
+        except IdentityValidator.IncompleteRowError:  # Only a missing field becomes None. Other errors stay fatal.
             return None

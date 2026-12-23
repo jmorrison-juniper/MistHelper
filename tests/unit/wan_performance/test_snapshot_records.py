@@ -6,7 +6,7 @@ from datetime import datetime
 import pytest
 
 from src.interfaces.wan_performance.collection.snapshot_records import SnapshotRates, SnapshotRecords, SnapshotStates
-from src.interfaces.wan_performance.domain.identity import CircuitIdentity, PeerPathIdentity
+from src.interfaces.wan_performance.domain.identity import CircuitIdentity, IdentityValidator, PeerPathIdentity
 from src.interfaces.wan_performance.integration.record_codec import RecordCodec
 
 
@@ -97,14 +97,12 @@ def test_incomplete_peer_row_adds_no_raw_sample():
 
 def test_peer_identity_separates_missing_fields_from_a_foreign_organization():
     """Mark a missing peer path field as incomplete, while a row from another organization stays fatal."""
-    from src.interfaces.wan_performance.domain.identity import IncompleteSourceRowError
-
     row = dict(snapshot()["peers"][0])  # Start from the complete peer row in the synthetic snapshot.
-    with pytest.raises(IncompleteSourceRowError):  # Classify the missing field as an incomplete row.
+    with pytest.raises(IdentityValidator.IncompleteRowError):  # Classify the missing field as an incomplete row.
         PeerPathIdentity.from_stats_row({**row, "peer_site_id": None}, "org-one")
     with pytest.raises(ValueError, match="organization") as foreign:  # Keep a foreign organization fatal.
         PeerPathIdentity.from_stats_row({**row, "org_id": "org-two"}, "org-one")
-    assert not isinstance(foreign.value, IncompleteSourceRowError)  # Never hide a tenant mismatch as incomplete.
+    assert not isinstance(foreign.value, IdentityValidator.IncompleteRowError)  # Never hide a tenant mismatch.
 
 
 def test_quality_sample_survives_when_no_rate_samples_exist():
