@@ -119,6 +119,7 @@ An operator follows detailed progress in the CLI or web portal and receives a re
 - **FR-033**: Map every member of one selected EVPN topology to a distinct lab switch. Preserve the role, pod, EVPN ID, and ordered peer lists. Reject partial membership and existing lab memberships. A map does not authorize a change.
 - **FR-034**: Offer one new unattached profile per selected switch for explicit static interfaces. Require one to five switches from one topology and no other device types.
 - **FR-035**: Preserve each switch VLAN, translated subnet, host, mask, and anycast setting. Exclude management settings and assignments. Check every earlier success before each submission.
+- **FR-036**: Preserve both static address families on one switch interface. If either family lacks a verified translation, refuse the entire profile.
 
 ### Mist Cloud Transport Requirements *(include if feature uses Mist Cloud)*
 

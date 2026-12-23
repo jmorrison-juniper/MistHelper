@@ -279,6 +279,9 @@ Revoke administrator access during the detail read. Verify that the worker retur
 
 ### Check independent switch profiles
 
+Use both static families on one VLAN. Supply a protected prefix and a lab pool for each family.
+Verify both host offsets. Change only the IPv6 address after review. Verify that the worker sends no profile.
+
 Select only switches with additional static interfaces. Select components `1,2,5` and enter the lab pool and protected ranges.
 Check each VLAN, host offset, and source switch before confirmation. Confirm only in the synthetic test.
 Change the first stored profile before the next submission. Verify that the next action stops.

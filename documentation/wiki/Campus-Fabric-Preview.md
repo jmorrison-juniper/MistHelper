@@ -82,7 +82,9 @@ Check the reported pods and links before approval. A change to this evidence sto
 
 To preview additional static switch interfaces, select **Device configuration**, **Fabric topology**, and **Networks** with a lab pool.
 Select switches on one topology. Check each proposed address and the optional EVPN anycast setting.
-The switch network must match a reachable fabric network by name, VLAN, and subnet.
+The switch network must match a reachable fabric network by name, VLAN, and each configured subnet.
+For a switch with both static address families on one VLAN, enter both pools and both sets of protected prefixes.
+Check both translated hosts before confirmation. A change to either host stops the submission.
 An absent interface map does not prove that the switch has no inherited addresses.
 The worker checks these settings again before each selected template creation. It never changes a switch.
 

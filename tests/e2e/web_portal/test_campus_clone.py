@@ -21,9 +21,9 @@ from src.mist.access.auth.operator.worker.campus.composition import CampusReads
 from src.mist.access.auth.operator.worker.campus.staging.commands import SwitchCommands
 from tests.integration.campus_clone.resources import test_switch_staging as staging
 from tests.integration.campus_clone.resources.test_dispatch import (
+    dual_profile_client,
     mapping_client,
     private_client,
-    profile_client,
     router_client,
 )
 from tests.integration.web_portal.licensing_comparison.access.test_operator_routes import SyntheticLicensingWorker
@@ -1756,7 +1756,7 @@ def test_device_map_browser(page: Page, campus_server: str, review_login: str) -
     assert page.get_by_test_id("campus-switch-apply").count() == 0
 
 
-@pytest.mark.parametrize("review_login", [profile_client], indirect=True)
+@pytest.mark.parametrize("review_login", [dual_profile_client], indirect=True)
 def test_switch_profile_browser(page: Page, campus_server: str, review_login: str) -> None:
     """Use the signed switch-only selection and read the verified result by its full name."""
     page.context.add_cookies([{"name": SESSION_COOKIE_NAME, "value": review_login, "url": campus_server}])
@@ -1767,13 +1767,15 @@ def test_switch_profile_browser(page: Page, campus_server: str, review_login: st
     page.get_by_test_id("campus-device-" + staging.FLOOR).check()
     for component in ("fabric_topology", "networks", "device_configuration"):
         page.get_by_test_id("campus-component-" + component).check()
-    page.get_by_test_id("campus-fabric-pool").fill("172.20.0.0/21")
-    page.get_by_test_id("campus-fabric-protected").fill(staging.POOL.protected)
+    page.get_by_test_id("campus-fabric-pool").fill("172.20.0.0/21,fd00::/62")
+    page.get_by_test_id("campus-fabric-protected").fill(staging.POOL.protected + ",fd00::/64")
     page.get_by_test_id("campus-compare").click()
     page.get_by_test_id("campus-selected-name").fill("lab-core")
     page.get_by_test_id("campus-selected-profiles").click()
     review = page.get_by_test_id("campus-switch-review")
     expect(review).to_contain_text("172.20.1.17")
+    expect(review).to_contain_text("fd00:0:0:1::42")
+    assert "2001:db8:2::42" not in review.inner_text()
     assert f"Source switch {staging.FLOOR} -> new unattached switch profile lab-core-1" in review.inner_text()
     expect(page.get_by_test_id("campus-switch-apply")).to_have_text("Create 1 unattached switch profile")
     page.get_by_test_id("campus-switch-answer").fill("CONFIRM")

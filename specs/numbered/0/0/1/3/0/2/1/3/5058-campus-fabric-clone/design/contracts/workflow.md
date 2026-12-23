@@ -447,8 +447,9 @@ Include membership and route settings in the source and lab checks and the final
 `fabric_interfaces` requires the three site scope fields and `switches`, an array of 1 to 200 distinct canonical switch IDs.
 Use the same site device pages and EVPN checks as `fabric_plan`. Add `interfaces` only to this response.
 Require an entry for every requested switch and no other device. A null entry means that Mist omitted the map.
-An empty list means that Mist reported an empty map. Each list item contains `name`, `vlan_id`, `subnet`, and `settings`.
-Check the local network and require one explicit static family. Preserve mask presence and optional Boolean `evpn_anycast`.
+An empty list means that Mist reported an empty map. Each item contains `name`, `vlan_id`, and `settings`.
+Require `subnet` for `ip` and `subnet6` for `ip6`. Reject an extra or missing subnet.
+Check each static family against the local network. Preserve mask presence and optional Boolean `evpn_anycast`.
 Do not return other network fields or credentials. A rejected projection cannot yield a partial comparison.
 Only the source comparison requests these fields. Repeat the same selection before each template creation.
 

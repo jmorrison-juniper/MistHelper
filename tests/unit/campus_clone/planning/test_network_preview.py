@@ -37,12 +37,35 @@ def test_switch_interface_translation(mask: str | None, anycast: bool | None) ->
         settings["netmask6"] = mask
     if anycast is not None:
         settings["evpn_anycast"] = anycast
-    row = {"name": "users", "vlan_id": 40, "subnet": "fd00::/64", "settings": settings}
+    row = {"name": "users", "vlan_id": 40, "subnet6": "fd00::/64", "settings": settings}
     interfaces = SwitchInterfaces.parse({cloud.FLOOR: [row]}, (cloud.FLOOR,))
     settings["ip6"] = "fd00::20"
     target = {"name": "users", "vlan_id": 40, "subnet6": "fd10::/64"}
     result = interfaces.translate([target], {"fd00::/64": "fd10::/64"})
     assert result == {cloud.FLOOR: {"users": {**settings, "ip6": "fd10::17"}}}
+
+
+@pytest.mark.parametrize("case", ["missing", "extra", "mask", "mode", "host", "mapping", "target", "unused"])
+def test_switch_dual_stack_refusal(case: str) -> None:
+    """Refuse a partial interface even when the IPv4 host and VLAN match."""
+    settings = {"type": "static", "ip": "10.0.0.17", "type6": "static", "ip6": "fd00::17"}
+    row = {"name": "users", "vlan_id": 40, "subnet": "10.0.0.0/24", "subnet6": "fd00::/64", "settings": settings}
+    target = {"name": "users", "vlan_id": 40, "subnet": "172.20.1.0/24", "subnet6": "fd10::/64"}
+    mapping = {"10.0.0.0/24": "172.20.1.0/24", "fd00::/64": "fd10::/64"}
+    if case == "missing":
+        del row["subnet6"]
+    if case == "extra":
+        row["subnet4"] = "10.0.0.0/24"
+    if case == "unused":
+        row["settings"] = {"type": "static", "ip": "10.0.0.17"}
+    if case == "mapping":
+        del mapping["fd00::/64"]
+    if case == "target":
+        target["subnet6"] = "fd20::/64"
+    settings.update({"mask": {"netmask6": "/63"}, "mode": {"type6": "dhcp"}, "host": {"ip6": "fd01::17"}}.get(case, {}))
+    with pytest.raises(ValueError, match="switch|interface"):
+        interfaces = SwitchInterfaces.parse({cloud.FLOOR: [row]}, (cloud.FLOOR,))
+        interfaces.translate([target], mapping)
 
 
 @pytest.mark.parametrize(

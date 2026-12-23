@@ -110,8 +110,10 @@ See [the address example and limits](wiki/Campus-Fabric-Preview.md#address-examp
 
 For additional static switch interfaces, select source switches and enter `1,2,5`.
 Supply a lab pool and protected prefixes. The report shows translated addresses for the selected switches only.
-Each `other_ip_configs` entry needs one explicit static address family and a local switch network.
-The exact name, numeric VLAN, and subnet must match a reachable fabric network.
+Each `other_ip_configs` entry can use static IPv4, static IPv6, or both on one local switch network.
+The exact name, numeric VLAN, and each subnet must match a reachable fabric network.
+For both families, supply one lab pool and at least one protected prefix per family.
+If either address fails verification, the worker refuses the entire profile.
 If Mist omits the mask, the worker uses the local subnet and leaves the mask absent.
 The report preserves an explicit `evpn_anycast` value. It distinguishes a missing interface map from an empty map.
 The worker does not infer inherited addresses or change a switch.

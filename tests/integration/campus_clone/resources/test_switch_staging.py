@@ -1704,9 +1704,10 @@ def switch_evidence(cloud: Cloud, pool: Allocation) -> dict[str, object]:
     return {**asdict(REQUEST), **fields}
 
 
+@pytest.mark.parametrize("family", ["ipv6", "dual", "drift"])
 @pytest.mark.parametrize("mask", [{}, {"netmask6": "/64"}])
-def test_switch_profile_ipv6(tmp_path: Path, mask: dict[str, str]) -> None:
-    """Keep only the IPv6 dependency of a static interface on a dual-stack network."""
+def test_switch_profile_ipv6(tmp_path: Path, mask: dict[str, str], family: str) -> None:
+    """Keep only the active families on a dual-stack network and bind each to the review."""
     cloud = Cloud(tmp_path)
     commands = SwitchCommands(cloud.staging)
     subnet = "2001:db8:1::/64"
@@ -1716,18 +1717,30 @@ def test_switch_profile_ipv6(tmp_path: Path, mask: dict[str, str]) -> None:
     device.update(org_id=PROD, ip_config={"type": "static", "ip": "192.0.2.17"})
     device["networks"] = {"users": {"vlan_id": 40, "subnet": "10.0.0.0/24", "subnet6": subnet}}
     settings = {"type6": "static", "ip6": "2001:db8:1::abc", "evpn_anycast": False, **mask}
+    network = {"vlan_id": 40, "subnet6": "fd00:0:0:1::/64"}
+    expected = {**settings, "ip6": "fd00:0:0:1::abc"}
+    if family != "ipv6":
+        settings.update(type="static", ip="10.0.0.17", netmask="255.255.255.0")
+        expected.update(type="static", ip="172.20.1.17", netmask="255.255.255.0")
+        network["subnet"] = "172.20.1.0/24"
     device["other_ip_configs"] = {"users": settings}
     pool = Allocation(f"10.0.0.0/24,10.1.0.0/24,{subnet}", "172.20.0.0/22,fd00::/62", "172.20.0.0/24,fd00::/64")
     reply = exchange(commands, "profile_review", **switch_evidence(cloud, pool))
+    if family == "drift":
+        settings["ip6"] = "2001:db8:1::def"
     result = exchange(commands, "apply", reference=reply["reference"], answer="CONFIRM")
+    if family == "drift":
+        assert result == {"ok": True, "statuses": ["blocked"]}
+        cloud.session.mist_post.assert_not_called()
+        return
     assert result == {"ok": True, "statuses": ["created"]}
     cloud.session.mist_post.assert_called_once_with(
         uri=PROFILES,
         body={
             "name": "lab-floor-1",
             "type": "switch",
-            "networks": {"users": {"vlan_id": 40, "subnet6": "fd00:0:0:1::/64"}},
-            "other_ip_configs": {"users": {**settings, "ip6": "fd00:0:0:1::abc"}},
+            "networks": {"users": network},
+            "other_ip_configs": {"users": expected},
         },
     )
 
