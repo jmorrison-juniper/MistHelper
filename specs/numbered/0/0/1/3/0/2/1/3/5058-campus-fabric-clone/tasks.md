@@ -128,6 +128,8 @@ description: "Tasks for the campus fabric clone"
 - [X] T112 [US3] Preserve both static families on gateway interfaces. Verify template creation, separate router profiles, secondary addresses, and source changes in both interfaces. (#5603)
 - [X] T113 [US2] Bind both source projections to one allocation and one numbered profile review. Check conflicts, source changes, and independent results. (#5605)
 - [X] T114 [US2] Verify the combined decision, cancellation, and recovery in the CLI and portal. Document the new selection. (#5605)
+- [X] T115 [US2] Verify a shared profile and site review. Record every action together. Test drift, rejection, uncertainty, and recovery. (#5608)
+- [X] T116 [US2] Offer the separate decision in both interfaces. Verify the exact bodies, scope, confirmation, and results. Update both procedures. (#5608)
 - [X] T029 [US3] Report supported reference-design deviations without changing the source design in `src/interfaces/campus_clone/planning/`. Compare the explicit local AS, group hold time, and BFD multiplier for two IPv4 eBGP groups. Report absent evidence separately.
 
 ## Phase 6: User Story 4 - Inspect progress and results

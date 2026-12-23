@@ -28,6 +28,7 @@ class ReviewOffer:
     proof: str
     site_eligible: bool
     profiles: bool
+    campus_label: str = ""
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -44,7 +45,8 @@ class InventoryPage:
 class InventoryForm:
     """Reject mixed actions and stale lists before resolving IDs and types."""
 
-    STEPS = ("devices", "compare", "map", "selected_review", "selected_site_review", "profile_review")
+    REVIEWS = ("selected_review", "selected_site_review", "profile_review", "site_profiles_review")
+    STEPS = ("devices", "compare", "map", *REVIEWS)
 
     @staticmethod
     def validate(step: str) -> None:
@@ -58,7 +60,7 @@ class InventoryForm:
             if all(form.get(key) == "" for key in empty):
                 fixed.update(empty)
             groups.clear()
-        elif step in ("selected_review", "selected_site_review", "profile_review"):
+        elif step in InventoryForm.REVIEWS:
             fixed.update(("inventory_proof", "selection_proof", "name", "fabric_pool", "fabric_protected"))
         else:
             fixed.update(InventoryForm._comparison_fields(step))
@@ -142,14 +144,24 @@ class InventoryForm:
         evidence["profiles"] = profiles
         proof = cls._proof(flow, page.survey, evidence)
         if request.form["switch"] == "compare":
-            offer = ReviewOffer(choices, plan.label, proof, plan.site_eligible, profiles)
+            label = plan.profiles.label if isinstance(plan, SelectedPlan) and plan.profiles else ""
+            offer = ReviewOffer(choices, plan.label, proof, plan.site_eligible, profiles, label)
             return InventoryPage(page.survey, page.proof, page.report, offer)
         supplied = request.form["selection_proof"]
         if not supplied.isascii() or not hmac.compare_digest(supplied, proof):
             raise PreviewError("The selection or comparison changed. Repeat the device comparison.")
         if profiles != (request.form["switch"] == "profile_review"):
             raise PreviewError("The review type changed. Repeat the comparison.")
+        return cls._decision(flow, plan)
+
+    @staticmethod
+    def _decision(flow: SwitchFlow, plan: SelectedPlan | ProfilePlan) -> SwitchDisplay | ProfileDisplay:
+        """Offer the larger decision only for the complete signed comparison."""
         if isinstance(plan, ProfilePlan):
             return flow.profile_review(plan, request.form["name"])
+        if request.form["switch"] == "site_profiles_review":
+            if not plan.profiles or not plan.site_eligible:
+                raise PreviewError("Select both templates, one to five switches, and two gateways for this review.")
+            return flow.profile_review(plan.profiles, request.form["name"])
         new_site = request.form["switch"] == "selected_site_review"
         return flow.selected_review(plan, request.form["name"], new_site=new_site)

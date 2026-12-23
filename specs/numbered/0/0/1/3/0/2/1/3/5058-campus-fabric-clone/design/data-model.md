@@ -346,6 +346,12 @@ The private worker retains immutable organization topology details beside the la
 Each detail identifies its scope. The comparison receives a separate set of organization prefixes without names or members.
 The operator must still protect unreported routes and other sites.
 
+## Site and profile review
+
+`SiteProfileRequest` requires the combined device evidence. Its template request uses the same name, sites, and address inputs.
+`ProfileReview` can include the paired template evidence. Only the worker keeps the site directory and the verified creation IDs.
+Each action keeps its original resource key. One transaction records six to ten attempts.
+
 ## Combined device profiles
 
 `ProfileDevices` holds the verified switch interfaces, the router pair, or both.

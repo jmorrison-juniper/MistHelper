@@ -229,6 +229,12 @@ The API numbers no peers in the inventory. The worker assigns peer numbers in th
 The operator chooses the corresponding lab IDs. Model counts cannot establish that relationship.
 An absent membership does not establish available ports or authorize deployment.
 
+## Site and profile order
+
+A new site adds two assignments to the protected directory. Unattached profiles do not change those assignments.
+Create the profiles first. Keep each verified profile ID for later checks in the same decision.
+An independent rejection does not remove a successful action or permit the use of an existing template.
+
 ## Gateway device profiles
 
 Separate allocations can differ when the routers add a secondary subnet. Use one allocation for the combined review.

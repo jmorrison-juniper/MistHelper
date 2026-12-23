@@ -120,6 +120,7 @@ class CampusConsole:
         print("Use devices and 1,5,6,8 for two unattached gateway profiles. Use profile-result for each name.")
         print("Use devices and 1,2,5 for one to five switch profiles with additional static interfaces only.")
         print("Use 1,2,5,6,8 for those switches and two gateways with one address map. Switches come first.")
+        print("Use 1,2,3,4,5,6,8 and site-profiles to include both new templates and a new site.")
         print("For these site actions, select the existing lab site to protect. It will not change.")
         print("Enter result for a switch result or gateway-result for a gateway result.")
         print("Enter devices to compare source and lab device counts by type and model without changes.")
@@ -245,7 +246,7 @@ class InventoryConsole:
             print(line.encode("ascii", "backslashreplace").decode("ascii"))
         if plan is None:
             return None
-        name, new_site = self._offer(plan)
+        name, decision = self._offer(plan)
         if name == "-":
             return None
         print("Checking both inventories, the selected settings, and the address map again.")
@@ -253,7 +254,9 @@ class InventoryConsole:
             raise PreviewError("The comparison changed. Select the sites and devices again.")
         if isinstance(plan, ProfilePlan):
             return flow.profile_review(plan, name)
-        return flow.selected_review(plan, name, new_site=new_site)
+        if decision == "site-profiles" and plan.profiles:
+            return flow.profile_review(plan.profiles, name)
+        return flow.selected_review(plan, name, new_site=decision == "new-site")
 
     @staticmethod
     def _progress(choices: DeviceChoices) -> None:
@@ -266,7 +269,7 @@ class InventoryConsole:
             print("Reading direct and derived template IDs at both sites.")
 
     @staticmethod
-    def _offer(plan: SelectedPlan | ProfilePlan) -> tuple[str, bool]:
+    def _offer(plan: SelectedPlan | ProfilePlan) -> tuple[str, str]:
         """Keep a normal lab name limited to templates, even when a new site is available."""
         if isinstance(plan, ProfilePlan):
             print(f"Review {plan.label}. Devices, organization networks, and EVPN remain unchanged.")
@@ -275,10 +278,17 @@ class InventoryConsole:
             print(f"Review only the unattached {plan.label}. Devices, networks, and EVPN remain unchanged.")
         if plan.site_eligible:
             print("Alternatively, enter new-site to review a separate lab site with both new templates.")
+        if isinstance(plan, SelectedPlan) and plan.profiles:
+            print(f"Enter site-profiles to review {plan.profiles.label}, both templates, and a new site.")
         name = CampusConsole.ask("Enter a new lab- name for a separate review or - to finish: ")
         if plan.site_eligible and name == "new-site":
-            return CampusConsole.ask("New lab- name for the site and both templates: "), True
-        return name, False
+            return CampusConsole.ask("New lab- name for the site and both templates: "), name
+        if name == "site-profiles" and isinstance(plan, SelectedPlan) and plan.profiles:
+            return (
+                CampusConsole.ask("New lab- base name for profiles, templates, and site (61 characters maximum): "),
+                name,
+            )
+        return name, "default"
 
 
 class SwitchConsole:

@@ -90,6 +90,14 @@ It rejects unknown fields and does not establish a safe destination or authorize
 5. Repeat the comparison. Review the switch with `lab-floor` and enter `CONFIRM`.
 6. Verify one switch creation and no gateway or service submission.
 
+### Check a site with profiles
+
+1. Select `1,2,3,4,5,6,8` with one switch and two gateways. Choose the separate site and profile review.
+2. Check the common map and all six targets. Cancel the first review.
+3. Change a source template after the next review. Verify that no submission occurs.
+4. Use unchanged evidence and exact `CONFIRM`. Verify each profile and both new site assignments.
+5. Simulate an uncertain first submission. Check all six results after a restart.
+
 ### Check combined profiles
 
 1. Select a switch and two gateways with a shared dual-stack network. Use `1,2,5,6,8`.

@@ -13,6 +13,7 @@ from src.interfaces.campus_clone.discovery.site.derived_templates import Derived
 from src.interfaces.campus_clone.discovery.site.devices.behavior.switch_interfaces import SwitchInterfaces
 from src.interfaces.campus_clone.discovery.site.devices.schema.routers import RouterPair
 from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, LabPreview
+from src.interfaces.campus_clone.planning.composition import AssignedTemplate
 from src.interfaces.campus_clone.planning.composition.names import TemplateNames
 from src.interfaces.campus_clone.planning.composition.networks import NetworkReport
 from src.mist.access.auth.operator.worker.campus.composition import ScopeReads
@@ -22,8 +23,10 @@ from src.mist.access.auth.operator.worker.campus.staging.inventory.profile_schem
 from src.mist.access.auth.operator.worker.campus.staging.schema import (
     LabAssignments,
     LabEvidence,
+    PairedReview,
     ProfileAction,
     ProfileRequest,
+    Snapshot,
 )
 from src.mist.access.auth.operator.worker.campus.templates import Record
 
@@ -37,6 +40,7 @@ class ProfileInventory:
 
     inventory: Inventory
     request: ProfileRequest
+    templates: tuple[Snapshot, ...] = ()
 
     def directory(self) -> Directory:
         """Reject partial, ambiguous, or foreign records before checking the proposed names."""
@@ -81,7 +85,24 @@ class ProfileInventory:
         lab = self.inventory.lab_evidence(request, assignment)
         preview, devices = self._translate(verified, lab)
         actions = ProfileReview.translate(request, devices, preview)
-        return ProfileReview(request, source, target, preview.prefixes, actions), assignment, lab
+        pair = None
+        if self.templates:
+            first, second = self.templates
+            if (assignment, lab) != (first.assignment, first.lab):
+                raise ValueError("The protected lab changed between reviews.")
+            pair = PairedReview(first.review, second.review)
+        return ProfileReview(request, source, target, preview.prefixes, actions, pair), assignment, lab
+
+    def _assigned(self) -> tuple[AssignedTemplate, ...]:
+        """Rebuild template claims from private source evidence, never from a submitted address list."""
+        records = []
+        for pending in self.templates:
+            review = pending.review
+            raw = Record.settings(json.loads(pending.source.original))
+            records.append(
+                AssignedTemplate.checked(review.source_template.identity[0], review.request.collection, raw, [])
+            )
+        return tuple(records)
 
     def _translate(self, verified: dict[str, dict[str, object]], lab: LabEvidence) -> tuple[LabPreview, ProfileDevices]:
         """Resolve only the reachable networks of a source topology with an actual member."""
@@ -97,7 +118,7 @@ class ProfileInventory:
             reads.networks(command), scope
         )
         pool = FabricPool(inputs.pool, inputs.protected)
-        preview = pool.translate(options, reports, set(lab.exclusions), secondary=secondary)
+        preview = pool.translate(options, reports, set(lab.exclusions), self._assigned(), secondary)
         if inputs.sources != ",".join(source for source, _ in preview.prefixes):
             raise ValueError("The original fabric ranges changed.")
         return preview, devices
@@ -147,6 +168,10 @@ class ProfileRun:
         """Keep the complete profile directory as the final read before the reservation."""
         if self.reader.compare() != self.comparison:
             raise ValueError("The source or laboratory changed during profile creation.")
+        self.check_saved()
+
+    def check_saved(self) -> None:
+        """Check earlier settings even when the next creation belongs to another collection."""
         for identifier, action in self.verified.items():
             self.reader.verify_detail(identifier, action)
         if self.reader.directory() != self.expected:

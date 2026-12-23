@@ -341,6 +341,14 @@ Repeat the comparison before review. Reject changes to either template, the serv
 Display the blocked gateway before the switch decision. Require exact `CONFIRM` for the single switch action.
 Do not submit services, policies, or the gateway. Do not convert an existing paired review to a switch review.
 
+### Site and profile decision
+
+`site_profiles_review` accepts the combined profile inputs, not a site ID for creation or any settings body.
+`campus-N-` binds three to seven profiles and three additional actions. Show both translated templates without the private site directory.
+Return `statuses` for profiles and `switch`, `gateway`, and `site` for the remaining actions.
+After an uncertain result or a failed check, mark all later actions as skipped.
+After a definite profile rejection, continue with independent actions. If either template fails, skip the new site.
+
 ### Combined device profiles
 
 The `profile_review` request carries both `switches` and `router_plan` in the source evidence.

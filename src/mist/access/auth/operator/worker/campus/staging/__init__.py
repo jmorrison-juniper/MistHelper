@@ -28,6 +28,7 @@ from src.mist.access.auth.operator.worker.campus.staging.inventory.site import S
 from src.mist.access.auth.operator.worker.campus.staging.schema import (
     PairedReview,
     ProfileRequest,
+    SiteProfileRequest,
     SiteReview,
     Snapshot,
     SwitchRequest,
@@ -103,35 +104,47 @@ class SwitchStaging:
         """Publish neither review unless both observations support the same lab plan."""
         with self._lock:
             self._start(request)
-            if request.family != "switch":
-                raise ValueError("Start the pair with a switch template.")
-            first, second = self._collect(request, paired=True)
-            if second is None or first.assignment != second.assignment or first.lab != second.lab:
-                raise ValueError("The lab changed during the review.")
-            pair: PairedReview
-            if new_site:
-                with SettingsRequestGuard(self._inventory.session):
-                    directory = SiteDirectory(self._inventory, request)
-                    pair = directory.review(first, second)
-                    self._history.require_free(pair.request)
-                    if monotonic() >= self._deadline:
-                        raise ValueError("The site review expired.")
-                    self._site = SiteRun(directory, pair, (first, second))
-            else:
-                pair = PairedReview(first.review, second.review)
+            first, second = self._templates(request)
+            self._site = self._new_site(first, second) if new_site else None
             self._pending, self._gateway = first, second
-            return pair
+            return self._site.review if self._site else PairedReview(first.review, second.review)
+
+    def _templates(self, request: SwitchRequest) -> tuple[Snapshot, Snapshot]:
+        """Reject inconsistent observations before either type of site decision."""
+        if request.family != "switch":
+            raise ValueError("Start the pair with a switch template.")
+        first, second = self._collect(request, paired=True)
+        if second is None or first.assignment != second.assignment or first.lab != second.lab:
+            raise ValueError("The lab changed during the review.")
+        return first, second
+
+    def _new_site(self, first: Snapshot, second: Snapshot) -> SiteRun:
+        """Keep only a verified site directory under the original deadline."""
+        with SettingsRequestGuard(self._inventory.session):
+            directory = SiteDirectory(self._inventory, first.review.request)
+            pair = directory.review(first, second)
+            self._history.require_free(pair.request)
+            if monotonic() >= self._deadline:
+                raise ValueError("The site review expired.")
+            return SiteRun(directory, pair, (first, second))
 
     def prepare_profiles(self, request: ProfileRequest) -> ProfileReview:
         """Bind the independent device settings to one fresh decision and deadline."""
-        with self._lock, SettingsRequestGuard(self._inventory.session):
+        with self._lock:
             self._pending = self._gateway = self._site = None
             self._deadline = monotonic() + 300
-            for scope in request.targets():
-                self._history.require_free(scope)
-            run = ProfileRun.prepare(ProfileInventory(self._inventory, request))
+            site = None
+            if isinstance(request, SiteProfileRequest):
+                site = self._new_site(*self._templates(request.template_request()))
+            with SettingsRequestGuard(self._inventory.session):
+                for scope in request.targets():
+                    self._history.require_free(scope)
+                run = ProfileRun.prepare(ProfileInventory(self._inventory, request, site.templates if site else ()))
             if monotonic() >= self._deadline:
                 raise ValueError("The device profile review expired.")
+            if site:
+                site.profiles = run
+                self._site = site
             self._pending = run
             return run.comparison[0]
 
@@ -141,20 +154,49 @@ class SwitchStaging:
             run = self._pending
             self._pending = self._gateway = self._site = None
             results = ["blocked"] + ["skipped"] * (len(review.actions) - 1)
-            if not isinstance(run, ProfileRun) or run.comparison[0] is not review or not self._confirmed(answer):
+            if review.templates or not isinstance(run, ProfileRun) or run.comparison[0] is not review:
+                return results
+            if not self._confirmed(answer):
                 return results
             try:
                 attempts = self._history.begin(*review.actions)
-                for index, (action, attempt) in enumerate(zip(review.actions, attempts, strict=True)):
-                    if index:
-                        self._history.activate(attempt)
-                    run.review = action
-                    results[index] = self._profile_result(run, attempt)
-                    if results[index] not in ("created", "failed"):
-                        break
+                self._run_profiles(run, attempts, results)
             except STORE_ERRORS + (ValueError,) as error:
                 LOGGER.error("Cannot record or activate the device profile actions: %s.", type(error).__name__)
             return results
+
+    def _run_profiles(self, run: ProfileRun, attempts: tuple[str, ...], results: list[str]) -> None:
+        """Keep the original numbering after a definite refusal. Stop after uncertainty."""
+        for index, (action, attempt) in enumerate(zip(run.comparison[0].actions, attempts, strict=True)):
+            if index:
+                self._history.activate(attempt)
+            run.review = action
+            results[index] = self._profile_result(run, attempt)
+            if results[index] not in ("created", "failed"):
+                break
+
+    def apply_campus(self, review: ProfileReview, answer: object) -> dict[str, object]:
+        """Consume one approval and retain all deferred actions if the worker stops."""
+        with self._lock:
+            run, site = self._pending, self._site
+            self._pending = self._gateway = None
+            statuses = ["blocked"] + ["skipped"] * (len(review.actions) - 1)
+            results = dict.fromkeys(("switch", "gateway", "site"), "skipped")
+            try:
+                if not isinstance(run, ProfileRun) or not site or site.profiles is not run:
+                    raise ValueError("Missing campus review.")
+                if run.comparison[0] is not review or not self._confirmed(answer):
+                    raise ValueError("The campus confirmation did not match.")
+                attempts = self._history.begin(*review.actions, site.review.switch, site.review.gateway, site.review)
+                self._run_profiles(run, attempts[:-3], statuses)
+                if statuses[-1] in ("created", "failed"):
+                    self._history.activate(attempts[-3])
+                    self._run_templates(site.templates, attempts[-3:], results)
+            except STORE_ERRORS + (ValueError,) as error:
+                LOGGER.error("The campus decision stopped with %s.", type(error).__name__)
+            finally:
+                self._site = None
+            return {"ok": True, "statuses": statuses, **results}
 
     def _profile_result(self, run: ProfileRun, attempt: str) -> str:
         """Repeat both grant and collision checks before each independent submission."""
@@ -164,6 +206,11 @@ class SwitchStaging:
                 if monotonic() >= self._deadline:
                     raise ValueError("The device profile review expired.")
                 self._history.require_free(run.review.request)
+                if self._site:
+                    self._history.require_free(self._site.review.request)
+                    for pending in self._site.templates:
+                        self._recheck(pending)
+                    self._site.check_directory()
                 if run.review is run.comparison[0].actions[0]:
                     for action in run.comparison[0].actions[1:]:
                         self._history.require_free(action.request)
@@ -250,13 +297,21 @@ class SwitchStaging:
         except STORE_ERRORS + (ValueError,) as error:
             LOGGER.error("Cannot record the campus actions: %s.", type(error).__name__)
             return results
+        self._run_templates((first, second), attempts, results)
+        return results
+
+    def _run_templates(
+        self, templates: tuple[Snapshot, Snapshot], attempts: tuple[str, ...], results: dict[str, str]
+    ) -> None:
+        """Use only the attempts recorded at confirmation, including after a profile batch."""
+        first, second = templates
+        site = self._site
         results["switch"] = self._execute(first, attempts[0], second)
         if results["switch"] in ("created", "failed"):
             results["gateway"] = self._gateway_result(second, attempts[1])
         if site and results["switch"] == results["gateway"] == "created":
             results["site"] = self._site_result(site, attempts[2])
         LOGGER.debug("Completed the campus actions: %s.", results)
-        return results
 
     def _site_result(self, site: SiteRun, attempt: str) -> str:
         """Require a fresh site preflight under the original deadline and transport policy."""
@@ -306,15 +361,29 @@ class SwitchStaging:
                     self._recheck(companion)
                 self._recheck(pending)
                 if self._site is not None:
-                    self._history.require_free(self._site.review.request)
-                    self._site.check_directory()
-                    if self._inventory.targets(request) != pending.inventory:
-                        raise ValueError("The template collection changed during the site check.")
+                    self._check_site(self._site, pending)
                 self._history.reserve(pending.review, attempt)
                 return self._submit(pending, transport, attempt)
         except READ_ERRORS + STORE_ERRORS as error:
             LOGGER.error("Template operation stopped with %s.", type(error).__name__)
             return "blocked"
+
+    def _check_site(self, site: SiteRun, pending: Snapshot) -> None:
+        """Keep the current template collection as the final read before its creation."""
+        self._history.require_free(site.review.request)
+        if site.profiles:
+            site.profiles.check_saved()
+            if pending is site.templates[1]:
+                first = site.templates[0]
+                if "switch" in site.identifiers:
+                    site.verify_template(first)
+                    if self._inventory.source(first.review.request).snapshot() != first.source:
+                        raise ValueError("The source switch template changed.")
+                else:
+                    self._recheck(first)
+        site.check_directory()
+        if self._inventory.targets(pending.review.request) != pending.inventory:
+            raise ValueError("The template collection changed during the site check.")
 
     def _recheck(self, pending: Snapshot) -> None:
         """Check the original deadline on both sides of each template refresh."""

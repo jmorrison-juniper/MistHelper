@@ -25,6 +25,7 @@ from src.mist.access.auth.operator.worker.campus.staging.schema import (
     Allocation,
     PairedReview,
     ProfileRequest,
+    SiteProfileRequest,
     SiteReview,
     SwitchRequest,
     SwitchReview,
@@ -44,6 +45,7 @@ class SelectedPlan:
     templates: tuple[AssignedTemplate, ...]
     evidence: SourceEvidence
     blocked_gateway: AssignedTemplate | None = None  # The original gateway stays in the signed comparison.
+    profiles: ProfilePlan | None = None
 
     def independent_switch(self) -> SelectedPlan | None:
         """Limit a new review to one independent switch, never an existing approval."""
@@ -54,7 +56,7 @@ class SelectedPlan:
             return None
         if gateway.collection != "gateway_templates" or not gateway.services:
             return None
-        return replace(self, templates=(switch,), blocked_gateway=gateway)
+        return replace(self, templates=(switch,), blocked_gateway=gateway, profiles=None)
 
     def supported(self, devices: tuple[Device, ...]) -> bool:
         """Never substitute another family or silently omit a selected template."""
@@ -210,8 +212,8 @@ class SwitchDisplay:
             prefix = "site-" if new_site else "pair-" if paired else ""
             if reference[:-64] != prefix:
                 raise ValueError("The review size changed.")
-            review = cls._verified(request, envelope["review"])
-            gateway = cls._verified(replace(request, family="gateway"), envelope["gateway"]) if paired else None
+            review = cls.verify_template(request, envelope["review"])
+            gateway = cls.verify_template(replace(request, family="gateway"), envelope["gateway"]) if paired else None
             ReviewFields.verify_bodies(review, gateway)
         except (ValueError, TypeError, RecursionError):
             LOGGER.error("Rejected an inconsistent %s review.", request.family)
@@ -232,10 +234,10 @@ class SwitchDisplay:
     @property
     def new_site(self) -> bool:
         """Keep the approved scope visible through the final decision."""
-        return self.reference.startswith("site-")
+        return self.reference.startswith(("site-", "campus-"))
 
     @staticmethod
-    def _verified(request: SwitchRequest, raw: object) -> SwitchReview:
+    def verify_template(request: SwitchRequest, raw: object) -> SwitchReview:
         """Do not trust supplied address pairs, source identifiers, or translated addresses."""
         data = SwitchCommand.fields(raw, {field.name for field in fields(SwitchReview)})
         if json.dumps(data["request"], sort_keys=True, allow_nan=False) != json.dumps(asdict(request), sort_keys=True):
@@ -314,11 +316,15 @@ class SwitchDisplay:
 
     def lines(self) -> tuple[str, ...]:
         """Show the shared address map once before the final warning."""
+        return (*self.settings(), self._warning(self.gateway is not None, self.new_site))
+
+    def settings(self) -> tuple[str, ...]:
+        """Share the site settings with a larger decision without duplicating its warning."""
         lines = self._scope_lines()
         if self.gateway_blocked:
             lines = (self.BLOCKED_GATEWAY, *lines)
         if self.gateway is None:
-            return (*lines, self.review.warning)
+            return lines
         if self.new_site:
             return (
                 f"New site: {self.review.request.name} in {self.review.destination[0]} "
@@ -330,7 +336,6 @@ class SwitchDisplay:
                 "Exact gateway settings:",
                 self.gateway.body,
                 "Set networktemplate_id and gatewaytemplate_id only to the IDs of these two new templates.",
-                SiteReview.warning,
             )
         return (
             *lines,
@@ -339,7 +344,6 @@ class SwitchDisplay:
             "Use the same prefix map. Check the switch first. Skip the gateway after a failed check or unknown result.",
             "Exact gateway settings:",
             self.gateway.body,
-            PairedReview.warning,
         )
 
     def progress(self, operation: str) -> str:
@@ -381,12 +385,9 @@ class SwitchDisplay:
 
 @dataclass(frozen=True, slots=True, repr=False)
 class ProfilePlan:
-    """Keep the ordered device comparison separate from any template decision."""
+    """Bind the devices to the original comparison before the operator chooses a review."""
 
-    scope: CampusScope
-    pool: FabricPool
-    preview: LabPreview
-    evidence: SourceEvidence
+    comparison: SelectedPlan
     topology: str
     members: tuple[str, ...]
     devices: ProfileDevices
@@ -401,10 +402,12 @@ class ProfilePlan:
 
     def request(self, name: str) -> ProfileRequest:
         """Send evidence and allocation inputs instead of destination settings."""
-        sources = ",".join(source for source, _ in self.preview.prefixes)
-        inputs = Allocation(sources, self.pool.pool, self.pool.protected, self.evidence)
-        site = self.scope
-        return ProfileRequest(
+        plan = self.comparison
+        sources = ",".join(source for source, _ in plan.preview.prefixes)
+        inputs = Allocation(sources, plan.pool.pool, plan.pool.protected, plan.evidence)
+        site = plan.scope
+        request_type = SiteProfileRequest if plan.templates else ProfileRequest
+        return request_type(
             site.msp, site.source, site.destination, name, inputs, self.topology, self.members, family="profile"
         )
 
@@ -412,16 +415,33 @@ class ProfilePlan:
         """Reproduce all canonical bodies before exposing any private worker response."""
         CampusRows.bounded(reply)
         envelope = SwitchCommand.fields(reply, {"ok", "reference", "profiles", "warning"})
-        value = SwitchCommand.fields(envelope["profiles"], {"request", "source", "destination", "prefixes", "bodies"})
+        keys = {"request", "source", "destination", "prefixes", "bodies"}
+        if self.comparison.templates:
+            keys.update(("switch", "gateway"))
+        value = SwitchCommand.fields(envelope["profiles"], keys)
         source = ReviewFields.pair(value["source"])
         lab = ReviewFields.pair(value["destination"])
-        actions = ProfileReview.translate(request, self.devices, self.preview)
-        expected = ProfileReview(request, source, lab, self.preview.prefixes, actions)
+        actions = ProfileReview.translate(request, self.devices, self.comparison.preview)
+        pair = self._templates(request, value) if self.comparison.templates else None
+        expected = ProfileReview(request, source, lab, self.comparison.preview.prefixes, actions, pair)
         if envelope["ok"] is not True or envelope["warning"] != expected.warning:
             raise ValueError("Missing profile warning.")
         if json.dumps(value, sort_keys=True, allow_nan=False) != json.dumps(expected.public(), sort_keys=True):
             raise ValueError("The device profile comparison changed.")
         return expected
+
+    def _templates(self, request: ProfileRequest, value: dict[str, object]) -> PairedReview:
+        """Compare both fresh template bodies with the same signed device comparison."""
+        if not isinstance(request, SiteProfileRequest):
+            raise ValueError("The review does not include a new site.")
+        selected = self.comparison
+        first = request.template_request()
+        switch = SwitchDisplay.verify_template(first, value["switch"])
+        gateway = SwitchDisplay.verify_template(replace(first, family="gateway"), value["gateway"])
+        ReviewFields.verify_bodies(switch, gateway)
+        if not selected.site_eligible or not selected.matches(switch, gateway):
+            raise ValueError("The selected templates changed.")
+        return PairedReview(switch, gateway)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -436,18 +456,24 @@ class ProfileDisplay:
         review = self.review
         scope = review.request
         inputs = scope.allocation
-        lines = [
+        lines = []
+        for device, action in zip(scope.identifiers, review.actions, strict=True):
+            lines.append(f"Source {action.kind} {device} -> new unattached {action.kind} profile {action.request.name}")
+            lines.append(json.dumps(json.loads(action.body), indent=2))
+        if review.templates:
+            pair = review.templates
+            site = SwitchDisplay(self.reference, pair.switch, pair.gateway)
+            return (*site.settings(), f"Source topology: {scope.topology}", *lines, review.warning)
+        return (
             f"MSP: {scope.msp}",
             f"Source: {review.source[0]} ({scope.source.org_id}) / {review.source[1]} ({scope.source.site_id})",
             f"Lab: {review.destination[0]} ({scope.destination.org_id}) / "
             f"{review.destination[1]} ({scope.destination.site_id})",
             f"Source topology: {scope.topology}. Lab pool: {inputs.pool}. Operator protections: {inputs.protected}.",
             *(f"Prefix: {source} -> {target}" for source, target in review.prefixes),
-        ]
-        for device, action in zip(scope.identifiers, review.actions, strict=True):
-            lines.append(f"Source {action.kind} {device} -> new unattached {action.kind} profile {action.request.name}")
-            lines.append(json.dumps(json.loads(action.body), indent=2))
-        return (*lines, review.warning)
+            *lines,
+            review.warning,
+        )
 
     @property
     def subject(self) -> str:
@@ -455,13 +481,17 @@ class ProfileDisplay:
         if self.review.request.kind == "gateway":
             return "both unattached gateway profiles"
         request = self.review.request
-        return ProfileDevices.label(len(request.members), combined=request.kind == "combined")
+        label = ProfileDevices.label(len(request.members), combined=request.kind == "combined")
+        return label + ", both templates, and the new site" if self.review.templates else label
 
-    @staticmethod
-    def progress(operation: str) -> str:
+    def progress(self, operation: str) -> str:
         """Distinguish cancellation from a pending profile decision."""
         if operation == "cancel":
             return "Canceling the review without a creation request."
+        if self.review.templates:
+            return (
+                "Checking each profile, then both templates and the new site. An unknown result stops later requests."
+            )
         return (
             "Checking both sites and all profile names before each submission. "
             "An unknown result stops later requests. Check each saved result before another review."
@@ -472,7 +502,10 @@ class ProfileDisplay:
         for line in self.lines():
             print(line.encode("ascii", "backslashreplace").decode("ascii"))
         if dry_run:
-            print("Dry run. The worker will discard the profiles without a submission.")
+            if self.review.templates:
+                print("Dry run. The worker will discard the profiles, templates, and site without a submission.")
+            else:
+                print("Dry run. The worker will discard the profiles without a submission.")
             return SwitchDisplay.decision(self.reference, "")
         prompt = f"Type CONFIRM to create {self.subject}: "
         answer = InputUtils.safe_input(prompt, context="campus", exact_terminal=True)
