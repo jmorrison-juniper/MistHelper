@@ -4844,7 +4844,7 @@ menu_actions: dict[str, Any] = {
     "310": GlobalImportManager.MenuEntry(
         menu_id="310",
         handler=lambda dry_run=None: _preview_campus_addresses(dry_run),
-        title="Preview campus settings or create lab templates, two gateway profiles, or a site with both templates",
+        title="Plan a campus clone, preview EVPN, or create lab templates, device profiles, or a new site",
         category=OperationRegistry.skip_category("310"),
         destructive=True,
         supports_fast=False,

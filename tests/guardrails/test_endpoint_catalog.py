@@ -545,8 +545,8 @@ class TestMenuText:
             (
                 "MistHelper.py",
                 310,
-                "d8e9577a38e7287781d44bb5a0d1e0ba823b60f1629eec5f4f2fc16343942330",
-            ),  # Menu 310 names the profile action and retains the destructive flag.
+                "e9d7a58dfb1a13cfa0057a35f872a78864d27bfb4cb0160d41c7b488155f5890",
+            ),  # Only the menu 310 title changes. EVPN generation does not activate the fabric.
             (
                 "web_portal/menu_registry.py",
                 192,
