@@ -12,6 +12,9 @@ Build a shared, schema-driven clone workflow for the CLI and web portal. Separat
 
 **Primary Dependencies**: The repository's supported `mistapi` SDK and existing portal libraries. Do not add a dependency without a compatibility review.
 
+The [menu 310 SDK table](../../../../../../../../../../../documentation/menu-api/destructive.md#menu-310) lists the approved methods and paths.
+Use the five POST methods only for the decisions in the workflow contract. All source operations use GET.
+
 **Storage**: Store switch creation results in private SQLite storage under `data/operator_exports/.campus`.
 Use a separate directory from temporary login exports. Verify private access before use.
 Keep only fingerprints, a random attempt ID, UTC times, and fixed states. Do not expire unresolved attempts.
@@ -238,6 +241,9 @@ Use the matching translated fabric parent for each gateway. Build a separate net
 For T128, require components `1,4,5,7` and a separate gateway review with the translated service fingerprint.
 Compare each organization service with its derived record before review, before creation, and after creation.
 Keep both sets of service IDs private. Stop on a changed ID or definition. Never attach the template.
+For T129, require `1,3,4,5,7` for a separate pair with inline policies. Verify the selected switches and gateways.
+Derive the gateway request from the one switch scope. Keep the same service evidence and address map through both submissions.
+Reject a site or profile request. Keep the independent switch option for unresolved lab service matches.
 
 For T127, share the immutable tenant address schema across organization networks, templates, and devices.
 Verify the namespace after network selection. Compare translated device and organization maps before either profile can enter a review.
@@ -376,7 +382,7 @@ Repeat the source check before creation. Compare the complete destination templa
 For T078, project each site's reported EVPN uplinks, downlinks, and ESI-LAG links to topology-local member numbers.
 Keep the reported pod and EVPN ID. Distinguish selected switches, other members, and members without inventory matches.
 Do not infer reciprocal links, apply suggested links, or release a MAC address. Verify the member evidence before creation.
-An exact match does not resolve group or user ambiguity. Keep service-dependent templates read-only.
+An exact match does not resolve group or user ambiguity. Only T128 and T129 permit storage without activation.
 For T098, offer a separate switch review when both templates and application policies pass comparison.
 Require both device types and a standalone gateway. Keep both original templates in the signed comparison.
 Use the same prefix map and the existing single switch command. State the gateway restriction before confirmation.
@@ -403,6 +409,9 @@ Refuse missing or unsupported options. Treat changes after submission as an unkn
 8. Implement durable per-action outcomes and stop dependent work after a failure or unknown response.
 9. Add integration, negative, concurrency, browser, and secret-redaction tests. Verify both interfaces.
 10. Update operator documentation, generated menu references, and a unique changelog fragment. Run applicable local gates, commit, push, and inspect remote CI.
+11. Require all checks and human approval before a squash merge. Do not enable automatic merge for this operation.
+12. Wait for the main image build. Compare the image revision label with the merged commit before deployment.
+13. Deploy only the approved image. Verify the container, portal health, and published wiki against that revision.
 
 ### Separate new site decision
 

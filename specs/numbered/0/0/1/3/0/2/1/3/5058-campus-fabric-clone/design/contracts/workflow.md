@@ -345,7 +345,7 @@ Validate each owner and identifier. Reject duplicate identifiers and ambiguous n
 Keep only exact referenced names in first-use order. Remove server identifiers and timestamps.
 Require exactly the referenced services on both sides of the private channel.
 Resolve each tenant against one gateway network name or one explicit tenant on a local network.
-Keep service policies in the comparison unless the operator selects exactly `1,4,5,7` and requests `policy_review`.
+Keep service policies in the comparison except for `policy_review` with `1,4,5,7` or `policy_pair_review` with `1,3,4,5,7`.
 Require the selected gateway IDs, source evidence, and the fingerprint of all translated service definitions in reference order.
 Check each selected ID against the current source gateway inventory before review and before submission.
 Require one exact organization and derived record per name in each scope. Reject changed IDs, incomplete pages, and different settings.
@@ -370,10 +370,14 @@ The worker never returns lab settings. A missing or invalid observation cannot e
 
 For an explicit application policy comparison with both templates, keep the complete signed comparison and address map.
 Require a selected switch and gateway, a standalone gateway template, and a complete service report.
-When only the gateway depends on services, offer a separate review for the independent switch.
+When all organization service matches agree, offer the policy pair. Check the derived records before a decision.
+Use one switch request with selected `members`, `gateways`, and `service_digest`. Reject a second scope, site, or profile.
+Verify both inventories before the first submission. Recheck service identities before and after gateway creation.
+If the derived check fails, cancel the pair without converting the approval to a switch decision.
+When lab service matches remain unresolved, offer a separate review for the independent switch.
 Repeat the comparison before review. Reject changes to either template, the service report, or the original choices.
 Display the blocked gateway before the switch decision. Require exact `CONFIRM` for the single switch action.
-Do not submit services, policies, or the gateway. Do not convert an existing paired review to a switch review.
+For the switch alone, do not submit services, policies, or the gateway. Do not convert a paired review to a switch review.
 
 ### Site and profile decision
 

@@ -53,13 +53,13 @@ description: "Tasks for the campus fabric clone"
 - [X] T021 [US2] Implement scoped execution and per-action evidence in `src/mist/access/auth/operator/worker/campus/staging/`. Preserve uncertain reservations after restart.
 - [ ] T022 [US2] Implement destination operations in the private worker. Refuse known conflicts, disclose the concurrent write risk, submit once, and verify each result.
 - [X] T038 [US2] Test and implement one unattached switch template under `src/mist/access/auth/operator/worker/campus/staging/`. Bind the translated settings to both sites and fresh inventory.
-- [X] T057 [US2] Derive source prefixes from the verified switch template on explicit request. Test review, dry run, confirmation, source changes, and malformed mappings.
+- [X] T057 [US2] Derive source prefixes from the verified switch template on explicit request. Follow [data-model.md](design/data-model.md) for `Allocation.sources`. Test review, dry run, confirmation, source changes, and malformed mappings.
 - [X] T058 [US2] Stage one standalone gateway template through the private worker. Test LAN BGP, BFD, policies, both lab template families, isolated history, and single submission.
 - [X] T059 [US2] Add gateway review and recovery to both clients. Verify dry run, cancellation, confirmation, and the generated API map.
 - [X] T060 [US2] Use the same lab switch and gateway evidence for the site EVPN preview and template review. Test router ID overlap, loss of access, and changed assignments.
 - [X] T061 [US2] Bind a switch and a standalone gateway to one address plan and one confirmation in the private worker. Test drift, rejection, uncertainty, and independent history.
 - [X] T062 [US2] Show both bodies and separate results in the CLI and portal. Test exact confirmation, cancellation, dry run, recovery, and incomplete replies.
-- [X] T063 [US2] Combine explicit subnets from both assigned templates in automatic mode. Check shared ranges, overlaps, omissions, stale evidence, and independent client verification.
+- [X] T063 [US2] Combine explicit subnets from both assigned templates in automatic mode. Follow [data-model.md](design/data-model.md) for `Snapshot.peer_prefixes`. Check shared ranges, overlaps, omissions, stale evidence, and independent client verification.
 - [X] T065 [US2] Carry the verified device selection and fabric map into a fresh template review. Reject changed evidence, mismatched settings, or a substituted selection. Test both interfaces and dry-run.
 - [X] T039 [US2] Connect the private switch review to both interfaces through the original operator worker. Test both interfaces with isolated child processes.
 - [X] T044 [US2] Protect destination switch template subnets in `src/mist/access/auth/operator/worker/campus/staging/inventory.py`. Test direct and inherited templates, changed evidence, and incomplete reads in `tests/integration/campus_clone/resources/test_switch_staging.py`.
@@ -86,7 +86,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T056 [US3] Exclude direct and inherited lab switch subnets from the discovered preview. Test access changes, contradictory records, both address families, and pool exhaustion.
 - [ ] T028 [US3] Implement verified fabric, template, network, routing, and policy transformations in `src/interfaces/campus_clone/planning/`.
 - [X] T068 [US3] Exclude explicit lab device management subnets from the fabric preview and template reviews. Reject incomplete static settings and repeat the checks before and after creation.
-- [X] T069 [US3] Resolve the assigned gateway policies against source organization services. Translate supported custom ranges in the shared map. Test access loss, ambiguous names, failures, order, privacy, and both interfaces.
+- [X] T069 [US3] Resolve the assigned gateway policies against source organization services. Follow [data-model.md](design/data-model.md) for `AssignedTemplate.services`. Translate supported custom ranges in the shared map. Test access loss, ambiguous names, failures, order, privacy, and both interfaces.
 - [X] T070 [US3] Compare translated service definitions with current lab services. Report each missing, different, ambiguous, or matching dependency. Reject partial or stale evidence. Never expose lab settings or authorize a write.
 - [X] T071 [US3] Read the two selected gateways from the source site. Translate their explicit router IDs, LAN sessions, BFD settings, and local routing policies with the fabric map. Verify ownership, privacy, and both interfaces.
 - [X] T073 [US3] Translate explicit IPv4 and IPv6 static routes on switch and gateway templates and two selected gateways. Verify both interfaces, creation, exclusions, and changes after review.
@@ -96,9 +96,9 @@ description: "Tasks for the campus fabric clone"
 - [X] T078 [US3] Show the selected EVPN topology, pods, member dependencies, and reported links without MAC addresses. Reject unresolved links and detect changes before each selected creation.
 - [X] T079 [US3] Map secondary gateway IPv4 subnets in templates and selected router reports. Verify inherited exclusions, reverse translation, source changes, and independent destination reads.
 - [X] T080 [US3] Preserve explicit switch access and trunk profiles in the template planner. Test local network references, both interfaces, source changes, and independent destination verification.
-- [X] T082 [US3] Translate selected static switch interfaces in the fabric comparison. Verify the device network, VLAN, subnet, mask, anycast state, and source changes before template creation. (#5519)
+- [X] T082 [US3] Translate selected static switch interfaces in the fabric comparison. Follow [data-model.md](design/data-model.md) for `SourceEvidence.switches`. Verify the device network, VLAN, subnet, mask, anycast state, and source changes before template creation. (#5519)
 - [X] T083 [US3] Preserve local VRF membership and translate switch VRF static routes in independent and paired template reviews. Protect inherited lab routes and verify creation. (#5527)
-- [X] T084 [US3] Exclude organization EVPN pools from lab allocation. Check the selected scope, paging, defaults, and topology changes before and after each creation. (#5529)
+- [X] T084 [US3] Exclude organization EVPN pools from lab allocation. Follow [data-model.md](design/data-model.md) for `LabEvidence.infrastructure`. Check the selected scope, paging, defaults, and topology changes before and after each creation. (#5529)
 - [X] T085 [US3] Translate specific switch VRF aggregate destinations. Preserve route attributes and protect inherited and device routes in the lab. (#5532)
 - [X] T086 [US3] Allocate and translate explicit switch VRF loopback pools. Reject infrastructure reuse and protect inherited lab ranges. (#5535)
 - [X] T087 [US3] Translate template DNS and NTP hosts, preserve DNS suffixes and gateway flags, and protect inherited lab servers. (#5539)
@@ -112,10 +112,10 @@ description: "Tasks for the campus fabric clone"
 - [X] T095 [US3] Allocate IPv4 and IPv6 in one review. Verify both pools and protection lists through the CLI, portal, and worker. (#5550)
 - [X] T096 [US3] Translate gateway DHCP relay hosts and protect lab relay hosts. Verify the order, modes, dependencies, and independent read. (#5552)
 - [X] T097 [US1] Verify a single derived source template without a direct assignment. Bind the origin to selection, review, and creation. (#5555)
-- [X] T098 [US2] Offer a separate switch review after a complete comparison of both templates and application policies. Keep the dependent gateway blocked. (#5560)
+- [X] T098 [US2] Offer a separate switch review when lab services do not match. Follow [data-model.md](design/data-model.md) for `SelectedPlan.blocked_gateway` and `SwitchDisplay.gateway_blocked`. Keep the unresolved gateway blocked. (#5560)
 - [X] T100 [US3] Preserve named EVPN switch terms and BGP path attributes in the routing policy schema. Verify both interfaces, drift, and the exact template request. (#5568)
 - [X] T101 [US2] Create a separate lab site with two new verified templates in the private worker. Test the CLI, portal, conflict checks, single submission, and saved results. (#5571)
-- [X] T102 [US2] Offer the separate site decision after a device comparison with two eligible templates. Test changed source evidence before the third submission. (#5571)
+- [X] T102 [US2] Offer the separate site decision after a device comparison with two eligible templates. Follow [data-model.md](design/data-model.md) for `SelectedPlan.site_eligible`. Test changed source evidence before the third submission. (#5571)
 - [X] T103 [US1] Defer licensing portal registration until a caller requests the blueprint. Verify private startup and all existing licensing routes. (#5559, #5575)
 - [X] T104 [US2] Verify the two source routers and rebuild the translated profile bodies inside the private worker. Test collisions, drift, and partial results. (#5580)
 - [X] T105 [US2] Offer a distinct profile decision in the CLI and portal. Verify both results, dry run, exact confirmation, and recovery. (#5580)
@@ -142,6 +142,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T126 [US3] Translate local static interface tenants separately for each gateway profile. Check both clients, both families, evidence changes, and independent verification. (#5648)
 - [X] T127 [US3] Preserve immutable organization network tenant evidence. Verify translation, lab privacy, drift, and agreement with each device profile. (#5649)
 - [X] T128 [US2] Check organization and derived service identities. Preserve ordered inline policies in a separate unattached gateway review. Test both interfaces, drift, rejection, and recovery. (#5656)
+- [X] T129 [US2] Verify both selections and one address map for two unattached templates with inline gateway policies. Follow [data-model.md](design/data-model.md) for `PolicyPairRequest.members`, `PolicyPairRequest.gateways`, and `PolicyPairRequest.service_digest`. Test both interfaces, failed dependencies, partial results, and refusal of site creation. (#5662)
 - [X] T029 [US3] Report supported reference-design deviations without changing the source design in `src/interfaces/campus_clone/planning/`. Compare the explicit local AS, group hold time, and BFD multiplier for two IPv4 eBGP groups. Report absent evidence separately.
 
 ## Phase 6: User Story 4 - Inspect progress and results
@@ -163,6 +164,7 @@ description: "Tasks for the campus fabric clone"
 - [ ] T034 Run focused unit, integration, contract, and browser tests and the applicable local gates from `.github/copilot-instructions.md`.
 - [ ] T035 Run the Spec Kit consistency analysis against `spec.md`, `plan.md`, and `tasks.md`.
 - [ ] T036 Commit the verified feature, push the branch, and inspect remote CI. Require a reviewed lab target and exact confirmation for each live change.
+- [ ] T130 Require all checks and human approval. After the squash merge, verify the main image revision, deployment health, and public wiki against the merged commit.
 - [X] T037 Divide the discovery and address modules so their structures meet the repository limits before integration.
 
 ## Dependencies and Execution Order

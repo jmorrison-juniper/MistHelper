@@ -47,7 +47,7 @@ class LabServices:
         """Do not promote an implicit comparison or a mixed selection to a policy review."""
         required = {"fabric_topology", "networks", "gateway_templates", "application_policies"}
         return (
-            set(components) == required
+            set(components) in (required, required | {"switch_templates"})
             and bool(self.results)
             and all(status == "matching" for _, status in self.results)
         )

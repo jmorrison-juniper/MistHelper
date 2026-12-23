@@ -1,5 +1,11 @@
 # Research: Campus Fabric Clone
 
+## Paired policy storage
+
+Two independent decisions can allocate different lab ranges when the switch adds a source prefix.
+The existing pair journal supports two unattached templates with one map. It needs no additional Mist operation.
+The service comparison cannot establish effective group membership. Do not offer site attachment for this pair.
+
 ## Existing MistHelper workflows
 
 - **Decision**: Keep the operation in the destructive category and use a dedicated portal workflow.

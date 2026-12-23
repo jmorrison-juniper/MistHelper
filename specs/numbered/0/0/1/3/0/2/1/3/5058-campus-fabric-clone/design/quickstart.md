@@ -83,6 +83,11 @@ It rejects unknown fields and does not establish a safe destination or authorize
 
 ### Check the independent switch
 
+First use matching services in both simulated organizations and sites with `1,3,4,5,7`.
+Check both unattached bodies and the common address map. No site decision is available.
+Change a service ID after the switch submission. Verify the switch success and the blocked gateway.
+For the independent switch exercise, remove the simulated lab services.
+
 1. Restore the complete simulated service list.
 2. Select both device types and components `1,3,4,5,7` with the same pool.
 3. Verify the gateway restriction and the separate switch offer.

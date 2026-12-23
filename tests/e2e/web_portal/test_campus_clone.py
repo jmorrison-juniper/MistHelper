@@ -2138,7 +2138,8 @@ def test_gateway_profile_browser(page: Page, campus_server: str, review_login: s
 
 
 @pytest.mark.parametrize("review_login", [policy_client], indirect=True)
-def test_inline_policy_browser(page: Page, campus_server: str, review_login: str) -> None:
+@pytest.mark.parametrize("paired", [False, True])
+def test_inline_policy_browser(page: Page, campus_server: str, review_login: str, paired: bool) -> None:
     """Exercise the separate application decision with a real worker login and Chromium."""
     page.context.add_cookies([{"name": SESSION_COOKIE_NAME, "value": review_login, "url": campus_server}])
     page.goto(campus_server + PAGE)
@@ -2149,19 +2150,32 @@ def test_inline_policy_browser(page: Page, campus_server: str, review_login: str
     page.get_by_test_id("campus-type-gateway").check()
     for component in ("fabric_topology", "networks", "gateway_templates", "application_policies"):
         page.get_by_test_id("campus-component-" + component).check()
+    if paired:
+        page.get_by_test_id("campus-component-switch_templates").check()
     page.get_by_test_id("campus-fabric-pool").fill(staging.POOL.pool)
     page.get_by_test_id("campus-fabric-protected").fill(staging.POOL.protected)
     page.get_by_test_id("campus-compare").click()
-    page.get_by_test_id("campus-selected-name").fill("lab-edge")
+    page.get_by_test_id("campus-selected-name").fill("lab-floor" if paired else "lab-edge")
+    expect(page.get_by_test_id("campus-selected-site")).to_have_count(0)
     page.get_by_test_id("campus-selected-review").click()
     review = page.get_by_test_id("campus-switch-review")
     expect(review).to_contain_text("Verified service references only")
     expect(review).to_contain_text("172.20.1.64/26")
     expect(review).not_to_contain_text("10.0.0.64/26")
     assert re.findall(r'"action": "([^"]+)"', review.inner_text()) == ["deny", "allow"]
+    check_policy_creation(page, paired)
+
+
+def check_policy_creation(page: Page, paired: bool) -> None:
+    """Confirm the exact number of reviewed templates without a site action."""
     page.get_by_test_id("campus-switch-answer").fill("CONFIRM")
     page.get_by_test_id("campus-switch-apply").click()
-    expect(page.get_by_test_id("campus-switch-status")).to_contain_text("Created and verified one unattached template")
+    result = page.get_by_test_id("campus-switch-status")
+    if paired:
+        expect(result).to_contain_text("Switch: Created and verified")
+        expect(result).to_contain_text("Gateway: Created and verified")
+    else:
+        expect(result).to_contain_text("Created and verified one unattached template")
 
 
 @pytest.mark.parametrize("review_login", [router_client], indirect=True)

@@ -425,13 +425,15 @@ def policy_client(identifier: str, _email: str, directory: Path) -> WorkerClient
 
 
 @pytest.mark.parametrize("answer", ["CONFIRM", "confirm", "dry"])
-def test_cli_inline_policy(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: str) -> None:
+@pytest.mark.parametrize("paired", [False, True])
+def test_cli_inline_policy(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: str, paired: bool) -> None:
     """Review translated service definitions in the real worker without attaching a template."""
     service = OperatorSessionService(OperatorSessionStore(), policy_client, tmp_path)
+    prompts = selected_prompts("1,3,4,5,7" if paired else "1,4,5,7", dual_stack=False)
     with (
         patch.object(CampusConsole, "service", return_value=service),
         patch("getpass.getpass", side_effect=[workers.GOOD_PASSWORD, ""]),
-        patch("builtins.input", side_effect=selected_prompts("1,4,5,7", dual_stack=False)),
+        patch("builtins.input", side_effect=prompts),
         patch.object(InputUtils, "_terminal_line", return_value=answer) as terminal,
     ):
         assert main(dry_run=answer == "dry") == 0
@@ -439,7 +441,12 @@ def test_cli_inline_policy(tmp_path: Path, capsys: pytest.CaptureFixture[str], a
     assert "Verified service references only" in output and "PRIVATE-MARKER" not in output
     assert output.count("172.20.1.64/26") >= 2 and "10.0.0.64/26" not in output
     assert terminal.call_count == int(answer != "dry")
-    assert ("Created and verified one unattached template" in output) == (answer == "CONFIRM")
+    if paired:
+        assert "Review only the unattached switch and gateway templates" in output
+        assert ("Switch: Created and verified" in output) == (answer == "CONFIRM")
+        assert ("Gateway: Created and verified" in output) == (answer == "CONFIRM")
+    else:
+        assert ("Created and verified one unattached template" in output) == (answer == "CONFIRM")
 
 
 @pytest.mark.parametrize("answer", ["CONFIRM", "confirm"])

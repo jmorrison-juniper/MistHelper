@@ -260,9 +260,14 @@ If the final check fails, use `gateway-result`. A matching template alone does n
 Caution: Do not attach the template without an independent policy review. A name conflict can change traffic handling.
 The service list cannot verify group names or user tenants. See [the service comparison](wiki/Campus-Fabric-Preview.md).
 
-For a separate switch review, select a switch and a gateway with components `1,3,4,5,7`.
+For both templates, select a switch and a gateway with components `1,3,4,5,7`.
 The comparison must include both templates, a standalone gateway, and the complete service report.
-The switch review keeps the full address map. It excludes the gateway, services, and application policies.
+If all lab services match, review both unattached templates and the translated services on one address map.
+Type `CONFIRM` to permit only these two creations. A policy pair cannot create a site.
+The worker checks both templates before the switch submission. It checks service identities again before and after gateway creation.
+If the switch result is unknown, the worker skips the gateway. A definite switch rejection permits the independent gateway.
+Check `result` and `gateway-result` separately.
+If lab services do not match, the independent switch review excludes the gateway and its policies but keeps the address map.
 If the comparison changes before review, repeat the selection.
 Only `CONFIRM` creates the new unattached switch template. No device or EVPN topology changes.
 

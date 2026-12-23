@@ -53,6 +53,7 @@ from src.mist.access.auth.operator.worker.campus.staging.inventory.generation.re
 from src.mist.access.auth.operator.worker.campus.staging.inventory.profile_schema import ProfileDevices
 from src.mist.access.auth.operator.worker.campus.staging.schema import (
     BuildRequest,
+    PolicyPairRequest,
     PolicyRequest,
     SwitchRequest,
     SwitchScope,
@@ -856,6 +857,10 @@ class SwitchFlow:
     @staticmethod
     def _operation(scope: SwitchScope, paired: bool, new_site: bool) -> str:
         """A paired request must supply a complete switch allocation, not a result scope."""
+        if isinstance(scope, PolicyPairRequest):
+            if not paired or new_site:
+                raise PreviewError("Review both unattached templates without a site.")
+            return "policy_pair_review"
         if paired:
             if not isinstance(scope, SwitchRequest) or scope.family != "switch":
                 raise PreviewError("Use the switch request for a paired review.")
@@ -864,14 +869,21 @@ class SwitchFlow:
             return "policy_review"
         return "review" if isinstance(scope, SwitchRequest) else "result"
 
+    @staticmethod
+    def _arguments(scope: SwitchScope) -> dict[str, object]:
+        """The parent checks both device arrays before the pipe serializes the request."""
+        args = asdict(scope)
+        if isinstance(scope, (PolicyRequest, PolicyPairRequest)):
+            args["gateways"] = list(scope.gateways)
+        if isinstance(scope, PolicyPairRequest):
+            args["members"] = list(scope.members)
+        return args
+
     def inspect(self, scope: SwitchScope, *, paired: bool = False, new_site: bool = False) -> SwitchDisplay | str:
         """Only a complete allocation can request a new review. A result never authorizes a submission."""
         paired = paired or new_site
         operation = self._operation(scope, paired, new_site)
-        args = asdict(scope)
-        if isinstance(scope, PolicyRequest):
-            args["gateways"] = list(scope.gateways)  # The parent validates the array before JSON serialization.
-        reply = self._send({"op": "campus_switch", "name": operation, "args": args})
+        reply = self._send({"op": "campus_switch", "name": operation, "args": self._arguments(scope)})
         if scope.family == "build":
             return SwitchOutcome.build("result", reply).text
         if not isinstance(scope, SwitchRequest):

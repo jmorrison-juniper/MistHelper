@@ -3,7 +3,6 @@
 import json
 import logging
 import sqlite3
-from dataclasses import replace
 from pathlib import Path
 from threading import Lock
 from time import monotonic
@@ -30,6 +29,7 @@ from src.mist.access.auth.operator.worker.campus.staging.inventory.site import S
 from src.mist.access.auth.operator.worker.campus.staging.schema import (
     BuildRequest,
     PairedReview,
+    PolicyPairRequest,
     PolicyRequest,
     ProfileRequest,
     SiteProfileRequest,
@@ -148,6 +148,8 @@ class SwitchStaging:
         """Invalidate the previous review even when the replacement request fails."""
         with self._lock:
             self._start(request)
+            if isinstance(request, PolicyPairRequest):
+                raise ValueError("Review both templates together.")
             self._pending, _ = self._collect(request)
             return self._pending.review
 
@@ -155,6 +157,8 @@ class SwitchStaging:
         """Publish neither review unless both observations support the same lab plan."""
         with self._lock:
             self._start(request)
+            if new_site and isinstance(request, PolicyPairRequest):
+                raise ValueError("A policy pair cannot create a site.")
             first, second = self._templates(request)
             self._site = self._new_site(first, second) if new_site else None
             self._pending, self._gateway = first, second
@@ -287,7 +291,7 @@ class SwitchStaging:
             with SettingsRequestGuard(self._inventory.session):
                 self._inventory.verify_comparison(request)
                 source = self._inventory.source(request)
-                peer = self._inventory.source(replace(request, family="gateway")) if paired else None
+                peer = self._inventory.source(request.gateway_request()) if paired else None
                 reserve_check = self._history.require_free
                 first = self._inventory.collect(source, reserve_check, peer or ())
                 second = self._inventory.collect(peer, reserve_check, source.prefixes()) if peer else None

@@ -135,6 +135,9 @@ Each organization network snapshot stores immutable tenant names and ordered mat
 
 The policy request binds a selected gateway to the fingerprint of its ordered translated service definitions.
 The private snapshot stores the source and lab service IDs in reference order. The template body contains only the inline rules and template settings.
+`PolicyPairRequest.members` contains one to 200 distinct selected source switch IDs.
+`PolicyPairRequest.gateways` contains the distinct selected source gateway IDs. Both lists must match the source inventory by type.
+`PolicyPairRequest.service_digest` binds the translated definitions in first-reference order. The gateway inherits the same scope and allocation.
 For an assigned gateway, `AssignedTemplate.services` holds canonical JSON records in first-reference order.
 `ServiceDependencies` checks the same list in the private worker and in the client.
 The service list contains no server IDs or timestamps. The preview does not authorize service creation.
@@ -388,7 +391,7 @@ Use each complete name in the profile reservation namespace. Store only the fing
 
 ## New lab site
 
-`SelectedPlan.site_eligible` requires an ordered switch and gateway pair without unresolved services.
+`SelectedPlan.site_eligible` requires an ordered switch and gateway pair without any external service references.
 `ReviewOffer` binds that choice to the original login, both device lists, selections, translated settings, and complete prefix map.
 The offer cannot authorize creation. Only the separate `site-` decision can do that.
 
