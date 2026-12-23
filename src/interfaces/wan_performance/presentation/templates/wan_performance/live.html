@@ -297,7 +297,7 @@
                 Runs count adjacent observed UTC hour keys, not elapsed duration or availability.</p>
             <div class="table-responsive"><table class="table" data-testid="wan-observation-statistics">
                 <thead><tr><th>Metric</th><th>Unit</th><th>Present values</th><th>Minimum</th><th>Mean</th>
-                    <th>nearest-rank p95</th><th>Maximum</th><th>At or above {{ observation_threshold }}%</th>
+                    <th>p95 (linear)</th><th>Maximum</th><th>At or above {{ observation_threshold }}%</th>
                     <th>Longest adjacent observed-hour run</th></tr></thead>
                 <tbody>{% for row in observation_statistics %}<tr>
                     <td>{{ row.name }}</td><td>{{ row.unit }}</td><td>{{ row.count }}</td><td>{{ row.minimum }}</td>

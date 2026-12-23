@@ -592,6 +592,14 @@ def test_flap_count_counts_state_changes_not_events(states, expected_flaps):
     assert metrics["flap_count"]["value"] == expected_flaps  # Compare the counted flaps with the source rule.
 
 
+@pytest.mark.parametrize(
+    ("receive", "transmit", "expected"), [(150_000_000.0, 0.0, 100.0), (50_000_000.0, 80_000_000.0, 80.0)]
+)
+def test_utilization_is_capped_at_the_source_ceiling(receive, transmit, expected):
+    """Cap displayed utilization at 100 percent while keeping lower valid values unchanged."""
+    assert GatewayInsights._utilization_value(receive, transmit, 100) == expected  # Use the larger directional rate.
+
+
 def test_event_search_page_cap_marks_status_unknown():
     """Do not treat a truncated status event window as complete availability."""
     device, _, _ = responses()

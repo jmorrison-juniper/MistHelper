@@ -418,7 +418,7 @@ class GatewayInsights(SnapshotSession):
             or transmit is None
         ):
             return None
-        return max(receive, transmit) / speed_mbps / 1_000_000 * 100
+        return min(max(receive, transmit) / speed_mbps / 1_000_000 * 100, 100.0)  # Source ceiling.
 
     @staticmethod
     def _congestion_metrics(raw_values: tuple[float, ...], sample_count: int) -> list[dict[str, Any]]:

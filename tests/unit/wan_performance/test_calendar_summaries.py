@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
+from fractions import Fraction
 
 import pytest
 
@@ -654,10 +655,18 @@ def test_retained_plots_do_not_draw_missing_or_unavailable_values() -> None:
     ("values", "mean", "percentile"),
     [
         ((0,), "0", 0),
-        (tuple(range(20)), "9.5", 18),
-        ((-1e308, 1, 1e308), "0.3333333333333333333333333333", 1e308),
+        (tuple(range(20)), "9.5", 18.05),  # Eighteen plus one twentieth of the next value.
+        (
+            (-1e308, 1, 1e308),
+            "0.3333333333333333333333333333",
+            float(Fraction(1) + (Fraction("1e308") - 1) * Fraction(9, 10)),
+        ),
         ((1e308, 1e308), "1E+308", 1e308),
-        ((1e-310, 2e-310), "1.5E-310", 2e-310),
+        (
+            (1e-310, 2e-310),
+            "1.5E-310",
+            float(Fraction("1e-310") + (Fraction("2e-310") - Fraction("1e-310")) * Fraction(19, 20)),
+        ),
     ],
 )
 def test_replacement_statistics_keep_exact_values_and_stable_means(values, mean, percentile) -> None:
@@ -721,7 +730,12 @@ def test_replacement_threshold_runs_break_at_missing_hours_and_values(threshold,
         for offset, value in [(0, 0), (1, 80), (2, 90), (3, None), (4, 100), (5, 10)]
     )
     row = ObservationStatistics.build(RetainedPlot.build(RetainedWindow(window, records)), threshold)[0]
-    assert (row["count"], row["above"], row["longest"], row["p95"]) == (5, above, longest, 100)
+    assert (row["count"], row["above"], row["longest"], row["p95"]) == (
+        5,
+        above,
+        longest,
+        98.0,
+    )  # Linear p95 between 90 and 100.
     assert records[3].metrics["loss"].value is None
 
 

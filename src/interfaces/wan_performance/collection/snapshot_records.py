@@ -401,7 +401,8 @@ class PortSnapshotMetrics:
                 logger.error("Invalid port link speed. Snapshot utilization remains unknown.")
             return MetricMeasurement(None, "%", missing_reason=missing)
         try:
-            return MetricMeasurement(rate.value / speed / 1_000_000 * 100, "%", sample_count=1)
+            utilization = rate.value / speed / 1_000_000 * 100  # Percent of link speed.
+            return MetricMeasurement(min(utilization, 100.0), "%", sample_count=1)  # Cap at the source ceiling.
         except (ValueError, OverflowError):
             logger.error("Port utilization is not a finite representable value.")
             return MetricMeasurement(None, "%", missing_reason=missing)

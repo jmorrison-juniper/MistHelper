@@ -290,7 +290,7 @@ def test_compact_peer_mac_preserves_the_source_identifier():
 
 @pytest.mark.parametrize(
     ("speed", "receive", "transmit", "expected"),
-    [(1000, 0, 800000000, (0, 80)), (100, 70000000, 90000000, (70, 90))],
+    [(1000, 0, 800000000, (0, 80)), (100, 70000000, 90000000, (70, 90)), (100, 150000000, 0, (100, 0))],
 )
 def test_port_utilization_uses_documented_mbps_speed(speed, receive, transmit, expected):
     """Convert gateway Mbps capacity into directional point-in-time percentages."""

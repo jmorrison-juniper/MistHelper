@@ -159,7 +159,7 @@ class ObservationStatistics:
 
     @classmethod
     def _row(cls, plot: RetainedPlot, threshold: int) -> dict[str, str | int | float | None]:
-        """Use one weight per present value and select an original nearest-rank percentile."""
+        """Use one weight per present value and interpolate the p95 exactly, as the source window statistic does."""
         values = sorted(point[3] for point in plot.points)
         above, longest = cls._runs(plot, threshold) if plot.unit in {"%", "percent"} else (None, None)
         return {
@@ -168,7 +168,7 @@ class ObservationStatistics:
             "count": len(values),
             "minimum": values[0],
             "mean": cls._mean(values),
-            "p95": values[(95 * len(values) + 99) // 100 - 1],
+            "p95": cls._linear_p95(values),  # Linear p95 between neighbors, as the source does.
             "maximum": values[-1],
             "above": above,
             "longest": longest,
@@ -180,6 +180,17 @@ class ObservationStatistics:
         mean = sum((Fraction(str(value)) for value in values), Fraction()) / len(values)
         with localcontext(Context(prec=28, rounding=ROUND_HALF_EVEN)):
             return str((Decimal(mean.numerator) / Decimal(mean.denominator)).normalize())
+
+    @staticmethod
+    def _linear_p95(values: list[float | int]) -> float:
+        """Interpolate the 95th percentile exactly between neighboring samples, as the source does."""
+        ordered = sorted(Fraction(str(value)) for value in values)  # Order exact decimal values before interpolation.
+        index = Fraction((len(ordered) - 1) * 95, 100)  # Exact fractional rank of the 95th percentile.
+        lower = int(index)  # Lower neighbor rank.
+        if lower + 1 >= len(ordered):  # Use the maximum when no upper neighbor exists.
+            return float(ordered[-1])  # Convert the exact maximum once.
+        weight = index - lower  # Exact weight of the upper neighbor.
+        return float(ordered[lower] + (ordered[lower + 1] - ordered[lower]) * weight)  # Convert the exact result once.
 
     @staticmethod
     def _runs(plot: RetainedPlot, threshold: int) -> tuple[int, int]:

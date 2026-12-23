@@ -739,7 +739,7 @@ def test_replacement_report_uses_full_identity_window_independent_of_table_filte
     text = response.get_data(as_text=True)
     assert response.status_code == 200
     assert 'data-testid="wan-observation-statistics"' in text
-    assert "67.5" in text and "nearest-rank p95" in text and "Designed replacement v1" in text
+    assert "67.5" in text and "p95 (linear)" in text and "Designed replacement v1" in text
     assert "5 retained hour buckets of 6 expected" in text and "Measurement completeness remains unknown" in text
     assert "observation_threshold=80" in text
     identity, start, end = statistics_history.read.call_args.args
