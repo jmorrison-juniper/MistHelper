@@ -187,16 +187,25 @@ Check the order of custom service protocols and ports. A different port or rule 
 `ambiguous` means a spelling conflict or multiple matches. `missing` means the lab has no matching name.
 The comparison cannot rule out service groups or user tenants with the same names.
 
-**Store inline policies without activation.** Select a source gateway and only the four components above.
+**Store gateway rules without activation.** Select a source gateway and only the four components above.
 If each service shows `matching`, enter a new `lab-` name. Select **Review selected gateway template**.
 The worker compares each organization service with its site record. The ID and complete settings must match within each organization.
 Check the rule order, local tenants, translated source addresses, protocols, and ports before you type `CONFIRM`.
-This decision creates only an unattached standalone gateway template. It does not create services, link organization policies, or change traffic.
+This decision creates only an unattached standalone gateway template. It does not create services or policies or change traffic.
 Before submission, a changed service ID or definition blocks creation. After submission, a failed check leaves the result unknown.
 Use **Check gateway result** with the same name. A matching template alone does not verify its dependencies.
 Caution: Do not attach the template without an independent policy review. A name conflict can change traffic handling.
 
-### Review both templates with inline policies
+### Check linked organization policies
+
+In either gateway policy review, check **Verified lab policy links in rule order**.
+For example, if `first` appears in that list, the review shows the full rule but the new template references the matching lab policy.
+The worker keeps inline rules in their original positions. It does not copy a production policy ID.
+Each organization policy must match its resolved site record. Both organizations must supply the same rule under the same name.
+An override, a missing record, or a spelling conflict stops the review.
+If the lab policy changes before submission, repeat the comparison. If it changes during submission, check the saved result before any other action.
+
+### Review both templates with application policies
 
 Select a switch and a gateway.
 Select **Fabric topology**, **Networks**, **Switch templates**, **Gateway templates**, and **Application policies**.

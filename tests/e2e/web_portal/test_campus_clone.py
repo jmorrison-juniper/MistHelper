@@ -24,6 +24,7 @@ from tests.integration.campus_clone.resources import test_switch_staging as stag
 from tests.integration.campus_clone.resources.test_dispatch import (
     build_client,
     dual_profile_client,
+    linked_client,
     mapping_client,
     policy_client,
     private_client,
@@ -2137,9 +2138,11 @@ def test_gateway_profile_browser(page: Page, campus_server: str, review_login: s
         check_browser_profile(page, "lab-edge-" + suffix)
 
 
-@pytest.mark.parametrize("review_login", [policy_client], indirect=True)
+@pytest.mark.parametrize(
+    "review_login,linked", [(policy_client, False), (linked_client, True)], indirect=["review_login"]
+)
 @pytest.mark.parametrize("paired", [False, True])
-def test_inline_policy_browser(page: Page, campus_server: str, review_login: str, paired: bool) -> None:
+def test_inline_policy_browser(page: Page, campus_server: str, review_login: str, paired: bool, linked: bool) -> None:
     """Exercise the separate application decision with a real worker login and Chromium."""
     page.context.add_cookies([{"name": SESSION_COOKIE_NAME, "value": review_login, "url": campus_server}])
     page.goto(campus_server + PAGE)
@@ -2159,7 +2162,11 @@ def test_inline_policy_browser(page: Page, campus_server: str, review_login: str
     expect(page.get_by_test_id("campus-selected-site")).to_have_count(0)
     page.get_by_test_id("campus-selected-review").click()
     review = page.get_by_test_id("campus-switch-review")
-    expect(review).to_contain_text("Verified service references only")
+    if linked:
+        expect(review).to_contain_text('Verified lab policy links in rule order: ["first"]')
+        assert "servicepolicy_id" not in review.inner_text()
+    else:
+        expect(review).to_contain_text("Verified service references only")
     expect(review).to_contain_text("172.20.1.64/26")
     expect(review).not_to_contain_text("10.0.0.64/26")
     assert re.findall(r'"action": "([^"]+)"', review.inner_text()) == ["deny", "allow"]

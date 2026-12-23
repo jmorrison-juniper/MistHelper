@@ -285,6 +285,20 @@ class ServiceDependencies:
     """Keep only verified services used by an assigned gateway policy."""
 
     @staticmethod
+    def linked(settings: dict[str, object], value: object) -> tuple[str, ...]:
+        """Require the same unique linked names in the order of the expanded rules."""
+        if isinstance(value, list) and not value:
+            return ()
+        names = NamedRecords.names(value)
+        rules = NamedRecords.index(settings.get("service_policies"))
+        if len({TemplateNames.key(name) for name in rules}) != len(rules):
+            raise ValueError("The linked rules have ambiguous names.")
+        selected = set(names)
+        if [name for name in rules if name in selected] != names:
+            raise ValueError("Check the order and names of linked gateway rules.")
+        return tuple(names)
+
+    @staticmethod
     def references(settings: dict[str, object]) -> tuple[str, ...]:
         """Preserve rule order and resolve a shared match once."""
         policies = NamedRecords.index(settings.get("service_policies", []))

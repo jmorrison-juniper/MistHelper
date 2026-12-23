@@ -81,6 +81,12 @@ It rejects unknown fields and does not establish a safe destination or authorize
 7. Add another lab service named `TOOLS`. Verify `Lab service tools: ambiguous.`
 8. Remove `tools` from the simulated source organization. Verify that neither interface shows a partial plan.
 
+### Check an organization policy link
+
+Replace the first simulated gateway rule with a source policy link. Supply matching organization and site rules with different IDs across organizations.
+Check the linked name and the order of both rules in each interface. Verify that the request contains only the lab ID for that rule.
+Change the lab ID before confirmation. Verify that no request starts. Repeat the change after submission and check the saved unknown result.
+
 ### Check inline rule options
 
 Use a simulated category service with two subcategories in both organizations and both site views.

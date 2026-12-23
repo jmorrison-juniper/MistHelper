@@ -95,6 +95,9 @@ if sys.argv[2:] == ["lost-switch"]:
     cloud.session.mist_post.side_effect = TimeoutError("private")
 if sys.argv[2:] == ["inline"]:
     cloud.matched_services()
+if sys.argv[2:] == ["linked"]:
+    cloud.matched_services()
+    cloud.link_policy()
 if sys.argv[2:] == ["applications"]:
     cloud.application_policy()
     cloud.gateway["networks"][0]["tenants"] = {"printers": {"addresses": ["10.0.0.112"]}}
@@ -422,6 +425,31 @@ def policy_client(identifier: str, _email: str, directory: Path) -> WorkerClient
     """Use the same isolated transport for the selected gateway and both service lists."""
     command = [sys.executable, "-c", CHILD, str(directory), "inline"]
     return WorkerClient(identifier, command=command, export_directory=directory)
+
+
+def linked_client(identifier: str, _email: str, directory: Path) -> WorkerClient:
+    """Exercise a link and an inline rule through the private worker channel."""
+    command = [sys.executable, "-c", CHILD, str(directory), "linked"]
+    return WorkerClient(identifier, command=command, export_directory=directory)
+
+
+@pytest.mark.parametrize("paired", [False, True])
+def test_cli_linked_policy(tmp_path: Path, capsys: pytest.CaptureFixture[str], paired: bool) -> None:
+    """Confirm a lab link after the operator sees the expanded source rule."""
+    service = OperatorSessionService(OperatorSessionStore(), linked_client, tmp_path)
+    prompts = selected_prompts("1,3,4,5,7" if paired else "1,4,5,7", dual_stack=False)
+    with (
+        patch.object(CampusConsole, "service", return_value=service),
+        patch("getpass.getpass", side_effect=[workers.GOOD_PASSWORD, ""]),
+        patch("builtins.input", side_effect=prompts),
+        patch.object(InputUtils, "_terminal_line", return_value="CONFIRM"),
+    ):
+        assert main() == 0
+    output = capsys.readouterr().out
+    assert 'Verified lab policy links in rule order: ["first"]' in output
+    assert "servicepolicy_id" not in output and "PRIVATE-MARKER" not in output
+    assert output.index('"action": "deny"') < output.index('"action": "allow"')
+    assert ("Gateway: Created and verified" if paired else "Created and verified one unattached template") in output
 
 
 @pytest.mark.parametrize("answer", ["CONFIRM", "confirm", "dry"])

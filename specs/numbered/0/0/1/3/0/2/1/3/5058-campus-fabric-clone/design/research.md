@@ -81,7 +81,9 @@ The local OpenAPI `network_template.port_usages` references `switch_port_usages`
 `system_defined_port_usages` lists `ap`, `iot`, and `uplink`. The planner excludes these names and the dynamic and default profiles.
 `ui_evpntopo_id` refers to another resource. Do not copy that identifier or omit the field to force creation.
 
-The gateway template has inline `service_policies`, not organization policy IDs.
+Each gateway `service_policies` entry can contain a `servicepolicy_id` link and overrides.
+The Mist API describes both `listOrgServicePolicies` and `listSiteServicePoliciesDerived` with the `ServicePoliciesArray` response.
+Compare complete settings in both views. An override has no verified precedence here. Reject it instead of converting the link to an inline rule.
 The `listOrgServices` response uses `ServicesArray`. Each element contains a `service` definition.
 For a preview, resolve exact service names against this list. Do not expand service groups or infer group membership.
 The schema also permits user tenants. Only explicit local gateway network names and their named tenants enter the preview.
@@ -95,7 +97,7 @@ The organization network uses `network_tenants` too. No verified precedence rule
 
 `listSiteServicesDerived` returns site service records. Compare each referenced record with the complete organization list from `listOrgServices`.
 The `service_policy` schema also permits groups and user tenants. These reads cannot prove effective policy behavior.
-Limit storage to a new unattached template with local network tenants and explicit service matches. Do not link an organization policy by ID.
+Limit storage to a new unattached template with local network tenants and explicit service matches. Never reuse a source policy ID.
 An organization service match cannot establish whether a policy selects a group or an individual service.
 A switch with no service references can use the original address map without those gateway dependencies.
 Keep the gateway in the comparison proof. Require a separate switch decision instead of removing rules from a gateway.

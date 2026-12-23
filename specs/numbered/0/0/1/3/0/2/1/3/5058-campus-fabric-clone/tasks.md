@@ -84,7 +84,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T027 [US3] Implement address planning and conflict checks in `src/interfaces/campus_clone/planning/addressing/`.
 - [X] T055 [US3] Preview one selected site topology with its referenced organization networks. Reuse the address planner and exclude observed lab prefixes. Exercise both clients without a write.
 - [X] T056 [US3] Exclude direct and inherited lab switch subnets from the discovered preview. Test access changes, contradictory records, both address families, and pool exhaustion.
-- [ ] T028 [US3] Implement verified fabric, template, network, routing, and policy transformations in `src/interfaces/campus_clone/planning/`.
+- [ ] T028 [US3] Implement verified fabric, template, network, routing, and policy transformations in `src/interfaces/campus_clone/planning/`. Follow [data-model.md](design/data-model.md) for `internal_access.enabled` and `templates.device_pairs`.
 - [X] T068 [US3] Exclude explicit lab device management subnets from the fabric preview and template reviews. Reject incomplete static settings and repeat the checks before and after creation.
 - [X] T069 [US3] Resolve the assigned gateway policies against source organization services. Follow [data-model.md](design/data-model.md) for `AssignedTemplate.services`. Translate supported custom ranges in the shared map. Test access loss, ambiguous names, failures, order, privacy, and both interfaces.
 - [X] T070 [US3] Compare translated service definitions with current lab services. Report each missing, different, ambiguous, or matching dependency. Reject partial or stale evidence. Never expose lab settings or authorize a write.
@@ -134,7 +134,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T118 [US3] Preserve explicit pod lists and translate verified router and downlink offsets. Test the CLI, portal, private report, and source changes. (#5620)
 - [X] T119 [US3] Resolve EVPN switch interface overrides. Verify both lab scopes, source agreement, origin changes, exact profiles, and both operator interfaces. (#5624)
 - [X] T120 [US3] Follow selected interface networks and routing references during comparison and profile creation. Test missing records and absent virtual switches. (#5627)
-- [X] T121 [US3] Resolve networks from both routers through BGP lists and policy terms. Verify isolated policy names and missing dependencies. (#5629)
+- [X] T121 [US3] Resolve networks from both routers through BGP lists and policy terms. Follow [data-model.md](design/data-model.md) for `matching.network`. Verify isolated policy names and missing dependencies. (#5629)
 - [X] T122 [US2] Verify and reserve a private EVPN build. Test mapping, address translation, rejection, replay, expiry, and unexpected persistence. (#5631)
 - [X] T123 [US2] Offer the separate build in both interfaces. Test confirmation, cancellation, dry runs, recovery, and generated reports. Update the endpoint map. (#5631)
 - [X] T124 [US3] Translate explicit gateway network tenants. Test both IP families, local policy references, both interfaces, conflicts, and changes before and after creation. (#5639)
@@ -146,6 +146,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T029 [US3] Report supported reference-design deviations without changing the source design in `src/interfaces/campus_clone/planning/`. Compare the explicit local AS, group hold time, and BFD multiplier for two IPv4 eBGP groups. Report absent evidence separately.
 
 - [X] T131 [US3] Preserve `service.app_subcategories`, `service_policy.local_routing`, and `service_policy_appqoe.enabled` per [data-model.md](design/data-model.md). Verify both reviews and refusal after a change. (#5665)
+- [X] T132 [US2] Resolve `service_policy.servicepolicy_id` per [data-model.md](design/data-model.md). Verify both scopes and both interfaces. Preserve the lab link and recovery fingerprint. (#5669)
 
 ## Phase 6: User Story 4 - Inspect progress and results
 
@@ -164,7 +165,7 @@ description: "Tasks for the campus fabric clone"
 
 - [X] T033 Update `README.md`, relevant `documentation/` pages, generated wiki references, and `changelog.d/` for the supported behavior and limits. (#5668)
 - [ ] T034 Run focused unit, integration, contract, and browser tests and the applicable local gates from `.github/copilot-instructions.md`.
-- [ ] T035 Run the Spec Kit consistency analysis against `spec.md`, `plan.md`, and `tasks.md`.
+- [X] T035 Run the Spec Kit consistency analysis against `spec.md`, `plan.md`, and `tasks.md`. Check the field citations and the scope of policy storage. (#5672)
 - [ ] T036 Commit the verified feature, push the branch, and inspect remote CI. Require a reviewed lab target and exact confirmation for each live change.
 - [ ] T130 Require all checks and human approval. After the squash merge, verify the main image revision, deployment health, and public wiki against the merged commit.
 - [X] T037 Divide the discovery and address modules so their structures meet the repository limits before integration.

@@ -13,7 +13,14 @@ from mistapi.api.v1.sites.networktemplates import listSiteNetworkTemplatesDerive
 from mistapi.api.v1.sites.sites import getSiteInfo
 from mistapi.api.v1.sites.sitetemplates import listSiteSiteTemplatesDerived
 
-from src.interfaces.campus_clone.discovery.inventory_pages.composition import NetworkInventoryComposition
+from src.interfaces.campus_clone.discovery.inventory_pages.composition import (
+    NetworkInventoryComposition,
+    PolicyDirectory,
+)
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.service_policy import (
+    PolicyLinks,
+    ServicePolicyReferenceProjector,
+)
 from src.interfaces.campus_clone.discovery.site.derived_templates import (
     DerivedTemplateDiscovery,
     DerivedTemplateInventory,
@@ -130,6 +137,20 @@ class Record:
         if json.dumps(comparison, sort_keys=True, allow_nan=False) != expected:
             raise ValueError("The derived template differs from its organization record.")
         return json.dumps(supplied, sort_keys=True, allow_nan=False)
+
+    @classmethod
+    def policy_links(cls, directory: PolicyDirectory, keys: tuple[str, ...], *, by_name: bool) -> PolicyLinks:
+        """Require a complete, independently resolved rule with the same owner and identity."""
+        records = []
+        for row, derived in directory.selected(keys, by_name=by_name):
+            identifier = CampusRequest.identifier(row.get("id"))
+            if "site_id" in row or derived.get("id") != identifier:
+                raise ValueError("The organization and site policy identities differ.")
+            ServicePolicyReferenceProjector().project(row, identifier, directory.scope.org_id)
+            settings = cls.settings(row)
+            definition = cls.check_derived(derived, settings, complete=True)
+            records.append((identifier, definition))
+        return PolicyLinks(tuple(records))
 
     @classmethod
     def template(cls, session: APISession, scope: SiteScope, identifier: str, *, switch: bool) -> dict[str, object]:
@@ -319,16 +340,37 @@ class TemplateReads:
         initial = self._references(request, before)
         assignment = before.verify(initial)
         identifier, settings, projection = self._settings(request, initial, assignment)
+        links = self._policy_links(request, initial, settings)
+        settings = links.expand(settings)
         services = self._services(request, initial, settings)
         if services and self._settings(request, initial, assignment)[2] != projection:
             raise AccessDenied
-        collection = "network_templates" if switch else "gateway_templates"
         if self._references(request, after) != initial or before != after:
             raise AccessDenied
         TemplateChecks.source(settings, switch)
-        plan = AssignedTemplate.checked(identifier, collection, settings, services)
+        plan = AssignedTemplate.checked(
+            identifier, "network_templates" if switch else "gateway_templates", settings, services
+        )
         fields = {"id": identifier, "collection": plan.collection, "settings": plan.record(), "services": services}
+        if links.records:
+            fields["linked"] = list(links.names)
         return request.site_report({**fields, "derived_only": assignment.state == "null"})
+
+    def _policy_links(
+        self, request: CampusRequest, initial: SiteTemplateReferences, settings: dict[str, object]
+    ) -> PolicyLinks:
+        """Only the selected gateway can request organization policy definitions."""
+        if request.name != "gateway_plan":
+            return PolicyLinks()
+
+        def authorize() -> None:
+            """Check the same source assignment on both sides of the read."""
+            if self._references(request) != initial:
+                raise AccessDenied
+
+        _, organization, site = request.scope
+        directory = PolicyDirectory(self.session, SiteScope(organization, site), authorize)
+        return Record.policy_links(directory, PolicyLinks.identifiers(settings), by_name=False)
 
     def _settings(
         self, request: CampusRequest, initial: SiteTemplateReferences, assignment: SiteTemplateReference

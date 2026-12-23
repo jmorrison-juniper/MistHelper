@@ -31,7 +31,7 @@ flowchart LR
     root --> f_orgs_ssr["orgs/ssr<br/>4 menu options"]
     root --> f_sites_sites["sites/sites<br/>4 menu options"]
     root --> f_orgs_orgs["orgs/orgs<br/>3 menu options"]
-    root --> more["34 more families"]
+    root --> more["35 more families"]
 ```
 
 ## Menu 154
@@ -1187,7 +1187,7 @@ flowchart LR
 - Title: Plan a campus clone, preview EVPN, or create lab templates, device profiles, or a new site
 - Handler: `lambda dry_run=None: _preview_campus_addresses(dry_run)`
 - Shared helpers: [`InputUtils`](Menu-API-Endpoints#inpututils)
-- Endpoints: 27
+- Endpoints: 29
 
 ```mermaid
 flowchart LR
@@ -1205,7 +1205,7 @@ flowchart LR
     c1 --> e10["GET<br/>/api/v1/orgs<br/>/{org_id}/networks"]
     c1 --> e11["GET<br/>/api/v1/orgs<br/>/{org_id}<br/>/networktemplates"]
     c1 --> e12["POST<br/>/api/v1/orgs<br/>/{org_id}<br/>/networktemplates"]
-    menu --> more["15 more endpoints in<br/>the table"]
+    menu --> more["17 more endpoints in<br/>the table"]
 ```
 
 | Method | Path | SDK function | Called from | Found by |
@@ -1223,6 +1223,7 @@ flowchart LR
 | GET | `/api/v1/orgs/{org_id}/networktemplates` | [`orgs.networktemplates.listOrgNetworkTemplates`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/orgs/network-templates/list-org-network-templates) | [`SwitchConsole.run`](https://github.com/jmorrison-juniper/MistHelper/blob/main/src/interfaces/campus_clone/cli/__main__.py) | Curated |
 | POST | `/api/v1/orgs/{org_id}/networktemplates` | [`orgs.networktemplates.createOrgNetworkTemplate`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/orgs/network-templates/create-org-network-template) | [`SwitchConsole.run`](https://github.com/jmorrison-juniper/MistHelper/blob/main/src/interfaces/campus_clone/cli/__main__.py) | Curated |
 | GET | `/api/v1/orgs/{org_id}/networktemplates/{networktemplate_id}` | [`orgs.networktemplates.getOrgNetworkTemplate`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/orgs/network-templates/get-org-network-template) | [`SwitchConsole.run`](https://github.com/jmorrison-juniper/MistHelper/blob/main/src/interfaces/campus_clone/cli/__main__.py) | Curated |
+| GET | `/api/v1/orgs/{org_id}/servicepolicies` | [`orgs.servicepolicies.listOrgServicePolicies`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/orgs/service-policies/list-org-service-policies) | [`SwitchConsole.run`](https://github.com/jmorrison-juniper/MistHelper/blob/main/src/interfaces/campus_clone/cli/__main__.py) | Curated |
 | GET | `/api/v1/orgs/{org_id}/services` | [`orgs.services.listOrgServices`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/orgs/services/list-org-services) | [`SwitchConsole.run`](https://github.com/jmorrison-juniper/MistHelper/blob/main/src/interfaces/campus_clone/cli/__main__.py) | Curated |
 | GET | `/api/v1/orgs/{org_id}/sites` | [`orgs.sites.listOrgSites`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/orgs/sites/list-org-sites) | [`SwitchConsole.run`](https://github.com/jmorrison-juniper/MistHelper/blob/main/src/interfaces/campus_clone/cli/__main__.py) | Curated |
 | POST | `/api/v1/orgs/{org_id}/sites` | [`orgs.sites.createOrgSite`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/orgs/sites/create-org-site) | [`SwitchConsole.run`](https://github.com/jmorrison-juniper/MistHelper/blob/main/src/interfaces/campus_clone/cli/__main__.py) | Curated |
@@ -1234,6 +1235,7 @@ flowchart LR
 | GET | `/api/v1/sites/{site_id}/evpn_topologies/{evpn_topology_id}` | [`sites.evpn_topologies.getSiteEvpnTopology`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/sites/evpn-topologies/get-site-evpn-topology) | [`SwitchConsole.run`](https://github.com/jmorrison-juniper/MistHelper/blob/main/src/interfaces/campus_clone/cli/__main__.py) | Curated |
 | GET | `/api/v1/sites/{site_id}/gatewaytemplates/derived` | [`sites.gatewaytemplates.listSiteGatewayTemplatesDerived`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/sites/gateway-templates/list-site-gateway-templates-derived) | [`SwitchConsole.run`](https://github.com/jmorrison-juniper/MistHelper/blob/main/src/interfaces/campus_clone/cli/__main__.py) | Curated |
 | GET | `/api/v1/sites/{site_id}/networktemplates/derived` | [`sites.networktemplates.listSiteNetworkTemplatesDerived`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/sites/network-templates/list-site-network-templates-derived) | [`SwitchConsole.run`](https://github.com/jmorrison-juniper/MistHelper/blob/main/src/interfaces/campus_clone/cli/__main__.py) | Curated |
+| GET | `/api/v1/sites/{site_id}/servicepolicies/derived` | [`sites.servicepolicies.listSiteServicePoliciesDerived`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/sites/service-policies/list-site-service-policies-derived) | [`SwitchConsole.run`](https://github.com/jmorrison-juniper/MistHelper/blob/main/src/interfaces/campus_clone/cli/__main__.py) | Curated |
 | GET | `/api/v1/sites/{site_id}/services/derived` | [`sites.services.listSiteServicesDerived`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/sites/services/list-site-services-derived) | [`SwitchConsole.run`](https://github.com/jmorrison-juniper/MistHelper/blob/main/src/interfaces/campus_clone/cli/__main__.py) | Curated |
 | GET | `/api/v1/sites/{site_id}/setting` | [`sites.setting.getSiteSetting`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/sites/setting/get-site-setting) | [`SwitchConsole.run`](https://github.com/jmorrison-juniper/MistHelper/blob/main/src/interfaces/campus_clone/cli/__main__.py) | Curated |
 | GET | `/api/v1/sites/{site_id}/sitetemplates/derived` | [`sites.sitetemplates.listSiteSiteTemplatesDerived`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/sites/site-templates/list-site-site-templates-derived) | [`SwitchConsole.run`](https://github.com/jmorrison-juniper/MistHelper/blob/main/src/interfaces/campus_clone/cli/__main__.py) | Curated |

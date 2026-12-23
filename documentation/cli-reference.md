@@ -253,6 +253,11 @@ The worker keeps explicit false values and does not insert missing options.
 It translates each custom service subnet inside the address map. An unmapped subnet stops the preview.
 The worker requires one complete source service list of up to 1000 entries and at most 256 referenced services.
 The preview does not include unrelated organization policies or services.
+For a rule with only `servicepolicy_id`, the worker shows the organization rule in its original position.
+In the final review, check **Verified lab policy links in rule order**. Each listed rule keeps a link instead of an inline copy.
+The worker checks the policy name, action, service order, tenants, and options against the lab and both resolved site lists.
+It submits only the verified lab policy ID for that rule. A missing match, ambiguous name, or override blocks the gateway review.
+This operation does not create or change an organization policy.
 The comparison checks the translated settings against the lab service list. It does not display lab settings.
 For each name, the CLI reports `matching`, `missing`, `different`, or `ambiguous`.
 If all services match, select exactly `1,4,5,7` with a gateway for a separate template review.

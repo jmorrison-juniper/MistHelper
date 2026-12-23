@@ -338,6 +338,14 @@ Translate each router and peer address and each policy prefix with the fabric ma
 
 ## Gateway application dependencies
 
+For a gateway rule with only `servicepolicy_id`, require one complete organization policy page and one resolved site list.
+Check ownership, unique identifiers, unique normalized names, exact spelling, and complete definitions. Reject overrides and nested links.
+Expand the source rule in place for comparison. Return ordered linked names without either policy ID.
+During a policy review, require the same rule in the lab with a different ID. Keep inline rules in place.
+Repeat all policy checks before submission and after creation. A late change gives an unknown result.
+Use only the lab ID in the link. Compare the actual submitted settings during verification and recovery.
+Never create an organization policy or attach a dependent template.
+
 Include `services` in each template plan reply. Use an empty list for a template without service references.
 Only a gateway template with service policies requires an organization service read.
 Use `listOrgServices` for the verified source organization. Require one complete page of at most 1000 entries.

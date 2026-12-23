@@ -50,6 +50,8 @@
         "api.v1.orgs.networks.listOrgNetworks",
         "api.v1.orgs.services.listOrgServices",
         "api.v1.sites.services.listSiteServicesDerived",
+        "api.v1.orgs.servicepolicies.listOrgServicePolicies",
+        "api.v1.sites.servicepolicies.listSiteServicePoliciesDerived",
         "api.v1.sites.gatewaytemplates.listSiteGatewayTemplatesDerived",
         "api.v1.sites.networktemplates.listSiteNetworkTemplatesDerived",
         "api.v1.sites.sitetemplates.listSiteSiteTemplatesDerived",

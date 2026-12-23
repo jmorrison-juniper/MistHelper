@@ -1,6 +1,7 @@
 """Exercise real worker commands against a fixed set of synthetic SDK responses."""
 
 import json
+from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import UUID
@@ -51,6 +52,7 @@ class CampusTransport:
         self.lab_gateways: list[dict[str, object]] = []
         self.services: list[dict[str, object]] = []
         self.lab_services: list[dict[str, object]] = []
+        self.policies: dict[str, list[dict[str, object]]] = {}
         self.networks: list[dict[str, object]] = []
         self.source_networks: list[dict[str, object]] = [
             {
@@ -219,6 +221,15 @@ class CampusTransport:
             EAST: [{**row, "site_id": EAST} for row in self.lab_services],
         }
 
+    def link_policy(self) -> None:
+        """Give the first rule separate source and lab identities without sharing mutable evidence."""
+        first = self.gateway["service_policies"][0]
+        for index, (owner, site) in enumerate(((PROD, WEST), (LAB, EAST)), 601):
+            rule = {**deepcopy(first), "org_id": owner, "id": str(UUID(int=index))}
+            self.policies[owner] = [rule]
+            self.policies[site] = [{**deepcopy(rule), "site_id": site}]
+        self.gateway["service_policies"][0] = {"servicepolicy_id": self.policies[PROD][0]["id"]}
+
     def _sites(self) -> dict[str, object]:
         """Return site data for only the two selected organizations."""
         return {
@@ -250,6 +261,15 @@ class CampusTransport:
     def read(self, uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
         """Refuse any path outside the selected MSP and both sites."""
         self.paths.append(uri)
+        if "/servicepolicies" in uri:
+            key = uri.split("/")[4]
+            derived = key in (WEST, EAST)
+            expected = f"sites/{key}/servicepolicies/derived" if derived else f"orgs/{key}/servicepolicies"
+            assert uri == f"/api/v1/{expected}"
+            assert query == ({"resolve": "True"} if derived else {"limit": "1000", "page": "1"})
+            data = self.policies[key]
+            headers = {"X-Page-Page": "1", "X-Page-Limit": "1000", "X-Page-Total": str(len(data))}
+            return SimpleNamespace(status_code=200, proxy_error=False, headers=headers, data=deepcopy(data), next=None)
         if uri.endswith("/services/derived"):
             site = uri.split("/")[4]
             assert site in (WEST, EAST) and query == {"resolve": "True"}
@@ -308,6 +328,11 @@ class CampusTransport:
             self.lab_sites.append(row.copy())
         elif uri == GATEWAYS:
             assert body["type"] == "standalone" and body["name"].startswith("lab-")
+            if self.policies:
+                assert body["service_policies"] == [
+                    {"servicepolicy_id": self.policies[LAB][0]["id"]},
+                    self.gateway["service_policies"][1],
+                ]
             self.gateways.append(row)
         else:
             assert body == self.expected_switch

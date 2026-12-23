@@ -50,6 +50,7 @@ class AssignedTemplate:
     prefixes: tuple[str, ...]
     services: tuple[str, ...]
     derived_only: bool = False
+    linked: tuple[str, ...] = ()
 
     @classmethod
     def checked(cls, identifier: str, collection: str, raw: object, services: object) -> AssignedTemplate:
