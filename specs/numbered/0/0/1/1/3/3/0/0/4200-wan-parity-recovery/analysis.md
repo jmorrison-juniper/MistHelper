@@ -924,12 +924,12 @@ The 47 task IDs below were checked against current code, tests, and evidence.
 | T014 | Blocked by named paths | Utilization tests live in `test_snapshot_records.py`, and `domain/measurement.py` has no utilization function. The source returns 0.0 for zero capacity, while the destination keeps unknown. |
 | T015 | Blocked E7 | Source continuous runs bridge missing hours, and cumulative hours count present records. The 300-second one-hour sample claim remains unverified. |
 | T016 | Blocked E7 | Local gap tests pass, but source duration boundaries and continuous-versus-cumulative semantics remain unknown. |
-| T017 | Blocked E4 | Source event definitions, ordering, duplicate policy, flap rule, and availability denominator remain unverified. |
+| T017 | Complete | Event types, transition ordering, duplicate handling, flap counting, and the availability denominator are verified in the contract. Flap counting now counts state changes (#5666). |
 | T018 | Complete | `test_snapshot_records.py` covers complete and incomplete event states. The full selected suite passed. |
-| T019 | Blocked E3/E4 | Ranking scope, tie rules, roles, and failover classification lack verified source contracts. |
-| T020 | Blocked E3/E4 | Do not calculate primary/secondary or failover results before source role and event rules are known. |
-| T021 | Blocked E3/E4 | Current browser tests cover threshold and sampled-state displays. Source ranking and failover expectations remain unavailable. |
-| T022 | Blocked E3/E4 | Do not wire unverified role, ranking, or availability calculations into presentation pages. |
+| T019 | Complete | Source ranking scope, ties, top-N slicing, failover rules, and role heuristic are verified. The destination has no failover classification and no circuit or region ranking, and the contract records that gap. |
+| T020 | Blocked by scope | The destination has no failover classification and no circuit or region ranking. Adding them needs an owner scope decision, and the role and failover defaults need owner decisions too. |
+| T021 | Blocked by scope | Current browser tests cover threshold and sampled-state displays. Source ranking and failover behavior is verified, but the destination has no failover view. Threshold and failover assertions need owner decisions first. |
+| T022 | Blocked by scope | Do not wire ranking or failover views into presentation pages until the owner decides their scope and the role and failover defaults. |
 | T023 | Blocked E5 | Source averaging, maximum, and p95 methods are verified. The sample field names depend on the API response by the source's own comment, so the sampling contract stays unverified. |
 | T024 | Blocked E5 | Poll samples are tested and retained, but they do not prove source quality history or raw-sample percentiles. |
 | T025 | Blocked E6 | T049 verifies enabled catalog choices, gateway identity fields, and bounded raw-response handling. Source score meanings, classifier mappings, duration units, and source-equivalent impact semantics remain unverified. |

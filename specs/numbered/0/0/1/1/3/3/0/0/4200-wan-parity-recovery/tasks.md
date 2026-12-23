@@ -48,10 +48,13 @@ Independent test: complete all source-mapped transitions with correct identity a
 - [ ] T015 [US2] Define interval coverage, gaps, continuous runs, cumulative duration, and configurable thresholds in design/contracts/parity.md.
   - Blocked. Source continuous runs bridge missing hours, and source cumulative hours count present records. The 300-second one-hour sample claim needs source evidence, because MistCircuitStats documents 600 seconds.
 - [ ] T016 [US2] Test duration boundaries and missing intervals in tests/unit/wan_performance/test_calendar_summaries.py before repairing src/interfaces/wan_performance/domain/summary.py after the interval portion of E7 passes.
-- [ ] T017 [US2] Verify event types, transition ordering, duplicate handling, flap counting, and availability denominator in design/contracts/parity.md.
+- [X] T017 [US2] Verify event types, transition ordering, duplicate handling, flap counting, and availability denominator in design/contracts/parity.md.
+  - Evidence recorded in `design/contracts/parity.md` under "Event, flap, availability, ranking, and failover contract (T017 and T019)". The destination flap rule was corrected to count state changes in #5666, with regression tests.
 - [X] T018 [US2] Test status and availability with complete and incomplete events in tests/unit/wan_performance/test_snapshot_records.py before repairing src/interfaces/wan_performance/collection/snapshot_records.py after E4 passes.
-- [ ] T019 [US2] Verify ranking scope, ties, top-N limits, primary/secondary comparison, and failover classification in design/contracts/parity.md.
+- [X] T019 [US2] Verify ranking scope, ties, top-N limits, primary/secondary comparison, and failover classification in design/contracts/parity.md.
+  - Evidence recorded in the same contract section. The destination has no failover classification and no circuit or region ranking, and the contract records that scope gap.
 - [ ] T020 [US2] Test ranking and failover scenarios in tests/unit/wan_performance/test_domain.py before repairing src/interfaces/wan_performance/domain/summary.py after E3-E4 pass. Unknown role or region prevents role or region aggregation.
+  - Blocked by scope. Adding failover or circuit ranking needs an owner scope decision. The source defaults for missing status and roles need owner decisions too.
 - [ ] T021 [US2] Add failing circuit, threshold, failure, and availability browser assertions in tests/e2e/web_portal/test_wan_performance_live.py.
 - [ ] T022 [US2] Wire only verified performance results into src/interfaces/wan_performance/presentation/ after T014, T016, T018, T020, and T021 pass.
 
