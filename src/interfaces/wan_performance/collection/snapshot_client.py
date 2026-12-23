@@ -689,7 +689,7 @@ class PortQualityStats(SnapshotSession):
             )
         ]
         if not matches:
-            raise LookupError("WAN port stats did not return the selected full identity.")
+            raise IdentityValidator.AbsentRowError("WAN port stats did not return the selected full identity.")
         if len(matches) != 1:
             raise ValueError("WAN port stats returned duplicate full identities without a sample timestamp.")
         return matches[0]

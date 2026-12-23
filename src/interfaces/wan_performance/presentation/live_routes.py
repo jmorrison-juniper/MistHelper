@@ -393,6 +393,18 @@ def refresh_port() -> tuple[str | Response, int] | Response:
             ),
             503,
         )
+    except IdentityValidator.AbsentRowError:  # Report a missing selected port without naming its values.
+        logger.exception("The operator port refresh found no selected row in the current Mist window.")
+        return (
+            LivePages.render(
+                "overview",
+                error=(
+                    "Port history refresh failed. Mist did not return the selected port in the current window."
+                    " The portal did not save any new port history."
+                ),
+            ),
+            503,
+        )
     except STORE_ERRORS:
         logger.exception("The operator port history refresh failed.")
         return (
@@ -427,6 +439,18 @@ def refresh_peer() -> tuple[str | Response, int] | Response:
             request.form.get("tunnel_identity", ""),
         )
         service.refresh_peer(target)
+    except IdentityValidator.AbsentRowError:  # Report a missing selected peer path without naming its values.
+        logger.exception("The operator peer refresh found no selected row in the current Mist window.")
+        return (
+            LivePages.render(
+                "overview",
+                error=(
+                    "Peer history refresh failed. Mist did not return the selected peer path in the current window."
+                    " The portal did not save any new peer history."
+                ),
+            ),
+            503,
+        )
     except STORE_ERRORS:
         logger.exception("The operator peer history refresh failed.")
         return (

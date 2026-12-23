@@ -13,6 +13,9 @@ class IdentityValidator:
     class IncompleteRowError(ValueError):
         """Report a source row with a missing required field, so the caller can exclude and expose it."""
 
+    class AbsentRowError(LookupError):
+        """Report a selected row that the current Mist window did not return, without naming its values."""
+
     IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
     PEER_MAC_PATTERN = re.compile(r"^(?:(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}|[0-9A-Fa-f]{12})$")
 

@@ -8,7 +8,7 @@ from mistapi.api.v1.orgs.stats import searchOrgPeerPathStats
 
 from src.interfaces.wan_performance.collection.request_admission import StatsPageCollector
 from src.interfaces.wan_performance.collection.snapshot_records import PeerSnapshotMetrics
-from src.interfaces.wan_performance.domain.identity import PeerPathIdentity
+from src.interfaces.wan_performance.domain.identity import IdentityValidator, PeerPathIdentity
 from src.interfaces.wan_performance.domain.measurement import SampleMeasurement
 
 logger = logging.getLogger(__name__)
@@ -47,7 +47,7 @@ class PeerQualityStats:
         )
         matches = self._matching_rows(rows, target)
         if not matches:
-            raise LookupError("VPN peer stats did not return the selected full path identity.")
+            raise IdentityValidator.AbsentRowError("VPN peer stats did not return the selected full path identity.")
         if len(matches) != 1:
             raise ValueError("VPN peer stats returned duplicate full identities without a sample timestamp.")
         collected_at = datetime.now(UTC)

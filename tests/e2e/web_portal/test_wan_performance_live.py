@@ -2641,3 +2641,58 @@ def test_port_page_reads_selected_gateway_entry_outside_organization_entry(clien
     live_service.store.cached.side_effect = lambda org_id, gateway=None: gateway_entry if gateway else organization
     response = client.get("/wan-performance/live/port/site-one/ge-0/0/7?gateway_id=aabbccddeeff")
     assert response.status_code == 200
+
+
+def test_port_refresh_maps_absent_selected_row_to_unavailable_without_history_write(client, live_service, caplog):
+    """Return HTTP 503 and log the failure when Mist omits the selected port, instead of an uncaught error."""
+    import logging
+
+    from src.interfaces.wan_performance.domain.identity import IdentityValidator
+
+    page = client.get("/wan-performance/live/").get_data(as_text=True)
+    token = re.findall(r'name="csrf_token" value="([^"]+)"', page)[0]
+    with patch(
+        "src.interfaces.wan_performance.collection.live_service.GatewayInsights.collect_for_port",
+        side_effect=IdentityValidator.AbsentRowError("absent"),
+    ):
+        response = client.post(
+            "/wan-performance/live/refresh-port",
+            data={"csrf_token": token, "site_id": "site-one", "gateway_id": "aabbccddeeff", "port_name": "ge-0/0/0"},
+        )
+    assert response.status_code == 503
+    assert "Mist did not return the selected port in the current window" in response.get_data(as_text=True)
+    assert any(record.levelno == logging.ERROR for record in caplog.records)
+    live_service.history.upsert.assert_not_called()
+    live_service.store.publish.assert_not_called()
+
+
+def test_peer_refresh_maps_absent_selected_row_to_unavailable_without_history_write(client, live_service, caplog):
+    """Return HTTP 503 and log the failure when Mist omits the selected peer path, instead of an uncaught error."""
+    import logging
+
+    from src.interfaces.wan_performance.collection.snapshot_records import SnapshotRecords
+    from src.interfaces.wan_performance.domain.identity import IdentityValidator
+
+    target = SnapshotRecords.build(live_service.store.cached.return_value)[1].identity
+    page = client.get("/wan-performance/live/").get_data(as_text=True)
+    token = re.findall(r'name="csrf_token" value="([^"]+)"', page)[0]
+    with patch(
+        "src.interfaces.wan_performance.collection.live_service.PeerQualityStats.collect",
+        side_effect=IdentityValidator.AbsentRowError("absent"),
+    ):
+        response = client.post(
+            "/wan-performance/live/refresh-peer",
+            data={
+                "csrf_token": token,
+                "site_id": target.gateway.site.site_id,
+                "gateway_id": target.gateway.gateway_id,
+                "port_name": target.port_name,
+                "peer_port_id": target.peer_port_id,
+                "peer_mac": target.peer_mac,
+                "tunnel_identity": target.tunnel_identity,
+            },
+        )
+    assert response.status_code == 503
+    assert "Mist did not return the selected peer path in the current window" in response.get_data(as_text=True)
+    assert any(record.levelno == logging.ERROR for record in caplog.records)
+    live_service.history.upsert.assert_not_called()
