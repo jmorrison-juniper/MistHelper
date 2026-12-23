@@ -176,6 +176,43 @@ class TestWorkerSettings:
         assert status["status"] == "disabled"
         assert status["disabled_reason"] == "WAN_DASHBOARD_REFRESH_ENABLED is not true."
 
+    def test_disabled_status_names_a_missing_mist_session(self) -> None:
+        """A worker that is switched on but has no Mist session reports that condition."""
+        from types import SimpleNamespace  # Local import keeps the module-level names unchanged.
+
+        from flask import Flask  # Local import keeps the module-level names unchanged.
+
+        app = Flask("wan-dashboard-session-test")
+        app.config["WAN_DASHBOARD_LOAD_TEST_APPROVED"] = "true"  # Approved, so the approval check passes.
+        app.config["WAN_DASHBOARD_REFRESH_ENABLED"] = "true"  # Enabled, so the session check runs.
+        app.config["WAN_DASHBOARD_REFRESH_INTERVAL_SECONDS"] = "60"  # A valid refresh interval.
+        app.config["WAN_DASHBOARD_WORKER_LEASE_SECONDS"] = "30"  # A valid worker lease.
+        WanDashboardWorker.on_blueprint_registered(SimpleNamespace(app=app))  # Register without a session.
+        status = app.extensions[WanDashboardWorker.DISABLED_STATUS_KEY]
+        assert status["status"] == "disabled"  # Keep collection off without a Mist session.
+        assert status["disabled_reason"] == "The Mist session or organization is not configured."
+
+    def test_unavailable_redis_status_carries_a_reason(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A missing Redis service reports the unavailable state with its reason."""
+        from types import SimpleNamespace  # Local import keeps the module-level names unchanged.
+
+        from flask import Flask  # Local import keeps the module-level names unchanged.
+
+        monkeypatch.setattr(  # Replace only the Redis lookup so the hook reaches the unavailable branch.
+            "src.interfaces.portals.upgrade_portal.runtime.lock.connect_lock_store", lambda: None
+        )
+        app = Flask("wan-dashboard-redis-test")
+        app.config["WAN_DASHBOARD_LOAD_TEST_APPROVED"] = "true"  # Approved, so the approval check passes.
+        app.config["WAN_DASHBOARD_REFRESH_ENABLED"] = "true"  # Enabled, so the later checks run.
+        app.config["WAN_DASHBOARD_REFRESH_INTERVAL_SECONDS"] = "60"  # A valid refresh interval.
+        app.config["WAN_DASHBOARD_WORKER_LEASE_SECONDS"] = "30"  # A valid worker lease.
+        app.config["APISESSION"] = object()  # Any present session passes the session check.
+        app.config["ORG_ID"] = "org-1"  # A route-safe organization identifier.
+        WanDashboardWorker.on_blueprint_registered(SimpleNamespace(app=app))  # Register with Redis unavailable.
+        status = app.extensions[WanDashboardWorker.DISABLED_STATUS_KEY]
+        assert status["status"] == "unavailable"  # A Redis outage keeps its own safe state.
+        assert status["disabled_reason"] == "Redis is unavailable."
+
 
 class TestRedisWorkerStore:
     """Prove worker election, queue coalescing, and atomic publication."""
