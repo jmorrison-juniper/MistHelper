@@ -1626,6 +1626,22 @@ def profile_inputs(cloud: Cloud, *, dual: bool = False, combined: bool = False) 
     }
 
 
+@pytest.mark.parametrize("field,changed", [("pods", [1, 3]), ("router_id", "192.0.2.2"), ("downlink_ips", [])])
+def test_source_placement_change(tmp_path: Path, field: str, changed: object) -> None:
+    """Changing even an unmapped source host must invalidate the pending approval."""
+    cloud = Cloud(tmp_path)
+    cloud.members[0].update(pods=[3, 1], router_id="192.0.2.1", downlink_ips=["10.1.0.5/31"])
+    args = profile_inputs(cloud, combined=True)
+    commands = SwitchCommands(cloud.staging)
+    review = exchange(commands, "site_profiles_review", **args)
+    assert review["ok"] is True
+    cloud.members[0][field] = changed
+    result = exchange(commands, "apply", reference=review["reference"], answer="CONFIRM")
+    assert result["statuses"] == ["blocked", "skipped", "skipped"]
+    assert result["site"] == "skipped"
+    cloud.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize(
     "kind,count,eligible",
     [

@@ -399,6 +399,12 @@ Use the same site and organization reader for the allocation and creation checks
 Keep the ordered addresses in private topology records. Exclude each host or reported downlink subnet, even without a matching inventory switch.
 Do not use the address list to infer cabling or device ownership.
 
+### Source EVPN member placement
+
+Use a separate placement schema for pod lists and host offsets. Retain a fingerprint for changes outside the declared pools.
+Resolve offsets only against the translated router ID pool and underlay of the same topology.
+Keep masks and order. Never use endpoint networks or implicit defaults for this comparison.
+
 ### New site with device profiles
 
 Use `1,2,3,4,5,6,8` and a separate explicit choice. Retain the narrower offers.

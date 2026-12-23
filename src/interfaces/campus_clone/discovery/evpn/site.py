@@ -15,6 +15,7 @@ from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsSchema
 from .factory import EvpnOptionsProjector, OrganizationTopologyReads, SiteTopologyReads
 from .schemas.checks.mac import MacRules
 from .schemas.records.dependencies import MemberLinks
+from .schemas.records.placement import MemberPools
 from .schemas.records.topology import EvpnTopologyDetail
 
 LOGGER = logging.getLogger(__name__)
@@ -63,10 +64,15 @@ class SwitchIndex(ConfigurationPage):
             raise ValueError("A selected lab switch belongs to an organization topology.")
         LOGGER.debug("Checked %d lab switches against %d organization topologies.", len(selected), len(details))
 
-    def dependencies(self, details: tuple[EvpnTopologyDetail, ...]) -> dict[str, list[dict[str, object]]]:
+    def dependencies(
+        self, details: tuple[EvpnTopologyDetail, ...], options: dict[str, dict[str, object]]
+    ) -> dict[str, list[dict[str, object]]]:
         """Replace private switch addresses before the plan leaves this worker."""
         LOGGER.info("Resolving reported EVPN member links.")
-        groups = {item.topology_id.lower(): MemberLinks.project(item.switches, self._identifiers) for item in details}
+        groups = {}
+        for item in details:
+            key = item.topology_id.lower()
+            groups[key] = MemberLinks.project(item.switches, self._identifiers, MemberPools.read(options[key]))
         LOGGER.debug("Resolved link evidence for %d topologies.", len(groups))
         return groups
 

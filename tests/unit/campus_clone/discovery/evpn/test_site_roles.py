@@ -93,6 +93,17 @@ def dependencies() -> dict[str, list[dict[str, object]]]:
         {"device": 1},
         {"role": "border"},
         {"pod": 256},
+        {"pods": [1, 1]},
+        {"pods": [True]},
+        {"pods": [None]},
+        {"pods": None},
+        {"pods": [0, 256]},
+        {"placement": {"fingerprint": "0" * 64, "downlinks": [[True, 31]]}},
+        {"placement": {"fingerprint": "0" * 64, "router": [9, 32]}},
+        {"placement": {"fingerprint": "0" * 64, "downlinks": ["192.0.2.1"]}},
+        {"placement": {"fingerprint": "bad", "router": "unmapped"}},
+        {"placement": {"fingerprint": "0" * 64, "router": [1, None]}},
+        {"placement": {"fingerprint": "0" * 64, "downlinks": [[0, 31]]}},
         {"evpn_id": False},
         {"peers": []},
         {"peers": [None, [True], None]},
@@ -117,6 +128,27 @@ def test_incomplete_dependencies(groups: object) -> None:
     reply = dict(evidence(), options={FABRIC: {}}, dependencies=groups)
     with pytest.raises(ValueError):
         FabricReport.parse(reply, SITE, DEVICES, planning=True)
+
+
+@pytest.mark.parametrize("position", [[5, 127], [1 << 64, None], [0, 63], [None, None]])
+def test_member_ipv6_position(position: list[int | None]) -> None:
+    """Only positions that fit the explicit underlay may enter a comparison."""
+    members = dependencies()
+    members[FABRIC][0].update(pods=[], placement={"fingerprint": "1" * 64, "downlinks": [position, "unmapped"]})
+    members[FABRIC][1].update(placement={"fingerprint": "2" * 64, "downlinks": []})
+    options = {FABRIC: {"underlay": {"subnet": "2001:db8::/64", "use_ipv6": True}}}
+    reply = dict(evidence(), options=options, dependencies=members)
+    if position != [5, 127]:
+        with pytest.raises(ValueError):
+            FabricReport.parse(reply, SITE, DEVICES, planning=True)
+        return
+    source = FabricReport.parse(reply, SITE, DEVICES, planning=True)
+    pair = FabricSettings(source, replace(source, options=()), LabPrefixes(frozenset(), frozenset(), frozenset()))
+    empty = NetworkReport((), (), "0" * 64)
+    _, lines = pair.preview(DEVICES[:1], (empty, empty), FabricPool("fd00::/62", "fd00::/64"))
+    assert "Member 1 lab router ID: unavailable. Downlink addresses: fd00:0:0:1::5/127, unmapped." in lines
+    assert "Member 2 lab router ID: unavailable. Downlink addresses: none." in lines
+    assert sum("pods none" in line for line in lines) == 1
 
 
 def test_inherited_ipv6_intersection_excludes_the_whole_allocation() -> None:

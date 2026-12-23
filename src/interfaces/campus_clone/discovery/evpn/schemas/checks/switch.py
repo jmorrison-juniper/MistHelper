@@ -5,12 +5,26 @@ from ipaddress import ip_interface
 
 from ..foundation.codes import SWITCH_ROLES
 from ..foundation.errors import EvpnDiscoveryError
-from ..foundation.limits import MAX_SWITCHES
+from ..foundation.limits import MAX_POD, MAX_SWITCHES
 from .mac import MacRules
 
 
 class SwitchFieldRules:
     """Reject malformed switch numbers, roles, and MAC address lists."""
+
+    @staticmethod
+    def pods(entry: Mapping[str, object]) -> tuple[int, ...] | None:
+        """An omitted restriction differs from an explicit empty list."""
+        if "pods" not in entry:
+            return None
+        values = entry["pods"]
+        if not isinstance(values, list) or len(values) > MAX_POD:
+            raise EvpnDiscoveryError("Invalid EVPN pod list.")
+        if any(not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= MAX_POD for value in values):
+            raise EvpnDiscoveryError("Invalid EVPN pod number.")
+        if len(set(values)) != len(values):
+            raise EvpnDiscoveryError("Repeated EVPN pod number.")
+        return tuple(values)
 
     @staticmethod
     def address(value: object, *, router: bool = False) -> str:
