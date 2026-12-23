@@ -45,10 +45,12 @@ def _write(path: Path, *addresses: str) -> Path:
     Returns:
         The path that was written.
     """
-    lines = ["# a comment line that the reader must skip", "search example.test"]
-    lines.extend(f"nameserver {address}" for address in addresses)
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return path
+    logging.info("Write the test resolver file %s.", path)  # Identify the fixture before a possible write error.
+    lines = ["# a comment line that the reader must skip", "search example.test"]  # Exercise unrelated entries.
+    lines.extend(f"nameserver {address}" for address in addresses)  # Preserve resolver preference.
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")  # Keep the fixture separate from the system file.
+    logging.debug("Wrote %d test resolvers.", len(addresses))  # Distinguish an empty list from a missing file.
+    return path  # Supply the path to the real file reader.
 
 
 def _repair(
@@ -68,7 +70,7 @@ def _repair(
     Returns:
         The repair object.
     """
-    return ContainerDnsRepair(
+    return ContainerDnsRepair(  # Exercise both files without changing the system resolver.
         probe_host=PROBE,
         container_file=_write(tmp_path / "resolv.conf", *container),
         host_file=_write(tmp_path / "resolv.conf.host", *host),
@@ -475,35 +477,29 @@ def _result_lines(stderr: str) -> list[str]:
 
 
 def _run_block(tmp_path: Path, interpreter: str, stubs: str = "") -> subprocess.CompletedProcess[str]:
-    """Run the shipped DNS block under bash, with a stub interpreter and a temporary folder.
-
-    Args:
-        tmp_path: The folder that the block uses in place of /app.
-        interpreter: The word that the block runs as the image interpreter.
-        stubs: Shell function definitions that the stub interpreter needs.
-
-    Returns:
-        The completed process, with its standard output and its standard error.
-    """
+    """Run the shipped block with a test interpreter and verify that the next command runs."""
     block = _extract_block(START_SCRIPT.read_text(encoding="utf-8"))  # Take the shipped block, so the real code runs.
     runnable = block.replace(PYTHON_LINE, f'DNS_PREFLIGHT_PYTHON="{interpreter}"')  # Point the block at the stub.
-    runnable = runnable.replace("cd /app && ", f'cd "{tmp_path.as_posix()}" && ')  # Use the temporary folder, not /app.
+    runnable = runnable.replace("cd /app && ", 'cd "$TMPDIR" && ')  # Keep shell syntax out of the test path.
     script = (  # Build the harness with the same settings as the start script.
-        "set -e\n"  # The start script runs with errexit, so the block must survive it.
-        "set -o pipefail\n"  # The start script runs with pipefail, so the block must survive it.
+        "set -eo pipefail\n"  # Match both error options of the start script.
+        'export TMPDIR="$PWD"\n'  # Give mktemp a writable folder in the path format of the selected Bash.
         "log_container_event() { printf '%s\\n' \"$1\" >&2; }\n"  # Stand in for the container log writer.
-        f"{stubs}\n"
-        f"{runnable}\n"
+        f"{stubs}\n{runnable}\n"  # Define the test interpreter before the block calls it.
+        "echo CONTINUED\n"  # An early exit with status zero must not pass the continuation check.
     )
     script_path = tmp_path / "run_block.sh"  # Write the harness into the test folder.
-    script_path.write_text(script, encoding="utf-8")  # Save the harness before bash reads it.
-    return subprocess.run(  # Return the completed process to the caller.
-        [BASH_PATH, script_path.as_posix()],  # Run the harness with the bash that the helper selected.
-        capture_output=True,
-        text=True,
-        timeout=HARNESS_TIMEOUT_SECONDS,
-        check=False,  # Keep the status, because the status is the answer.
+    logging.info("Write the DNS shell test to %s.", script_path)  # Identify the temporary script on failure.
+    script_path.write_text(script, encoding="utf-8", newline="\n")  # Bash expects LF even on Windows.
+    logging.debug("Wrote %d characters.", len(script))  # Record the size without the command text.
+    logging.info("Run the DNS block with %s.", interpreter)  # Identify the simulated failure.
+    command = [BASH_PATH, script_path.as_posix()]  # Use the shell that passed the capability check.
+    result = subprocess.run(  # Isolate the error file from other tests and bound the wait for Bash.
+        command, cwd=tmp_path, capture_output=True, text=True, timeout=HARNESS_TIMEOUT_SECONDS
     )
+    logging.debug("The shell exited with status %d.", result.returncode)  # Preserve the shell status for diagnosis.
+    assert result.stdout.splitlines() == ["CONTINUED"], result.stderr  # The command after the block must run.
+    return result  # Each case checks its own log contract.
 
 
 def _compose_fallback_problems(text: str) -> list[str]:
@@ -566,15 +562,11 @@ class TestProbeHostRule:
             ("a" * 63 + ".") * 4 + "com",  # The whole name holds at most 253 characters.
         ],
     )
-    def test_a_value_that_is_not_a_bare_host_name_is_rejected(self, value: str) -> None:
-        """Each rejected value fails the rule, so the repair never asks a resolver about it."""
-        assert ContainerDnsRepair.is_bare_host_name(value) is False  # The rule rejects this value.
-
-    @pytest.mark.parametrize("value", ["https://api.mist.com", "api.mist.com:443", "api.mist.com/x"])
     def test_a_rejected_probe_host_sends_no_query_and_changes_no_file(
-        self, value: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, value: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
         """The rule runs before any socket call, so no resolver learns the bad value."""
+        assert ContainerDnsRepair.is_bare_host_name(value) is False  # Reject every invalid sample before any lookup.
         container = _write(tmp_path / "resolv.conf", PODMAN_PROXY)  # The file that a repair would change.
         repair = ContainerDnsRepair(  # Build the repair with the rejected value.
             probe_host=value,
@@ -593,6 +585,7 @@ class TestProbeHostRule:
         report = repair.repair()  # The repair stops at the rule.
         assert report.probe_rejected is True  # The report names the rejected value.
         assert report.resolved is False  # The name still does not resolve, so no success is claimed.
+        assert value not in report.describe() + caplog.text  # Neither output channel may repeat the input.
         assert ContainerDnsRepair.read_nameservers(container) == (PODMAN_PROXY,)  # The file is unchanged.
 
 
@@ -713,7 +706,8 @@ class TestStartScriptDnsBlock:
     def test_the_block_passes_the_static_checks(self) -> None:
         """The shipped block names the image interpreter and keeps the error output."""
         block = _extract_block(START_SCRIPT.read_text(encoding="utf-8"))  # Take the block between the markers.
-        assert _static_problems(block) == []  # Every rule passes on the shipped block.
+        assert _static_problems(block) == [], "Checked 1 DNS block in start.sh."  # Name the input on failure.
+        print("Checked 1 DNS block in start.sh.")  # Report the guard scope on success.
 
     def test_a_python313_sample_fails_the_check(self) -> None:
         """The check must fail on the defect it guards, or it proves nothing."""
@@ -740,13 +734,14 @@ class TestStartScriptDnsBlockRuns:
 
     def test_the_start_script_parses_under_bash(self) -> None:
         """A syntax fault in the startup script would stop every container start."""
+        logging.info("Check the syntax of %s.", START_SCRIPT)  # Identify the file before Bash reads it.
         result = subprocess.run(  # Parse the startup script without running its commands.
             [BASH_PATH, "-n", START_SCRIPT.as_posix()],  # Parse only, so no command in the script runs.
-            capture_output=True,
-            text=True,
-            timeout=HARNESS_TIMEOUT_SECONDS,
-            check=False,  # Keep the status, because the status is the answer.
+            capture_output=True,  # Preserve the location of any syntax error.
+            text=True,  # Show the error as text in the assertion.
+            timeout=HARNESS_TIMEOUT_SECONDS,  # Stop a shell that cannot finish the check.
         )
+        logging.debug("Bash returned status %d.", result.returncode)  # Distinguish a parse error from a timeout.
         assert result.returncode == 0, result.stderr  # A zero status proves that the script parses.
 
     def test_one_result_line_and_exit_zero_when_the_stub_answers(self, tmp_path: Path) -> None:
@@ -768,6 +763,28 @@ class TestStartScriptDnsBlockRuns:
         assert len(results) == 1  # Exactly one result line for this start.
         assert "did not finish" in results[0]  # The line names the failed preflight.
         assert "Exit status 127." in results[0]  # The status names the missing program.
+        cause = result.stderr.splitlines()[-2].removeprefix("[DNS] Detail: ")  # The shell supplies the exact wording.
+        assert "/nonexistent/misthelper-python" in cause  # No generic message can replace the missing path.
+        assert results[0].endswith(f"Last error line: {cause}.")  # Preserve the last error in the result itself.
+
+    @pytest.mark.parametrize(
+        ("command", "status", "cause"),
+        [
+            ("return 0", 0, "no error text was written"),  # An empty result is not a successful preflight.
+            ("echo stale; printf 'first\\nlast\\n \\n\\n' >&2; return 7", 7, "last"),  # Ignore blank error lines.
+            ("echo timeout >&2; return 124", 124, "timeout"),  # The shell must continue after a timeout.
+        ],
+    )
+    def test_a_failed_or_silent_preflight_reports_the_cause(
+        self, tmp_path: Path, command: str, status: int, cause: str
+    ) -> None:
+        """An error or a missing result must not stop the next startup command."""
+        result = _run_block(tmp_path, "stub_python", f"stub_python() {{ {command}; }}")  # Inject only the command.
+        assert result.returncode == 0, result.stderr  # Keep the service start independent of DNS.
+        assert _result_lines(result.stderr) == [  # Exclude detail lines and reject duplicate results.
+            f"[DNS] WARNING: the name resolution preflight did not finish. Exit status {status}. "
+            f"Last error line: {cause}."
+        ]
 
     def test_each_stderr_line_becomes_one_detail_line(self, tmp_path: Path) -> None:
         """A warning from the module explains a failed repair, so each line must reach the log."""
@@ -791,7 +808,8 @@ class TestComposeFallbackDefault:
     def test_the_compose_line_uses_the_dash_operator(self) -> None:
         """The shipped compose file keeps the blank value and matches the module default."""
         text = COMPOSE_FILE.read_text(encoding="utf-8")  # Read the compose file that the stack uses.
-        assert _compose_fallback_problems(text) == []  # A missing line is a problem, so this proves it is present.
+        assert _compose_fallback_problems(text) == [], "Checked 1 compose file."  # Fail if the setting is absent.
+        print("Checked 1 compose file.")  # Report the guard scope on success.
 
     def test_a_colon_dash_sample_fails_the_check(self) -> None:
         """The check must fail on the colon form, or it proves nothing."""
@@ -808,7 +826,8 @@ class TestDocsDoNotClaimMount:
     def test_the_page_makes_no_mount_claim(self, page: Path) -> None:
         """A false claim would send an operator to fix a mount that the file never adds."""
         text = page.read_text(encoding="utf-8")  # Read the page as the operator reads it.
-        assert _mount_claim_problems(text) == []  # No sentence claims the shipped mount.
+        assert _mount_claim_problems(text) == [], f"Checked 1 page: {page.name}."  # Identify each checked page.
+        print(f"Checked 1 page: {page.name}.")  # Report the guard scope on success.
 
     def test_a_sample_claim_fails_the_check(self) -> None:
         """The check must fail on a false claim, or it proves nothing."""

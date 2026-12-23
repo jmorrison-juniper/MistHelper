@@ -122,7 +122,7 @@ class ProtectedGuard:
     """Keep the complete active compose and readiness behavior at the base."""
 
     HASHES = {  # Byte identity also protects settings outside the tested readiness matrix.
-        "compose.yml": "62de2392969f211f1aaecdc3dc726308409446d941f85b595b049942240103ed",
+        "compose.yml": "bf856d851a48182e4c62c5aa2491cf1025c8b7983059b8b9ade16e667f8d538a",  # Include the DNS note.
         "web_portal/routes/dashboard.py": "d1005a15b48f456703bbf40f0fa305588dde60fb71e7fe5db02df1dbebc6a427",
     }
 
@@ -192,7 +192,7 @@ class ContractCopies:
         "3c28b2cdd94d74782fe5bb1f2c31401f02f03505b5f03bd17446ed70a6b5e7fe",
         "3c28b2cdd94d74782fe5bb1f2c31401f02f03505b5f03bd17446ed70a6b5e7fe",
         "62a16f51d5477694a3f270a318bdbb432dc3dfed55a3a6132a1fcde60053c8d8",
-        "62de2392969f211f1aaecdc3dc726308409446d941f85b595b049942240103ed",
+        "bf856d851a48182e4c62c5aa2491cf1025c8b7983059b8b9ade16e667f8d538a",  # Match the protected Compose source.
         "d1005a15b48f456703bbf40f0fa305588dde60fb71e7fe5db02df1dbebc6a427",
     )
     FALSE_INSTRUCTION = "Set `--output-format sqlite` or `OUTPUT_FORMAT=sqlite` environment variable."

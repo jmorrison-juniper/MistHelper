@@ -94,25 +94,49 @@ Expected: the rendered line shows an empty value, for example `DNS_FALLBACK_SERV
 
 ## Q8. Worst-case time (SC-005)
 
-Run the reproduction from Q5 on a network that drops UDP port 53. Measure the time with `Measure-Command`.
+Use an isolated Compose test service. Do not change the DNS settings of a shared network.
+The shipped service has no host resolver file. Q5 alone does not exercise all three candidates.
 
-```powershell
-(Measure-Command { .\scripts\compose.ps1 run --rm --no-deps --name misthelper-tmp-issue5488-timing misthelper /bin/sh -c 'cd /app && /usr/local/bin/python3 -m src.foundation.runtime.bootstrap.dns_preflight' }).TotalSeconds
+1. Select the image from Q4. Disable the health check and use temporary storage for `/app/data`.
+2. Set `network_mode: none`. Confirm that the container has only the loopback interface.
+3. In the container only, assign `192.0.2.1` through `192.0.2.4` as loopback aliases. This step requires `NET_ADMIN` in the isolated network namespace.
+4. Bind a UDP listener to port 53 on each alias. Count the requests without sending replies.
+5. Set the following inputs inside the test container. Keep the system resolver timeout and retry defaults.
+
+| Input | Test value |
+| - | - |
+| `MIST_HOST` | `preflight.example.test` |
+| `/etc/resolv.conf` | `nameserver 192.0.2.1` |
+| `DNS_FALLBACK_SERVERS` | `192.0.2.2,192.0.2.3` |
+| `/etc/resolv.conf.host` | `nameserver 192.0.2.4` |
+
+Run the Q5 module command after the listeners start. Measure from the Compose invocation through its exit.
+For a second measurement, run `/start.sh` through `# DNS_PREFLIGHT_END` and put `echo CONTINUED` after that marker.
+Do not start application services in the test container.
+
+Expected: the system queries `192.0.2.1` twice. The preflight then queries each of the three candidates once, in order.
+An immediate network error or an absent host entry does not test the full wait.
+Both commands must exit with status 0 and leave the resolver file unchanged. Each must produce this result once:
+
+```text
+[DNS] WARNING: no resolver answered. Tried: 192.0.2.2, 192.0.2.3, 192.0.2.4.
 ```
 
-Expected: at most 30 seconds, which includes the container start. Record the number. If the number is above 30, follow research R9 and record the decision. If the compose provider rejects `--name`, remove the flag, as Q4 describes.
+Check for `CONTINUED` and compare the DNS log lines with standard error.
+Record both elapsed times, including the container start. If either exceeds 30 seconds, follow [research R9](research.md).
+The [verification record](https://github.com/jmorrison-juniper/MistHelper/issues/5488#issuecomment-7997681755) gives the measured times and the separate successful repair check.
 
 ## Q9. Cleanup of the ephemeral containers
 
-Commands:
+Use `--rm` for each test. Filter the lists by the exact project prefix for this run.
+The example uses the Q8 project name. Other tests can share the issue number.
 
 ```powershell
-podman rm -f misthelper-tmp-issue5488-image misthelper-tmp-issue5488-repro misthelper-tmp-issue5488-timing
-podman ps -a --filter "name=misthelper-tmp-issue5488" --format "{{.Names}} {{.Status}}"
-podman volume ls --filter "name=misthelper-tmp-issue5488" --format "{{.Name}}"
-podman network ls --filter "name=misthelper-tmp-issue5488" --format "{{.Name}}"
+podman ps -a --filter "name=misthelper-tmp-issue5488-dns5501" --format "{{.Names}} {{.Status}}"
+podman volume ls --filter "name=misthelper-tmp-issue5488-dns5501" --format "{{.Name}}"
+podman network ls --filter "name=misthelper-tmp-issue5488-dns5501" --format "{{.Name}}"
+podman pod ps --filter "name=misthelper-tmp-issue5488-dns5501" --format "{{.Name}}"
 ```
 
-Expected: the three list commands print nothing. The `podman rm` command may report that a name does not exist. That message is acceptable when compose already removed the container.
-
-Do not remove the operator's own `misthelper` service with this check.
+Expected: all four lists are empty. Check the Q4 and Q5 container names separately if they use a different prefix.
+If a test resource remains, confirm ownership before you remove it by exact name.

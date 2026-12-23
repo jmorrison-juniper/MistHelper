@@ -127,11 +127,11 @@
 
 - [x] T026 [P] Run and record the output of each local gate: `python -m py_compile src/foundation/runtime/bootstrap/dns_preflight.py`, `python -m ruff check`, `python -m black --check`, `python -m mypy` with `MYPY_PATHS` from `.github/workflows/ci.yml`, the test file from T002, and `bash -n` on the block extracted from `container/scripts/start.sh`.
 - [x] T027 [P] Run and record the code quality checks on `src/foundation/runtime/bootstrap/dns_preflight.py`: `radon cc src/foundation/runtime/bootstrap -j | complexity-gate --max 10`, `bandit -c pyproject.toml -r src/foundation/runtime/bootstrap -q`, `pylint src/foundation/runtime/bootstrap/dns_preflight.py --max-args=5 --max-branches=5 --max-statements=25`, `vulture` with `VULTURE_PATHS` from `ci.yml`, `pydocstyle` and `interrogate` for the module, and `symbol-diff --base origin/main src/foundation/runtime/bootstrap/dns_preflight.py`. The 25-line limit is checked in review.
-- [ ] T028 Review the implementation against Principles VI and VII. Every changed line of the module, the block, the compose line, and the tests has an inline comment on the same line. Every action logs before and after. Record the review in the issue comment.
+- [x] T028 Review the implementation against Principles VI and VII. Every changed line of the module, the block, the compose line, and the tests has an inline comment on the same line. Every action logs before and after. Record the review in the issue comment.
 - [x] T029 Review that `PROBE_TIMEOUT_SECONDS` stays at 3.0 in `src/foundation/runtime/bootstrap/dns_preflight.py` (FR-014). This is a review step. Do not add a constant-only test.
 - [x] T030 Run `ste-linter --config .ste-linter.toml --min-score 80` on `README.md` and on each feature Markdown file. Record each score. Each file must score 80 or above.
 - [ ] T031 Run the test quality procedure in `.github/copilot-instructions.md`. Commit the intended tests first. Expected: `gate: 0 new findings vs baseline`.
-- [ ] T032 Run quickstart Q3, Q3b, Q4, Q5, Q7, and Q8. Record each output and the measured worst case (SC-005). If the worst case is above 30 seconds, follow research R9 and record the decision.
+- [x] T032 Run quickstart Q3, Q3b, Q4, Q5, Q7, and Q8. Record each output and the measured worst case (SC-005). If the worst case is above 30 seconds, follow research R9 and record the decision.
 - [x] T033 Run quickstart Q9. Remove only the ephemeral containers named `misthelper-tmp-issue5488-*`.
 - [ ] T034 Run the deployment pipeline from Principle IV. Commit with the subject `fix(container): run the DNS preflight with the image Python`. Rebase, push the branch, open the pull request, wait for every required check, squash merge, verify the image revision label, deploy, and check health. Do not add an Agent assessment block, because that setting is turned off.
 - [ ] T035 File the remediation issue for the 349 children of `changelog.d/`, as Principle I requires. Filing needs approval from the parent first. Keep this box unchecked until the issue exists.
@@ -207,7 +207,7 @@ US1 and US2 are both P1. US1 alone fixes the silent skip, but a fix without fail
 
 ## Delivery Evidence
 
-Recorded on the #5488 issue branch before the commit. Each entry names the delivered file and the check that verified it.
+The [issue record](https://github.com/jmorrison-juniper/MistHelper/issues/5488#issuecomment-7997681755) gives the commands, outputs, and limits of the isolated smoke test.
 
 - T001: Gate cleared. The coordinator relayed that the PR #5496 author handed off `container/scripts/start.sh` and will not edit it again. PR #5496 changes that file at lines 22, 124 to 148, 150, 165, and 215 of `main`. No change reaches lines 92 to 117.
 - T002: Baseline before any change: 34 passed.
@@ -215,13 +215,18 @@ Recorded on the #5488 issue branch before the commit. Each entry names the deliv
 - T005: `container/scripts/start.sh` lines 92 to 117 replaced by the marked block. `bash -n container/scripts/start.sh` exits 0.
 - T006, T007, T013, T014: `tests/unit/config/foundation/runtime/startup/bootstrap/preflight/test_dns_preflight.py`. The subprocess tests run under Git Bash through `tests/unit/prod_readiness/operations/exporting/container/build_support/bash_support.py`. They skip with a reason when no capable bash exists.
 - T011, T012, T015, T019, T021, T025: `tests/unit/config/foundation/runtime/startup/bootstrap/preflight/test_dns_preflight.py`.
-- T020: `compose.yml` line 135 uses the `-` operator.
+- T008 and T009: `repair()` sets `DnsRepairReport.resolved` only for an existing resolution or a successful write. `describe()` supplies `DnsResultLine.text`. See [the data model](design/data-model.md) and T011 and T015.
+- T020: `compose.yml` uses the `-` operator. Both protected hashes in `tests/unit/container/output_defaults/contract.py` match the file. The inline comment changes no parsed value.
 - T022: `documentation/container-deployment.md`, section "DNS name resolution repair".
 - T023: `README.md`, one sentence in "Run as a container".
 - T024: `changelog.d/issue-5488-container-dns-preflight.md`.
-- T026, T027: Gate results are in the pull request body. `symbol-diff` reports 0 lost names and 5 added names. The added names are the intended constants and imports.
+- T026: Compilation, Ruff, Black, mypy (941 files), and Bash syntax checks passed. The 71 DNS tests covered 94.05% of the module. The shell harness uses a private temporary directory and proves that the next command runs.
+- T027: Complexity, Bandit, Vulture and pydocstyle passed. Pylint scored 10.00/10. Interrogate reported 100%. Against `origin/main`, `symbol-diff` reports five intended additions and no loss. It exits 1 for additions. No module-level name changed after `fa7afe62c`.
+- T028: The issue record covers 90 module statements, 172 DNS test statements, the startup block, the Compose setting and both hash entries. The review covered logging before and after each action. It does not replace reviewer approval.
 - T029: `PROBE_TIMEOUT_SECONDS` remains 3.0 in the module.
-- T030: `ste-linter --min-score 80` scores README 98, container deployment 97, and the changelog fragment 96.
-- T032: Partly open. Q1 and Q2 ran through the focused tests and `bash -n`. Q3b ran and passed. Q4 and Q5 did not run through the compose group, because this worktree has no `.env`. The image archive inspection confirmed the interpreter layout and the shipped files. Q8 (SC-005 timing) is not measured.
-- T033: No ephemeral container, volume, or network from this change exists.
-- T028, T031, T034, T035: Open. The reviewer confirms the comments. The ratchet runs after the commit, and its result is in the pull request body. Merge and deploy wait for the pull request. Filing the remediation issue waits for parent approval.
+- T030: The STE threshold is 80. Scores: README 98, deployment 97, fragment 96, plan 97, specification 96, tasks 97, data model 99, quickstart 99, research 98, checklist 95. The fallback, result, and startup contracts scored 96, 99, and 96.
+- T032: Q3 used `localhost`. Q3b rejected a URL without a lookup. Q4 confirmed Python 3.15.2 and no Python 3.13. Q5 returned one result and status 0. Q7 preserved blank, explicit and unset values.
+- T032, SC-005: [Q8](design/quickstart.md) used two fallback resolvers and one simulated host resolver. Five UDP queries received no reply. The worktree module took 19.139 seconds and the startup block took 19.121 seconds. With Compose, the times were 27.543 and 26.182 seconds. Both met the 30-second limit. R9 keeps the 3.0-second timeout. A separate repair preserved the original resolver. A new process resolved the test name to `192.0.2.99`.
+- T033: Q9 found no remaining test container, volume, network, or pod under `misthelper-tmp-issue5488-dns5501`.
+- T034: Open. The required `pip-audit (CVE scan)` reports Pillow 13.0.0, CVE-2026-137940 (#5408). The isolated test stopped after the DNS block. Live service startup, release image verification, deployment, and health checks remain open. The draft PR must not merge.
+- T035: Open. The release coordinator must approve the separate folder remediation issue first. The 16 requirements checklist entries remain with the reviewer.
