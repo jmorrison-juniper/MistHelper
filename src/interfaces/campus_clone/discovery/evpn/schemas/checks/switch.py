@@ -13,6 +13,22 @@ class SwitchFieldRules:
     """Reject malformed switch numbers, roles, and MAC address lists."""
 
     @staticmethod
+    def pod_names(body: Mapping[str, object]) -> tuple[tuple[str, str], ...] | None:
+        """Keep missing labels distinct from an explicitly empty map and reject ambiguous pod keys."""
+        if "pod_names" not in body:
+            return None
+        names = body["pod_names"]
+        if not isinstance(names, dict):
+            raise EvpnDiscoveryError("Invalid EVPN pod labels.")
+        keys = {str(number) for number in range(1, MAX_POD + 1)}
+        if not names.keys() <= keys:
+            raise EvpnDiscoveryError("Invalid EVPN pod key.")
+        for label in names.values():
+            if not isinstance(label, str) or not label.strip() or not label.isprintable() or len(label) > 128:
+                raise EvpnDiscoveryError("Invalid EVPN pod name.")
+        return tuple(sorted(names.items()))
+
+    @staticmethod
     def pods(entry: Mapping[str, object]) -> tuple[int, ...] | None:
         """An omitted restriction differs from an explicit empty list."""
         if "pods" not in entry:

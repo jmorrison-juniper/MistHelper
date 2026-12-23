@@ -20,6 +20,7 @@ from src.interfaces.campus_clone.planning.composition.templates import TemplateF
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows
 from src.mist.access.auth.operator.worker.campus.staging.commands import Decision, SwitchCommand
+from src.mist.access.auth.operator.worker.campus.staging.inventory.generation.report import BuildReport
 from src.mist.access.auth.operator.worker.campus.staging.inventory.profile_schema import ProfileDevices, ProfileReview
 from src.mist.access.auth.operator.worker.campus.staging.schema import (
     Allocation,
@@ -382,6 +383,53 @@ class SwitchDisplay:
         if answer != "CONFIRM":
             return {"op": "campus_switch", "name": "cancel", "args": {"reference": reference}}
         return {"op": "campus_switch", "name": "apply", "args": {"reference": reference, "answer": answer}}
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class BuildDisplay:
+    """Present generation as a separate operation, never as a switch activation."""
+
+    reference: str
+    report: tuple[str, ...]
+
+    def lines(self) -> tuple[str, ...]:
+        """Provide the exact same verified rows to the browser and terminal."""
+        return self.report
+
+    @classmethod
+    def parse(cls, report: BuildReport, reply: object) -> BuildDisplay:
+        """Bind both interfaces to one build approval and the verified device map."""
+        try:
+            envelope = CampusRows.bounded(SwitchCommand.fields(reply, {"ok", "reference", "build"}))
+            reference = Decision.parse("cancel", {"reference": envelope["reference"]}).reference
+            if envelope["ok"] is not True or not reference.startswith("build-"):
+                raise ValueError("Invalid generation reference.")
+            return cls(reference, report.lines(envelope["build"]))
+        except (ValueError, TypeError, RecursionError):
+            LOGGER.error("Cannot verify the EVPN generation review.")
+            raise PreviewError(
+                "Check MSP administrator access, lab reservations, switch pairs, and the address pools. "
+                "Use one complete routed topology without tenant or in-band options and a lab site without EVPN."
+            ) from None
+
+    @staticmethod
+    def progress(operation: str) -> str:
+        """Describe the scope of the pending request in both interfaces."""
+        if operation == "cancel":
+            return "Canceling the EVPN build without a submission."
+        return "Checking the switch pairs and lab again. Requesting one build, then checking the lab for changes."
+
+    def terminal(self, *, dry_run: bool = False) -> dict[str, object]:
+        """Do not read a confirmation during a dry run."""
+        for line in self.lines():
+            print(line.encode("ascii", "backslashreplace").decode("ascii"))
+        if dry_run:
+            print("Dry run. No EVPN generation request will be sent.")
+            return SwitchDisplay.decision(self.reference, "")
+        prompt = "Type CONFIRM to generate EVPN infrastructure without storage: "
+        return SwitchDisplay.decision(
+            self.reference, InputUtils.safe_input(prompt, context="campus", exact_terminal=True)
+        )
 
 
 @dataclass(frozen=True, slots=True, repr=False)

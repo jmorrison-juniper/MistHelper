@@ -1,5 +1,6 @@
 """Exercise real worker commands against a fixed set of synthetic SDK responses."""
 
+import json
 from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import UUID
@@ -97,6 +98,43 @@ class CampusTransport:
         ]
         self.members[0].update(pod=2, evpn_id=7, downlinks=["0200000000cc"], esilaglinks=[])
         self.members[1].update(uplinks=["0200000000ab"])
+
+    def build_switches(self) -> None:
+        """Supply complete infrastructure without a virtual switch or an assigned lab topology."""
+        self.mapped_switches()
+        self.fabric["pod_names"] = {"1": "Building A", "2": "Distribution"}
+        self.members[0].update(pods=[3, 1], router_id="10.2.0.9", downlink_ips=["10.1.0.5/31"])
+        self.options.pop("vs_instances")
+        self.options.update(routed_at="edge", overlay={"as": 64530}, auto_router_id_subnet="10.2.0.0/24")
+        self.session.mist_post.side_effect = self.generate
+
+    def generate(self, uri: str, body: dict[str, object]) -> SimpleNamespace:
+        """Return generated data without changing either simulated site."""
+        assert uri == f"/api/v1/sites/{EAST}/evpn_topologies" and body["overwrite"] is False
+        assert set(body) == {"name", "switches", "evpn_options", "pod_names", "overwrite"}
+        assert body["pod_names"] == {"1": "Building A", "2": "Distribution"}
+        assert self.session._MAX_429_RETRIES == self.session._session.max_redirects == 0
+        assert body["switches"] == [
+            {
+                "mac": "020000000012",
+                "role": "border",
+                "pod": 2,
+                "pods": [3, 1],
+                "downlinks": ["020000000011"],
+                "esilaglinks": [],
+            },
+            {"mac": "020000000011", "role": "access", "uplinks": ["020000000012"]},
+        ]
+        assert body["evpn_options"] == {
+            "underlay": {"subnet": "172.20.1.0/24", "as_base": 64512},
+            "overlay": {"as": 64530},
+            "routed_at": "edge",
+            "auto_router_id_subnet": "172.20.2.0/24",
+        }
+        data = json.loads(json.dumps(body))
+        data["switches"][0].update(router_id="172.20.2.9", downlink_ips=["172.20.1.5/31"])
+        data["switches"][1].update(router_id="172.20.2.10")
+        return SimpleNamespace(status_code=200, proxy_error=False, data=data, next=None)
 
     def dual_routers(self) -> None:
         """Use identical names for different policies to detect cross-router substitution."""

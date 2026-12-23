@@ -12,9 +12,11 @@ from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.mist.access.auth.operator.worker.campus.schema import CampusRows, TemplateRefusal
 from src.mist.access.auth.operator.worker.campus.staging import READ_ERRORS, STORE_ERRORS, SwitchStaging
 from src.mist.access.auth.operator.worker.campus.staging.history import ReservedTemplate
+from src.mist.access.auth.operator.worker.campus.staging.inventory.generation.build import BuildReview
 from src.mist.access.auth.operator.worker.campus.staging.inventory.profile_schema import ProfileReview
 from src.mist.access.auth.operator.worker.campus.staging.schema import (
     Allocation,
+    BuildRequest,
     PairedReview,
     ProfileRequest,
     SiteProfileRequest,
@@ -41,7 +43,7 @@ class Decision:
         reference = args.get("reference")
         if set(args) != fields or not isinstance(reference, str):
             raise ValueError("Invalid decision fields.")
-        prefix = r"(?:pair-|site-|profiles-|switches-[1-5]-|(?:combined|campus)-[3-7]-)?"
+        prefix = r"(?:build-|pair-|site-|profiles-|switches-[1-5]-|(?:combined|campus)-[3-7]-)?"
         if not re.fullmatch(prefix + r"[0-9a-f]{64}", reference):
             raise ValueError("Invalid switch review reference.")
         if name == "cancel":
@@ -80,6 +82,21 @@ class SwitchCommand:
         return value
 
     @classmethod
+    def _build(cls, args: dict[str, Any]) -> BuildRequest:
+        """Never accept a persistence flag, raw address, or caller-supplied topology settings."""
+        cls.fields(args, {"msp", "source", "destination", "name", "pool", "protected", "members", "targets"})
+        return BuildRequest(
+            args["msp"],
+            SiteScope(**cls.fields(args["source"], {"org_id", "site_id"})),
+            SiteScope(**cls.fields(args["destination"], {"org_id", "site_id"})),
+            args["name"],
+            Allocation("auto", args["pool"], args["protected"]),
+            SwitchIds.required(args["members"]),
+            SwitchIds.required(args["targets"]),
+            family="build",
+        )
+
+    @classmethod
     def parse(cls, message: object) -> SwitchScope | Decision | PairRequest:
         """Permit only the named template operations."""
         command = cls.fields(message, {"op", "name", "args"})
@@ -88,6 +105,13 @@ class SwitchCommand:
             raise ValueError("Invalid switch command.")
         if name in ("apply", "cancel"):
             return Decision.parse(name, args)
+        if name == "build_review":
+            return cls._build(args)
+        return cls._resource(name, args)
+
+    @classmethod
+    def _resource(cls, name: str, args: dict[str, Any]) -> SwitchScope | PairRequest:
+        """Keep the common resource and saved result fields separate from build inputs."""
         profiles = {"profile_review": ProfileRequest, "site_profiles_review": SiteProfileRequest}
         if name not in ("review", "pair_review", "site_review", *profiles, "result"):
             raise ValueError("Unknown switch command.")
@@ -124,19 +148,25 @@ class PendingReview:
     def __init__(self, staging: SwitchStaging) -> None:
         """Bind the reference and the pending review to the same login lifetime."""
         self._staging = staging
-        self._pending: tuple[str, SwitchReview | PairedReview | ProfileReview] | None = None
+        self._pending: tuple[str, SwitchReview | PairedReview | ProfileReview | BuildReview] | None = None
 
     def discard(self) -> None:
         """Invalidate both copies when the caller abandons a review."""
         self._pending = None
         self._staging.discard()
 
-    def prepare(self, command: SwitchRequest | PairRequest | ProfileRequest) -> dict[str, object]:
+    def prepare(self, command: SwitchRequest | PairRequest | ProfileRequest | BuildRequest) -> dict[str, object]:
         """Publish a reference only when the entire translated review fits in one reply."""
         self._pending = None
         review: SwitchReview | PairedReview | ProfileReview
         fields: dict[str, object]
         reference = secrets.token_hex(32)
+        if isinstance(command, BuildRequest):
+            build = self._staging.prepare_build(command)
+            reference = "build-" + reference
+            reply = CampusRows.bounded({"ok": True, "reference": reference, "build": build.public()})
+            self._pending = reference, build
+            return reply
         if isinstance(command, ProfileRequest):
             review = self._staging.prepare_profiles(command)
             reference = command.reference_prefix + reference
@@ -163,6 +193,8 @@ class PendingReview:
             self._staging.discard()
             LOGGER.info("Canceled the pending template review.")
             return {"ok": True, "status": "canceled"}
+        if isinstance(pending[1], BuildReview):
+            return self._staging.apply_build(pending[1], command.answer).public()
         if isinstance(pending[1], ProfileReview):
             return self._profiles(pending[1], command.answer)
         if isinstance(pending[1], PairedReview):
@@ -217,7 +249,7 @@ class SwitchCommands:
         """Only a new review can return a specific reason for refusal."""
         if isinstance(command, Decision):
             return self._review.decide(command)
-        if isinstance(command, (SwitchRequest, PairRequest, ProfileRequest)):
+        if isinstance(command, (SwitchRequest, PairRequest, ProfileRequest, BuildRequest)):
             try:
                 return self._review.prepare(command)
             except ReservedTemplate:

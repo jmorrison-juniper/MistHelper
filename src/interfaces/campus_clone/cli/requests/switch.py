@@ -10,7 +10,13 @@ from typing import Protocol, runtime_checkable
 from src.interfaces.campus_clone.cli.requests.component_selection import ComponentSelectionCli
 from src.interfaces.campus_clone.cli.requests.device_selection import DeviceMap
 from src.interfaces.campus_clone.cli.requests.directory import Choices, DirectoryPage
-from src.interfaces.campus_clone.cli.requests.review import ProfileDisplay, ProfilePlan, SelectedPlan, SwitchDisplay
+from src.interfaces.campus_clone.cli.requests.review import (
+    BuildDisplay,
+    ProfileDisplay,
+    ProfilePlan,
+    SelectedPlan,
+    SwitchDisplay,
+)
 from src.interfaces.campus_clone.cli.validation import ChoiceValidator
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.fabric import (
     DeviceRouting,
@@ -35,14 +41,16 @@ from src.interfaces.campus_clone.discovery.site.devices.schema.routers import Ro
 from src.interfaces.campus_clone.domain.device_selection import Device
 from src.interfaces.campus_clone.domain.plan.source import RouterEvidence, SourceEvidence
 from src.interfaces.campus_clone.domain.selection import SiteScope
-from src.interfaces.campus_clone.planning.addressing.placement.preview import PreviewError
+from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, PreviewError
 from src.interfaces.campus_clone.planning.composition import AssignedTemplate
 from src.interfaces.campus_clone.planning.composition.networks import NetworkReport
 from src.interfaces.campus_clone.planning.composition.services import ServiceMatches
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows, TemplateRefusal
 from src.mist.access.auth.operator.worker.campus.staging.commands import Decision, SwitchCommand
+from src.mist.access.auth.operator.worker.campus.staging.inventory.generation import BuildResult
+from src.mist.access.auth.operator.worker.campus.staging.inventory.generation.report import BuildReport
 from src.mist.access.auth.operator.worker.campus.staging.inventory.profile_schema import ProfileDevices
-from src.mist.access.auth.operator.worker.campus.staging.schema import SwitchRequest, SwitchScope
+from src.mist.access.auth.operator.worker.campus.staging.schema import BuildRequest, SwitchRequest, SwitchScope
 
 LOGGER = logging.getLogger(__name__)
 
@@ -82,6 +90,43 @@ class SwitchOutcome:
         "unknown": UNKNOWN,
         "canceled": "Canceled the review. No template was submitted.",
     }
+
+    @classmethod
+    def build(cls, operation: str, reply: object) -> SwitchOutcome:
+        """Never present a generated comparison as a stored or active topology."""
+        messages = {
+            "generated": "Mist generated matching EVPN infrastructure. The lab checks found no change. "
+            "This does not verify connectivity.",
+            "different": "Mist generated different EVPN settings or member addresses. "
+            "Check the roles, links, pods, and address pools. The lab checks found no change.",
+            "blocked": cls.MESSAGES["blocked"],
+            "failed": cls.MESSAGES["failed"],
+            "unknown": cls.UNKNOWN + " The worker reserves this lab site across logins.",
+        }
+        if operation == "cancel":
+            cls.validate("cancel", reply)
+            return cls("Canceled the EVPN build. No generation request was sent.", True)
+        status, detail = cls._build_status(operation, reply)
+        if operation == "result" and status is None:
+            return cls("No saved build for this name and site pair.", True)
+        if not isinstance(status, str) or status not in messages:
+            raise PreviewError(cls.UNKNOWN)
+        return cls(messages[status] + detail, status == "generated")
+
+    @classmethod
+    def _build_status(cls, operation: str, reply: object) -> tuple[object, str]:
+        """Accept only fixed comparison categories on a fresh generation response."""
+        if not isinstance(reply, dict) or reply.get("ok") is not True:
+            raise PreviewError(cls.UNKNOWN)
+        status = reply.get("status")
+        if operation == "apply" and status == "different":
+            reason = reply.get("difference")
+            if set(reply) != {"ok", "status", "difference"} or reason not in BuildResult.CATEGORIES:
+                raise PreviewError(cls.UNKNOWN)
+            return status, f" First difference: {reason}."
+        if set(reply) != {"ok", "status"}:
+            raise PreviewError(cls.UNKNOWN)
+        return status, ""
 
     @classmethod
     def validate(cls, operation: str, reply: object) -> str | None:
@@ -362,6 +407,27 @@ class SwitchFlow:
             *links,
             "Check device use, ports, cabling, and management connectivity separately.",
         )
+
+    def build_review(self, survey: DeviceSurvey, pairs: str, name: str, pool: FabricPool) -> BuildDisplay:
+        """Resolve the displayed switch numbers before the worker checks their private hardware identities."""
+        mapping = DeviceMap.parse(survey, pairs)
+        switches = mapping.switches
+        if len(switches) != len(mapping.pairs) or not 2 <= len(switches) <= 100:
+            raise PreviewError("Map two to 100 switches only.")
+        args = {
+            **asdict(survey.scope),
+            "name": name,
+            "pool": pool.pool,
+            "protected": pool.protected,
+            "members": list(switches),
+            "targets": list(switches.values()),
+        }
+        message: dict[str, object] = {"op": "campus_switch", "name": "build_review", "args": args}
+        request = SwitchCommand.parse(message)
+        if not isinstance(request, BuildRequest) or self.inventory(survey.scope) != survey:
+            raise PreviewError("The device inventory changed. Select both sites again.")
+        report = BuildReport(request, tuple(str(source.model) for source, _ in mapping.pairs))
+        return BuildDisplay.parse(report, self._send(message))
 
     def _lab_targets(self, survey: DeviceSurvey, switches: tuple[str, ...]) -> FabricReport:
         """Require an explicit organization check in addition to site role evidence."""
@@ -795,6 +861,8 @@ class SwitchFlow:
         if new_site:
             operation = "site_review"
         reply = self._send({"op": "campus_switch", "name": operation, "args": asdict(scope)})
+        if scope.family == "build":
+            return SwitchOutcome.build("result", reply).text
         if not isinstance(scope, SwitchRequest):
             return SavedTemplate.describe(scope, reply)
         reason = TemplateRefusal.code(reply)
@@ -838,6 +906,8 @@ class SwitchFlow:
         if not isinstance(command, Decision):
             raise PreviewError("A template decision is required.")
         reply = self._send(message)
+        if command.reference.startswith("build-"):
+            return SwitchOutcome.build(str(message["name"]), reply)
         if command.reference.startswith(("profiles-", "switches-", "combined-", "campus-")):
             return self._profile_outcome(command, reply)
         if command.answer is not None and command.reference.startswith("site-"):

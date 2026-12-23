@@ -170,6 +170,10 @@ Use one topology for the selected switches and resolve its virtual switch refere
 For T120, include the exact network names of verified static interfaces on selected switches and both selected routers.
 Follow each routing reference once. Use the same inputs for the worker and the comparison. Never insert a virtual switch.
 For T121, share the routing reference reader between network selection and final validation.
+For T122 and T123, keep the private infrastructure build separate from template and device profile creation.
+Use an explicit mapping of all switches in one site topology to matching lab models.
+Require an empty lab site topology list. Check organization membership and names. Repeat both inventories and all protections before and after the request.
+Reserve the lab site before submission. Compare generated roles, links, pods, settings, and address pools. Do not store the topology.
 Read the BGP sessions and policies of each router separately before combining the network names.
 Pass only the reachable networks and explicit EVPN options to the existing allocation and translation code.
 When the operator also requests a template family, verify the direct assignment against a single derived record.

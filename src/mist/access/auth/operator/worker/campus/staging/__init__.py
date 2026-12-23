@@ -19,6 +19,8 @@ from src.mist.access.auth.operator.worker.campus.grants import OperatorGrants
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, TemplateRefusal
 from src.mist.access.auth.operator.worker.campus.staging.history import ReservedTemplate, SwitchHistory
 from src.mist.access.auth.operator.worker.campus.staging.inventory import Inventory
+from src.mist.access.auth.operator.worker.campus.staging.inventory.generation import BuildResult
+from src.mist.access.auth.operator.worker.campus.staging.inventory.generation.build import BuildInventory, BuildReview
 from src.mist.access.auth.operator.worker.campus.staging.inventory.profile_schema import ProfileReview
 from src.mist.access.auth.operator.worker.campus.staging.inventory.profiles import (
     ProfileInventory,
@@ -26,6 +28,7 @@ from src.mist.access.auth.operator.worker.campus.staging.inventory.profiles impo
 )
 from src.mist.access.auth.operator.worker.campus.staging.inventory.site import SiteDirectory, SiteRun
 from src.mist.access.auth.operator.worker.campus.staging.schema import (
+    BuildRequest,
     PairedReview,
     ProfileRequest,
     SiteProfileRequest,
@@ -51,7 +54,7 @@ class SwitchStaging:
         """Never accept a replacement session or a caller-supplied write body."""
         self._inventory = Inventory(session, OperatorGrants(session, operator))
         self._lock = Lock()
-        self._pending: Snapshot | ProfileRun | None = None
+        self._pending: Snapshot | ProfileRun | BuildReview | None = None
         self._gateway: Snapshot | None = None
         self._site: SiteRun | None = None
         self._deadline = 0.0
@@ -68,6 +71,8 @@ class SwitchStaging:
         """Recheck both scopes and the administrator grant before reporting a previous result."""
         with self._lock, SettingsRequestGuard(self._inventory.session):
             self._authorize_result(request)
+            if request.family == "build":
+                return self._history.builds.check(request, lookup=True)
             return self._history.result(request)
 
     def _authorize_result(self, request: SwitchScope) -> None:
@@ -92,6 +97,51 @@ class SwitchStaging:
             self._authorize_result(request)
             LOGGER.debug("Completed the lab template comparison: %s.", observation)
             return observation
+
+    def prepare_build(self, request: BuildRequest) -> BuildReview:
+        """Start the original deadline before the first observation and replace any previous approval."""
+        with self._lock, SettingsRequestGuard(self._inventory.session):
+            self._pending = self._gateway = self._site = None
+            self._deadline = monotonic() + 300
+            self._authorize_result(request)
+            self._history.builds.check(request)
+            review = BuildInventory(self._inventory, request).collect()
+            if monotonic() >= self._deadline:
+                raise ValueError("The generation review expired.")
+            self._pending = review
+            return review
+
+    def apply_build(self, review: BuildReview, answer: str) -> BuildResult:
+        """Consume the original review before any check that can reject it."""
+        with self._lock, SettingsRequestGuard(self._inventory.session, write=True):
+            pending = self._pending
+            self._pending = self._gateway = self._site = None
+            if pending is not review or answer != "CONFIRM" or monotonic() >= self._deadline:
+                return BuildResult("blocked")
+            evidence = BuildInventory(self._inventory, review.request)
+            try:
+                transport = self._transport()
+                if evidence.collect() != review or monotonic() >= self._deadline:
+                    return BuildResult("blocked")
+                attempt = self._history.builds.reserve(review.request)
+            except READ_ERRORS + STORE_ERRORS as error:
+                LOGGER.error("The generation preflight failed with %s.", type(error).__name__)
+                return BuildResult("blocked")
+            return self._generate(review, evidence, transport, attempt)
+
+    def _generate(self, review: BuildReview, evidence: BuildInventory, transport: Session, attempt: str) -> BuildResult:
+        """Never release an uncertain reservation after a changed lab or an interrupted response."""
+        try:
+            if monotonic() >= self._deadline:
+                return BuildResult(self._history.builds.finish(attempt, "blocked"))
+            result = review.submit(self._inventory, transport)
+            if evidence.collect() != review:
+                raise ValueError("The generation evidence changed.")
+            self._history.builds.finish(attempt, result.status)
+            return result
+        except READ_ERRORS + STORE_ERRORS as error:
+            LOGGER.error("The EVPN generation outcome is uncertain after %s.", type(error).__name__)
+            return BuildResult("unknown")
 
     def prepare(self, request: SwitchRequest) -> SwitchReview:
         """Invalidate the previous review even when the replacement request fails."""

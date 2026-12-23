@@ -41,6 +41,20 @@ Check each proposed lab switch role and the lab IDs for its uplinks, downlinks, 
 This report has no approval button. It does not prove that ports are free or that links operate.
 See [device pairing rules and limits](../cli-reference.md#map-devices-and-evpn-links).
 
+## Generate EVPN infrastructure without storage
+
+Use an MSP administrator login. Select a lab site without a site topology.
+Leave the device, type, and component checkboxes empty.
+Enter a lab pool and protected prefixes for each address family.
+Map 2 to 100 switches from one complete topology. Enter a new `lab-` name.
+Select **Review EVPN generation**. Check both sites, the switches, the translated pools, and the links.
+To request a comparison, type `CONFIRM` and select **Generate without storage**.
+This action requests `overwrite=false`. It does not activate EVPN or verify connectivity.
+
+Warning: If the result is unknown, do not repeat the request. Inspect the lab for unexpected changes.
+Select the same scope and enter the same name. Select **Check EVPN build result**.
+See [the generation limits and results](../cli-reference.md#generate-evpn-infrastructure-without-storage).
+
 ## Read the comparison
 
 For a device comparison without a topology, select at least one component and omit the pool.

@@ -12,7 +12,13 @@ from src.foundation.support.utils.input_utils import InputUtils
 from src.interfaces.campus_clone.cli.requests.component_selection import ComponentSelectionCli
 from src.interfaces.campus_clone.cli.requests.device_selection import DeviceSelectionCli
 from src.interfaces.campus_clone.cli.requests.directory import Choices, PreviewDirectory
-from src.interfaces.campus_clone.cli.requests.review import ProfileDisplay, ProfilePlan, SelectedPlan, SwitchDisplay
+from src.interfaces.campus_clone.cli.requests.review import (
+    BuildDisplay,
+    ProfileDisplay,
+    ProfilePlan,
+    SelectedPlan,
+    SwitchDisplay,
+)
 from src.interfaces.campus_clone.cli.requests.switch import SwitchFlow
 from src.interfaces.campus_clone.cli.validation import ChoiceValidator, SelectionValidationError
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import (
@@ -125,12 +131,15 @@ class CampusConsole:
         print("Enter result for a switch result or gateway-result for a gateway result.")
         print("Enter devices to compare source and lab device counts by type and model without changes.")
         print("Enter map to pair source and lab devices and translate reported EVPN links without changes.")
+        print("Enter build to review EVPN generation without storage. Enter build-result to check a prior request.")
         sources = cls.ask(
-            "Source prefixes (1-32), sites, devices, map, switch, gateway, pair, new-site, or result command: "
+            "Source prefixes (1-32), sites, devices, map, build, switch, gateway, pair, new-site, or result command: "
         )
         if sources in (
             "devices",
             "map",
+            "build",
+            "build-result",
             "switch",
             "gateway",
             "pair",
@@ -219,8 +228,8 @@ class InventoryConsole:
         return DeviceChoices(request, components.components, pool)
 
     @staticmethod
-    def device_map(flow: SwitchFlow, scope: CampusScope) -> str:
-        """Display the same numbered inventory as the portal without a creation prompt."""
+    def device_map(flow: SwitchFlow, scope: CampusScope, *, build: bool = False) -> str | BuildDisplay:
+        """Keep ordinary mapping read-only. Only an explicit build can request a decision."""
         survey = flow.inventory(scope)
         if not survey.lab:
             raise PreviewError("The lab has no devices to map.")
@@ -229,6 +238,12 @@ class InventoryConsole:
             print("\n".join(DeviceSelectionCli.numbered(devices)))
         print("Use matching models. Include all switches in one topology if you select switches.")
         pairs = CampusConsole.ask("Enter source:lab pairs separated by commas, such as 1:2,2:1: ")
+        if build:
+            name = CampusConsole.ask("EVPN build name (starts with lab-): ")
+            pool = CampusConsole.ask("Lab pool (one prefix per IP family): ")
+            protected = CampusConsole.ask("Protected prefixes, including all lab management and transit routes: ")
+            print("Checking the mapped switches, both sites, EVPN infrastructure, and lab protections.")
+            return flow.build_review(survey, pairs, name, FabricPool(pool, protected))
         print("Checking both inventories and any selected EVPN links. No device will change.")
         return "\n".join(flow.device_map(survey, pairs))
 
@@ -314,11 +329,11 @@ class SwitchConsole:
     def _direct(flow: SwitchFlow, sites: CampusScope, operation: str) -> SwitchDisplay | str:
         """Keep a direct template review or result lookup independent of a device comparison."""
         family = "gateway" if operation in ("gateway", "gateway-result") else "switch"
-        if operation in ("site-result", "profile-result"):
+        if operation in ("site-result", "profile-result", "build-result"):
             family = operation.removesuffix("-result")
         label = "switch and gateway" if operation == "pair" else family
         resource = {"new-site": "new site and both templates", "site-result": "site", "profile-result": "profile"}.get(
-            operation, f"{label} template"
+            operation, "EVPN build" if operation == "build-result" else f"{label} template"
         )
         name = CampusConsole.ask(f"Lab {resource} name (starts with lab-): ")
         scope = SwitchScope(sites.msp, sites.source, sites.destination, name, family=family)
@@ -341,11 +356,11 @@ class SwitchConsole:
         """Use the same exact decision prompt for all paths to an administrator review."""
         flow = SwitchFlow(directory.service, directory.token)
         sites = SwitchConsole.select(flow, directory)
-        result: SwitchDisplay | ProfileDisplay | str | None
+        result: SwitchDisplay | ProfileDisplay | BuildDisplay | str | None
         if operation == "devices":
             result = InventoryConsole().compare(flow, sites)
-        elif operation == "map":
-            result = InventoryConsole.device_map(flow, sites)
+        elif operation in ("map", "build"):
+            result = InventoryConsole.device_map(flow, sites, build=operation == "build")
         else:
             result = SwitchConsole._direct(flow, sites, operation)
         if result is None:

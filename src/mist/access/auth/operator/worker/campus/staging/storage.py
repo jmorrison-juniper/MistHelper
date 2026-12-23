@@ -39,6 +39,14 @@ class ResultStorage:
         """Release only a definite rejection or an expiry before submission."""
         connection.execute("PRAGMA synchronous = FULL")
         connection.execute(
+            "CREATE TABLE IF NOT EXISTS evpn_builds (attempt TEXT PRIMARY KEY NOT NULL, "
+            "site TEXT NOT NULL, owner TEXT NOT NULL, status TEXT NOT NULL "
+            "CHECK(status IN ('unknown','generated','different','failed','blocked')), changed TEXT NOT NULL)"
+        )
+        connection.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS pending_build ON evpn_builds(site) WHERE status = 'unknown'"
+        )
+        connection.execute(
             "CREATE TABLE IF NOT EXISTS attempts ("
             "attempt TEXT PRIMARY KEY NOT NULL, resource TEXT NOT NULL, owner TEXT NOT NULL, "
             "status TEXT NOT NULL CHECK(status IN ('unknown','created','failed','blocked')), changed TEXT NOT NULL)"

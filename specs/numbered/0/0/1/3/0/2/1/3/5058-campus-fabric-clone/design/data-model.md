@@ -168,6 +168,8 @@ The separate network dependency preview starts with the supplied EVPN virtual-sw
 The selected device workflow adds an immutable list of explicit interface network names and secondary router prefixes.
 Multiple devices can reference the same network. Each named network still requires an organization record.
 Include the names in `bgp_config` network lists and `matching.network` lists from both gateway policy dictionaries.
+The build record binds source order, mapped lab members, translated infrastructure, and private inventory evidence.
+The build journal retains the hashed lab site and operator scope, the status, and the UTC time. Only an uncertain result reserves the site.
 It follows the supplied `routed_for_networks` references, reports missing names, and preserves cyclic links.
 It accepts at most 10,000 root references, network records, and network links in each category.
 It rejects unsupported fields, invalid names, and duplicate records or links.

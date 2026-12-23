@@ -7,7 +7,13 @@ from dataclasses import asdict, dataclass
 from flask import current_app, request
 
 from src.interfaces.campus_clone.cli.requests.component_selection import ComponentSelectionCli
-from src.interfaces.campus_clone.cli.requests.review import ProfileDisplay, ProfilePlan, SelectedPlan, SwitchDisplay
+from src.interfaces.campus_clone.cli.requests.review import (
+    BuildDisplay,
+    ProfileDisplay,
+    ProfilePlan,
+    SelectedPlan,
+    SwitchDisplay,
+)
 from src.interfaces.campus_clone.cli.requests.switch import SwitchFlow
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import (
     CampusScope,
@@ -46,7 +52,7 @@ class InventoryForm:
     """Reject mixed actions and stale lists before resolving IDs and types."""
 
     REVIEWS = ("selected_review", "selected_site_review", "profile_review", "site_profiles_review")
-    STEPS = ("devices", "compare", "map", *REVIEWS)
+    STEPS = ("devices", "compare", "map", "build_review", *REVIEWS)
 
     @staticmethod
     def validate(step: str) -> None:
@@ -64,7 +70,7 @@ class InventoryForm:
             fixed.update(("inventory_proof", "selection_proof", "name", "fabric_pool", "fabric_protected"))
         else:
             fixed.update(InventoryForm._comparison_fields(step))
-            if step == "map":
+            if step in ("map", "build_review"):
                 groups.clear()
         if request.files or set(form) - groups != fixed or any(len(form.getlist(key)) != 1 for key in fixed):
             raise ValueError("Invalid inventory form.")
@@ -74,11 +80,14 @@ class InventoryForm:
         """Allow the unused form controls only when they contain no input for another action."""
         form = request.form
         address = {"fabric_pool", "fabric_protected"}
+        if step == "build_review":
+            return {"inventory_proof", "pairs", "build_name", *address}
+        empty = {"build_name"} if form.get("build_name") == "" else set()
         if step == "map":
             if any(form.get(key) for key in address):
                 raise ValueError("Do not mix a device map with address inputs.")
-            return {"inventory_proof", "pairs", *address}
-        fields = {"inventory_proof"}
+            return {"inventory_proof", "pairs", *address, *empty}
+        fields = {"inventory_proof", *empty}
         if form.get("pairs") == "":
             fields.add("pairs")
         if address.intersection(form):
@@ -98,7 +107,7 @@ class InventoryForm:
         return hmac.digest(key, data, "sha256").hex()
 
     @classmethod
-    def submit(cls, flow: SwitchFlow, step: str) -> InventoryPage | SwitchDisplay | ProfileDisplay:
+    def submit(cls, flow: SwitchFlow, step: str) -> InventoryPage | SwitchDisplay | ProfileDisplay | BuildDisplay:
         """Repeat both reads on submission and compare the proof before resolving any type."""
         form = request.form
         source = SiteScope(form["source_org"], form["source_site"])
@@ -112,6 +121,9 @@ class InventoryForm:
             raise PreviewError("The sites or device inventories changed. Select both sites again.")
         if step == "map":
             return InventoryPage(survey, proof, flow.device_map(survey, form["pairs"]))
+        if step == "build_review":
+            pool = FabricPool(form["fabric_pool"], form["fabric_protected"])
+            return flow.build_review(survey, form["pairs"], form["build_name"], pool)
         choices = cls._choices(source)
         try:
             report, plan = flow.compare(survey, choices)

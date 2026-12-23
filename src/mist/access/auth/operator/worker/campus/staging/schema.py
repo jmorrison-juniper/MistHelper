@@ -39,8 +39,8 @@ class SwitchScope(CampusScope):
     def __post_init__(self) -> None:
         """Require two different organizations and sites before building any SDK path."""
         CampusScope.__post_init__(self)  # A slotted dataclass replaces its class during decoration.
-        if self.family not in ("switch", "gateway", "site", "profile"):
-            raise ValueError("Select a switch, gateway, site, or profile result.")
+        if self.family not in ("switch", "gateway", "site", "profile", "build"):
+            raise ValueError("Select a switch, gateway, site, profile, or build result.")
         if not isinstance(self.name, str) or not re.fullmatch(r"lab-[A-Za-z0-9][A-Za-z0-9_-]{0,58}", self.name):
             raise ValueError("Use a new lab- template name.")
 
@@ -50,6 +50,30 @@ class SwitchScope(CampusScope):
         if self.family not in ("switch", "gateway"):
             raise ValueError("This resource is not a template collection.")
         return "network_templates" if self.family == "switch" else "gateway_templates"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class BuildRequest(SwitchScope):
+    """Accept only paired device IDs and manual protections, never an EVPN body or a persistence flag."""
+
+    allocation: Allocation
+    members: tuple[str, ...]
+    targets: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        """Keep the two identity sets disjoint and require one target per source switch."""
+        SwitchScope.__post_init__(self)
+        if (
+            not isinstance(self.allocation, Allocation)
+            or not isinstance(self.members, tuple)
+            or not isinstance(self.targets, tuple)
+        ):
+            raise ValueError("Use immutable switch pairs and a validated allocation.")
+        if self.family != "build" or self.allocation.sources != "auto" or self.allocation.evidence is not None:
+            raise ValueError("Use automatic infrastructure discovery for an EVPN build.")
+        if not 2 <= len(self.members) == len(self.targets) <= 100:
+            raise ValueError("Map two to 100 switches for generation.")
+        SwitchIds.required([*self.members, *self.targets])
 
 
 @dataclass(frozen=True, slots=True, repr=False)

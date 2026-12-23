@@ -130,6 +130,8 @@ An operator follows detailed progress in the CLI or web portal and receives a re
 - **FR-044**: Translate verified static switch interfaces from EVPN member settings and address-keyed overrides. Reject conflicting device evidence. Protect corresponding lab networks in both scopes.
 - **FR-045**: Resolve network references from selected static switch and gateway interfaces even without virtual switch instances. Preserve the original EVPN options.
 - **FR-046**: Resolve network names from BGP sessions and routing policy matches on both selected gateways. Preserve the separate routing settings of each gateway.
+- **FR-047**: Offer separate, confirmed EVPN infrastructure generation for a complete switch map. Never request persistence. Report differences separately from uncertain results.
+- **FR-048**: Verify membership, models, both scopes, administrator access, and lab protections before and after generation. Reserve uncertain results across logins.
 
 ### Mist Cloud Transport Requirements *(include if feature uses Mist Cloud)*
 

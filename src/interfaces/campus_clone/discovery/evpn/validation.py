@@ -157,7 +157,10 @@ class TopologyDetailValidator:
             name=FieldRules.optional_text("topology name", body.get("name")),  # Keep a name when given
             site_id=site,
             switches=switches,
-            overrides=SwitchOverride.read(body, tuple(member.mac for member in switches)),
+            settings=EvpnTopologyDetail.Settings(
+                SwitchOverride.read(body, tuple(member.mac for member in switches)),
+                SwitchFieldRules.pod_names(body),
+            ),
             options=(
                 self._project_options(body["evpn_options"])
                 if "evpn_options" in body

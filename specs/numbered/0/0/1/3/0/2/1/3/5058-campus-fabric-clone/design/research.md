@@ -343,6 +343,9 @@ The VMM `evpn_options` builder uses no `vs_instances` for its routed interface e
 The member and router interfaces can therefore establish network references independently of a virtual switch.
 Gateway BGP `networks` and routing policy `matching.network` identify additional networks without an interface address.
 The final routing validator requires each name. The allocator must visit these names before translation.
+The installed SDK accepts `createSiteEvpnTopology(mist_session, site_id, body)`.
+The Mist operation describes `overwrite` as the control for automatic application. The VMM measurements support a separate generation request.
+This evidence does not guarantee identical behavior on each cloud. Verify the lab again after the request.
 
 The Mist SDK sends `for_site` only for a nonempty value. Pass the string `false`, not a Boolean.
 The OpenAPI list operation distinguishes `any`, `true`, and `false`. An organization topology must not name a site.

@@ -66,6 +66,36 @@ The report shows proposed lab roles, pods, EVPN IDs, and ordered lab peer IDs.
 `unavailable` means Mist omitted a link list. `none` means Mist returned an empty list.
 The map does not create a topology or assign devices. Check port use, cabling, and management connectivity separately.
 
+### Generate EVPN infrastructure without storage
+
+The `build` command requests a Mist comparison. It does not deploy a topology.
+Use an MSP administrator login. Select an isolated lab site without a site topology.
+The worker also checks organization topologies for the same name or switches.
+
+1. Enter `build` instead of `map` in menu 310 or the standalone CLI.
+2. Select the MSP, source organization, lab organization, and both sites.
+3. Map all switches of one source site topology. Supply 2 to 100 pairs with matching models.
+4. Enter a new name that starts with `lab-`.
+5. Enter one lab pool and at least one protected prefix per address family. Include management and transit routes.
+6. Check both sites, switch pairs, roles, pod names, ordered links, and address translations.
+7. To request one comparison, type `CONFIRM`. Any other answer cancels the review.
+
+The source needs an explicit routing tier, underlay subnet and base AS, overlay AS, and router ID pool.
+The build rejects virtual switch instances and enabled in-band management or provisioning.
+The request excludes ports, member overrides, tenant networks, application policies, and device assignments.
+Mist generates member addresses. The worker compares these addresses with reported source offsets, not with physical cabling.
+
+The worker repeats the checks before and after one lab request with `overwrite=false`.
+The `--dry-run` option discards the review without this request. The `map` command still uses reads only.
+`generated` means the infrastructure comparison matched. `different` means Mist returned different settings or member addresses.
+The immediate report identifies the first difference in routing settings, pod names, membership, or addresses.
+The saved result contains only the status.
+Neither result proves connectivity. `failed` indicates a definite rejection. `blocked` indicates a failed check before submission.
+
+Warning: Another client can change the lab after a check. If the result is unknown, do not repeat the request.
+Enter `build-result` with the same login, MSP, sites, and name. Inspect the lab before further work.
+An unknown result reserves the lab site across logins, even for a different name.
+
 ### Compare devices
 
 1. At the first prefix prompt, enter `devices`.
