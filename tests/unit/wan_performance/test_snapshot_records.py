@@ -153,6 +153,7 @@ def test_rate_samples_reject_conflicting_duplicate_values():
         SnapshotRates.samples(insight, "org-one", collected_at)  # Build before storage.
 
     assert timestamp in str(error.value)  # Identify the collision time without exposing device identity.
+    assert error.value.family == "port"  # The rate insight in this test belongs to one WAN port.
 
 
 def test_rate_samples_accept_identical_duplicate_values():

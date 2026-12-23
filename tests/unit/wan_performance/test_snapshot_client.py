@@ -7,7 +7,8 @@ import pytest
 
 from src.interfaces.wan_performance.collection.request_admission import StatsPageCollector
 from src.interfaces.wan_performance.collection.snapshot_client import SnapshotClient
-from src.interfaces.wan_performance.domain.identity import GatewayIdentity, SiteIdentity
+from src.interfaces.wan_performance.collection.snapshot_records import SnapshotRecords
+from src.interfaces.wan_performance.domain.identity import GatewayIdentity, PeerPathIdentity, SiteIdentity
 
 
 @pytest.fixture(autouse=True)
@@ -166,6 +167,41 @@ def test_admission_failure_makes_zero_calls():
         with pytest.raises(ConnectionError, match="lease unavailable"):
             SnapshotClient(MagicMock(), admission).collect("org-one")
     call.assert_not_called()
+
+
+def test_vpn_peer_rows_for_one_observation_yield_one_peer_sample():
+    """Publish one peer sample when the search returns complementary rows for one observation."""
+    tunnel_row = {
+        "org_id": "org-one",
+        "site_id": "site-one",
+        "mac": "aabbccddeeff",
+        "port_id": "ge-0/0/1",
+        "peer_site_id": "site-two",
+        "peer_port_id": "ge-0/0/2",
+        "peer_mac": "11:22:33:44:55:66",
+        "type": "ipsec",
+        "last_seen": 1704112440,
+        "is_active": True,
+        "up": True,
+        "uptime": 1527128046,
+    }
+    quality_row = {**tunnel_row, "latency": 33.3, "mos": 4.2, "mtu": 1500}
+    quality_row.pop("is_active")
+    quality_row.pop("uptime")
+    peers = SimpleNamespace(status_code=200, data={"results": [tunnel_row, quality_row], "total": 2})
+    ports = SimpleNamespace(status_code=200, data={"results": [], "total": 0})
+    with (
+        patch("src.interfaces.wan_performance.collection.snapshot_client.searchOrgSwOrGwPorts", return_value=ports),
+        patch("src.interfaces.wan_performance.collection.snapshot_client.searchOrgPeerPathStats", return_value=peers),
+    ):
+        result = SnapshotClient(MagicMock(), MagicMock()).collect("org-one")
+
+    samples = SnapshotRecords.build_samples(result)  # Build the raw samples from the merged snapshot.
+    peer_samples = [sample for sample in samples if isinstance(sample.identity, PeerPathIdentity)]
+    assert len(result["peers"]) == 1
+    assert len(peer_samples) == 1
+    assert peer_samples[0].metrics["latency"].value == 33.3
+    assert peer_samples[0].metrics["loss"].value is None
 
 
 def test_malformed_result_is_not_empty_success():

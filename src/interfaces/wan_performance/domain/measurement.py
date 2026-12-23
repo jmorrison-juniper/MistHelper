@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from types import MappingProxyType
-from typing import Literal
+from typing import Literal, Self
 
 from src.interfaces.wan_performance.domain.identity import CircuitIdentity, GatewayIdentity, PeerPathIdentity
 from src.interfaces.wan_performance.domain.metric_validation import (
@@ -170,6 +170,20 @@ class SampleMeasurement:
 
     class ConflictError(ValueError):
         """Report two different source values for one sample key without exposing identity or metric values."""
+
+        def __init__(self, message: str, family: str = "") -> None:
+            """Keep the sample family so the operator sees the kind of conflict and no source value."""
+            super().__init__(message)  # Keep the message that the logs and tests already read.
+            self.family = family  # Keep only the family label, never an identifier or a value.
+
+        @classmethod
+        def for_identity(cls, message: str, identity: MeasurementIdentity) -> Self:
+            """Name the sample family from the identity type without naming any source identifier."""
+            if isinstance(identity, PeerPathIdentity):  # Peer paths are VPN peer samples.
+                return cls(message, "VPN peer")
+            if isinstance(identity, CircuitIdentity):  # Circuit identities are WAN port samples.
+                return cls(message, "port")
+            return cls(message, "gateway")  # Gateway identities are gateway samples.
 
     identity: MeasurementIdentity
     sampled_at_utc: datetime

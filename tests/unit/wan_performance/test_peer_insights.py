@@ -6,8 +6,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from src.interfaces.wan_performance.collection.peer_insights import PeerQualityStats
+from src.interfaces.wan_performance.collection.peer_insights import PeerObservationMerger, PeerQualityStats
 from src.interfaces.wan_performance.domain.identity import PeerPathIdentity
+from src.interfaces.wan_performance.domain.measurement import SampleMeasurement
 
 SOURCE_ROW = {
     "org_id": "org-one",
@@ -196,3 +197,70 @@ def test_collect_stops_before_api_call_when_admission_fails() -> None:
         with pytest.raises(ConnectionError, match="admission denied"):
             PeerQualityStats(MagicMock(), admission).collect(TARGET)
     search.assert_not_called()
+
+
+TUNNEL_ROW = {
+    "org_id": "org-one",
+    "site_id": "site-one",
+    "mac": "aabbccddeeff",
+    "port_id": "ge-0/0/1",
+    "peer_site_id": "site-two",
+    "peer_port_id": "ge-0/0/2",
+    "peer_mac": "11:22:33:44:55:66",
+    "type": "ipsec",
+    "last_seen": 1704112440,
+    "is_active": True,
+    "up": True,
+    "uptime": 1527128046,
+}
+QUALITY_ROW = {
+    "org_id": "org-one",
+    "site_id": "site-one",
+    "mac": "aabbccddeeff",
+    "port_id": "ge-0/0/1",
+    "peer_site_id": "site-two",
+    "peer_port_id": "ge-0/0/2",
+    "peer_mac": "11:22:33:44:55:66",
+    "type": "ipsec",
+    "last_seen": 1704112440,
+    "latency": 33.3,
+    "mos": 4.2,
+    "mtu": 1500,
+}
+
+
+def test_merger_combines_complementary_rows_of_one_observation() -> None:
+    """Combine the tunnel fields and quality fields that one observation returns in separate rows."""
+    merged = PeerObservationMerger.merge("org-one", [deepcopy(TUNNEL_ROW), deepcopy(QUALITY_ROW)])
+    assert len(merged) == 1
+    assert merged[0]["latency"] == 33.3  # Keep the quality field from the second row.
+    assert merged[0]["uptime"] == 1527128046  # Keep the tunnel field from the first row.
+
+
+def test_merger_keeps_one_copy_of_identical_rows() -> None:
+    """Collapse identical rows of one observation to one row."""
+    assert PeerObservationMerger.merge("org-one", [deepcopy(QUALITY_ROW), deepcopy(QUALITY_ROW)]) == [QUALITY_ROW]
+
+
+def test_merger_refuses_two_values_for_one_field_and_names_only_the_family() -> None:
+    """Stop on disagreeing fields and expose the peer family without its values."""
+    changed = {**deepcopy(QUALITY_ROW), "latency": 99.9}
+    with pytest.raises(SampleMeasurement.ConflictError, match="two values for one VPN peer field") as error:
+        PeerObservationMerger.merge("org-one", [deepcopy(QUALITY_ROW), changed])
+    assert error.value.family == "VPN peer"
+    assert "99.9" not in str(error.value)
+
+
+def test_merger_keeps_rows_with_different_observation_times_separate() -> None:
+    """Leave different last-seen times as distinct observations for the existing sample checks."""
+    later = {**deepcopy(QUALITY_ROW), "last_seen": 1704112500}
+    merged = PeerObservationMerger.merge("org-one", [deepcopy(QUALITY_ROW), later])
+    assert [row["last_seen"] for row in merged] == [1704112440, 1704112500]
+
+
+def test_merger_leaves_rows_without_a_shared_observation_unchanged() -> None:
+    """Keep rows without last-seen time or a complete path exactly as the source supplied them."""
+    no_time = {key: value for key, value in QUALITY_ROW.items() if key != "last_seen"}
+    incomplete = {key: value for key, value in QUALITY_ROW.items() if key != "peer_mac"}
+    merged = PeerObservationMerger.merge("org-one", [no_time, deepcopy(no_time), incomplete])
+    assert merged == [no_time, no_time, incomplete]

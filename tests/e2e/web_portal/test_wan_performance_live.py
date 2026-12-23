@@ -2039,6 +2039,7 @@ def test_operator_sample_conflict_stops_refresh_without_publication(client, live
     text = response.get_data(as_text=True)
     assert response.status_code == 503
     assert "A sample conflict stopped the WAN refresh." in text
+    assert "The conflict is in port samples." in text  # Name the port family for the port batch.
     assert "The portal did not publish the new snapshot." in text
     assert "Do not treat the previous snapshot as current." in text
     assert "WAN refresh failed" not in text
@@ -2068,15 +2069,113 @@ def test_port_history_sample_conflict_keeps_source_text_out_of_the_message(clien
     page = client.get("/wan-performance/live/port/site-one/ge-0/0/0?gateway_id=aabbccddeeff").get_data(as_text=True)
     token = re.findall(r'name="csrf_token" value="([^"]+)"', page)[0]
     fields = {"csrf_token": token, "gateway_id": "aabbccddeeff", "site_id": "site-one", "port_name": "ge-0/0/0"}
-    conflict = SampleMeasurement.ConflictError("WAN API response gives two values for private-marker-4471 at 2024")
+    conflict = SampleMeasurement.ConflictError(
+        "WAN API response gives two values for private-marker-4471 at 2024", "port"
+    )
     with patch.object(live_service, "refresh_port", side_effect=conflict):
         response = client.post("/wan-performance/live/refresh-port", data=fields)
     text = response.get_data(as_text=True)
     assert response.status_code == 503
     assert "A sample conflict stopped the port history refresh." in text
+    assert "The conflict is in port samples." in text
     assert "The portal did not save any new port history." in text
     assert "private-marker-4471" not in text
     assert "Port history refresh failed" not in text
+
+
+def _vpn_peer_facet_rows():
+    """Return two rows for one VPN peer observation: one with tunnel fields and one with quality fields."""
+    tunnel_row = {
+        "org_id": "org-one",
+        "site_id": "site-one",
+        "mac": "aabbccddeeff",
+        "port_id": "ge-0/0/0",
+        "peer_site_id": "site-two",
+        "peer_port_id": "ge-0/0/1",
+        "peer_mac": "11:22:33:44:55:66",
+        "type": "ipsec",
+        "last_seen": 1704112440,
+        "up": True,
+        "uptime": 1527128046,
+    }
+    quality_row = {
+        "org_id": "org-one",
+        "site_id": "site-one",
+        "mac": "aabbccddeeff",
+        "port_id": "ge-0/0/0",
+        "peer_site_id": "site-two",
+        "peer_port_id": "ge-0/0/1",
+        "peer_mac": "11:22:33:44:55:66",
+        "type": "ipsec",
+        "last_seen": 1704112440,
+        "up": True,
+        "latency": 33.3,
+        "mos": 4.2,
+        "mtu": 1500,
+    }
+    return tunnel_row, quality_row
+
+
+def test_vpn_peer_complementary_rows_publish_one_snapshot(client, live_service, tmp_path):
+    """Publish one snapshot when one VPN peer observation arrives as complementary rows."""
+    import sqlite3
+    from contextlib import closing
+    from types import SimpleNamespace
+
+    from src.interfaces.wan_performance.integration.sqlite_history import SQLiteHistory
+
+    path = tmp_path / "application.db"  # Use an isolated existing database for the accepted write.
+    sqlite3.connect(path).close()  # Create the empty file that the history writer expects.
+    live_service.history = SQLiteHistory(path)  # Route the real history writer to the isolated file.
+    tunnel_row, quality_row = _vpn_peer_facet_rows()  # Build the two complementary rows of one observation.
+    peers = SimpleNamespace(status_code=200, data={"results": [tunnel_row, quality_row], "total": 2})
+    ports = SimpleNamespace(status_code=200, data={"results": [], "total": 0})
+    page = client.get("/wan-performance/live/").get_data(as_text=True)
+    token = re.findall(r'name="csrf_token" value="([^"]+)"', page)[0]
+    with (
+        patch("src.interfaces.wan_performance.collection.snapshot_client.searchOrgSwOrGwPorts", return_value=ports),
+        patch("src.interfaces.wan_performance.collection.snapshot_client.searchOrgPeerPathStats", return_value=peers),
+    ):
+        response = client.post("/wan-performance/live/refresh", data={"csrf_token": token})
+
+    assert response.status_code == 302  # Redirect after the accepted refresh.
+    live_service.store.publish.assert_called_once()  # Publish exactly one snapshot.
+    published = live_service.store.publish.call_args.args[1]  # Read the snapshot that the refresh published.
+    assert [row["latency"] for row in published["peers"]] == [33.3]  # Keep one merged observation.
+    with closing(sqlite3.connect(path)) as connection:  # Inspect the stored raw samples after the write.
+        assert connection.execute("SELECT COUNT(*) FROM wan_performance_samples").fetchone()[0] == 1
+
+
+def test_vpn_peer_disagreeing_fields_stop_refresh_with_family_message(client, live_service, tmp_path):
+    """Name the VPN peer conflict and write nothing when one field disagrees within one observation."""
+    import sqlite3
+    from contextlib import closing
+    from types import SimpleNamespace
+
+    from src.interfaces.wan_performance.integration.sqlite_history import SQLiteHistory
+
+    path = tmp_path / "application.db"  # Use an isolated existing database for the refused write.
+    sqlite3.connect(path).close()  # Create the empty file that the history writer expects.
+    live_service.history = SQLiteHistory(path)  # Route the real history writer to the isolated file.
+    _, quality_row = _vpn_peer_facet_rows()  # Keep the quality row as the first copy of the observation.
+    disagreeing = {**quality_row, "latency": 99.9}  # Change one field of the same observation.
+    peers = SimpleNamespace(status_code=200, data={"results": [quality_row, disagreeing], "total": 2})
+    ports = SimpleNamespace(status_code=200, data={"results": [], "total": 0})
+    page = client.get("/wan-performance/live/").get_data(as_text=True)
+    token = re.findall(r'name="csrf_token" value="([^"]+)"', page)[0]
+    with (
+        patch("src.interfaces.wan_performance.collection.snapshot_client.searchOrgSwOrGwPorts", return_value=ports),
+        patch("src.interfaces.wan_performance.collection.snapshot_client.searchOrgPeerPathStats", return_value=peers),
+    ):
+        response = client.post("/wan-performance/live/refresh", data={"csrf_token": token})
+
+    text = response.get_data(as_text=True)
+    assert response.status_code == 503
+    assert "The conflict is in VPN peer samples." in text  # Name the family, not the path or value.
+    assert "99.9" not in text  # Never echo the disagreeing source value.
+    live_service.store.publish.assert_not_called()
+    with closing(sqlite3.connect(path)) as connection:  # Inspect the file after the refused batch.
+        assert connection.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()[0] == 0
 
 
 @pytest.fixture

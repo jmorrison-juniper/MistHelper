@@ -13,6 +13,7 @@ from mistapi.api.v1.orgs.devices import searchOrgDeviceEvents
 from mistapi.api.v1.orgs.stats import listOrgDevicesStats, searchOrgPeerPathStats, searchOrgSwOrGwPorts
 from mistapi.api.v1.sites.insights import getSiteInsightMetricsForGateway
 
+from src.interfaces.wan_performance.collection.peer_insights import PeerObservationMerger
 from src.interfaces.wan_performance.collection.request_admission import StatsPageCollector
 from src.interfaces.wan_performance.domain.identity import CircuitIdentity, GatewayIdentity, IdentityValidator
 from src.interfaces.wan_performance.domain.measurement import MetricMeasurement
@@ -51,6 +52,7 @@ class SnapshotClient(SnapshotSession):
         pager = StatsPageCollector(self.admission.check)
         ports, ports_partial = self._ports(org_id, target, pager)
         peers, peers_partial = self._peers(org_id, target, pager)
+        peers = PeerObservationMerger.merge(org_id, peers)  # Merge one peer observation before checks.
         self._scope(ports + peers, target)
         insights = (
             GatewayInsights(self.session, self.admission).collect(org_id, target)

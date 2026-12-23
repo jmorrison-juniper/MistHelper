@@ -458,6 +458,7 @@ Snapshots older than five minutes have a stale label.
 Cache errors render an unavailable state without starting a live request.
 Refresh errors return HTTP 503 and preserve the previous cache.
 A sample conflict also returns HTTP 503 with a message that names the conflict. The overview states that the new snapshot was not published. The port refresh states that no new port history was saved. The conflicting batch is not stored.
+VPN peer rows that share a full path and `last_seen` merge before the snapshot checks. A field that two such rows give with different values still stops the refresh, and the message names the VPN peer family.
 History errors do not appear as successful empty history.
 An unavailable history connection preserves readable cached detail views but prevents a new refresh.
 

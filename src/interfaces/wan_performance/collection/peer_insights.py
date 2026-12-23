@@ -60,3 +60,43 @@ class PeerQualityStats:
         """Keep exact full path matches; a row without a complete path cannot match the target."""
         org_id = target.gateway.site.org_id  # Scope to the target organization.
         return [row for row in rows if PeerPathIdentity.try_from_stats_row(row, org_id) == target]  # Keep exact paths.
+
+
+class PeerObservationMerger:
+    """Combine VPN peer rows that describe one observation of one full path."""
+
+    @classmethod
+    def merge(cls, org_id: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Keep one row for each full path and last-seen time, and refuse fields that disagree."""
+        logger.info("Merge VPN peer rows that share a full path and last-seen time.")  # Log before the merge.
+        observations: dict[tuple[PeerPathIdentity, object], dict[str, Any]] = {}  # Index each observation once.
+        merged: list[dict[str, Any]] = []  # Keep each observation at its first position in API order.
+        for row in rows:  # Read each row once.
+            identity = PeerPathIdentity.try_from_stats_row(row, org_id)  # Read the complete path when present.
+            last_seen = row.get("last_seen")  # Read the observation time that proves one observation.
+            if identity is None or last_seen is None:  # A row without both keys cannot prove a shared observation.
+                merged.append(row)  # Leave the row unchanged for the existing checks.
+                continue  # Move to the next row.
+            key = (identity, last_seen)  # Group rows by the full path and the observation time.
+            if key not in observations:  # The first row of an observation starts its merged record.
+                observations[key] = dict(row)  # Copy the row so the source page stays unchanged.
+                merged.append(observations[key])  # Keep the observation at its first position.
+            else:  # A later row may supply fields that the first row lacks.
+                cls._combine(observations[key], row, identity)  # Refuse any field that disagrees.
+        logger.debug("Merged %d VPN peer rows into %d observations.", len(rows), len(merged))  # Log the result count.
+        return merged
+
+    @staticmethod
+    def _combine(observation: dict[str, Any], row: dict[str, Any], identity: PeerPathIdentity) -> None:
+        """Copy fields that only one row supplies and stop when two rows give different values."""
+        for name, value in row.items():  # Compare each field of the later row.
+            if value is None:  # An absent value adds no evidence about this observation.
+                continue  # Keep the value that the earlier row supplied.
+            existing = observation.get(name)  # Read the value that the earlier row supplied.
+            if existing is None:  # The earlier row lacks this field, so this row fills it.
+                observation[name] = value  # Add the field to the merged observation.
+            elif existing != value:  # Two rows disagree on one field of one observation.
+                raise SampleMeasurement.ConflictError.for_identity(  # Name only the sample family.
+                    "WAN API response gives two values for one VPN peer field at one observation time.",
+                    identity,
+                )
