@@ -603,7 +603,16 @@ The result excludes the supplied lab lists. If you omit `destination_names`, the
 Warning: Another client can use a proposed name after the check. The preview does not reserve names or write to Mist.
 
 For gateway application policies, supply `services` with `custom` subnets, `apps`, or `app_categories`.
-Each rule needs a unique name, an `allow` or `deny` action, service names, and network names in `tenants`.
+Custom services can include an ordered `specs` list, such as `[{"protocol":"tcp","port_range":"8080,8443"},{"protocol":"udp","port_range":"5000-5010"}]`.
+Use `https`, `tcp`, `udp`, `icmp`, `gre`, `any`, or a protocol number from `:1` through `:254`.
+Only TCP and UDP accept ports. Use distinct ports from 1 through 65535 or inclusive ranges without overlap.
+The comparison accepts up to 256 rules and 256 port entries per rule. It does not insert missing rules.
+Each rule needs a unique name, an `allow` or `deny` action, service names, and local network or tenant names in `tenants`.
+For a named tenant, the gateway network can supply `"tenants": {"printers": {"addresses": ["10.1.0.9", "10.1.0.64/26"]}}`.
+The worker preserves the address order and translates each host and subnet within the parent network.
+Use up to 256 matches across the template. Use distinct network and tenant names.
+Both IP families require an explicit parent subnet. The review rejects variables and matches outside that subnet.
+The worker can create a standalone gateway template with tenant maps but not with external service dependencies.
 The preview preserves rule order. It does not resolve service groups, user tenants, path preferences, or variables.
 Unsupported fields or missing references stop the preview. The preview does not change Mist.
 

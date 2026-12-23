@@ -228,6 +228,12 @@ Never treat a configured address as proof of the current management route. Requi
 For T069, use the organization service list only when a selected gateway template names service policies.
 Require a complete page and current assignment before and after the GET.
 Keep only referenced services. Use existing policy, tenant, and address rules in both interfaces.
+For T124, validate explicit gateway network tenants before the common network checks.
+Use the parent network allocation for each tenant address. Do not allocate a second subnet.
+Include the original and translated tenant maps in the existing template checks.
+Resolve local names for comparison only. A name does not prove external service or user identity.
+For T125, validate each custom service rule before the worker releases it. Keep the original strings in the translated comparison.
+Use the existing service fingerprint for the complete match list. Do not change the approval rules.
 Do not infer a new source network from a service match. Do not offer creation without verified lab services.
 
 For T070, pass only ordered service names and fingerprints of the translated definitions to a private read command.

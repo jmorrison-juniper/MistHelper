@@ -21,8 +21,8 @@ from src.mist.access.auth.operator.worker.campus.composition import CampusReads
 from src.mist.access.auth.operator.worker.campus.staging.commands import SwitchCommands
 from tests.integration.campus_clone.resources import test_switch_staging as staging
 from tests.integration.campus_clone.resources.test_dispatch import (
-    dual_profile_client,
     build_client,
+    dual_profile_client,
     mapping_client,
     private_client,
     router_client,
@@ -212,6 +212,33 @@ def test_gateway_time_server_review(
     else:
         assert reply.status_code == 422 and b"campus-switch-apply" not in reply.data
     switch_cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("drift", [False, True])
+def test_gateway_tenant_review(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, drift: bool
+) -> None:
+    """Display the translated tenant and require an unchanged source before confirmation."""
+    client, _ = operator_client
+    addresses = ["10.0.0.12", "10.0.0.64/26"]
+    switch_cloud.gateway["networks"][0]["tenants"] = {"printers": {"addresses": addresses}}
+    proofs = form_proofs(client.get(PAGE).data)
+    review = client.post(PAGE, data={**switch_fields(), **proofs, "switch": "gateway_review", "sources": "auto"})
+    assert review.status_code == 200 and b"printers" in review.data
+    assert b"172.20.1.12" in review.data and b"172.20.1.64/26" in review.data
+    assert b"10.0.0.12" not in review.data and b"10.0.0.64/26" not in review.data
+    fields = {
+        key: re.findall(rf'name="{key}" value="([^"]+)"'.encode(), review.data)[0].decode()
+        for key in ("reference", "review_proof")
+    }
+    if drift:
+        addresses.reverse()
+    reply = client.post(PAGE, data={**proofs, **fields, "switch": "apply", "answer": "CONFIRM"})
+    assert reply.status_code == 200 and (b"Created and verified" in reply.data) == (not drift)
+    assert switch_cloud.session.mist_post.call_count == int(not drift)
+    if not drift:
+        matches = switch_cloud.gateways[-1]["networks"][0]["tenants"]
+        assert matches == {"printers": {"addresses": ["172.20.1.12", "172.20.1.64/26"]}}
 
 
 @pytest.mark.parametrize("server", ["10.0.0.67", "192.0.2.67", "private.invalid"])
@@ -806,15 +833,21 @@ def test_lab_management_moves_fabric_map(
     switch_cloud.session.mist_post.assert_not_called()
 
 
-@pytest.mark.parametrize("case", ["matching", "different", "ambiguous", "missing"])
+@pytest.mark.parametrize("case", ["matching", "different", "ambiguous", "missing", "ports", "order"])
 def test_lab_service_comparison(
     operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str
 ) -> None:
     """Check a shifted custom match and never expose the actual lab configuration."""
     client, _ = operator_client
     switch_cloud.application_policy()
+    rules = [{"protocol": "tcp", "port_range": "8080,8443"}, {"protocol": "udp", "port_range": "5000-5010"}]
+    switch_cloud.services[2]["specs"] = rules
     switch_cloud.devices[staging.EAST][0]["ip_config"] = {"ip": "172.20.1.77", "netmask": "24"}
     lab = {**switch_cloud.services[2], "org_id": staging.LAB, "addresses": ["172.20.2.64/26"], "modified_time": 12}
+    if case == "ports":
+        lab["specs"] = [rules[0], {"protocol": "udp", "port_range": "5000-5050"}]
+    if case == "order":
+        lab["specs"] = rules[::-1]
     if case == "different":
         lab["description"] = "PRIVATE-LAB-MARKER"
     if case != "missing":
@@ -824,7 +857,9 @@ def test_lab_service_comparison(
     fields = selected_fields(client)
     response = client.post(PAGE, data=fields)
     assert response.status_code == 200 and b"172.20.2.64/26" in response.data
-    assert f"Lab service tools: {case}.".encode() in response.data
+    expected = "different" if case in ("ports", "order") else case
+    assert f"Lab service tools: {expected}.".encode() in response.data
+    assert response.data.index(b"8080,8443") < response.data.index(b"5000-5010") and b"5000-5050" not in response.data
     assert b"Lab service office: missing." in response.data and b"Lab service voice: missing." in response.data
     assert b"PRIVATE-LAB-MARKER" not in response.data and b"campus-selected-review" not in response.data
     switch_cloud.session.mist_post.assert_not_called()
@@ -906,6 +941,9 @@ def test_selected_gateway_services(
     """Show a complete ordered policy preview, never a partial approval."""
     client, _ = operator_client
     switch_cloud.application_policy()
+    if case == "translated":
+        switch_cloud.gateway["networks"][0]["tenants"] = {"printers": {"addresses": ["10.0.0.112"]}}
+        switch_cloud.gateway["service_policies"][0]["tenants"] = ["printers"]
     if case == "unmapped":
         switch_cloud.services[2]["addresses"] = ["192.0.2.0/24"]
     if case == "missing":
@@ -919,6 +957,7 @@ def test_selected_gateway_services(
     response = client.post(PAGE, data=fields)
     if case == "translated":
         assert response.status_code == 200 and b"172.20.1.64/26" in response.data
+        assert b"printers" in response.data and b"172.20.1.112" in response.data and b"10.0.0.112" not in response.data
         assert b"office365" in response.data and b"Media" in response.data
         assert b"Application services: 3." in response.data and b"10.0.0.64/26" not in response.data
     else:

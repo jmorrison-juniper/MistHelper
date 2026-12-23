@@ -125,6 +125,11 @@ The optional `templates` object keeps switch network maps and gateway network li
 It resolves BGP and neighbor references against each template's own `routing_policies`.
 It translates IPv4 or IPv6 custom service subnets and preserves named applications and categories.
 Each ordered gateway service rule requires an explicit action, supplied services, and local network tenants.
+The optional network `tenants` map binds each unique name to an ordered `addresses` list.
+Keep an empty map distinct from an absent map. Allow up to 256 tenant names and 256 matches per template.
+Keep each host or subnet inside the explicit parent subnet of the same family.
+Each custom service can include one to 256 `specs` entries with an explicit `protocol`.
+Only TCP and UDP accept `port_range`. Accept up to 256 disjoint decimal ports or inclusive ranges per entry.
 For an assigned gateway, `AssignedTemplate.services` holds canonical JSON records in first-reference order.
 `ServiceDependencies` checks the same list in the private worker and in the client.
 The service list contains no server IDs or timestamps. The preview does not authorize service creation.

@@ -70,7 +70,12 @@ The local OpenAPI `network_template.port_usages` references `switch_port_usages`
 The gateway template has inline `service_policies`, not organization policy IDs.
 The `listOrgServices` response uses `ServicesArray`. Each element contains a `service` definition.
 For a preview, resolve exact service names against this list. Do not expand service groups or infer group membership.
-The schema also permits user tenants. Only explicit matches to local gateway networks enter the preview.
+The schema also permits user tenants. Only explicit local gateway network names and their named tenants enter the preview.
+The Mist `network_tenants` schema maps a name to `network_tenant.addresses`.
+The `network_tenant_addresses` schema permits hosts, subnets, and variables. Reject variables because the destination can resolve them differently.
+The Mist `service_specs` schema distinguishes an absent list from explicit matches.
+The `service_spec` schema names `https`, `tcp`, `udp`, `icmp`, `gre`, `any`, and `:1` through `:254`.
+Require an explicit protocol for each rule. Keep unresolved variables outside the comparison.
 An organization service match cannot establish whether a policy selects a group or an individual service.
 A switch with no service references can use the original address map without those gateway dependencies.
 Keep the gateway in the comparison proof. Require a separate switch decision instead of removing rules from a gateway.

@@ -10,7 +10,7 @@ from itertools import pairwise
 from src.interfaces.campus_clone.domain.addressing.address_translation import AddressTranslation
 from src.interfaces.campus_clone.domain.addressing.secondary import SecondaryAddresses
 from src.interfaces.campus_clone.planning.composition.devices import DevicePairs
-from src.interfaces.campus_clone.planning.composition.names import TemplateNames
+from src.interfaces.campus_clone.planning.composition.names import GatewayTenants, TemplateNames
 from src.interfaces.campus_clone.planning.composition.networks import RoutingInstances
 from src.interfaces.campus_clone.planning.composition.services import ApplicationServices, NamedRecords, TemplateServers
 from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsSchema, VrfLoopbacks
@@ -300,7 +300,10 @@ class TemplateFields:
     def networks(cls, record: Settings, switch: bool) -> tuple[object, ...]:
         """Normalize only the switch map keys. A switch VLAN must be explicit."""
         if not switch:
-            return tuple(NamedRecords.index(record.get("networks", [])).values())
+            networks = NamedRecords.index(record.get("networks", []))
+            GatewayTenants.read(networks).project(networks, networks)
+            # The common routing validator must not treat a tenant as a network or allocate it separately.
+            return tuple({key: value for key, value in row.items() if key != "tenants"} for row in networks.values())
         rows: list[Settings] = []
         for name, fields in cls.named(record.get("networks", {})).items():
             rows.append(cls._switch_network(name, fields))
@@ -412,30 +415,38 @@ class TemplatePlanner:
         if isinstance(router, str):
             result["router_id"] = self.host(router)
         networks = [NetworkPreviewPlanner().preview(row, self.subnet, self.host).network for row in rows]
-        self._network_settings(result, networks, switch, interfaces, services)
+        if switch:
+            if "networks" in result:
+                result["networks"] = self._switch_map(networks)
+        else:
+            self._gateway_settings(result, networks, interfaces, services)
         return result
 
-    def _network_settings(
+    @staticmethod
+    def _switch_map(networks: list[Settings]) -> NamedSettings:
+        """Restore the switch map without inserting gateway network fields."""
+        return {str(row["name"]): {key: value for key, value in row.items() if key != "name"} for row in networks}
+
+    def _gateway_settings(
         self,
         result: Settings,
         networks: list[Settings],
-        switch: bool,
         interfaces: tuple[GatewayInterface, ...],
         services: set[str],
     ) -> None:
         """Resolve address and service references only against this template's translated networks."""
-        if "ip_configs" in result:
-            targets = NamedRecords.index(networks)
-            result["ip_configs"] = {item.name: item.translate(targets[item.name], self.subnet) for item in interfaces}
+        sources = NamedRecords.index(result.get("networks", []))
+        targets = NamedRecords.index(networks)
+        tenants = GatewayTenants.read(sources)
+        for name, matches in tenants.project(sources, targets).items():
+            targets[name]["tenants"] = matches
         if "service_policies" in result:
-            names = {str(row["name"]) for row in networks}
-            result["service_policies"] = ApplicationServices.policies(result["service_policies"], services, names)
+            local = set(targets).union(tenants.names())
+            result["service_policies"] = ApplicationServices.policies(result["service_policies"], services, local)
+        if "ip_configs" in result:
+            result["ip_configs"] = {item.name: item.translate(targets[item.name], self.subnet) for item in interfaces}
         if "networks" in result:
             result["networks"] = networks
-            if switch:
-                result["networks"] = {
-                    str(row["name"]): {key: value for key, value in row.items() if key != "name"} for row in networks
-                }
 
     def routing(self, record: Settings, switch: bool) -> tuple[NamedSettings, NamedSettings]:
         """Validate policy names on both the BGP sessions and their individual neighbors."""

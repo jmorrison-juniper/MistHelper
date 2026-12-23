@@ -64,6 +64,18 @@ def campus_templates(template_routing: tuple[dict[str, object], dict[str, object
     }
 
 
+def test_gateway_local_tenant_policy(campus_templates: dict[str, object]) -> None:
+    """Preserve the rule sequence when one rule names a subset of the network."""
+    gateway = campus_templates["gateway_templates"][0]
+    gateway["networks"][0]["tenants"] = {"printers": {"addresses": ["10.2.0.14", "10.2.0.128/25"]}}
+    gateway["service_policies"][0]["tenants"] = ["printers"]
+    preview = LabPreview.build("10.1.0.0/24,10.2.0.0/24", "172.20.0.0/22", "172.20.0.0/24", "")
+    result = preview.with_routing(json.dumps({"templates": campus_templates}))
+    translated = json.loads(result.routing)["templates"]["gateway_templates"][0]
+    assert translated["service_policies"] == gateway["service_policies"]
+    assert translated["networks"][0]["tenants"] == {"printers": {"addresses": ["172.20.2.14", "172.20.2.128/25"]}}
+
+
 def test_device_pairs_keep_template_scope_and_order(
     campus_templates: dict[str, object], caplog: pytest.LogCaptureFixture
 ) -> None:
