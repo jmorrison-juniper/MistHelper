@@ -23,6 +23,7 @@ from src.interfaces.campus_clone.cli.requests.switch import SavedTemplate, Switc
 from src.interfaces.campus_clone.domain.plan.source import RouterEvidence, SourceEvidence
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.addressing.placement.preview import PreviewError
+from src.interfaces.campus_clone.planning.composition.services import ServiceMatches
 from src.mist.access.auth.operator.worker.campus.composition import CampusReads
 from src.mist.access.auth.operator.worker.campus.staging import SwitchStaging
 from src.mist.access.auth.operator.worker.campus.staging.commands import SwitchCommand, SwitchCommands
@@ -31,6 +32,7 @@ from src.mist.access.auth.operator.worker.campus.staging.inventory.generation.re
 from src.mist.access.auth.operator.worker.campus.staging.schema import (
     Allocation,
     BuildRequest,
+    PolicyRequest,
     SwitchRequest,
     SwitchScope,
 )
@@ -1594,6 +1596,118 @@ def exchange(commands: SwitchCommands, operation: str, **args: object) -> dict:
     """Exercise the same JSON value boundary in both directions as the process pipe."""
     message = {"op": "campus_switch", "name": operation, "args": args}
     return json.loads(json.dumps(commands.run(json.loads(json.dumps(message)))))
+
+
+def policy_request(cloud: Cloud) -> PolicyRequest:
+    """Bind the comparison to the service order of the two source policy rules."""
+    cloud.matched_services()
+    reads = CampusReads(cloud.session, cloud.identity)
+    scope = {"msp_id": MSP, "org_id": PROD, "site_id": WEST}
+    digests = []
+    for name in ("devices", "networks", "fabric_plan"):
+        reply = reads.run({"op": "campus", "name": name, "args": scope})
+        digests.append(SourceEvidence.fingerprint(reply))
+    inputs = replace(POOL, evidence=SourceEvidence(*digests, None))
+    records = [
+        {key: value for key, value in cloud.lab_services[index].items() if key not in ("org_id", "id")}
+        for index in (2, 0, 1)
+    ]
+    digest = ServiceMatches.fingerprint({"services": records})
+    return PolicyRequest(MSP, SOURCE, TARGET, REQUEST.name, inputs, digest, (OTHER,), family="gateway")
+
+
+@pytest.mark.parametrize("gateways", [[], [OTHER, OTHER], [FLOOR], [NEW], [OTHER, FLOOR]])
+def test_policy_gateway_selection(tmp_path: Path, gateways: list[str]) -> None:
+    """The device inventory digest cannot substitute for a selected source gateway."""
+    cloud = Cloud(tmp_path)
+    args = asdict(policy_request(cloud))
+    args["gateways"] = gateways
+    reply = exchange(SwitchCommands(cloud.staging), "policy_review", **args)
+    malformed = not gateways or len(set(gateways)) != len(gateways)
+    assert reply == {"ok": False, "reason": "invalid_switch_request" if malformed else "switch_unavailable"}
+    cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ["manual", "switch", "body", "stale", "ordinary", "partial", "different", "no-rules"])
+def test_policy_review_contract(tmp_path: Path, case: str) -> None:
+    """A matching service name alone cannot authorize a gateway submission."""
+    cloud = Cloud(tmp_path)
+    args = asdict(policy_request(cloud))
+    cloud.paths.clear()
+    if case == "manual":
+        args["allocation"]["evidence"] = None
+    if case == "switch":
+        args["family"] = "switch"
+    if case == "body":
+        args["services"] = []
+    if case == "stale":
+        args["service_digest"] = "0" * 64
+    if case == "partial":
+        del cloud.derived_services[WEST][2]["specs"]
+    if case == "different":
+        cloud.lab_services[2]["specs"] = cloud.derived_services[EAST][2]["specs"] = [{"protocol": "any"}]
+    if case == "no-rules":
+        del cloud.gateway["service_policies"]
+    if case == "ordinary":
+        del args["service_digest"]
+        del args["gateways"]
+    check_policy_refusal(cloud, case, args)
+
+
+def check_policy_refusal(cloud: Cloud, case: str, args: dict[str, object]) -> None:
+    """Reject malformed input before discovery and stale evidence before approval."""
+    operation = "review" if case == "ordinary" else "policy_review"
+    reply = exchange(SwitchCommands(cloud.staging), operation, **args)
+    malformed = case in ("manual", "switch", "body")
+    assert reply == {"ok": False, "reason": "invalid_switch_request" if malformed else "switch_unavailable"}
+    assert bool(cloud.paths) is not malformed
+    cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ["missing", "reordered", "edited", "noncanonical"])
+def test_policy_client_rejects_changed_matches(tmp_path: Path, case: str) -> None:
+    """Only the original canonical service records may accompany the reviewed rule order."""
+    cloud = Cloud(tmp_path)
+    request = policy_request(cloud)
+    reply = exchange(SwitchCommands(cloud.staging), "policy_review", **asdict(request))
+    records = reply["review"]["services"]
+    if case == "missing":
+        records.clear()
+    if case == "reordered":
+        records.reverse()
+    if case == "edited":
+        records[0] = records[0].replace("8080", "8888")
+    if case == "noncanonical":
+        records[0] += " "
+    with pytest.raises(PreviewError, match="Cannot verify"):
+        SwitchDisplay.parse(request, reply)
+    cloud.session.mist_post.assert_not_called()
+
+
+def test_policy_unknown_recovery(tmp_path: Path) -> None:
+    """Retain an uncertain reservation across restarts even when the template body matches."""
+    cloud = Cloud(tmp_path)
+    request = policy_request(cloud)
+    commands = SwitchCommands(cloud.staging)
+    reply = exchange(commands, "policy_review", **asdict(request))
+
+    def create(uri: str, body: dict[str, object]) -> SimpleNamespace:
+        """Replace a service without changing its name or settings after submission."""
+        result = cloud.create(uri, body)
+        cloud.services[2]["id"] = cloud.derived_services[WEST][2]["id"] = USER
+        return result
+
+    cloud.session.mist_post.side_effect = create
+    decision = {"reference": reply["reference"], "answer": "CONFIRM"}
+    assert exchange(commands, "apply", **decision) == {"ok": True, "status": "unknown"}
+    assert exchange(commands, "apply", **decision) == {"ok": False, "reason": "invalid_switch_review"}
+    restarted = Cloud(tmp_path)
+    scope = replace(REQUEST, family="gateway")
+    assert restarted.staging.result(scope) == "unknown"
+    refused = exchange(SwitchCommands(restarted.staging), "policy_review", **asdict(policy_request(restarted)))
+    assert refused == {"ok": False, "reason": "switch_reserved"}
+    cloud.session.mist_post.assert_called_once()
+    restarted.session.mist_post.assert_not_called()
 
 
 def build_inputs(cloud: Cloud) -> dict[str, object]:

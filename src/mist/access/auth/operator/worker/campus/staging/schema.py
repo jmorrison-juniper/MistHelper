@@ -90,6 +90,32 @@ class SwitchRequest(SwitchScope):
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class PolicyRequest(SwitchRequest):
+    """Bind one unattached gateway to the translated services in the selected comparison."""
+
+    service_digest: str
+    gateways: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        """Reject manual allocations and requests for other resource types."""
+        SwitchRequest.__post_init__(self)
+        SourceEvidence.validate(self.service_digest)
+        if not isinstance(self.gateways, tuple) or not self.gateways or SwitchIds.parse(self.gateways) != self.gateways:
+            raise ValueError("Select the source gateways for the application review.")
+        evidence = self.allocation.evidence
+        if self.family != "gateway" or evidence is None or evidence.switches or evidence.router_plan is not None:
+            raise ValueError("Select a gateway and compare its application policies first.")
+
+    def check_devices(self, rows: object) -> None:
+        """Require each selected ID to remain a gateway in the fresh source inventory."""
+        if not isinstance(rows, list):
+            raise ValueError("The source inventory is unavailable.")
+        gateways = {row["id"] for row in rows if isinstance(row, dict) and row.get("type") == "gateway"}
+        if not gateways.issuperset(self.gateways):
+            raise ValueError("The selected gateways are not in the source inventory.")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class ProfileRequest(SwitchScope):
     """Bind every requested device projection to the numbered profile targets."""
 
@@ -217,6 +243,13 @@ class SwitchReview:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class PolicyReview(SwitchReview):
+    """Display translated source services separately from the only permitted POST body."""
+
+    services: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class PairedReview:
     """Require the same address map and scope at both ends of the private pipe."""
 
@@ -315,3 +348,4 @@ class Snapshot:
     assignment: LabAssignments
     lab: LabEvidence
     peer_prefixes: tuple[str, ...]
+    service_evidence: tuple[tuple[str, str], ...] = ()

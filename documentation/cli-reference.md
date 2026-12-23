@@ -252,7 +252,12 @@ The worker requires one complete source service list of up to 1000 entries and a
 The preview does not include unrelated organization policies or services.
 The comparison checks the translated settings against the lab service list. It does not display lab settings.
 For each name, the CLI reports `matching`, `missing`, `different`, or `ambiguous`.
-The CLI cannot create a gateway template that depends on these services.
+If all services match, select exactly `1,4,5,7` with a gateway for a separate template review.
+Enter a new `lab-` name. The worker checks each service ID and definition against the derived records at each site.
+Review the ordered rules and the translated source services. Type `CONFIRM` to create one unattached standalone gateway template.
+The worker checks the dependencies again before submission and after creation. It never creates or edits a service.
+If the final check fails, use `gateway-result`. A matching template alone does not verify its dependencies.
+Caution: Do not attach the template without an independent policy review. A name conflict can change traffic handling.
 The service list cannot verify group names or user tenants. See [the service comparison](wiki/Campus-Fabric-Preview.md).
 
 For a separate switch review, select a switch and a gateway with components `1,3,4,5,7`.
@@ -619,7 +624,7 @@ For a named tenant, the gateway network can supply `"tenants": {"printers": {"ad
 The worker preserves the address order and translates each host and subnet within the parent network.
 Use up to 256 matches across the template. Use distinct network and tenant names.
 Both IP families require an explicit parent subnet. The review rejects variables and matches outside that subnet.
-The worker can create a standalone gateway template with tenant maps but not with external service dependencies.
+This manual preview cannot authorize creation. Use `devices` with `1,4,5,7` for a separate review of existing service references.
 The preview preserves rule order. It does not resolve service groups, user tenants, path preferences, or variables.
 Unsupported fields or missing references stop the preview. The preview does not change Mist.
 

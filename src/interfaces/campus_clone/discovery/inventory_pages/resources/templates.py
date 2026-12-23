@@ -43,11 +43,24 @@ class LabServices:
             raise ValueError("Invalid lab service status.")
         return pair[0], row[2]
 
-    def lines(self) -> tuple[str, ...]:
+    def permits_review(self, components: tuple[str, ...]) -> bool:
+        """Do not promote an implicit comparison or a mixed selection to a policy review."""
+        required = {"fabric_topology", "networks", "gateway_templates", "application_policies"}
+        return (
+            set(components) == required
+            and bool(self.results)
+            and all(status == "matching" for _, status in self.results)
+        )
+
+    def lines(self, *, review: bool = False) -> tuple[str, ...]:
         """Distinguish configuration equality from effective policy behavior."""
         return (
             *(f"Lab service {name}: {status}." for name, status in self.results),
-            "Gateway preview only. A match does not verify service groups or user tenants.",
+            (
+                "A separate review checks derived services. No service will change."
+                if review
+                else "Gateway preview only. A match does not verify service groups or user tenants."
+            ),
         )
 
 

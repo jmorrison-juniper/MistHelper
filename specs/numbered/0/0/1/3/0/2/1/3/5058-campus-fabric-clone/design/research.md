@@ -78,6 +78,10 @@ The `service_spec` schema names `https`, `tcp`, `udp`, `icmp`, `gre`, `any`, and
 Require an explicit protocol for each rule. Keep unresolved variables outside the comparison.
 The Mist `device_gateway` and `deviceprofile_gateway` schemas both use `networks`. The switch profile uses the separate `switch_networks` schema.
 The organization network uses `network_tenants` too. No verified precedence rule permits the planner to replace a conflicting local map.
+
+`listSiteServicesDerived` returns site service records. Compare each referenced record with the complete organization list from `listOrgServices`.
+The `service_policy` schema also permits groups and user tenants. These reads cannot prove effective policy behavior.
+Limit storage to a new unattached template with local network tenants and explicit service matches. Do not link an organization policy by ID.
 An organization service match cannot establish whether a policy selects a group or an individual service.
 A switch with no service references can use the original address map without those gateway dependencies.
 Keep the gateway in the comparison proof. Require a separate switch decision instead of removing rules from a gateway.

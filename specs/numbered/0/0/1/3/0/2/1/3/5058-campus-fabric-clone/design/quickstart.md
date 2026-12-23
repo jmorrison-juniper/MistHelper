@@ -277,6 +277,10 @@ Repeat with two unrelated destination names that differ only in case. Do not exp
 9. Check each profile separately. Reverse the second gateway match list after review. Verify that neither profile reaches Mist.
 10. Supply the tenant on the organization network only. Check both translated profiles.
 11. Add a conflicting explicit device map. Verify that the profile review stops.
+12. Select `1,4,5,7` with matching translated lab services. Review the inline rules and the translated matches.
+13. Replace a derived service ID before `CONFIRM`. Verify that the worker blocks creation.
+14. Repeat with stable IDs. Verify one gateway template and no service or site change.
+15. Change a service after submission. Verify an unknown result and a reserved name after a new login.
 
 ### Check static gateway interfaces
 
