@@ -23,6 +23,7 @@ The sample key is the identity natural key and `sampled_at_utc` in ISO 8601 UTC 
 | Event | Result | Error type | Error text |
 |-------|--------|------------|------------|
 | A stored sample returns with an equal source payload | The sample is skipped. The call returns None. | None | None |
+| An Arango stored sample payload is not a string | No row is written. | ValueError | `Stored WAN sample payload must be a string.` |
 | One batch holds two equal copies of a sample | One copy is written. | None | None |
 | One batch holds two different copies of a sample | No row is written. | ValueError | `WAN sample replay conflicts with stored source data for the same natural key at 2024-01-01T12:34:00+00:00.` |
 | A stored sample returns with a changed source payload | No row is written. The hourly records of the batch stay unchanged. | ValueError | Same text as above, with the time of the changed sample. |

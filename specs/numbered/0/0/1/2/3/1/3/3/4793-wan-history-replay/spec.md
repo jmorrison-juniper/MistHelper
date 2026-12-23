@@ -100,7 +100,7 @@ An API response gives two different values for one metric and timestamp. The sam
 Replay and key rules:
 
 - **FR-001**: The SQLite writer MUST accept an unchanged repeated API sample and store one row for its key.
-- **FR-002**: The Arango writer MUST accept an unchanged repeated API sample and insert no second document for its key.
+- **FR-002**: The Arango writer MUST accept an unchanged repeated API sample and insert no second document for its key. If the stored payload is not a string, the writer MUST raise `ValueError` and abort the transaction.
 - **FR-003**: A batch MUST collapse identical samples with one key to one sample before any write.
 - **FR-005**: The sample key MUST use the identity and the source time. The source comparison MUST ignore the collection time.
 - **FR-006**: Each stored sample MUST keep its source time and its collection time in separate fields.
@@ -134,7 +134,7 @@ Not applicable. This change adds no Mist REST request and no WebSocket transport
 
 ### Measurable Outcomes
 
-- **SC-001**: Tests N1 to N4 fail before Phase 3 of `tasks.md` and pass after Phase 3. Tests N5 to N7 guard existing behavior, so they pass before and after Phase 3.
+- **SC-001**: Tests N1 to N4 fail before Phase 3 of `tasks.md` and pass after Phase 3. The equal-duplicate test and the selected-port replay test guard existing behavior, so they pass before and after Phase 3.
 - **SC-002**: The three changed test modules pass in full with no failing test.
 - **SC-003**: Each applicable local gate reports its expected result for the changed files.
 - **SC-004**: After merge, `main` holds the changed files, and issue #4793 closes.
@@ -142,10 +142,10 @@ Not applicable. This change adds no Mist REST request and no WebSocket transport
 
 ## Assumptions
 
-- The candidate branch head stays at `843be63bc837513b4442dae69da9f0db922e0ed1` until implementation starts.
+- The candidate branch of pull request #4208 remains the repair carrier. Verify its current head before any rebase or push.
 - The pinned `python-arango==8.3.7` returns a boolean from `commit_transaction`. Evidence: rows RC-28 and RC-63 in `design/research.md`.
 - The SQLite file exists before the first write. The writer does not create it.
-- The owner keeps PR #4208 as the carrier of this repair. Decision D-8 covers the publication step.
+- The owner approved PR #4208 as the carrier of this repair, conditional on local and required remote checks passing. Decision D-8 records the approval.
 - Live API data has no measured rate of changed source values. This spec does not assume one.
 
 Caution: a force push moves the candidate branch head. Confirm the head SHA again after each push.
@@ -157,4 +157,4 @@ Caution: a force push moves the candidate branch head. Confirm the head SHA agai
 - Changes to hourly summary calculations or to summary weighting.
 - Remediation of existing structure debt. `plan.md` records each debt item.
 - Issues #4794 and #4795. Each issue has its own record.
-- Publication of PR #4208 to `main`. Decision D-8 requires owner approval.
+- Publication of the wider #4200 feature. The owner approved PR #4208 with this repair after all required checks pass.

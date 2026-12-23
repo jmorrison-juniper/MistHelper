@@ -707,6 +707,19 @@ def test_sqlite_rejects_changed_api_sample_without_replacing_prior_rows(history)
     assert history.read(record.identity, start, end) == (original_hour,)
 
 
+def test_changed_sample_error_names_source_time(history):
+    """Name the immutable source time so operators can identify the conflicting sample."""
+    record = live_record()  # Reuse one deterministic identity and measured hour.
+    first = replace(live_sample(record), timestamp_source="api")  # Use the API timestamp as the stable sample key.
+    changed = replace(first, raw_fields={"loss": 1.0})  # Change source data without changing the sample key.
+    history.upsert((), (first,))  # Persist the original API observation before the conflict.
+
+    with pytest.raises(ValueError) as error:  # Require changed source data to stop the write.
+        history.upsert((), (changed,))  # Submit the same key with a changed source payload.
+
+    assert first.sampled_at_utc.isoformat() in str(error.value)  # Expose the timestamp without identity data.
+
+
 def test_half_open_query_and_identity_isolation(history):
     """Exclude another identity and the upper time boundary."""
     record = live_record()
@@ -784,17 +797,20 @@ def test_corrupt_persisted_data_is_not_a_success(history):
 
 def test_arango_upserts_use_stable_keys_and_transaction():
     """Reuse one configured database and replace the same natural key."""
-    database = MagicMock()
-    history = ArangoHistory(database)
-    record = live_record()
-    history.upsert((record, record))
-    transaction = database.begin_transaction.return_value
-    database.begin_transaction.assert_called_once_with(write=["wan_performance_hours", "wan_performance_samples"])
-    transaction.collection.assert_any_call("wan_performance_hours")
-    documents = transaction.collection.return_value.insert.call_args_list
-    assert documents[0].args[0] == documents[1].args[0]
-    assert documents[0].kwargs == {"overwrite": True, "overwrite_mode": "replace"}
-    transaction.commit_transaction.assert_called_once_with()
+    database = MagicMock()  # Mock the configured database without starting a service.
+    transaction = database.begin_transaction.return_value  # Keep one transaction for the write assertions.
+    transaction.commit_transaction.return_value = True  # Model the driver's confirmed commit result.
+    history = ArangoHistory(database)  # Bind the writer to the mocked database boundary.
+    record = live_record()  # Use a deterministic live-labeled hourly record.
+    history.upsert((record, record))  # Submit duplicate hourly keys to verify replacement behavior.
+    database.begin_transaction.assert_called_once_with(  # Require one transaction for both collections.
+        write=["wan_performance_hours", "wan_performance_samples"]
+    )
+    transaction.collection.assert_any_call("wan_performance_hours")  # Confirm the hourly collection is used.
+    documents = transaction.collection.return_value.insert.call_args_list  # Capture both replacement writes.
+    assert documents[0].args[0] == documents[1].args[0]  # Confirm the duplicate records share a stable key.
+    assert documents[0].kwargs == {"overwrite": True, "overwrite_mode": "replace"}  # Keep hourly replacement mode.
+    transaction.commit_transaction.assert_called_once_with()  # Require a confirmed transaction commit.
 
 
 def test_arango_write_failure_aborts():
@@ -819,53 +835,103 @@ def test_arango_read_failure_is_explicit():
 
 def test_arango_appends_raw_samples_to_the_same_transaction():
     """Store different poll timestamps under distinct stable sample keys."""
-    database = MagicMock()
-    transaction = database.begin_transaction.return_value
-    hours, samples = MagicMock(), MagicMock()
-    transaction.collection.side_effect = lambda name: {
+    database = MagicMock()  # Mock the configured database boundary.
+    transaction = database.begin_transaction.return_value  # Reuse one transaction for both collections.
+    transaction.commit_transaction.return_value = True  # Model the driver's confirmed commit result.
+    hours, samples = MagicMock(), MagicMock()  # Separate the hourly and raw sample collection spies.
+    transaction.collection.side_effect = lambda name: {  # Route writes to the selected collection spy.
         "wan_performance_hours": hours,
         "wan_performance_samples": samples,
-    }[name]
-    samples.get.return_value = None
-    record = live_record()
-    first, second = live_sample(record), live_sample(record, 5)
+    }[
+        name
+    ]  # Keep the test limited to the two configured collections.
+    samples.get.return_value = None  # Report no existing sample documents.
+    record = live_record()  # Use one deterministic measurement identity.
+    first, second = live_sample(record), live_sample(record, 5)  # Give each poll a distinct source time.
 
-    ArangoHistory(database).upsert((first.to_hourly(), second.to_hourly()), (first, second))
+    ArangoHistory(database).upsert((first.to_hourly(), second.to_hourly()), (first, second))  # Write both sample rows.
 
-    assert hours.insert.call_count == 2
-    assert samples.insert.call_count == 2
-    assert samples.insert.call_args_list[0].args[0]["_key"] != samples.insert.call_args_list[1].args[0]["_key"]
-    assert samples.insert.call_args_list[0].kwargs == {}
-    transaction.commit_transaction.assert_called_once_with()
+    assert hours.insert.call_count == 2  # Keep one hourly replacement per observation.
+    assert samples.insert.call_count == 2  # Append both distinct source samples.
+    sample_keys = tuple(
+        call.args[0]["_key"] for call in samples.insert.call_args_list
+    )  # Capture both stable sample keys.
+    assert sample_keys[0] != sample_keys[1]  # Keep distinct source times under distinct keys.
+    assert samples.insert.call_args_list[0].kwargs == {}  # Do not replace immutable sample documents.
+    transaction.commit_transaction.assert_called_once_with()  # Require a confirmed transaction commit.
+
+
+def test_arango_upsert_rejects_unconfirmed_commit():
+    """Reject an Arango write when the database does not confirm its commit."""
+    database = MagicMock()  # Mock the configured database without network access.
+    transaction = database.begin_transaction.return_value  # Inspect the transaction cleanup path.
+    transaction.commit_transaction.return_value = False  # Model a commit without positive confirmation.
+
+    with pytest.raises(ConnectionError, match="did not confirm its commit"):  # Require explicit commit failure.
+        ArangoHistory(database).upsert((live_record(),))  # Submit one record to reach the commit check.
+
+    transaction.abort_transaction.assert_called_once_with()  # Attempt rollback after an unconfirmed commit.
+
+
+def test_arango_rollback_failure_keeps_original_error():
+    """Keep the write error when Arango also fails to roll back the transaction."""
+    database = MagicMock()  # Mock the configured database boundary.
+    transaction = database.begin_transaction.return_value  # Inspect transaction rollback behavior.
+    transaction.collection.return_value.insert.side_effect = ConnectionError("store unavailable")  # Fail the write.
+    transaction.abort_transaction.side_effect = OSError("rollback unavailable")  # Fail cleanup after the write error.
+
+    with pytest.raises(ConnectionError, match="store unavailable"):  # Preserve the first storage failure.
+        ArangoHistory(database).upsert((live_record(),))  # Run one write that fails before commit.
+
+
+def test_arango_upsert_rejects_non_string_stored_payload():
+    """Reject stored sample data that the replay codec cannot decode."""
+    database = MagicMock()  # Mock the configured database without network access.
+    transaction = database.begin_transaction.return_value  # Inspect transaction cleanup behavior.
+    sample_collection = transaction.collection.return_value  # Reuse the raw sample collection boundary.
+    sample_collection.get.return_value = {"payload": None}  # Model invalid stored payload evidence.
+    sample = live_sample(live_record())  # Use one deterministic source sample.
+
+    with pytest.raises(ValueError, match="payload must be a string"):  # Preserve fail-closed replay validation.
+        ArangoHistory(database).upsert((), (sample,))  # Replay against the invalid stored payload.
+
+    transaction.abort_transaction.assert_called_once_with()  # Abort the invalid replay transaction.
+    transaction.commit_transaction.assert_not_called()  # Do not commit invalid stored evidence.
 
 
 def test_arango_api_sample_replay_is_idempotent_and_rejects_changes():
     """Preserve the first Arango payload and abort changed source data."""
     from src.interfaces.wan_performance.integration.record_codec import SampleRecordCodec
 
-    database = MagicMock()
-    transaction = database.begin_transaction.return_value
-    hours, samples = MagicMock(), MagicMock()
-    transaction.collection.side_effect = lambda name: {
+    database = MagicMock()  # Mock the configured database boundary.
+    transaction = database.begin_transaction.return_value  # Reuse one transaction for each replay call.
+    transaction.commit_transaction.return_value = True  # Model confirmed commits for successful replay cases.
+    hours, samples = MagicMock(), MagicMock()  # Separate the hourly and raw sample collection spies.
+    transaction.collection.side_effect = lambda name: {  # Route each read and write to its collection spy.
         "wan_performance_hours": hours,
         "wan_performance_samples": samples,
-    }[name]
-    record = live_record()
-    first = replace(live_sample(record), timestamp_source="api")
-    replay = replace(first, collected_at_utc=first.collected_at_utc + timedelta(minutes=5))
-    changed = replace(replay, raw_fields={"loss": 1.0})
-    stored_payload = SampleRecordCodec.encode(first)
-    samples.get.side_effect = [None, {"payload": stored_payload}, {"payload": stored_payload}]
-    history = ArangoHistory(database)
+    }[
+        name
+    ]  # Keep test behavior scoped to the configured collections.
+    record = live_record()  # Use a deterministic measured identity.
+    first = replace(live_sample(record), timestamp_source="api")  # Mark the source timestamp as API-owned.
+    replay = replace(
+        first, collected_at_utc=first.collected_at_utc + timedelta(minutes=5)
+    )  # Change only the collector time.
+    changed = replace(replay, raw_fields={"loss": 1.0})  # Change source data at the same stable key.
+    stored_payload = SampleRecordCodec.encode(first)  # Encode the original source payload for replay validation.
+    stored_row = {"payload": stored_payload}  # Keep one exact stored response for both replay checks.
+    samples.get.side_effect = [None, stored_row, stored_row]  # Model an absent sample followed by stored replays.
+    history = ArangoHistory(database)  # Bind the writer to the mocked database boundary.
 
-    history.upsert((), (first,))
-    history.upsert((), (replay,))
-    with pytest.raises(ValueError, match="conflicts with stored source data"):
-        history.upsert((), (changed,))
+    history.upsert((), (first,))  # Store the first API sample.
+    history.upsert((), (replay,))  # Accept the unchanged sample at a later collection time.
+    with pytest.raises(ValueError, match="conflicts with stored source data"):  # Reject a changed source payload.
+        history.upsert((), (changed,))  # Submit the changed source data at the existing natural key.
 
-    assert samples.insert.call_count == 1
-    assert transaction.commit_transaction.call_count == 2
-    transaction.abort_transaction.assert_called_once_with()
+    assert samples.insert.call_count == 1  # Keep the original sample as the only inserted document.
+    assert transaction.commit_transaction.call_count == 2  # Commit only the first write and unchanged replay.
+    transaction.abort_transaction.assert_called_once_with()  # Abort the changed-data transaction.
 
 
 def test_arango_connect_uses_existing_database_and_finite_timeout():

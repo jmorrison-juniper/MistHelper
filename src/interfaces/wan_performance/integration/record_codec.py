@@ -413,15 +413,22 @@ class SampleReplayPolicy:
         return tuple(selected.values())
 
     @classmethod
-    def validate_existing(cls, payload: str, sample: SampleMeasurement) -> None:
-        """Accept unchanged stored data and reject a changed source payload."""
-        cls._require_same_source_data(SampleRecordCodec.decode(payload), sample)
+    def validate_existing(cls, payload: object, sample: SampleMeasurement) -> None:
+        """Validate the stored payload type before comparing immutable source data."""
+        if not isinstance(payload, str):  # Reject stored values outside the codec's validated input type.
+            raise ValueError("Stored WAN sample payload must be a string.")  # Reject invalid stored evidence.
+        cls._require_same_source_data(SampleRecordCodec.decode(payload), sample)  # Compare persisted source fields.
 
     @classmethod
     def _require_same_source_data(cls, previous: SampleMeasurement, current: SampleMeasurement) -> None:
         """Ignore only collection time because an API sample may recur on later polls."""
-        if cls._source_payload(previous) != cls._source_payload(current):
-            raise ValueError("WAN sample replay conflicts with stored source data for the same natural key.")
+        if (  # Reject changes under an immutable source key.
+            cls._source_payload(previous) != cls._source_payload(current)
+        ):
+            raise ValueError(  # Include source time while keeping identity and metric values private.
+                f"WAN sample replay conflicts with stored source data for the "
+                f"same natural key at {current.sampled_at_utc.isoformat()}."
+            )
 
     @staticmethod
     def _source_payload(sample: SampleMeasurement) -> str:

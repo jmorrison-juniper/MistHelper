@@ -129,6 +129,42 @@ def test_quality_sample_survives_when_no_rate_samples_exist():
     assert samples[0].metrics["avg_loss_pct"].value is None
 
 
+def rate_insight(values):
+    """Create one gateway insight with values at the same API source time."""
+    timestamp = "2024-01-01T12:00:00+00:00"  # Keep duplicate-key behavior deterministic.
+    points = [{"timestamp": timestamp, "value": value} for value in values]  # Preserve collision order.
+    return {  # Use the documented gateway and rate fields without adding a Mist request.
+        "gateway": {"org_id": "org-one", "site_id": "site-one", "mac": "aabbccddeeff"},
+        "port_id": "ge-0/0/0",
+        "samples": [{"metric": "rx_bps", "unit": "bit/s", "points": points}],
+    }  # Keep one metric key so only the duplicate values can cause a failure.
+
+
+def test_rate_samples_reject_conflicting_duplicate_values():
+    """Reject different values for one metric and API source time."""
+    insight = rate_insight((10, 20))  # Model two conflicting values from one response.
+    timestamp = insight["samples"][0]["points"][0]["timestamp"]  # Capture the source time for the error check.
+    collected_at = datetime.fromisoformat("2024-01-01T12:34:00+00:00")  # Separate collection time from source time.
+
+    with pytest.raises(  # Reject silently overwritten data before storage.
+        ValueError, match="two values for one metric and timestamp"
+    ) as error:
+        SnapshotRates.samples(insight, "org-one", collected_at)  # Build before storage.
+
+    assert timestamp in str(error.value)  # Identify the collision time without exposing device identity.
+
+
+def test_rate_samples_accept_identical_duplicate_values():
+    """Collapse equal values at one metric and API source time to one sample."""
+    insight = rate_insight((10, 10))  # Model a repeated identical point in one response.
+    collected_at = datetime.fromisoformat("2024-01-01T12:34:00+00:00")  # Keep collection time deterministic.
+
+    samples = SnapshotRates.samples(insight, "org-one", collected_at)  # Build one sample for the repeated point.
+
+    assert len(samples) == 1  # Keep one source sample for the natural key.
+    assert samples[0].metrics["rx_bps"].value == 10  # Preserve the identical measured rate.
+
+
 def test_remote_peer_ports_have_distinct_path_keys():
     """Separate paths with the same local port and peer MAC."""
     first = snapshot()

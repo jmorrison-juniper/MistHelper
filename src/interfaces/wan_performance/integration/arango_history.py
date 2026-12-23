@@ -175,29 +175,38 @@ class ArangoHistory:
         )
         transaction = self.database.begin_transaction(write=[HOURS_COLLECTION, SAMPLES_COLLECTION])
         try:
-            sample_collection = transaction.collection(SAMPLES_COLLECTION)
-            samples_to_insert = []
+            sample_collection = transaction.collection(SAMPLES_COLLECTION)  # Read and append raw samples atomically.
+            samples_to_insert = []  # Keep only source samples that do not already exist.
             for document, sample in zip(sample_documents, unique_samples, strict=True):  # Match keys to source samples.
                 existing = sample_collection.get(document["_key"])  # Read the stored document before a replay decision.
-                if existing is None:
+                if existing is None:  # New keys need insertion, but existing keys need payload validation.
                     samples_to_insert.append(document)  # Keep a new source sample for the append step.
                     continue
                 if not isinstance(existing, dict):  # Reject jobs that cannot prove payload equality.
                     raise TypeError("ArangoDB returned a non-document result for a WAN sample.")
                 payload = existing.get("payload")  # Compare source data while excluding collection time.
-                if not isinstance(payload, str):
-                    raise ValueError("Stored WAN sample payload must be a string.")  # Fail closed on invalid evidence.
-                SampleReplayPolicy.validate_existing(payload, sample)  # Reject changed data at the same natural key.
-            for document in documents:
-                transaction.collection(HOURS_COLLECTION).insert(document, overwrite=True, overwrite_mode="replace")
-            for document in samples_to_insert:
-                sample_collection.insert(document)
-            transaction.commit_transaction()
+                SampleReplayPolicy.validate_existing(payload, sample)  # Validate stored type and source data together.
+            for document in documents:  # Replace each hourly projection inside the transaction.
+                transaction.collection(HOURS_COLLECTION).insert(  # Replace the hourly key in the same transaction.
+                    document, overwrite=True, overwrite_mode="replace"
+                )
+            for document in samples_to_insert:  # Append each new immutable source sample once.
+                sample_collection.insert(document)  # Keep the sample key append-only.
+            logger.info(  # Report the pending durable write before its commit request.
+                "Commit %d hourly records and %d raw samples to the configured ArangoDB store.",
+                len(documents),
+                len(sample_documents),
+            )
+            commit_confirmed = transaction.commit_transaction()  # Request the atomic commit from ArangoDB.
+            if commit_confirmed is not True:  # Do not report success without explicit driver confirmation.
+                raise ConnectionError("WAN ArangoDB history transaction did not confirm its commit.")
+            logger.debug(  # Confirm the commit only after the driver returns True.
+                "Committed %d hourly records and checked %d raw samples.", len(documents), len(sample_documents)
+            )
         except (ArangoError, OSError, ValueError, TypeError, KeyError) as error:
-            transaction.abort_transaction()
-            logger.exception("WAN ArangoDB history transaction failed: %s.", error)
-            raise
-        logger.debug("Committed %d hourly records and checked %d raw samples.", len(documents), len(sample_documents))
+            ArangoArchive._abort(transaction)  # Preserve the write failure if rollback also fails.
+            logger.exception("WAN ArangoDB history transaction failed: %s.", error)  # Keep full failure context.
+            raise  # Report the original database or validation error.
 
     def read(self, identity: MeasurementIdentity, start: datetime, end: datetime) -> tuple[HourlyMeasurement, ...]:
         """Read a thirteen-month half-open UTC window through the public AQL interface."""

@@ -79,3 +79,15 @@ Each requirement maps to at least one task and at least one test or gate row.
 - U-5: The owner decision on publication (Decision D-8) is open.
 - U-6: The local checkout is stale. Its instruction files differ from remote `main`.
 - U-7: The STE score and the gate results of the new text are unknown. This review runs no linter.
+
+## Status update (2026-12-23)
+
+PR #4208 remains open at head `773ae6a5c33fded3b419d2626b9a0d2bf15172a7`. The isolated worktree has uncommitted replay changes.
+
+The focused WAN test set passes: 622 passed, 1 skipped, and 2 warnings in 204.78 seconds. It covers WAN unit tests, the live-dashboard browser tests, and the changelog guard. The code gates pass: Ruff, Black, mypy, Bandit, pydocstyle, Radon, compileall, and `git diff --check`. The changed documents pass STE lint. The test-quality gate checked 1,336 files and 383 findings, with zero new findings.
+
+The full unit shard fails at `tests/unit/container/output_defaults/test_session.py::test_actual_restart_controls_match_base`. A targeted contract rerun reports 9 failed and 28 passed. Its failures require Unix socket capabilities or fail Windows ACL verification. The contracts and integration shard also failed unrelated tests and reached its 900-second chunk timeout.
+
+Remote PR checks report 37 passed, 1 failed, and 7 skipped. The required `pip-audit` check finds Pillow 13.0.0 with CVE-2026-137940 and lists no fixed version. Do not suppress this finding or merge while the required check fails.
+
+No live Mist request, production database write, Redis write, or deployment ran during this update. Final commit, remote checks for the local changes, and merge remain pending.

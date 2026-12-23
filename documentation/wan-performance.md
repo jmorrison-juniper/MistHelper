@@ -407,6 +407,9 @@ SQLite stores raw samples in `wan_performance_samples`, and ArangoDB uses the ma
 Hourly records keep their existing replacement behavior, and repeated polls in one hour remain distinct samples.
 An unchanged API sample replay is a no-op that preserves its first collection time.
 Changed source data at the same identity and sample time aborts the transaction without replacing the prior sample.
+An Arango history write reports success only after `commit_transaction()` returns `True`.
+A rollback failure does not replace the original write error.
+One API response with different values for one metric and source time fails before storage. Equal duplicates produce one sample.
 Poll samples with distinct collection times remain distinct.
 The application sets no sample expiry and makes no retention or backfill guarantee.
 Natural-key upserts replace an existing row for the same port and UTC hour.

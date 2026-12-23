@@ -246,27 +246,37 @@ class SnapshotRates:
         cls, sources: list[dict[str, Any]], identity: GatewayIdentity | CircuitIdentity, collected_at: datetime
     ) -> tuple[SampleMeasurement, ...]:
         """Pair each rate value with its own API timestamp and verified unit."""
-        grouped: dict[datetime, dict[str, MetricMeasurement]] = {}
-        for source in sources:
-            metric_name = source.get("metric")
-            if metric_name not in {"rx_bps", "tx_bps"}:
-                continue
-            for point in source.get("points", []):
-                timestamp = datetime.fromisoformat(point["timestamp"])
-                grouped.setdefault(timestamp, {})[metric_name] = cls.parse(point["value"], source["unit"])
-        missing = MetricMeasurement(None, "bit/s", missing_reason="The API insight has no value for this sample.")
-        return tuple(
-            SampleMeasurement(
-                identity,
-                timestamp,
-                collected_at,
-                {name: metrics.get(name, missing) for name in ("rx_bps", "tx_bps")},
-                {},
-                "api",
-                False,
-                "live",
+        grouped: dict[datetime, dict[str, MetricMeasurement]] = {}  # Keep the two rate directions by source time.
+        for source in sources:  # Process each documented API metric series.
+            metric_name = source.get("metric")  # Read the source field that identifies the rate direction.
+            if metric_name not in {"rx_bps", "tx_bps"}:  # Ignore non-rate series for this measurement.
+                continue  # Keep unsupported metrics out of rate samples.
+            for point in source.get("points", []):  # Process each timestamped source observation.
+                timestamp = datetime.fromisoformat(point["timestamp"])  # Preserve the API source time.
+                measurement = cls.parse(point["value"], source["unit"])  # Validate the value and its unit.
+                metrics = grouped.setdefault(timestamp, {})  # Reuse one metric map for each source time.
+                previous = metrics.get(metric_name)  # Detect a repeated metric at the same source time.
+                if previous is not None and previous != measurement:  # Reject conflicting source values.
+                    raise ValueError(  # Name the source time without exposing identity or metric values.
+                        f"WAN API response gives two values for one metric and timestamp at "
+                        f"{timestamp.isoformat()}."
+                    )
+                metrics[metric_name] = measurement  # Keep one copy of equal values for the natural key.
+        missing = MetricMeasurement(  # Represent an absent direction without inventing a rate.
+            None, "bit/s", missing_reason="The API insight has no value for this sample."
+        )
+        return tuple(  # Keep API timestamp order stable for downstream history writes.
+            SampleMeasurement(  # Build one record for each source timestamp.
+                identity,  # Preserve the full gateway or port identity.
+                timestamp,  # Keep the source observation time.
+                collected_at,  # Record the separate collector read time.
+                {name: metrics.get(name, missing) for name in ("rx_bps", "tx_bps")},  # Preserve absent directions.
+                {},  # Keep scalar quality fields in their separate poll sample.
+                "api",  # Mark the source timestamp as API-owned.
+                False,  # Keep complete rate samples distinct from partial quality samples.
+                "live",  # Permit only genuine source observations in history.
             )
-            for timestamp, metrics in sorted(grouped.items())
+            for timestamp, metrics in sorted(grouped.items())  # Return each API timestamp once.
         )
 
     @classmethod
