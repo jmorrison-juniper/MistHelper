@@ -267,6 +267,21 @@ class OutputFileScanner:
         """Stop write tracking without collecting file evidence."""
         self._stop_write_tracking()  # Keep cleanup safe after partial setup or an earlier changed_files call.
 
+    def __enter__(self) -> OutputFileScanner:
+        """Start the scan when a with block begins, so the block cannot skip the snapshot."""
+        started = False  # Record whether the snapshot finished, so a failed start can roll back.
+        try:  # Any failure while the scan starts must release the owner it may have registered.
+            self.snapshot()  # Register the owner before the block writes any report.
+            started = True  # Mark the start complete, so the rollback below is skipped.
+        finally:  # Run on every exit path, including an interrupt during the start.
+            if not started:  # The start did not finish, so a partial registration may remain.
+                self.close()  # Remove the partial registration so the next scan on this thread can start.
+        return self  # Give the block the scanner that collects the changed names.
+
+    def __exit__(self, _exc_type: Any, _exc_value: Any, _traceback: Any) -> None:
+        """Release the owner on every exit path, including an error raised inside the block."""
+        self.close()  # Remove the registration even when the block raised, so no owner leaks.
+
     def _fallback_is_ambiguous(self) -> bool:
         """Return true when another scanner overlapped or started after this scanner."""
         with self._tracking_lock:  # Read overlap state and generation as one synchronized decision.
