@@ -6,6 +6,8 @@ import html
 import json
 import logging
 import re
+from datetime import UTC, datetime, tzinfo  # Pin the page clock to one representative instant.
+from typing import Self  # Keep the fixed clock type identical to its datetime subclass.
 from unittest.mock import create_autospec
 from urllib.parse import parse_qs, urlsplit
 
@@ -16,6 +18,30 @@ from src.interfaces.portals.upgrade_portal.runtime import identity
 from tests.contract.upgrade_portal.test_issue_3484_history_org_isolation import HistoryCase, SyntheticStore
 
 logger = logging.getLogger(__name__)
+
+REPRESENTATIVE_CLOCK = datetime(2026, 9, 17, 12, 0, 0, tzinfo=UTC)  # Fixed instant inside the synthetic September data.
+
+
+class FixedClock(datetime):  # Subclass datetime so parsing keeps the real behavior.
+    """Return one fixed instant from now, so each run age is the same on every day."""
+
+    @classmethod
+    def now(cls, tz: tzinfo | None = None) -> Self:  # Match datetime.now and honor the requested zone.
+        """Return the representative instant in the requested time zone."""
+        moment = (
+            REPRESENTATIVE_CLOCK.replace(tzinfo=None) if tz is None else REPRESENTATIVE_CLOCK.astimezone(tz)
+        )  # Naive only without a zone.
+        return cls(  # Rebuild the fixed instant as this subclass without changing its value.
+            moment.year, moment.month, moment.day, moment.hour, moment.minute, moment.second, tzinfo=moment.tzinfo
+        )
+
+
+@pytest.fixture(autouse=True)
+def fixed_history_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Replace only the page clock, so run ages cannot contain a foreign count by chance."""
+    logger.info("Pin the history page clock to one representative instant")  # Record the fixture action.
+    monkeypatch.setattr(review, "datetime", FixedClock)  # Make the page compute ages from the fixed instant.
+    logger.debug("The history page clock is fixed for this module")  # Confirm the pinned clock.
 
 
 class CardEvidence:
@@ -328,3 +354,41 @@ class TestHistoryScopeAccess(HistoryCase):
         assert 'data-testid="history-run-table"' not in response.get_data(as_text=True)
         assert any(record.levelno == logging.ERROR and record.exc_info is not None for record in caplog.records)
         reader.assert_called_once()
+
+
+class TestForeignMarkerDetection:
+    """Prove that the foreign-data guard still fails on real foreign content."""
+
+    @pytest.mark.parametrize(
+        "foreign_text",
+        [
+            "<td>87391</td>",  # A real foreign device count in a visible cell.
+            '<span data-stored-size="87391">3 KB</span>',  # The same foreign count in an attribute.
+            "<td>FOREIGN-SITE-3</td>",  # A foreign site label.
+            'data-testid="history-row-cap-FOREIGN-1"',  # A foreign capture identifier.
+            "<td>2099-11-03T17:43:31Z</td>",  # A foreign moment.
+            "<td>selected.audit@example.invalid</td>",  # A raw audit address.
+        ],
+    )
+    def test_guard_fails_on_each_foreign_category(self, foreign_text: str) -> None:
+        """Each unique foreign category must fail the complete-response check."""
+        logger.info("Check that the guard detects one real foreign category")  # Record the negative control.
+        with pytest.raises(AssertionError, match="foreign or raw audit content"):  # Require the guard message.
+            HistoryCase.Evidence.clean(f"<html>{foreign_text}</html>")  # Run the real guard on foreign content.
+        logger.debug("The guard rejected one real foreign category")  # Report the safe result.
+
+    def test_guard_accepts_valid_age_attribute(self) -> None:
+        """A valid run age that lacks foreign content must pass the same guard."""
+        logger.info("Check that the guard accepts a valid run age")  # Record the positive control.
+        assert HistoryCase.Evidence.clean('<span data-age-seconds="1299300">15d 0h</span>') is None  # No raise.
+        logger.debug("The guard accepted the valid run age")  # Report the safe result.
+
+    def test_representative_clock_never_produces_the_foreign_count(self) -> None:
+        """Every selected run age at the pinned instant must omit the foreign marker."""
+        logger.info("Compute the selected run ages at the pinned instant")  # Record the calculation.
+        ages = [
+            int((REPRESENTATIVE_CLOCK - datetime(2026, 9, 2, 11, minute, tzinfo=UTC)).total_seconds())
+            for minute in range(1, 7)
+        ]  # Use the six selected synthetic run moments from the fixture.
+        assert all("87391" not in str(age) for age in ages)  # The pinned clock cannot collide with the marker.
+        logger.debug("Checked %s selected run ages against the foreign marker", len(ages))  # Safe count.
