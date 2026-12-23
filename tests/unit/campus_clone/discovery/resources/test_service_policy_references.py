@@ -17,6 +17,17 @@ ORG = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 POLICY = "11111111-2222-4333-8444-555555555555"
 
 
+@pytest.mark.parametrize("body", [b"", b'{"service_policies":[{"name":"first"}'])
+def test_empty_body_and_malformed_json_stop_link_submission(body: bytes) -> None:
+    """Never submit a partial rule list or consume the verified link on a parse failure."""
+    links = PolicyLinks(((POLICY, '{"name": "first"}'),))
+    with pytest.raises(json.JSONDecodeError) as failure:
+        links.submission(body.decode("utf-8"))
+    assert POLICY not in str(failure.value)
+    valid = links.submission('{"service_policies": [{"name": "first"}]}')
+    assert json.loads(valid) == {"service_policies": [{"servicepolicy_id": POLICY}]}
+
+
 def test_mixed_policy_order() -> None:
     """Keep two links on opposite sides of an inline rule without changing the source."""
     first = {"name": "first", "action": "deny"}
