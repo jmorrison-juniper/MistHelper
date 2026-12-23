@@ -248,6 +248,8 @@ For gateway application policies, select `1,4,5,7` and supply the pool and prote
 The preview includes services that the assigned gateway template references, even if you omit component `7`.
 It preserves rule order, explicit allow and deny actions, application names, and application categories.
 Check the order of application subcategories in the service definitions.
+Check the upload and download limits for each client and service. Zero means unlimited. An absent limit does not mean zero.
+The review also compares explicit failover behavior, SLE measurement, and the SSR TCP state setting. It does not change the lab services.
 Check each rule for explicit access within the same VRF (`local_routing`) and application quality of experience (`appqoe`).
 The worker keeps explicit false values and does not insert missing options.
 It translates each custom service subnet inside the address map. An unmapped subnet stops the preview.

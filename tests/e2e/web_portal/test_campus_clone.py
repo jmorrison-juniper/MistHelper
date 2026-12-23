@@ -2173,6 +2173,9 @@ def test_inline_policy_browser(page: Page, campus_server: str, review_login: str
     assert re.findall(r'"local_routing": (true|false)', review.inner_text()) == ["false", "true"]
     assert re.findall(r'"appqoe": \{"enabled": (true|false)\}', review.inner_text()) == ["true", "false"]
     expect(review).to_contain_text('"app_subcategories": ["Video", "Audio"]')
+    expect(review).to_contain_text('"failover_policy": "non_revertible"')
+    expect(review).to_contain_text('"ssr_relaxed_tcp_state_enforcement": true')
+    assert '"client_limit_down": 0' in review.inner_text() and '"sle_enabled": false' in review.inner_text()
     check_policy_creation(page, paired)
 
 

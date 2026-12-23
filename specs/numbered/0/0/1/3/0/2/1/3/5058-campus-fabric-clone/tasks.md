@@ -147,6 +147,7 @@ description: "Tasks for the campus fabric clone"
 
 - [X] T131 [US3] Preserve `service.app_subcategories`, `service_policy.local_routing`, and `service_policy_appqoe.enabled` per [data-model.md](design/data-model.md). Verify both reviews and refusal after a change. (#5665)
 - [X] T132 [US2] Resolve `service_policy.servicepolicy_id` per [data-model.md](design/data-model.md). Verify both scopes and both interfaces. Preserve the lab link and recovery fingerprint. (#5669)
+- [X] T133 [US3] Compare `service.client_limit_down`, `service.client_limit_up`, `service.service_limit_down`, `service.service_limit_up`, `service.sle_enabled`, `service.ssr_relaxed_tcp_state_enforcement`, and `service.failover_policy` per [data-model.md](design/data-model.md). Verify both interfaces and changed laboratory settings. (#5674)
 
 ## Phase 6: User Story 4 - Inspect progress and results
 

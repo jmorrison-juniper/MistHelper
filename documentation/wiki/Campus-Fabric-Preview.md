@@ -177,6 +177,9 @@ The comparison accepts a local network name or a unique tenant name from that ne
 An address change after review stops creation. A change in the returned settings leaves the result unknown.
 It preserves policy order, actions, application names, and categories.
 Check the subcategory order in each category service. A change to that order prevents a match.
+Check the client and service limits in both directions. For example, `client_limit_down: 0` allows unlimited downloads.
+If the lab omits that limit, the definitions do not match.
+Check `failover_policy`, `sle_enabled`, and `ssr_relaxed_tcp_state_enforcement` when present. The worker does not add default values.
 In the gateway rules, `local_routing` controls access within the same VRF. `appqoe.enabled` controls application quality of experience.
 The review distinguishes an explicit false value from an absent option. Neither option activates a policy during creation.
 For example, a custom match of `10.0.0.64/26` becomes `172.20.1.64/26` when `10.0.0.0/24` maps to `172.20.1.0/24`.

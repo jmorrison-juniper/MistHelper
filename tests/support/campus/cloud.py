@@ -211,6 +211,8 @@ class CampusTransport:
         self.gateway["service_policies"][0].update(local_routing=False, appqoe={"enabled": True})
         self.gateway["service_policies"][1].update(local_routing=True, appqoe={"enabled": False})
         self.services[1]["app_subcategories"] = ["Video", "Audio"]
+        self.services[1].update(failover_policy="non_revertible", sle_enabled=False)
+        self.services[2].update(client_limit_down=0, service_limit_up=300000, ssr_relaxed_tcp_state_enforcement=True)
         self.services[2]["specs"] = [{"protocol": "tcp", "port_range": "8080,8443"}]
         self.lab_services = [
             {**row, "org_id": LAB, "id": str(UUID(int=300 + index))} for index, row in enumerate(self.services[:3])

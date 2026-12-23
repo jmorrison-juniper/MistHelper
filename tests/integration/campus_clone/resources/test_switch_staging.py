@@ -1878,7 +1878,7 @@ def test_policy_pair_scope(tmp_path: Path, operation: str) -> None:
 
 
 @pytest.mark.parametrize("paired", [False, True])
-@pytest.mark.parametrize("change", ["subcategory", "local", "quality"])
+@pytest.mark.parametrize("change", ["subcategory", "local", "quality", "limit", "measurement", "failover"])
 def test_changed_policy_options(tmp_path: Path, paired: bool, change: str) -> None:
     """A changed match or rule after review must stop even the first switch submission."""
     cloud = Cloud(tmp_path)
@@ -1891,6 +1891,14 @@ def test_changed_policy_options(tmp_path: Path, paired: bool, change: str) -> No
     if change == "subcategory":
         for row in (cloud.lab_services[1], cloud.derived_services[EAST][1]):
             row["app_subcategories"] = ["Audio", "Video"]
+    elif change == "limit":
+        for row in (cloud.lab_services[2], cloud.derived_services[EAST][2]):
+            del row["client_limit_down"]
+    elif change == "measurement":
+        del cloud.derived_services[WEST][1]["sle_enabled"]
+    elif change == "failover":
+        for row in (cloud.lab_services[1], cloud.derived_services[EAST][1]):
+            row["failover_policy"] = "revertible"
     elif change == "local":
         cloud.gateway["service_policies"][0]["local_routing"] = True
     else:

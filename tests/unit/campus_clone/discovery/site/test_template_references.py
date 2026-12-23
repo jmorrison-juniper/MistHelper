@@ -84,6 +84,53 @@ def test_invalid_service_matches(rules: object) -> None:
         ApplicationServices.validate(service)
 
 
+@pytest.mark.parametrize("failover", ["none", "revertible", "non_revertible"])
+def test_service_controls(failover: str) -> None:
+    """Preserve explicit limits without inserting defaults into the original definition."""
+    service = {"name": "office", "type": "apps", "apps": ["office365"]}
+    controls = {
+        "client_limit_down": 0,
+        "client_limit_up": 107374182,
+        "service_limit_down": 300000,
+        "service_limit_up": 1,
+        "failover_policy": failover,
+        "sle_enabled": False,
+        "ssr_relaxed_tcp_state_enforcement": True,
+    }
+    assert ApplicationServices.translate(service, str) == service
+    result = ApplicationServices.translate({**service, **controls}, str)
+    assert result == {**service, **controls}
+    assert result["sle_enabled"] is False and result["ssr_relaxed_tcp_state_enforcement"] is True
+    assert isinstance(result["client_limit_down"], int) and result["client_limit_down"] is not False
+
+
+@pytest.mark.parametrize("name", ["client_limit_down", "client_limit_up", "service_limit_down", "service_limit_up"])
+@pytest.mark.parametrize("value", [-1, 107374183, None, False, True, 1.0, "0", "{{limit}}"])
+def test_invalid_service_limit(name: str, value: object) -> None:
+    """Never interpret a Boolean value or a variable as an unlimited service."""
+    with pytest.raises(ValueError, match="service"):
+        ApplicationServices.validate({"name": "voice", "type": "apps", "apps": ["voice"], name: value})
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"failover_policy": None},
+        {"failover_policy": "NONE"},
+        {"failover_policy": ["none"]},
+        {"sle_enabled": 0},
+        {"sle_enabled": "true"},
+        {"ssr_relaxed_tcp_state_enforcement": 1},
+        {"ssr_relaxed_tcp_state_enforcement": None},
+        {"traffic_type": "unknown"},
+    ],
+)
+def test_invalid_service_controls(options: dict[str, object]) -> None:
+    """Do not widen the service schema to accept arbitrary traffic options."""
+    with pytest.raises(ValueError, match="service"):
+        ApplicationServices.validate({"name": "voice", "type": "apps", "apps": ["voice"], **options})
+
+
 def test_category_service_projection() -> None:
     """A later source edit must not change the reviewed order or widen a category match."""
     categories, subcategories = ["Media"], ["Video", "Audio"]
