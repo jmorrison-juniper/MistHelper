@@ -1,5 +1,6 @@
 """Verify the read-only projection of service policy references."""
 
+import json
 import logging
 import traceback
 from typing import cast
@@ -7,12 +8,38 @@ from typing import cast
 import pytest
 
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.service_policy import (
+    PolicyLinks,
     ServicePolicyReferenceError,
     ServicePolicyReferenceProjector,
 )
 
 ORG = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 POLICY = "11111111-2222-4333-8444-555555555555"
+
+
+def test_mixed_policy_order() -> None:
+    """Keep two links on opposite sides of an inline rule without changing the source."""
+    first = {"name": "first", "action": "deny"}
+    middle = {"name": "middle", "action": "allow"}
+    last = {"name": "last", "action": "allow"}
+    links = PolicyLinks(((POLICY, json.dumps(first, sort_keys=True)), (ORG, json.dumps(last, sort_keys=True))))
+    source = {"service_policies": [{"servicepolicy_id": POLICY}, middle, {"servicepolicy_id": ORG}]}
+    expanded = links.expand(source)
+    assert expanded == {"service_policies": [first, middle, last]}
+    assert json.loads(links.submission(json.dumps(expanded))) == source
+    assert "servicepolicy_id" in source["service_policies"][0]
+    assert POLICY not in repr(links)
+    with pytest.raises(ValueError, match="differs"):
+        links.submission(json.dumps({"service_policies": [last, middle, first]}))
+    with pytest.raises(ValueError, match="missing"):
+        links.submission(json.dumps({"service_policies": [first, middle]}))
+
+
+@pytest.mark.parametrize("value", [None, 1, "invalid", ORG.upper()])
+def test_link_identity_is_canonical(value: object) -> None:
+    """Do not treat malformed dictionary keys or a different spelling as missing links."""
+    with pytest.raises(ValueError, match="identifier"):
+        PolicyLinks.identifiers({"service_policies": [{"servicepolicy_id": value}]})
 
 
 def test_preserves_reference_states_order_and_unresolved_names() -> None:

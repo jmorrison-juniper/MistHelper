@@ -1,7 +1,8 @@
-"""Project service policy references without resolving their dependencies."""
+"""Separate unresolved service references from verified organization policy links."""
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass, field
 from typing import Literal
@@ -55,11 +56,11 @@ class ServicePolicyReferenceProjector:
 
     def _project(self, record: object, policy_id: str, org_id: str) -> ServicePolicyReferences:
         """Reject an invalid policy scope before accepting its references."""
-        policy_id = self._uuid(policy_id)
-        org_id = self._uuid(org_id)
+        policy_id = self.identifier(policy_id)
+        org_id = self.identifier(org_id)
         if not isinstance(record, dict) or "error" in record:
             raise ServicePolicyReferenceError("The service policy record is invalid")
-        if self._uuid(record.get("id")) != policy_id or self._uuid(record.get("org_id")) != org_id:
+        if self.identifier(record.get("id")) != policy_id or self.identifier(record.get("org_id")) != org_id:
             raise ServicePolicyReferenceError("The service policy record does not match the requested scope")
         references = tuple(self._reference(record, name) for name in self.FIELDS)
         return ServicePolicyReferences(policy_id, org_id, references)
@@ -85,7 +86,7 @@ class ServicePolicyReferenceProjector:
         return value
 
     @staticmethod
-    def _uuid(value: object) -> str:
+    def identifier(value: object) -> str:
         """Require a canonical identifier without disclosing malformed input."""
         if not isinstance(value, str) or len(value) != 36:
             raise ServicePolicyReferenceError("A service policy identifier is invalid")
@@ -97,3 +98,73 @@ class ServicePolicyReferenceProjector:
         if parsed is None or str(parsed) != value.lower():
             raise ServicePolicyReferenceError("A service policy identifier is invalid")
         return str(parsed)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class PolicyLinks:
+    """Keep ordered private identities and canonical rules separate from the public comparison."""
+
+    records: tuple[tuple[str, str], ...] = ()
+
+    @staticmethod
+    def identifiers(settings: dict[str, object]) -> tuple[str, ...]:
+        """Accept only pure links because overrides can change the effective policy."""
+        rules = settings.get("service_policies", [])
+        if not isinstance(rules, list) or len(rules) > 256:
+            raise ValueError("Check the gateway rule list.")
+        identifiers = []
+        for rule in rules:
+            if not isinstance(rule, dict):
+                raise ValueError("Check the gateway rule.")
+            if "servicepolicy_id" in rule:
+                if len(rule) != 1:
+                    raise ValueError("Remove policy overrides before cloning.")
+                identifier = ServicePolicyReferenceProjector.identifier(rule["servicepolicy_id"])
+                if identifier != rule["servicepolicy_id"]:
+                    raise ValueError("Use canonical organization policy identifiers.")
+                identifiers.append(identifier)
+        if len(set(identifiers)) != len(identifiers):
+            raise ValueError("Check repeated organization policy links.")
+        return tuple(identifiers)
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        """Use names instead of cloud identifiers on the private worker channel."""
+        return tuple(json.loads(text)["name"] for _, text in self.records)
+
+    def expand(self, settings: dict[str, object]) -> dict[str, object]:
+        """Resolve the source links in place without changing the original inventory."""
+        if not self.records:
+            return settings
+        LOGGER.info("Resolving organization policies for the gateway comparison.")
+        definitions = {identifier: json.loads(text) for identifier, text in self.records}
+        if self.identifiers(settings) != tuple(definitions):
+            raise ValueError("The gateway policy links changed.")
+        rules = settings["service_policies"]
+        if not isinstance(rules, list):
+            raise ValueError("Check the gateway rule list.")
+        expanded = [definitions.get(rule.get("servicepolicy_id"), rule) for rule in rules]
+        LOGGER.debug("Resolved %d links in %d gateway rules.", len(definitions), len(expanded))
+        return {**settings, "service_policies": expanded}
+
+    def submission(self, body: str) -> str:
+        """Replace only verified linked rules with their lab IDs for submission and recovery."""
+        if not self.records:
+            return body
+        LOGGER.info("Preparing verified lab policy references.")
+        settings = json.loads(body)
+        names = self.names
+        linked = set(names)
+        if len(linked) != len(names):
+            raise ValueError("Duplicate linked policy names.")
+        remaining = iter(self.records)
+        for index, rule in enumerate(settings["service_policies"]):
+            if rule["name"] in linked:
+                identifier, expected = next(remaining, ("", ""))
+                if json.dumps(rule, sort_keys=True, allow_nan=False) != expected:
+                    raise ValueError("The lab policy differs from the approved rule.")
+                settings["service_policies"][index] = {"servicepolicy_id": identifier}
+        if next(remaining, None) is not None:
+            raise ValueError("A required policy link is missing.")
+        LOGGER.debug("Prepared %d lab policy references.", len(self.records))
+        return json.dumps(settings, sort_keys=True, allow_nan=False)

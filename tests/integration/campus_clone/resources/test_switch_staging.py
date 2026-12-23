@@ -1618,6 +1618,125 @@ def policy_request(cloud: Cloud) -> PolicyRequest:
     return PolicyRequest(MSP, SOURCE, TARGET, REQUEST.name, inputs, digest, (OTHER,), family="gateway")
 
 
+@pytest.mark.parametrize("paired", [False, True])
+@pytest.mark.parametrize("change", ["none", "before", "after"])
+def test_linked_policy_creation(tmp_path: Path, paired: bool, change: str) -> None:
+    """Keep rule order, private identifiers, exact lab links, and evidence across a restart."""
+    cloud = Cloud(tmp_path)
+    args = asdict(policy_request(cloud))
+    cloud.link_policy()
+    if paired:
+        args.update(family="switch", members=[FLOOR])
+    commands = SwitchCommands(cloud.staging)
+    reply = exchange(commands, "policy_pair_review" if paired else "policy_review", **args)
+    assert reply["ok"] is True and reply["gateway" if paired else "review"]["linked"] == ["first"]
+    assert all(cloud.policies[key][0]["id"] not in json.dumps(reply) for key in (PROD, LAB))
+    if change == "before":
+        cloud.policies[LAB][0]["id"] = cloud.policies[EAST][0]["id"] = USER
+    cloud.session.mist_post.side_effect = linked_creation(cloud, change)
+    result = exchange(commands, "apply", answer="CONFIRM", reference=reply["reference"])
+    status = {"none": "created", "before": "blocked", "after": "unknown"}[change]
+    assert result["gateway" if paired else "status"] == ("skipped" if paired and change == "before" else status)
+    assert cloud.session.mist_post.call_count == (0 if change == "before" else 1 + int(paired))
+    if change == "after":
+        restarted = Cloud(tmp_path)
+        restarted.gateways = cloud.gateways
+        gateway = replace(REQUEST, family="gateway")
+        assert restarted.staging.observe(gateway) == "matching"
+        restarted.gateways[0]["service_policies"][0]["servicepolicy_id"] = USER
+        assert restarted.staging.observe(gateway) == "different"
+        restarted.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("origin", [True, False])
+def test_linked_policy_between_submissions(tmp_path: Path, origin: bool) -> None:
+    """Stop only the pending gateway when either policy ID changes after switch creation."""
+    cloud = Cloud(tmp_path)
+    args = asdict(policy_request(cloud))
+    cloud.link_policy()
+    args.update(family="switch", members=[FLOOR])
+    commands = SwitchCommands(cloud.staging)
+    reply = exchange(commands, "policy_pair_review", **args)
+
+    def create(uri: str, body: dict[str, object]) -> SimpleNamespace:
+        """Keep the replacement rule and both of its directory entries consistent."""
+        result = cloud.create(uri, body)
+        organization, site = (PROD, WEST) if origin else (LAB, EAST)
+        cloud.policies[organization][0]["id"] = cloud.policies[site][0]["id"] = USER
+        if origin:
+            cloud.gateway["service_policies"][0]["servicepolicy_id"] = USER
+        return result
+
+    cloud.session.mist_post.side_effect = create
+    result = exchange(commands, "apply", answer="CONFIRM", reference=reply["reference"])
+    assert result == {"ok": True, "switch": "created", "gateway": "blocked"}
+    assert cloud.session.mist_post.call_count == 1
+    assert cloud.gateways == []
+
+
+def linked_creation(cloud: Cloud, change: str) -> Callable[[str, dict[str, object]], SimpleNamespace]:
+    """Change one policy definition only after the lab accepts the gateway template."""
+
+    def create(uri: str, body: dict[str, object]) -> SimpleNamespace:
+        """Use the original strict request checks for every submission."""
+        result = cloud.create(uri, body)
+        if change == "after" and uri == GATEWAYS:
+            cloud.policies[LAB][0]["action"] = cloud.policies[EAST][0]["action"] = "allow"
+        return result
+
+    return create
+
+
+@pytest.mark.parametrize("case", ["override", "missing", "foreign", "alias", "same_id", "partial", "different"])
+def test_linked_policy_refusal(tmp_path: Path, case: str) -> None:
+    """Reject incomplete policy evidence even when all service records match."""
+    cloud = Cloud(tmp_path)
+    args = asdict(policy_request(cloud))
+    cloud.link_policy()
+    if case == "override":
+        cloud.gateway["service_policies"][0]["action"] = "allow"
+    elif case == "missing":
+        cloud.policies[PROD].clear()
+    elif case == "foreign":
+        cloud.policies[EAST][0]["org_id"] = PROD
+    elif case == "alias":
+        cloud.policies[LAB].append({**cloud.policies[LAB][0], "id": NEW, "name": "FIRST"})
+    elif case == "same_id":
+        cloud.policies[EAST][0]["id"] = cloud.policies[LAB][0]["id"] = cloud.policies[PROD][0]["id"]
+    elif case == "partial":
+        del cloud.policies[WEST][0]["local_routing"]
+    else:
+        cloud.policies[EAST][0]["local_routing"] = cloud.policies[LAB][0]["local_routing"] = 0
+    reply = exchange(SwitchCommands(cloud.staging), "policy_review", **args)
+    assert reply == {"ok": False, "reason": "switch_unavailable"}
+    cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("path", [f"/orgs/{PROD}/servicepolicies", f"/sites/{EAST}/servicepolicies/derived"])
+@pytest.mark.parametrize("failure", [400, 500, "proxy", "partial"])
+def test_linked_policy_incomplete_read(tmp_path: Path, path: str, failure: int | str) -> None:
+    """A valid record in an incomplete or failed response cannot establish its identity."""
+    cloud = Cloud(tmp_path)
+    args = asdict(policy_request(cloud))
+    cloud.link_policy()
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Keep the valid policy list and change only its transport evidence."""
+        reply = cloud.read(uri, query)
+        if uri.endswith(path):
+            reply.status_code = failure if isinstance(failure, int) else 200
+            reply.proxy_error = failure == "proxy"
+            if failure == "partial":
+                reply.headers["X-Page-Total"] = "2"
+        return reply
+
+    cloud.session.mist_get.side_effect = read
+    reply = exchange(SwitchCommands(cloud.staging), "policy_review", **args)
+    assert reply == {"ok": False, "reason": "switch_unavailable"}
+    assert any(uri.endswith(path) for uri in cloud.paths)
+    cloud.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("gateways", [[], [OTHER, OTHER], [FLOOR], [NEW], [OTHER, FLOOR]])
 def test_policy_gateway_selection(tmp_path: Path, gateways: list[str]) -> None:
     """The device inventory digest cannot substitute for a selected source gateway."""

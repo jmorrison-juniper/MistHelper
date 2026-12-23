@@ -14,7 +14,11 @@ from mistapi.api.v1.sites.networktemplates import listSiteNetworkTemplatesDerive
 from mistapi.api.v1.sites.sites import getSiteInfo
 
 from src.interfaces.campus_clone.discovery.evpn.site import FabricPools
-from src.interfaces.campus_clone.discovery.inventory_pages.composition import NetworkInventoryComposition
+from src.interfaces.campus_clone.discovery.inventory_pages.composition import (
+    NetworkInventoryComposition,
+    PolicyDirectory,
+)
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.service_policy import PolicyLinks
 from src.interfaces.campus_clone.discovery.site.derived_templates import DerivedTemplateDiscovery, DerivedTemplatePage
 from src.interfaces.campus_clone.discovery.site.site_ownership import VerifiedSite
 from src.interfaces.campus_clone.discovery.site.template_references import (
@@ -38,6 +42,7 @@ from src.mist.access.auth.operator.worker.campus.staging.schema import (
     BuildRequest,
     LabAssignments,
     LabEvidence,
+    PolicyEvidence,
     PolicyPairRequest,
     PolicyRequest,
     PolicyReview,
@@ -168,15 +173,41 @@ class SourceTemplate:
 
 
 @dataclass(frozen=True, repr=False)
-class PolicyBindings:
+class PolicyBindings(PolicyEvidence):
     """Keep the ID and canonical definition of each referenced service private."""
 
-    records: tuple[tuple[str, str], ...]
+    @staticmethod
+    def _directory(inventory: Inventory, request: PolicyRequest, scope: SiteScope) -> PolicyDirectory:
+        """Require both the site and administrator grant around each linked policy read."""
+
+        def authorize() -> None:
+            """Stop when either scope no longer belongs to the selected MSP."""
+            inventory.site(request.msp, scope)
+            inventory.grants.current(admin_msp=request.msp)
+
+        return PolicyDirectory(inventory.session, scope, authorize)
 
     @classmethod
     def read(cls, inventory: Inventory, request: PolicyRequest, settings: dict[str, object]) -> PolicyBindings:
         """Require the organization and derived views to agree in both scopes."""
-        names = ServiceDependencies.references(settings)
+        identifiers = PolicyLinks.identifiers(settings)
+        origin = cls._directory(inventory, request, request.source)
+        source = Record.policy_links(origin, identifiers, by_name=False)
+        target = cls._directory(inventory, request, request.destination)
+        lab = Record.policy_links(target, source.names, by_name=True)
+        if set(identifiers).intersection(identifier for identifier, _ in lab.records):
+            raise ValueError("A source policy ID cannot identify a lab policy.")
+        expanded = source.expand(settings)
+        ServiceDependencies.linked(expanded, list(source.names))
+        names = ServiceDependencies.references(expanded)
+        records = cls._services(inventory, request, names)
+        return cls(records, source, lab)
+
+    @classmethod
+    def _services(
+        cls, inventory: Inventory, request: PolicyRequest, names: tuple[str, ...]
+    ) -> tuple[tuple[str, str], ...]:
+        """Verify every dependency of the expanded rules against both service inventories."""
         if not names:
             raise ValueError("The selected gateway has no service dependencies.")
         LOGGER.info("Checking %d policy references in both organizations and sites.", len(names))
@@ -193,7 +224,7 @@ class PolicyBindings:
             inventory.site(request.msp, scope)
             inventory.grants.current(admin_msp=request.msp)
         LOGGER.debug("Verified %d organization and derived service pairs.", len(records))
-        return cls(tuple(records))
+        return tuple(records)
 
     @staticmethod
     def _verified(row: dict[str, object], candidates: list[dict[str, object]]) -> tuple[str, str]:
@@ -212,6 +243,7 @@ class PolicyBindings:
         LOGGER.info("Comparing translated gateway policy references with the lab.")
         split = len(self.records) // 2
         services = [json.loads(text) for _, text in self.records[:split]]
+        settings = self.source.expand(settings)
         ServiceDependencies.checked(settings, services)
         document = {request.collection: [{**settings, "name": request.name}], "services": services}
         routing = preview.with_routing(json.dumps({"templates": document}, allow_nan=False)).routing
@@ -355,7 +387,7 @@ class Inventory:
         assignment.require_membership(request.family, inventory)
         lab.require_membership(request.family, inventory)
         TemplateChecks.destination(request.family, request.name, inventory)
-        return Snapshot(review, source.snapshot(), inventory, assignment, lab, peer_prefixes, bindings.records)
+        return Snapshot(review, source.snapshot(), inventory, assignment, lab, peer_prefixes, bindings)
 
     def _review(
         self, source: SourceTemplate, destination: tuple[str, str], preview: LabPreview, lab: LabEvidence
@@ -367,7 +399,8 @@ class Inventory:
             settings = Record.settings(source.original)
             bindings = PolicyBindings.read(self, request, settings)
             body, services = bindings.translate(settings, request, preview)
-            return PolicyReview(*common, body, lab.exclusions, services), bindings
+            bindings.lab.submission(body)  # Verify exact lab definitions before releasing the review.
+            return PolicyReview(*common, body, lab.exclusions, services, bindings.source.names), bindings
         body = self.translate(source.original, request, preview)
         return SwitchReview(*common, body, lab.exclusions), PolicyBindings(())
 

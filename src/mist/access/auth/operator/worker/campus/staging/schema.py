@@ -7,6 +7,7 @@ from typing import ClassVar, Literal
 
 from src.interfaces.campus_clone.discovery.evpn.schemas.records.topology import EvpnTopologyDetail
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import CampusScope
+from src.interfaces.campus_clone.discovery.inventory_pages.resources.service_policy import PolicyLinks
 from src.interfaces.campus_clone.discovery.site.template_references import SiteTemplateReference, SiteTemplateReferences
 from src.interfaces.campus_clone.domain.plan.source import SourceEvidence, SwitchIds
 
@@ -287,9 +288,10 @@ class SwitchReview:
 
 @dataclass(frozen=True, slots=True, repr=False)
 class PolicyReview(SwitchReview):
-    """Display translated source services separately from the only permitted POST body."""
+    """Show the expanded rules and identify the rules that retain an organization link."""
 
     services: tuple[str, ...]
+    linked: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -386,6 +388,15 @@ class LabAssignments:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class PolicyEvidence:
+    """Bind both private policy directories and the verified service definitions to one decision."""
+
+    records: tuple[tuple[str, str], ...] = ()
+    source: PolicyLinks = PolicyLinks()
+    lab: PolicyLinks = PolicyLinks()
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class Snapshot:
     """Keep inventory and original source evidence private, separate from the operator display."""
 
@@ -395,4 +406,10 @@ class Snapshot:
     assignment: LabAssignments
     lab: LabEvidence
     peer_prefixes: tuple[str, ...]
-    service_evidence: tuple[tuple[str, str], ...] = ()
+    dependencies: PolicyEvidence = PolicyEvidence()
+
+    def submission(self) -> SwitchReview:
+        """Use the same private body for the journal, POST, and independent comparison."""
+        if not self.dependencies.lab.records:
+            return self.review
+        return replace(self.review, body=self.dependencies.lab.submission(self.review.body))

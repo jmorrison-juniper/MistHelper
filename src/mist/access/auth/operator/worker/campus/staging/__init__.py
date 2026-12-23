@@ -316,7 +316,7 @@ class SwitchStaging:
                 LOGGER.error("The template review or confirmation did not match.")
                 return "blocked"
             try:
-                (attempt,) = self._history.begin(review)
+                (attempt,) = self._history.begin(pending.submission())
             except STORE_ERRORS + (ValueError,) as error:
                 LOGGER.error("Cannot record the confirmed template action: %s.", type(error).__name__)
                 return "blocked"
@@ -348,7 +348,7 @@ class SwitchStaging:
         site = self._site
         try:
             extra = (site.review,) if site else ()
-            attempts = self._history.begin(first.review, second.review, *extra)
+            attempts = self._history.begin(first.submission(), second.submission(), *extra)
         except STORE_ERRORS + (ValueError,) as error:
             LOGGER.error("Cannot record the campus actions: %s.", type(error).__name__)
             return results
@@ -417,7 +417,7 @@ class SwitchStaging:
                 self._recheck(pending)
                 if self._site is not None:
                     self._check_site(self._site, pending)
-                self._history.reserve(pending.review, attempt)
+                self._history.reserve(pending.submission(), attempt)
                 return self._submit(pending, transport, attempt)
         except READ_ERRORS + STORE_ERRORS as error:
             LOGGER.error("Template operation stopped with %s.", type(error).__name__)
@@ -482,7 +482,7 @@ class SwitchStaging:
         LOGGER.info("Submitting one unattached %s template to the lab.", family)
         try:
             transport.max_redirects = 0
-            body = json.loads(pending.review.body)
+            body = json.loads(pending.submission().body)
             if family == "gateway":
                 reply = createOrgGatewayTemplate(session, target, body)
             else:
@@ -529,10 +529,10 @@ class SwitchStaging:
         request = review.request
         switch = request.family == "switch"
         detail = Record.template(self._inventory.session, request.destination, identifier, switch=switch)
-        if json.dumps(Record.settings(detail), sort_keys=True, allow_nan=False) != review.body:
+        if json.dumps(Record.settings(detail), sort_keys=True, allow_nan=False) != pending.submission().body:
             raise ValueError("The new template settings do not match the review.")
         if isinstance(request, PolicyRequest):
             source = self._inventory.source(request)
             bindings = PolicyBindings.read(self._inventory, request, Record.settings(source.original))
-            if source.snapshot() != pending.source or bindings.records != pending.service_evidence:
+            if source.snapshot() != pending.source or bindings != pending.dependencies:
                 raise ValueError("The source gateway or its service references changed during creation.")

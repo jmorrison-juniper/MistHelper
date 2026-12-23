@@ -109,9 +109,7 @@ class SelectedPlan:
             if review.request.collection != template.collection or review.prefixes != self.preview.prefixes:
                 return False
             row = settings[template.collection][0]
-            if review.source_template.identity != (template.identifier, row["name"]):
-                return False
-            if review.source_template.derived_only is not template.derived_only:
+            if not ReviewFields.same_origin(template, review, row["name"]):
                 return False
             expected = {**row, "name": review.request.name}
             if review.body != json.dumps(expected, sort_keys=True, allow_nan=False):
@@ -150,6 +148,16 @@ class PolicyPlan(SelectedPlan):
 
 class ReviewFields:
     """Validate the returned labels, exclusions, and translated template settings."""
+
+    @staticmethod
+    def same_origin(template: AssignedTemplate, review: SwitchReview, name: str) -> bool:
+        """Do not substitute an inline rule for a link with identical settings."""
+        linked = review.linked if isinstance(review, PolicyReview) else ()
+        return (
+            review.source_template.identity == (template.identifier, name)
+            and review.source_template.derived_only is template.derived_only
+            and template.linked == linked
+        )
 
     @staticmethod
     def pair(value: object) -> tuple[str, str]:
@@ -309,7 +317,8 @@ class SwitchDisplay:
             tuple(exclusions),
         )
         if isinstance(request, PolicyRequest):
-            return PolicyReview(*common, SwitchDisplay._services(request, body, data["services"]))
+            linked = ServiceDependencies.linked(ReviewFields.record(request, body), data["linked"])
+            return PolicyReview(*common, SwitchDisplay._services(request, body, data["services"]), linked)
         return SwitchReview(*common)
 
     @staticmethod
@@ -356,7 +365,7 @@ class SwitchDisplay:
             "Protect dynamic and unreported management, transit, and other fabric routes separately.",
             f"Additional lab exclusions: {', '.join(review.exclusions) or 'none observed'}",
             *(f"Prefix: {original} -> {lab}" for original, lab in review.prefixes),
-            "Exact settings:",
+            self._settings_label(review, "Exact settings:"),
             review.body,
         )
 
@@ -407,18 +416,33 @@ class SwitchDisplay:
             *self.gateway.source_template.lines("gateway"),
             f"Create one unattached gateway template: {self.gateway.request.name}",
             "Use the same prefix map. Check the switch first. Skip the gateway after a failed check or unknown result.",
-            "Exact gateway settings:",
+            self._settings_label(self.gateway, "Exact gateway settings:"),
             self.gateway.body,
             *self._policy_lines(self.gateway),
         )
+
+    @staticmethod
+    def _settings_label(review: SwitchReview, default: str) -> str:
+        """Do not describe the expanded rule as the literal contents of a lab link."""
+        if isinstance(review, PolicyReview) and review.linked:
+            return "Gateway settings with expanded organization policies:"
+        return default
 
     @staticmethod
     def _policy_lines(review: SwitchReview) -> tuple[str, ...]:
         """Keep external service definitions separate from the exact gateway body."""
         if not isinstance(review, PolicyReview):
             return ()
+        references = (
+            (
+                "Verified lab policy links in rule order: " + json.dumps(review.linked),
+                "The worker submits a lab ID for each linked rule. No service or policy will change or activate.",
+            )
+            if review.linked
+            else ("Verified service references only. No service will change. The inline policies remain inactive.",)
+        )
         return (
-            "Verified service references only. No service will change. The inline policies remain inactive.",
+            *references,
             "The checks do not verify service groups or user tenants. Do not attach this template without review.",
             "Translated source service definitions:",
             *review.services,

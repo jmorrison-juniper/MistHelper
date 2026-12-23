@@ -395,7 +395,7 @@ pie showData
 | [307](safe.md#menu-307) | Export AP warning and error codes across all sites | `safe` | 7 |
 | [308](safe.md#menu-308) | Export cross-org subscription, entitlement, and stock inventory report | `safe` | 8 |
 | [309](resource-intensive.md#menu-309) | Collect EX switch hardware inventory into one CSV report and one XML file | `resource_intensive` | 18 |
-| [310](destructive.md#menu-310) | Plan a campus clone, preview EVPN, or create lab templates, device profiles, or a new site | `destructive` | 27 |
+| [310](destructive.md#menu-310) | Plan a campus clone, preview EVPN, or create lab templates, device profiles, or a new site | `destructive` | 29 |
 
 ## Menu options with no endpoint
 

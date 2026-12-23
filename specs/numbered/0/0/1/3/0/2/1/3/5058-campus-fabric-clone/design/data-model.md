@@ -134,7 +134,10 @@ Each router record can include `tenants` on its static interface networks. The r
 Each organization network snapshot stores immutable tenant names and ordered matches. A new projection returns independent lists.
 
 The policy request binds a selected gateway to the fingerprint of its ordered translated service definitions.
-The private snapshot stores the source and lab service IDs in reference order. The template body contains only the inline rules and template settings.
+The private snapshot stores the source and lab service IDs in reference order.
+An entry with only `service_policy.servicepolicy_id` represents an organization link without overrides.
+The review contains the expanded rules and ordered linked names. The private snapshot binds both policy identities and their canonical definitions.
+The request contains the verified lab link instead of the expanded rule. Inline rules retain their original positions.
 `PolicyPairRequest.members` contains at least one selected source switch ID. Both selections together permit at most 200 distinct IDs.
 `PolicyPairRequest.gateways` contains the distinct selected source gateway IDs. Both lists must match the source inventory by type.
 `PolicyPairRequest.service_digest` binds the translated definitions in first-reference order. The gateway inherits the same scope and allocation.

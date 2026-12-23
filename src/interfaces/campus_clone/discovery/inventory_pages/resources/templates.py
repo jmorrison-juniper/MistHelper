@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from src.interfaces.campus_clone.discovery.site.template_references import SiteTemplateReferenceProjector
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.composition import AssignedTemplate
+from src.interfaces.campus_clone.planning.composition.services import ServiceDependencies
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows
 
@@ -185,12 +186,15 @@ class TemplateReport:
             raise ValueError("The source template assignment changed.")
         settings = CampusRows.bounded(reply)["settings"]
         template = AssignedTemplate.checked(identifier, collection, settings, reply["services"])
-        return replace(template, derived_only=derived_only)
+        linked = ServiceDependencies.linked(template.record(), reply.get("linked", []))
+        return replace(template, derived_only=derived_only, linked=linked)
 
     @staticmethod
     def _require_site(reply: object, site: SiteScope) -> None:
         """Refuse another site's settings or a claim of complete configuration."""
         fields = {"ok", "complete", "org_id", "site_id", "id", "collection", "settings", "services", "derived_only"}
+        if isinstance(reply, dict) and reply.get("collection") == "gateway_templates" and reply.get("linked"):
+            fields.add("linked")
         if (
             not isinstance(reply, dict)
             or set(reply) != fields

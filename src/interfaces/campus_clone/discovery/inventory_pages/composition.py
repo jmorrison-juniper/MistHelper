@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from mistapi import APISession
 from mistapi.api.v1.orgs import networks as network_api
+from mistapi.api.v1.orgs.servicepolicies import listOrgServicePolicies
 from mistapi.api.v1.orgs.services import listOrgServices
+from mistapi.api.v1.sites.servicepolicies import listSiteServicePoliciesDerived
 from mistapi.api.v1.sites.services import listSiteServicesDerived
 
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.network import NetworkInventory
@@ -20,6 +23,60 @@ from src.interfaces.campus_clone.planning.routing.network_source import NetworkS
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
 
 LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class PolicyDirectory:
+    """Read complete organization and site views before selecting any linked policy."""
+
+    session: APISession
+    scope: SiteScope
+    authorize: Callable[[], None]
+
+    def _read(self, *, derived: bool) -> dict[str, dict[str, object]]:
+        """Reject ambiguous policy names even if only one identifier matches."""
+        self.authorize()
+        scope = self.scope
+        LOGGER.info("Reading the %s service policy list.", "site" if derived else "organization")
+        response = (
+            listSiteServicePoliciesDerived(self.session, scope.site_id, resolve=True)
+            if derived
+            else listOrgServicePolicies(self.session, scope.org_id, limit=1000, page=1)
+        )
+        identifiers = DerivedTemplateDiscovery.validate_response(response, scope.site_id, scope.org_id)
+        if not derived and (not DerivedTemplatePage.has_metadata(response.headers) or len(identifiers) > 1000):
+            raise ValueError("The organization policy list lacks complete page evidence.")
+        rows: dict[str, dict[str, object]] = {}
+        for row in response.data:
+            name = row.get("name")
+            if not isinstance(name, str) or not NetworkReferenceNames.label(name):
+                raise ValueError("Check the organization policy name.")
+            key = TemplateNames.key(name)
+            if key in rows:
+                raise ValueError("The organization policy name is ambiguous.")
+            rows[key] = row
+        LOGGER.debug("Checked %d service policy records.", len(rows))
+        return rows
+
+    def selected(self, keys: tuple[str, ...], *, by_name: bool) -> list[tuple[dict[str, object], dict[str, object]]]:
+        """Select by source identifier or exact lab name, never by list position."""
+        if not keys:
+            return []
+        organization = self._read(derived=False)
+        derived = self._read(derived=True)
+        self.authorize()
+        field = "name" if by_name else "id"
+        index = {row[field]: row for row in organization.values()}
+        result = []
+        for key in keys:
+            row = index.get(key)
+            if not row or not isinstance(name := row["name"], str):
+                raise ValueError("A linked organization policy is missing.")
+            match = derived.get(TemplateNames.key(name))
+            if not match:
+                raise ValueError("A linked site policy is missing.")
+            result.append((row, match))
+        return result
 
 
 class NetworkInventoryComposition:

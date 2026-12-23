@@ -241,6 +241,11 @@ Use the matching translated fabric parent for each gateway. Build a separate net
 For T128, require components `1,4,5,7` and a separate gateway review with the translated service fingerprint.
 Compare each organization service with its derived record before review, before creation, and after creation.
 Keep both sets of service IDs private. Stop on a changed ID or definition. Never attach the template.
+For T132, read organization and derived policy lists only for explicit gateway links.
+Resolve each source ID to one rule. Require one exact name and definition in the lab.
+Show the expanded rules and linked names. Keep the IDs private. Use the actual lab request for the journal and independent verification.
+Test mixed rule order, refusal of overrides, late changes, and recovery with the existing single and paired decisions.
+
 For T131, validate subcategories and inline rule options in `ApplicationServices` before the existing comparison and creation checks.
 Use independent copies. Keep subcategories in external service evidence and the rule options in the exact template body.
 Test the original and changed evidence through both interfaces. Do not add an endpoint or an assignment.
@@ -386,7 +391,8 @@ Repeat the source check before creation. Compare the complete destination templa
 For T078, project each site's reported EVPN uplinks, downlinks, and ESI-LAG links to topology-local member numbers.
 Keep the reported pod and EVPN ID. Distinguish selected switches, other members, and members without inventory matches.
 Do not infer reciprocal links, apply suggested links, or release a MAC address. Verify the member evidence before creation.
-An exact match does not resolve group or user ambiguity. Only T128 and T129 permit storage without activation.
+An exact match does not resolve group or user ambiguity. T128 and T129 permit storage without activation.
+T132 extends those same decisions to verified organization policy links without overrides. It does not permit attachment.
 For T098, offer a separate switch review when both templates and application policies pass comparison.
 Require both device types and a standalone gateway. Keep both original templates in the signed comparison.
 Use the same prefix map and the existing single switch command. State the gateway restriction before confirmation.
