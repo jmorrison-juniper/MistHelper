@@ -231,6 +231,9 @@ An absent membership does not establish available ports or authorize deployment.
 
 ## Gateway device profiles
 
+Separate allocations can differ when the routers add a secondary subnet. Use one allocation for the combined review.
+Both types use `createOrgDeviceProfile`. The operation creates one profile per request, not an atomic group.
+
 Gateway matching rules cannot carry separate router IDs or BGP policies. The Mist gateway profile schema supports both.
 The SDK defaults to AP profiles. Request AP, switch, and gateway lists separately before each creation.
 The device and profile schemas share the BGP, interface, network, and routing policy fields.

@@ -117,6 +117,14 @@ Each profile contains explicit routing and local Layer 3 network dependencies, n
 To read each saved result, select the same scopes and enter the full profile name, including its suffix.
 Leave the address fields empty. Select **Check profile result**. Do not retry an uncertain submission.
 
+**Create both profile types together.** Select one to five switches on one topology and exactly two gateways.
+Each switch needs an additional static interface. Select **Fabric topology**, **Device configuration**, **Networks**, **Routing**, and **Routing policies**.
+Supply the lab pools and protected ranges. Enter a new `lab-` base name of at most 61 characters.
+Review the shared address map, the numbered switches, and then both gateways.
+Type `CONFIRM` only for the displayed profiles. The worker does not assign devices or deploy the topology.
+After a definite rejection, the worker keeps the original numbers and continues with independent profiles.
+An uncertain result stops later submissions. Use **Check profile result** for each full name.
+
 For application policies, select **Gateway templates**, **Application policies**, **Fabric topology**, and **Networks** with a lab pool.
 The preview resolves the service names in the assigned gateway template, even without a separate application selection.
 It preserves policy order, actions, application names, and categories.

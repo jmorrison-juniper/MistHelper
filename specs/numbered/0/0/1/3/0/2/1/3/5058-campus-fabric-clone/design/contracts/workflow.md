@@ -341,6 +341,15 @@ Repeat the comparison before review. Reject changes to either template, the serv
 Display the blocked gateway before the switch decision. Require exact `CONFIRM` for the single switch action.
 Do not submit services, policies, or the gateway. Do not convert an existing paired review to a switch review.
 
+### Combined device profiles
+
+The `profile_review` request carries both `switches` and `router_plan` in the source evidence.
+The ordered switch identifiers must match `members`. Neither gateway can be a switch member.
+The reference starts with `combined-N-`. The total count `N` ranges from three through seven.
+The `statuses` array lists the switches in selection order, then both gateways in router order.
+Never use a switch-only or gateway-only reference for a combined approval.
+Each numbered name supports `profile-result` after a restart.
+
 ### Switch interface profiles
 
 For `profile_review`, require the exact ordered `members` in the switch evidence and no router evidence.

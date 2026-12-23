@@ -86,6 +86,8 @@ if sys.argv[2:] == ["applications"]:
     cloud.gateway["ip_configs"] = {"users": {"type": "static", "ip": "10.0.0.7", "netmask": "/24"}}
 if sys.argv[2:] in (["routers"], ["dual-routers"]):
     cloud.router_interfaces(ipv6=sys.argv[2:] == ["dual-routers"])
+    if sys.argv[2:] == ["dual-routers"]:
+        cloud.shared_switch()
     for index in (1, 2):
         router = cloud.devices[WEST][index]
         settings = router["ip_configs"]["users"]
@@ -605,11 +607,13 @@ def test_cli_switch_profiles(tmp_path: Path, capsys: pytest.CaptureFixture[str],
 
 
 @pytest.mark.parametrize("answer", ["CONFIRM", "confirm", "dry-run"])
-def test_cli_profiles(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: str) -> None:
+@pytest.mark.parametrize("combined", [False, True])
+def test_cli_profiles(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: str, combined: bool) -> None:
     """Recover the second router from a different login without an assignment request."""
     service = OperatorSessionService(OperatorSessionStore(), router_client, tmp_path)
-    prompts = selected_prompts("1,5,6,8")
-    lookup = [*prompts[:2], "profile-result", "1", "1", "2", "1", "1", "lab-floor-2"]
+    prompts = selected_prompts("1,2,5,6,8" if combined else "1,5,6,8")
+    last = "lab-floor-3" if combined else "lab-floor-2"
+    lookup = [*prompts[:2], "profile-result", "1", "1", "2", "1", "1", last]
     with (
         patch.object(CampusConsole, "service", return_value=service),
         patch("getpass.getpass", side_effect=[workers.GOOD_PASSWORD, ""] * 2),
@@ -620,7 +624,9 @@ def test_cli_profiles(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer
         assert main() == 0
     output = capsys.readouterr().out
     assert terminal.call_count == int(answer != "dry-run")
-    assert "lab-floor-1" in output and "Saved profile result for lab-floor-2" in output
+    assert "lab-floor-1" in output and f"Saved profile result for {last}" in output
+    assert ("fd00:0:0:1::17" in output) == combined
+    assert (f"Saved profile result for {last}: Created and verified" in output) == (answer == "CONFIRM")
     assert ("Created and verified" in output) == (answer == "CONFIRM")
     assert "172.20.4.12/26" in output and "PRIVATE-DEVICE" not in output
     assert "fd00:0:0:1::61" in output and "fd00:0:0:1::62" in output and "2001:db8:1::6" not in output

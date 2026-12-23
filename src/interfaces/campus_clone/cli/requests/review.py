@@ -6,8 +6,6 @@ from dataclasses import asdict, dataclass, fields, replace
 
 from src.foundation.support.utils.input_utils import InputUtils
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import CampusScope
-from src.interfaces.campus_clone.discovery.site.devices.behavior.switch_interfaces import SwitchInterfaces
-from src.interfaces.campus_clone.discovery.site.devices.schema.routers import RouterPair
 from src.interfaces.campus_clone.discovery.site.template_references import DirectAssignments
 from src.interfaces.campus_clone.domain.device_selection import Device
 from src.interfaces.campus_clone.domain.plan.source import SourceEvidence
@@ -22,7 +20,7 @@ from src.interfaces.campus_clone.planning.composition.templates import TemplateF
 from src.interfaces.campus_clone.planning.routing.schema import NetworkReferenceNames
 from src.mist.access.auth.operator.worker.campus.schema import CampusRequest, CampusRows
 from src.mist.access.auth.operator.worker.campus.staging.commands import Decision, SwitchCommand
-from src.mist.access.auth.operator.worker.campus.staging.inventory.profile_schema import ProfileReview
+from src.mist.access.auth.operator.worker.campus.staging.inventory.profile_schema import ProfileDevices, ProfileReview
 from src.mist.access.auth.operator.worker.campus.staging.schema import (
     Allocation,
     PairedReview,
@@ -391,16 +389,15 @@ class ProfilePlan:
     evidence: SourceEvidence
     topology: str
     members: tuple[str, ...]
-    devices: RouterPair | SwitchInterfaces
+    devices: ProfileDevices
     site_eligible = False
 
     @property
     def label(self) -> str:
         """Identify the number and type of independent profiles before a name is entered."""
-        if isinstance(self.devices, RouterPair):
+        if self.devices.switches is None:
             return "two unattached gateway profiles"
-        count = len(self.members)
-        return f"{count} unattached switch profile" + ("s" if count != 1 else "")
+        return ProfileDevices.label(len(self.members), combined=self.devices.routers is not None)
 
     def request(self, name: str) -> ProfileRequest:
         """Send evidence and allocation inputs instead of destination settings."""
@@ -412,7 +409,7 @@ class ProfilePlan:
         )
 
     def verify(self, request: ProfileRequest, reply: dict[str, object]) -> ProfileReview:
-        """Reproduce both canonical bodies before exposing any private worker response."""
+        """Reproduce all canonical bodies before exposing any private worker response."""
         CampusRows.bounded(reply)
         envelope = SwitchCommand.fields(reply, {"ok", "reference", "profiles", "warning"})
         value = SwitchCommand.fields(envelope["profiles"], {"request", "source", "destination", "prefixes", "bodies"})
@@ -447,13 +444,8 @@ class ProfileDisplay:
             f"Source topology: {scope.topology}. Lab pool: {inputs.pool}. Operator protections: {inputs.protected}.",
             *(f"Prefix: {source} -> {target}" for source, target in review.prefixes),
         ]
-        evidence = inputs.evidence
-        if not evidence:
-            raise PreviewError("Repeat the device comparison.")
-        pair = evidence.router_plan
-        identifiers = (pair.first, pair.second) if pair else evidence.switches
-        for device, action in zip(identifiers, review.actions, strict=True):
-            lines.append(f"Source {scope.kind} {device} -> new unattached {scope.kind} profile {action.request.name}")
+        for device, action in zip(scope.identifiers, review.actions, strict=True):
+            lines.append(f"Source {action.kind} {device} -> new unattached {action.kind} profile {action.request.name}")
             lines.append(json.dumps(json.loads(action.body), indent=2))
         return (*lines, review.warning)
 
@@ -462,12 +454,12 @@ class ProfileDisplay:
         """Use the verified action count in both final prompts."""
         if self.review.request.kind == "gateway":
             return "both unattached gateway profiles"
-        count = len(self.review.actions)
-        return f"{count} unattached switch profile" + ("s" if count != 1 else "")
+        request = self.review.request
+        return ProfileDevices.label(len(request.members), combined=request.kind == "combined")
 
     @staticmethod
     def progress(operation: str) -> str:
-        """Distinguish cancellation from a pending two-profile decision."""
+        """Distinguish cancellation from a pending profile decision."""
         if operation == "cancel":
             return "Canceling the review without a creation request."
         return (

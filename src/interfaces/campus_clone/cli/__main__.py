@@ -119,6 +119,7 @@ class CampusConsole:
         print("Enter new-site to create both templates and a separate site. Enter site-result to check the site.")
         print("Use devices and 1,5,6,8 for two unattached gateway profiles. Use profile-result for each name.")
         print("Use devices and 1,2,5 for one to five switch profiles with additional static interfaces only.")
+        print("Use 1,2,5,6,8 for those switches and two gateways with one address map. Switches come first.")
         print("For these site actions, select the existing lab site to protect. It will not change.")
         print("Enter result for a switch result or gateway-result for a gateway result.")
         print("Enter devices to compare source and lab device counts by type and model without changes.")

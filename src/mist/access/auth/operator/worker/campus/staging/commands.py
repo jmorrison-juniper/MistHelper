@@ -40,7 +40,7 @@ class Decision:
         reference = args.get("reference")
         if set(args) != fields or not isinstance(reference, str):
             raise ValueError("Invalid decision fields.")
-        if not re.fullmatch("(?:pair-|site-|profiles-|switches-[1-5]-)?[0-9a-f]{64}", reference):
+        if not re.fullmatch("(?:pair-|site-|profiles-|switches-[1-5]-|combined-[3-7]-)?[0-9a-f]{64}", reference):
             raise ValueError("Invalid switch review reference.")
         if name == "cancel":
             return cls(reference, None)
@@ -162,7 +162,7 @@ class PendingReview:
             return {"ok": True, "status": "canceled"}
         if isinstance(pending[1], ProfileReview):
             results = self._staging.apply_profiles(pending[1], command.answer)
-            if pending[1].request.kind == "switch":
+            if pending[1].request.kind != "gateway":
                 return {"ok": True, "statuses": results}
             return {"ok": True, "first": results[0], "second": results[1]}
         if isinstance(pending[1], PairedReview):
