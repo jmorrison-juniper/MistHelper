@@ -584,7 +584,7 @@ class GatewayInsights(SnapshotSession):
         return [
             cls._status_metric("up_minutes", up_seconds / 60, True, (up_seconds + down_seconds) / 3600),
             cls._status_metric("down_minutes", down_seconds / 60, True, (up_seconds + down_seconds) / 3600),
-            cls._status_metric("flap_count", float(len(events)), True),
+            cls._status_metric("flap_count", float(cls._transition_count(events)), True),
         ]
 
     @staticmethod
@@ -614,6 +614,17 @@ class GatewayInsights(SnapshotSession):
         else:
             down_seconds += elapsed
         return up_seconds, down_seconds
+
+    @staticmethod
+    def _transition_count(events: list[tuple[datetime, bool]]) -> int:
+        """Count state changes between consecutive known states, as the source does."""
+        previous_state: bool | None = None  # No previous state exists before the first event.
+        flap_total = 0  # Start the count before the first state change.
+        for _, is_up in events:  # Events arrive sorted by time from the event builder.
+            if previous_state is not None and is_up != previous_state:  # Repeated states add no flap.
+                flap_total += 1  # Count one flap for each changed known state.
+            previous_state = is_up  # Keep the latest known state for the next comparison.
+        return flap_total
 
     @staticmethod
     def _status_metric(name: str, value: float | None, known: bool, coverage_fraction: float = 1.0) -> dict[str, Any]:

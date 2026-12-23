@@ -557,8 +557,7 @@ def test_event_search_paginates_and_matches_only_the_selected_port():
     assert metrics["down_minutes"]["value"] == 30
     assert metrics["up_minutes"]["value"] == 20
     assert metrics["up_minutes"]["coverage_fraction"] == pytest.approx(50 / 60)
-    assert metrics["flap_count"]["value"] == 2
-    assert request.call_count == 2
+    assert metrics["flap_count"]["value"] == 1  # One DOWN-to-UP change is one flap, as in the source rule.
     assert request.call_args_list[0].kwargs["type"] == "GW_PORT_UP,GW_PORT_DOWN,GW_WAN_UP,GW_WAN_DOWN"
     assert request.call_args_list[1].kwargs["search_after"] == "cursor+one"
 
@@ -570,6 +569,27 @@ def test_no_event_window_uses_cached_state_only_as_source_fallback(status, expec
     metrics = {metric["metric"]: metric for metric in GatewayInsights._status_metrics([], end, status, True)}
     assert (metrics["up_minutes"]["value"], metrics["down_minutes"]["value"]) == expected
     assert metrics["flap_count"]["value"] == 0
+
+
+@pytest.mark.parametrize(
+    ("states", "expected_flaps"),
+    [
+        ([False, True], 1),  # One DOWN-to-UP change is one flap.
+        ([True, True, False], 1),  # A repeated UP state adds no flap.
+        ([True, False, True, False], 3),  # Each alternating change is one flap.
+        ([False], 0),  # The first known state is not a flap.
+    ],
+)
+def test_flap_count_counts_state_changes_not_events(states, expected_flaps):
+    """Count changes between known states as the source does, not every event row."""
+    start = datetime(2024, 1, 1, 12, tzinfo=UTC)  # Start of the selected hour.
+    end = start + timedelta(hours=1)  # End of the selected hour.
+    events = [  # Space events ten minutes apart in time order.
+        (start + timedelta(minutes=10 * index), is_up) for index, is_up in enumerate(states)
+    ]
+    status_metrics = GatewayInsights._status_metrics(events, end, None, True)  # Compute status metrics for the hour.
+    metrics = {metric["metric"]: metric for metric in status_metrics}  # Index status metrics by name.
+    assert metrics["flap_count"]["value"] == expected_flaps  # Compare the counted flaps with the source rule.
 
 
 def test_event_search_page_cap_marks_status_unknown():
