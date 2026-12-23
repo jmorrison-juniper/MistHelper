@@ -120,6 +120,6 @@ changelog.d/issue-5488-container-dns-preflight.md                               
 | - | - | - |
 | `changelog.d/` holds 349 children, and this change adds one | The repository requires one unique fragment for each user-visible change | Editing `CHANGELOG.md` on a feature branch conflicts on every rebase, as `changelog.d/README.md` states |
 
-Separate remediation action: track a new issue for the child count of `changelog.d/`. The issue is owned by the release coordinator. It is not part of this feature, and it is not filed in this step (task T035).
+Separate remediation action: track a new issue for the child count of `changelog.d/`. The issue is owned by the release coordinator. It is not part of this feature. It is filed under task T035, and its link is recorded in `tasks.md`.
 
 <!-- Each comment in the template was replaced by this plan. The template sections above keep their original headings. -->

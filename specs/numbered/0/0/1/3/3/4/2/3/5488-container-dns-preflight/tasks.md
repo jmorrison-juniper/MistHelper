@@ -134,7 +134,7 @@
 - [x] T032 Run quickstart Q3, Q3b, Q4, Q5, Q7, and Q8. Record each output and the measured worst case (SC-005). If the worst case is above 30 seconds, follow research R9 and record the decision.
 - [x] T033 Run quickstart Q9. Remove only the ephemeral containers named `misthelper-tmp-issue5488-*`.
 - [ ] T034 Run the deployment pipeline from Principle IV. Commit with the subject `fix(container): run the DNS preflight with the image Python`. Rebase, push the branch, open the pull request, wait for every required check, squash merge, verify the image revision label, deploy, and check health. Do not add an Agent assessment block, because that setting is turned off.
-- [ ] T035 File the remediation issue for the 349 children of `changelog.d/`, as Principle I requires. Filing needs approval from the parent first. Keep this box unchecked until the issue exists.
+- [x] T035 File the remediation issue for the 349 children of `changelog.d/`, as Principle I requires. Filing needs approval from the parent first. Keep this box unchecked until the issue exists.
 
 **Checkpoint**: Every gate result is recorded, and the pipeline is complete.
 
@@ -230,4 +230,4 @@ The [issue record](https://github.com/jmorrison-juniper/MistHelper/issues/5488#i
 - T032, SC-005: [Q8](design/quickstart.md) used two fallback resolvers and one simulated host resolver. Five UDP queries received no reply. The worktree module took 19.139 seconds and the startup block took 19.121 seconds. With Compose, the times were 27.543 and 26.182 seconds. Both met the 30-second limit. R9 keeps the 3.0-second timeout. A separate repair preserved the original resolver. A new process resolved the test name to `192.0.2.99`.
 - T033: Q9 found no remaining test container, volume, network, or pod under `misthelper-tmp-issue5488-dns5501`.
 - T034: Open. The required `pip-audit (CVE scan)` reports Pillow 13.0.0, CVE-2026-137940 (#5408). The isolated test stopped after the DNS block. Live service startup, release image verification, deployment, and health checks remain open. The draft PR must not merge.
-- T035: Open. The release coordinator must approve the separate folder remediation issue first. The 16 requirements checklist entries remain with the reviewer.
+- T035: Done. The release coordinator approved the separate folder remediation issue, and the issue is filed with the labels `refactor` and `docs`. Issue link: https://github.com/jmorrison-juniper/MistHelper/issues/5658. The 16 requirements checklist entries remain with the reviewer.
