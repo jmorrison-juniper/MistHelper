@@ -146,7 +146,8 @@ To compare device routing, select one or more switches on one topology and exact
 Enter `1,5,6,8` and supply the lab pool and protected prefixes.
 The CLI checks explicit router IDs, named LAN sessions, BFD settings, and routing policies on both gateways.
 The report translates each gateway's explicit static `ip_configs` separately.
-The device must define the same network name and subnet as the reachable fabric.
+The device must define the same network name and each active subnet as the reachable fabric.
+For a dual-stack interface, verify both translated hosts on each router. A change to either router requires a new review.
 If the device omits an interface, the report does not infer it from a template.
 If a selected interface changes after review, the worker blocks the next template submission.
 The same policy name can have different terms on the two gateways. Each router keeps its own terms.
@@ -286,7 +287,8 @@ For a gateway, Mist must report `standalone`. A router template does not qualify
 The gateway review translates network lists, gateways, the router ID, LAN BGP peers, and supported routing policy prefixes.
 It preserves AS numbers, BFD settings, and policy order.
 The worker translates static gateway `ip_configs` only when each name matches one network in that template.
-Supply `type`, `ip`, and `netmask` for IPv4 or `type6`, `ip6`, and `netmask6` for IPv6.
+Supply `type`, `ip`, and `netmask` for IPv4. Supply `type6`, `ip6`, and `netmask6` for IPv6.
+For a dual-stack interface, supply both sets on the same named network. Secondary addresses require an IPv4 primary.
 The type must be `static`. The address must belong to that network, and the mask must match its prefix length.
 Give each `secondary_ips` entry an IPv4 address and a prefix length. The worker keeps the order and each host offset.
 The `auto` option includes each distinct secondary subnet once. For a manual list, include each complete subnet.

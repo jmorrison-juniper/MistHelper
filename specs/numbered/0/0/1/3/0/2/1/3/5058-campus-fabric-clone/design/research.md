@@ -337,6 +337,7 @@ Do not infer an aggregate, multicast setting, or EVPN loopback pool from these r
 ## Gateway interface evidence
 
 The local Mist OpenAPI schemas `gateway_template` and `device_gateway` both reference `gateway_ip_configs`.
+`deviceprofile_gateway` uses the same schema. One entry permits both `ip` and `ip6` with independent modes and masks.
 Each key names a network. `gateway_ip_config_property` defines the assignment mode, address, mask, and optional IPv4 `secondary_ips`.
 The API examples permit secondary addresses in other subnets. Each explicit prefix supplies its own boundary for translation.
 An interface does not establish a new allocation. A device interface also requires an exact match in the reachable fabric.

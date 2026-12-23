@@ -120,6 +120,7 @@ An operator follows detailed progress in the CLI or web portal and receives a re
 - **FR-034**: Offer one new unattached profile per selected switch for explicit static interfaces. Require one to five switches from one topology and no other device types.
 - **FR-035**: Preserve each switch VLAN, translated subnet, host, mask, and anycast setting. Exclude management settings and assignments. Check every earlier success before each submission.
 - **FR-036**: Preserve both static address families on one switch interface. If either family lacks a verified translation, refuse the entire profile.
+- **FR-037**: Preserve both static families on each named gateway interface in templates and independent router profiles. Require matching local masks and ordered secondary IPv4 hosts.
 
 ### Mist Cloud Transport Requirements *(include if feature uses Mist Cloud)*
 

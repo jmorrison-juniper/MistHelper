@@ -84,16 +84,13 @@ if sys.argv[2:] == ["lost-switch"]:
 if sys.argv[2:] == ["applications"]:
     cloud.application_policy()
     cloud.gateway["ip_configs"] = {"users": {"type": "static", "ip": "10.0.0.7", "netmask": "/24"}}
-if sys.argv[2:] == ["routers"]:
-    cloud.dual_routers()
+if sys.argv[2:] in (["routers"], ["dual-routers"]):
+    cloud.router_interfaces(ipv6=sys.argv[2:] == ["dual-routers"])
     for index in (1, 2):
-        cloud.devices[WEST][index]["networks"] = [{"name": "users", "subnet": "10.0.0.0/24"}]
-        cloud.devices[WEST][index]["ip_configs"] = {
-            "users": {
-                "type": "static", "ip": f"10.0.0.6{index}", "netmask": "/24",
-                "secondary_ips": [f"10.0.0.7{index}/24", f"10.2.0.1{index}/26"]
-            }
-        }
+        router = cloud.devices[WEST][index]
+        settings = router["ip_configs"]["users"]
+        settings["netmask"] = "/24"
+        settings["secondary_ips"].append(f"10.2.0.1{index}/26")
     cloud.devices[EAST][0]["other_ip_configs"] = {"private-transit": {"ip": "172.20.1.77", "netmask": "/24"}}
     cloud.devices[WEST][2]["extra_routes"] = {"10.0.0.64/26": {"via": "10.0.0.17"}}
 cloud.session.get_cloud.return_value = "api.mist.com"
@@ -580,7 +577,7 @@ def test_cli_device_map(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> N
 
 def router_client(identifier: str, _email: str, directory: Path) -> WorkerClient:
     """Keep the two explicit gateway projections in the real worker."""
-    command = [sys.executable, "-c", CHILD, str(directory), "routers"]
+    command = [sys.executable, "-c", CHILD, str(directory), "dual-routers"]
     return WorkerClient(identifier, command=command, export_directory=directory)
 
 
@@ -611,8 +608,7 @@ def test_cli_switch_profiles(tmp_path: Path, capsys: pytest.CaptureFixture[str],
 def test_cli_profiles(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: str) -> None:
     """Recover the second router from a different login without an assignment request."""
     service = OperatorSessionService(OperatorSessionStore(), router_client, tmp_path)
-    prompts = selected_prompts("1,5,6,8", dual_stack=False)
-    prompts[-3] = "172.20.0.0/21"
+    prompts = selected_prompts("1,5,6,8")
     lookup = [*prompts[:2], "profile-result", "1", "1", "2", "1", "1", "lab-floor-2"]
     with (
         patch.object(CampusConsole, "service", return_value=service),
@@ -627,6 +623,7 @@ def test_cli_profiles(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer
     assert "lab-floor-1" in output and "Saved profile result for lab-floor-2" in output
     assert ("Created and verified" in output) == (answer == "CONFIRM")
     assert "172.20.4.12/26" in output and "PRIVATE-DEVICE" not in output
+    assert "fd00:0:0:1::61" in output and "fd00:0:0:1::62" in output and "2001:db8:1::6" not in output
 
 
 def test_cli_selected_site(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

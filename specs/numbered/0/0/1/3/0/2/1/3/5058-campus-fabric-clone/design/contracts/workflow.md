@@ -502,7 +502,9 @@ The private review and result commands require `family` equal to `switch` or `ga
 The decision still takes only a reference and an answer. Only the original worker can choose the submission endpoint.
 For `gateway`, apply the shared source rules to `gatewaytemplate_id`. Do not use `routertemplate_id`.
 Require explicit `standalone` type. Reject external service references, missing network or policy definitions, unresolved addresses, and unsupported settings.
-Allow `ip_configs` only for explicit local template networks. Require one static address family per interface.
+Allow `ip_configs` only for explicit local template networks. Accept static IPv4, static IPv6, or both on one interface.
+Require an explicit type, address, and mask for each family. Accept secondary addresses only with an IPv4 primary.
+For each router, retain one local network record per interface. Include only the subnets with verified primary hosts.
 Reject ambiguous network names, different masks, missing subnets, duplicate addresses, and unsupported settings.
 Keep up to 256 distinct `secondary_ips` entries per interface in source order. Require canonical IPv4 host and prefix notation.
 Map each distinct additional subnet once. Reject missing mappings, conflicting masks, and partial overlaps.

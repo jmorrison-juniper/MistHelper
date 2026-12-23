@@ -261,6 +261,8 @@ Validate each source projection before release and each translated body before r
 Only the existing standalone gateway template action can submit the result. Never assign a device or a site.
 
 For T077, read each selected gateway's explicit `ip_configs` separately from its gateway template.
+For T112, validate every configured family before releasing the interface. Project one record per name with the verified subnets.
+Translate each host against its own target. Keep the ordered secondary list with its IPv4 primary.
 Keep only the referenced device network names and subnets in the routing evidence.
 Require the exact translated network name and subnet in the reachable fabric. Do not infer an inherited interface.
 Reject an invalid pair before the report. Repeat both projections before each selected template submission.

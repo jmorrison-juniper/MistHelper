@@ -87,13 +87,55 @@ class TemplateSubnets:
 
 @dataclass(frozen=True, slots=True, repr=False)
 class GatewayInterface:
-    """Bind a static gateway address to its own local network, not any available source range."""
+    """Bind all static gateway hosts to one explicit local network."""
 
     name: str
-    prefix: IPv4Network | IPv6Network
-    address: str
-    mask: str
+    hosts: tuple[Host, ...]
     secondary: SecondaryAddresses | None
+
+    @dataclass(frozen=True, slots=True, repr=False)
+    class Host:
+        """Keep one primary address with its verified network and original mask notation."""
+
+        prefix: IPv4Network | IPv6Network
+        address: str
+        mask: str
+
+        @property
+        def suffix(self) -> str:
+            """Select the Mist fields for the verified address family."""
+            return "6" if self.prefix.version == 6 else ""
+
+        @classmethod
+        def read(cls, value: Settings, network: Settings, suffix: str) -> GatewayInterface.Host:
+            """Require a static mode, host, and mask from the same family."""
+            if value["type" + suffix] != "static":
+                raise ValueError("Use static gateway interface addresses.")
+            version = 6 if suffix else 4
+            prefix = NetworkFields.network(network.get("subnet" + suffix), version)
+            address = NetworkFields.address(value["ip" + suffix], version)
+            if address not in prefix:
+                raise ValueError("The gateway interface does not match its network.")
+            masks = {str(prefix.prefixlen), f"/{prefix.prefixlen}"}
+            if prefix.version == 4:
+                masks.add(str(prefix.netmask))
+            mask = value["netmask" + suffix]
+            if not isinstance(mask, str) or mask not in masks:
+                raise ValueError("The interface mask differs from its network.")
+            return cls(prefix, str(address), mask)
+
+        def translate(self, network: Settings, subnet: Callable[[str], str]) -> Settings:
+            """Refuse a different prefix even when the target could contain the host."""
+            suffix = self.suffix
+            target = NetworkFields.network(network.get("subnet" + suffix), self.prefix.version)
+            if self.prefix.overlaps(target) or str(target) != subnet(str(self.prefix)):
+                raise ValueError("Check the translated gateway interface network.")
+            translation = AddressTranslation(str(self.prefix), str(target))
+            return {
+                "type" + suffix: "static",
+                "ip" + suffix: translation.translate_address(self.address),
+                "netmask" + suffix: self.mask,
+            }
 
     @classmethod
     def read(cls, record: Settings) -> tuple[GatewayInterface, ...]:
@@ -111,54 +153,36 @@ class GatewayInterface:
 
     @classmethod
     def _parse(cls, name: str, value: object, network: Settings) -> GatewayInterface:
-        """Require one explicit static family with the same mask as the named network."""
+        """Reject partial field sets and secondary hosts without a primary IPv4 address."""
         if not isinstance(value, dict):
             raise ValueError("Check the gateway interface settings.")
-        suffix = "6" if "ip6" in value else ""
-        fields = {"type" + suffix, "ip" + suffix, "netmask" + suffix}
-        if not suffix and "secondary_ips" in value:
+        families = tuple(suffix for suffix in ("", "6") if "ip" + suffix in value)
+        fields = {key + suffix for suffix in families for key in ("type", "ip", "netmask")}
+        if {"ip", "secondary_ips"} <= value.keys():
             fields.add("secondary_ips")
-        if set(value) != fields or value["type" + suffix] != "static":
-            raise ValueError("Use one explicit static gateway interface family.")
-        version = 6 if suffix else 4
-        prefix = NetworkFields.network(network.get("subnet" + suffix), version)
-        address = NetworkFields.address(value["ip" + suffix], version)
-        mask = cls._mask(value["netmask" + suffix], prefix)
-        if address not in prefix:
-            raise ValueError("The gateway interface does not match its network.")
-        secondary = SecondaryAddresses.optional(value, str(address))
-        return cls(name, prefix, str(address), mask, secondary)
-
-    @staticmethod
-    def _mask(mask: object, prefix: IPv4Network | IPv6Network) -> str:
-        """Retain only a mask that identifies exactly the assigned network."""
-        masks = {str(prefix.prefixlen), f"/{prefix.prefixlen}"}
-        if prefix.version == 4:
-            masks.add(str(prefix.netmask))
-        if not isinstance(mask, str) or mask not in masks:
-            raise ValueError("The interface mask differs from its network.")
-        return mask
+        if not families or set(value) != fields:
+            raise ValueError("Supply the mode, host, and mask for each static gateway address.")
+        hosts = tuple(cls.Host.read(value, network, suffix) for suffix in families)
+        secondary = SecondaryAddresses.optional(value, hosts[0].address)  # IPv4 comes first when secondary hosts exist.
+        return cls(name, hosts, secondary)
 
     def additional(self) -> set[IPv4Network]:
         """Do not count the named primary subnet a second time."""
         if self.secondary is None:
             return set()
-        return {block for block in self.secondary.networks() if block != self.prefix}
+        return self.secondary.networks().difference(host.prefix for host in self.hosts)
 
     def translate(self, network: Settings, subnet: Callable[[str], str]) -> Settings:
         """Preserve offsets using the validated translated network of this interface."""
-        suffix = "6" if self.prefix.version == 6 else ""
-        target = NetworkFields.network(network.get("subnet" + suffix), self.prefix.version)
-        if network.get("name") != self.name or self.prefix.overlaps(target) or str(target) != subnet(str(self.prefix)):
+        if network.get("name") != self.name:
             raise ValueError("Check the translated gateway interface network.")
-        translate = AddressTranslation(str(self.prefix), str(target)).translate_address
-        result: Settings = {
-            "type" + suffix: "static",
-            "ip" + suffix: translate(self.address),
-            "netmask" + suffix: self.mask,
-        }
+        LOGGER.info("Translating the verified gateway interface hosts.")
+        result: Settings = {}
+        for host in self.hosts:
+            result.update(host.translate(network, subnet))
         if self.secondary is not None:
             result["secondary_ips"] = self.secondary.translate(subnet)
+        LOGGER.debug("Translated %d gateway address families.", len(self.hosts))
         return result
 
 
