@@ -67,7 +67,7 @@ class SwitchRequest(SwitchScope):
 
 @dataclass(frozen=True, slots=True, repr=False)
 class ProfileRequest(SwitchScope):
-    """Require a verified router comparison and room for two separate name suffixes."""
+    """Require one complete source projection and room for each profile suffix."""
 
     allocation: Allocation
     topology: str
@@ -79,21 +79,37 @@ class ProfileRequest(SwitchScope):
         if self.family != "profile" or len(self.name) > 61 or not isinstance(self.allocation, Allocation):
             raise ValueError("Use a lab- profile base name with at most 61 characters.")
         evidence = self.allocation.evidence
-        if evidence is None or evidence.router_plan is None or evidence.switches:
-            raise ValueError("Select both gateways and the routing comparison.")
+        if evidence is None or bool(evidence.switches) == (evidence.router_plan is not None):
+            raise ValueError("Select either switch interfaces or two gateways.")
         SwitchIds.required([self.topology])
-        if not self.members or SwitchIds.parse(self.members) != self.members:
+        if SwitchIds.required(list(self.members)) != self.members:
             raise ValueError("Supply an immutable switch selection.")
+        if evidence.switches and (evidence.switches != self.members or len(self.members) > 5):
+            raise ValueError("Select one to five switches in the original order.")
 
-    def targets(self) -> tuple[SwitchScope, SwitchScope]:
+    @property
+    def kind(self) -> str:
+        """Derive the type from the verified selection instead of a separate caller field."""
+        evidence = self.allocation.evidence
+        return "switch" if evidence and evidence.switches else "gateway"
+
+    @property
+    def reference_prefix(self) -> str:
+        """Bind the expected outcome count to the private approval."""
+        return f"switches-{len(self.members)}-" if self.kind == "switch" else "profiles-"
+
+    def targets(self) -> tuple[SwitchScope, ...]:
         """Reserve each full profile name independently of sites and templates."""
-        first = SwitchScope(self.msp, self.source, self.destination, self.name + "-1", family="profile")
-        return first, replace(first, name=self.name + "-2")
+        count = len(self.members) if self.kind == "switch" else 2
+        return tuple(
+            SwitchScope(self.msp, self.source, self.destination, f"{self.name}-{number}", family="profile")
+            for number in range(1, count + 1)
+        )
 
 
 @dataclass(frozen=True, slots=True, repr=False)
 class ProfileAction:
-    """Keep a canonical gateway body and its own reservation together."""
+    """Keep a canonical device profile and its own reservation together."""
 
     request: SwitchScope
     body: str

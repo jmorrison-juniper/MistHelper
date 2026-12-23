@@ -123,7 +123,7 @@ class SwitchStaging:
             return pair
 
     def prepare_profiles(self, request: ProfileRequest) -> ProfileReview:
-        """Bind the independent router settings to one fresh decision and deadline."""
+        """Bind the independent device settings to one fresh decision and deadline."""
         with self._lock, SettingsRequestGuard(self._inventory.session):
             self._pending = self._gateway = self._site = None
             self._deadline = monotonic() + 300
@@ -131,32 +131,29 @@ class SwitchStaging:
                 self._history.require_free(scope)
             run = ProfileRun.prepare(ProfileInventory(self._inventory, request))
             if monotonic() >= self._deadline:
-                raise ValueError("The gateway profile review expired.")
+                raise ValueError("The device profile review expired.")
             self._pending = run
             return run.comparison[0]
 
-    def apply_profiles(self, review: ProfileReview, answer: object) -> dict[str, str]:
-        """Consume the pair once. Refuse a second request after an uncertain first result."""
+    def apply_profiles(self, review: ProfileReview, answer: object) -> list[str]:
+        """Consume one decision. Stop after uncertainty but continue after a definite rejection."""
         with self._lock:
             run = self._pending
             self._pending = self._gateway = self._site = None
-            results = {"first": "blocked", "second": "skipped"}
+            results = ["blocked"] + ["skipped"] * (len(review.actions) - 1)
             if not isinstance(run, ProfileRun) or run.comparison[0] is not review or not self._confirmed(answer):
                 return results
             try:
-                first, second = self._history.begin(*review.actions)
+                attempts = self._history.begin(*review.actions)
+                for index, (action, attempt) in enumerate(zip(review.actions, attempts, strict=True)):
+                    if index:
+                        self._history.activate(attempt)
+                    run.review = action
+                    results[index] = self._profile_result(run, attempt)
+                    if results[index] not in ("created", "failed"):
+                        break
             except STORE_ERRORS + (ValueError,) as error:
-                LOGGER.error("Cannot record the gateway profile actions: %s.", type(error).__name__)
-                return results
-            results["first"] = self._profile_result(run, first)
-            if results["first"] in ("created", "failed"):
-                try:
-                    self._history.activate(second)
-                except STORE_ERRORS + (ValueError,) as error:
-                    LOGGER.error("Cannot start the second profile: %s.", type(error).__name__)
-                    return results
-                run.review = review.actions[1]
-                results["second"] = self._profile_result(run, second)
+                LOGGER.error("Cannot record or activate the device profile actions: %s.", type(error).__name__)
             return results
 
     def _profile_result(self, run: ProfileRun, attempt: str) -> str:
@@ -165,15 +162,16 @@ class SwitchStaging:
             with SettingsRequestGuard(self._inventory.session, write=True):
                 transport = self._transport()
                 if monotonic() >= self._deadline:
-                    raise ValueError("The gateway profile review expired.")
+                    raise ValueError("The device profile review expired.")
                 self._history.require_free(run.review.request)
                 if run.review is run.comparison[0].actions[0]:
-                    self._history.require_free(run.comparison[0].actions[1].request)
+                    for action in run.comparison[0].actions[1:]:
+                        self._history.require_free(action.request)
                 run.check()
                 self._history.reserve(run.review, attempt)
                 return self._submit(run, transport, attempt)
         except READ_ERRORS + STORE_ERRORS as error:
-            LOGGER.error("The gateway profile preflight stopped with %s.", type(error).__name__)
+            LOGGER.error("The device profile preflight stopped with %s.", type(error).__name__)
             return "blocked"
 
     def _start(self, request: SwitchRequest) -> None:

@@ -27,11 +27,11 @@
 <h2 class="h4 mt-3">Review the selected {{ inventory.offer.label }}</h2>
 <p>The review checks the comparison and address map again. It does not create devices, organization networks, or an EVPN topology.</p>
 {% if inventory.offer.profiles %}
-<p>The worker adds -1 and -2 in source gateway order. Neither profile changes a device.</p>
+<p>The worker adds a suffix starting at -1 in source device order. No profile changes a device.</p>
 <label class="form-label" for="campus-selected-name">New profile base name (start with lab-)</label>
 <input class="form-control mb-3" id="campus-selected-name" data-testid="campus-selected-name" name="name" required maxlength="61">
 <button class="btn btn-primary" type="submit" name="switch" value="profile_review"
-        data-testid="campus-selected-profiles">Review two unattached gateway profiles</button>
+        data-testid="campus-selected-profiles">Review {{ inventory.offer.label }}</button>
 {% else %}
 <p>The template review leaves the templates unattached.</p>
 <label class="form-label" for="campus-selected-name">New template name (start with lab-)</label>

@@ -399,6 +399,14 @@ Check the three profile collections and both names. Retain each successful ident
 Permit the second request after a definite first rejection. Stop after a failed check or an unknown result.
 Require a separate review and a new decision for any site or template. Do not assign the profiles.
 
+### Independent switch profiles
+
+Extend the existing profile schema, inventory, and decision loop. Build one body per selected switch from the verified interface projection.
+Use one address map and a separate decision from the device map. Limit the review to five switches.
+Each action requires new reads of every earlier success within the existing deadline.
+Keep the gateway pair contract. Use the shared profile reservation and result lookup for both types.
+Test the CLI, browser, rejection, read-back, drift, and interrupted results.
+
 ### Explicit device map
 
 Keep `DeviceMap` with `DeviceSelectionCli` in `cli/requests/device_selection.py`. Both use the same device numbers.

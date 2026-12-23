@@ -1663,6 +1663,154 @@ def test_profile_response_sequence(first: str, second: str | None) -> None:
     assert result.text == SwitchOutcome.UNKNOWN + " Check both saved profile results."
 
 
+@pytest.mark.parametrize(
+    "statuses",
+    [[], ["created"], ["created"] * 3, ["unknown", "created"], ["blocked", "failed"], ["skipped", "skipped"]],
+)
+def test_switch_profile_sequence(statuses: list[str]) -> None:
+    """Reject a reply with the wrong action count or an impossible submission sequence."""
+    result = SwitchOutcome.switch_profiles({"ok": True, "statuses": statuses}, 2)
+    assert result.successful is False
+    assert result.text == SwitchOutcome.UNKNOWN + " Check each saved profile result."
+
+
+def switch_profile_inputs(cloud: Cloud, count: int) -> dict[str, object]:
+    """Select explicit switch interfaces in reverse order through the real discovery boundary."""
+    devices = []
+    cloud.members.clear()
+    for number in range(1, count + 1):
+        mac = f"0200000000{number:02x}"
+        cloud.members.append({"mac": mac, "role": "access"})
+        device = {**cloud.devices[WEST][0], "mac": mac, "org_id": PROD, "id": str(UUID(int=1000 + number))}
+        device["networks"] = {"users": {"subnet": "10.0.0.0/24", "vlan_id": 40}}
+        device["other_ip_configs"] = {"users": {"type": "static", "ip": f"10.0.0.{number}", "netmask": "/24"}}
+        devices.append(device)
+    cloud.devices[WEST] = devices
+    return switch_evidence(cloud, replace(POOL, sources="10.0.0.0/24,10.1.0.0/24"))
+
+
+def switch_evidence(cloud: Cloud, pool: Allocation) -> dict[str, object]:
+    """Fingerprint the final source records before the worker reconstructs the profile bodies."""
+    members = [device["id"] for device in reversed(cloud.devices[WEST])]
+    reads = CampusReads(cloud.session, cloud.identity)
+    scope = {"msp_id": MSP, "org_id": PROD, "site_id": WEST}
+    digests = []
+    for name in ("devices", "networks", "fabric_interfaces"):
+        args = {**scope, "switches": members} if name == "fabric_interfaces" else scope
+        digests.append(SourceEvidence.fingerprint(reads.run({"op": "campus", "name": name, "args": args})))
+    evidence = SourceEvidence(*digests, None, tuple(members))
+    allocation = replace(pool, evidence=evidence)
+    fields = {"family": "profile", "topology": OTHER, "members": members, "allocation": asdict(allocation)}
+    return {**asdict(REQUEST), **fields}
+
+
+@pytest.mark.parametrize("mask", [{}, {"netmask6": "/64"}])
+def test_switch_profile_ipv6(tmp_path: Path, mask: dict[str, str]) -> None:
+    """Keep only the IPv6 dependency of a static interface on a dual-stack network."""
+    cloud = Cloud(tmp_path)
+    commands = SwitchCommands(cloud.staging)
+    subnet = "2001:db8:1::/64"
+    cloud.source_networks[0]["subnet6"] = subnet
+    device = cloud.devices[WEST][0]
+    cloud.devices[WEST] = [device]
+    device.update(org_id=PROD, ip_config={"type": "static", "ip": "192.0.2.17"})
+    device["networks"] = {"users": {"vlan_id": 40, "subnet": "10.0.0.0/24", "subnet6": subnet}}
+    settings = {"type6": "static", "ip6": "2001:db8:1::abc", "evpn_anycast": False, **mask}
+    device["other_ip_configs"] = {"users": settings}
+    pool = Allocation(f"10.0.0.0/24,10.1.0.0/24,{subnet}", "172.20.0.0/22,fd00::/62", "172.20.0.0/24,fd00::/64")
+    reply = exchange(commands, "profile_review", **switch_evidence(cloud, pool))
+    result = exchange(commands, "apply", reference=reply["reference"], answer="CONFIRM")
+    assert result == {"ok": True, "statuses": ["created"]}
+    cloud.session.mist_post.assert_called_once_with(
+        uri=PROFILES,
+        body={
+            "name": "lab-floor-1",
+            "type": "switch",
+            "networks": {"users": {"vlan_id": 40, "subnet6": "fd00:0:0:1::/64"}},
+            "other_ip_configs": {"users": {**settings, "ip6": "fd00:0:0:1::abc"}},
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    "status,expected", [(400, ["failed", "created", "created"]), (500, ["unknown", "skipped", "skipped"])]
+)
+def test_switch_profile_partial(tmp_path: Path, status: int, expected: list[str]) -> None:
+    """Keep the original numbering after rejection and never retry an uncertain submission."""
+    cloud = Cloud(tmp_path)
+    commands = SwitchCommands(cloud.staging)
+    args = switch_profile_inputs(cloud, 3)
+    reply = exchange(commands, "profile_review", **args)
+
+    def submit(uri: str, body: dict[str, object]) -> SimpleNamespace:
+        """Reject only the first profile so independent submissions can succeed."""
+        if body["name"] == "lab-floor-1":
+            return SimpleNamespace(status_code=status, proxy_error=False)
+        return cloud.create(uri, body)
+
+    cloud.session.mist_post.side_effect = submit
+    result = exchange(commands, "apply", reference=reply["reference"], answer="CONFIRM")
+    assert result == {"ok": True, "statuses": expected}
+    assert cloud.session.mist_post.call_count == 1 + expected.count("created")
+    assert [row["name"] for row in cloud.profiles] == (["lab-floor-2", "lab-floor-3"] if status == 400 else [])
+    restarted = SwitchCommands(Cloud(tmp_path).staging)
+    scope = {key: args[key] for key in ("msp", "source", "destination", "family")}
+    for number, outcome in enumerate(expected, 1):
+        saved = exchange(restarted, "result", **scope, name=f"lab-floor-{number}")
+        assert saved == {"ok": True, "status": outcome}
+
+
+@pytest.mark.parametrize("case", ["five", "excess", "reordered", "wrong-count", "missing", "late"])
+def test_switch_profile_batch(tmp_path: Path, case: str) -> None:
+    """Bind the review to all five source IDs and stop when an earlier profile changes."""
+    cloud = Cloud(tmp_path)
+    commands = SwitchCommands(cloud.staging)
+    args = switch_profile_inputs(cloud, 6 if case == "excess" else 5)
+    if case == "reordered":
+        args["members"] = list(reversed(args["members"]))
+    if case == "missing":
+        del cloud.devices[WEST][0]["other_ip_configs"]
+    reply = exchange(commands, "profile_review", **args)
+    if case in ("excess", "reordered", "missing"):
+        assert reply["ok"] is False and "reference" not in reply
+        cloud.session.mist_post.assert_not_called()
+        return
+    reference = reply["reference"]
+    assert reference.startswith("switches-5-")
+    if case == "wrong-count":
+        forged = reference.replace("switches-5-", "switches-1-")
+        for supplied in (forged, reference):
+            assert exchange(commands, "apply", reference=supplied, answer="CONFIRM")["ok"] is False
+        cloud.session.mist_post.assert_not_called()
+        return
+    check_switch_batch(cloud, commands, reference, case)
+
+
+def check_switch_batch(cloud: Cloud, commands: SwitchCommands, reference: str, case: str) -> None:
+    """Change the second profile after its verification to detect checks limited to the first profile."""
+
+    def read(uri: str, query: dict[str, str] | None = None) -> SimpleNamespace:
+        """Change only the saved profile, not the source or the name directory."""
+        response = cloud.read(uri, query)
+        if case == "late" and uri == PROFILES and len(cloud.profiles) == 2 and query["type"] == "gateway":
+            cloud.profiles[1]["other_ip_configs"] = {}
+        return response
+
+    cloud.session.mist_get.side_effect = read
+    result = exchange(commands, "apply", reference=reference, answer="CONFIRM")
+    expected = ["created"] * 5 if case == "five" else ["created", "created", "blocked", "skipped", "skipped"]
+    assert result == {"ok": True, "statuses": expected}
+    assert len(cloud.profiles) == cloud.session.mist_post.call_count == expected.count("created")
+    if case == "five":
+        for number, row in enumerate(cloud.profiles, 1):
+            assert row["name"] == f"lab-floor-{number}"
+            assert row["other_ip_configs"]["users"] == {
+                "type": "static",
+                "ip": f"172.20.1.{6-number}",
+                "netmask": "/24",
+            }
+
+
 def profile_read(cloud: Cloud, case: str) -> Callable[..., SimpleNamespace]:
     """Change only the private page or detail that the test selects."""
 

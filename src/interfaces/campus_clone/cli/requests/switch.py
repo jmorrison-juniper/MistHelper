@@ -29,6 +29,7 @@ from src.interfaces.campus_clone.discovery.inventory_pages.resources.templates i
     SitePrefixes,
     TemplateReport,
 )
+from src.interfaces.campus_clone.discovery.site.devices.behavior.switch_interfaces import SwitchInterfaces
 from src.interfaces.campus_clone.discovery.site.devices.rules.field_rules import FieldRules
 from src.interfaces.campus_clone.discovery.site.devices.schema.routers import RouterPair
 from src.interfaces.campus_clone.domain.device_selection import Device
@@ -71,8 +72,8 @@ class SwitchOutcome:
     SITE_CREATED = "Created and verified the new site and both template assignments. No device moved."
     SITE_SKIPPED = "Skipped the site. Check both template results and private storage."
     SKIPPED = "Skipped. Check the switch result first."
-    PROFILE_CREATED = "Created and verified the gateway profile. No device assignment occurred."
-    PROFILE_SKIPPED = "Skipped. Check the first profile result and private storage."
+    PROFILE_CREATED = "Created and verified the device profile. No device assignment occurred."
+    PROFILE_SKIPPED = "Skipped. Check earlier profile results and private storage."
     MESSAGES = {
         "created": "Created and verified one unattached template. No site or device changed.",
         "failed": "Mist rejected the request. Check the account and settings before a new review.",
@@ -148,6 +149,28 @@ class SwitchOutcome:
             return cls(cls.UNKNOWN + " Check both saved profile results.", False)
         messages = {**cls.MESSAGES, "created": cls.PROFILE_CREATED, "skipped": cls.PROFILE_SKIPPED}
         return cls(f"Profile 1: {messages[first]} Profile 2: {messages[second]}", first == second == "created")
+
+    @classmethod
+    def switch_profiles(cls, reply: object, count: int) -> SwitchOutcome:
+        """Refuse missing outcomes or a submission after an uncertain result."""
+        try:
+            fields = SwitchCommand.fields(reply, {"ok", "statuses"})
+            statuses = fields["statuses"]
+            if fields["ok"] is not True or not isinstance(statuses, list) or len(statuses) != count:
+                raise ValueError("The switch profile count changed.")
+            messages = {**cls.MESSAGES, "created": cls.PROFILE_CREATED, "skipped": cls.PROFILE_SKIPPED}
+            lines = []
+            stopped = False
+            for index, status in enumerate(statuses, 1):
+                allowed = ("skipped",) if stopped else ("created", "failed", "unknown", "blocked", "skipped")
+                if status not in allowed or (index == 1 and status == "skipped"):
+                    raise ValueError("Invalid switch profile sequence.")
+                stopped = status not in ("created", "failed")
+                lines.append(f"Profile {index}: {messages[status]}")
+            return cls(" ".join(lines), statuses == ["created"] * count)
+        except ValueError:
+            LOGGER.error("Cannot verify the switch profile results.")
+            return cls(cls.UNKNOWN + " Check each saved profile result.", False)
 
     @classmethod
     def site(cls, reply: object) -> SwitchOutcome:
@@ -403,8 +426,9 @@ class SwitchFlow:
         if pool is None:
             raise PreviewError("Supply a lab pool for the fabric map.")
         routers, pair = self._router_plan(survey.scope, selection)
-        secondary = routers.secondary_prefixes() if routers else ()
-        preview, lines = settings.preview(selection.selected, networks, pool, secondary)
+        preview, lines = settings.preview(
+            selection.selected, networks, pool, routers.secondary_prefixes() if routers else ()
+        )
         if routers:
             lines = (*lines, *DeviceRouting.lines(routers, preview))
         evidence = SourceEvidence(
@@ -414,14 +438,30 @@ class SwitchFlow:
             pair,
             selection.interface_switches,
         )
-        if not settings.templates:
-            components = {"fabric_topology", "networks", "routing", "routing_policies"}
-            if routers is None or set(selection.choices.components) != components:
-                return lines, None
-            topology = settings.selected_topology(selection.selected)
-            members = tuple(item.identifier for item in selection.selected if item.device_type == "switch")
-            return lines, ProfilePlan(survey.scope, pool, preview, evidence, topology, members, routers)
-        return lines, SelectedPlan(survey.scope, pool, preview, settings.templates, evidence)
+        if settings.templates:
+            return lines, SelectedPlan(survey.scope, pool, preview, settings.templates, evidence)
+        devices, message = self._profile_devices(selection, settings.source.interfaces, routers)
+        if devices is None:
+            return (*lines, *message), None
+        topology = settings.selected_topology(selection.selected)
+        members = tuple(item.identifier for item in selection.selected if item.device_type == "switch")
+        return lines, ProfilePlan(survey.scope, pool, preview, evidence, topology, members, devices)
+
+    @staticmethod
+    def _profile_devices(
+        selection: SelectedDevices, interfaces: SwitchInterfaces, routers: RouterPair | None
+    ) -> tuple[RouterPair | SwitchInterfaces | None, tuple[str, ...]]:
+        """Never silently omit another selected device type from a switch profile decision."""
+        components = set(selection.choices.components)
+        if components == {"fabric_topology", "networks", "routing", "routing_policies"}:
+            return routers, ()
+        if components != {"fabric_topology", "networks", "device_configuration"}:
+            return None, ()
+        if not 1 <= len(selection.selected) <= 5 or len(selection.interface_switches) != len(selection.selected):
+            return None, ("For profiles, select only one to five switches.",)
+        if not interfaces.devices or not all(addresses for _, addresses in interfaces.devices):
+            return None, ("Each profile needs an explicit additional static interface.",)
+        return interfaces, ()
 
     def _review_scope(
         self, plan: SelectedPlan, selection: SelectedDevices, lines: tuple[str, ...], *, complete: bool
@@ -486,18 +526,18 @@ class SwitchFlow:
         args["members"] = list(request.members)  # The parent validates the wire schema before JSON serialization.
         reply = self._send({"op": "campus_switch", "name": "profile_review", "args": args})
         if reply.get("reason") == "switch_reserved":
-            raise PreviewError("A previous submission reserves a profile name. Check both saved results.")
+            raise PreviewError("A previous submission reserves a profile name. Check each saved result.")
         reference = None
         try:
             reference = Decision.parse("cancel", {"reference": reply.get("reference")}).reference
-            if not reference.startswith("profiles-"):
-                raise ValueError("Expected a gateway profile review.")
+            if reference[:-64] != request.reference_prefix:
+                raise ValueError("The profile type or count changed.")
             return ProfileDisplay(reference, plan.verify(request, reply))
         except (ValueError, TypeError, RecursionError):
-            LOGGER.error("Cannot verify the selected gateway profiles.")
+            LOGGER.error("Cannot verify the selected device profiles.")
             if reference is not None:
                 self.decide(reference, "")
-        raise PreviewError("Check MSP access, both routers, lab protections, and both names across all profile types.")
+        raise PreviewError("Check MSP access, source devices, lab protections, and names across all profile types.")
 
     def selected_review(self, plan: SelectedPlan, name: str, *, new_site: bool = False) -> SwitchDisplay:
         """Cancel any worker reference that would change the displayed allocation or template."""
@@ -728,11 +768,13 @@ class SwitchFlow:
         if not isinstance(command, Decision):
             raise PreviewError("A template decision is required.")
         reply = self._send(message)
-        if command.reference.startswith("profiles-"):
+        if command.reference.startswith(("profiles-", "switches-")):
             if command.answer is not None:
+                if command.reference.startswith("switches-"):
+                    return SwitchOutcome.switch_profiles(reply, int(command.reference.split("-")[1]))
                 return SwitchOutcome.profiles(reply)
             SwitchOutcome.validate("cancel", reply)
-            return SwitchOutcome("Canceled the review. No gateway profile was submitted.", True)
+            return SwitchOutcome("Canceled the review. No device profile was submitted.", True)
         if command.answer is not None and command.reference.startswith("site-"):
             return SwitchOutcome.site(reply)
         if command.answer is not None and command.reference.startswith("pair-"):

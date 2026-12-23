@@ -575,6 +575,29 @@ def router_client(identifier: str, _email: str, directory: Path) -> WorkerClient
 
 
 @pytest.mark.parametrize("answer", ["CONFIRM", "confirm", "dry-run"])
+def test_cli_switch_profiles(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: str) -> None:
+    """Verify a single switch decision and recover its status under a second login."""
+    service = OperatorSessionService(OperatorSessionStore(), profile_client, tmp_path)
+    prompts = selected_prompts("1,2,5", dual_stack=False)
+    prompts[-5] = "1"
+    prompts[-3] = "172.20.0.0/21"
+    lookup = [*prompts[:2], "profile-result", "1", "1", "2", "1", "1", "lab-floor-1"]
+    with (
+        patch.object(CampusConsole, "service", return_value=service),
+        patch("getpass.getpass", side_effect=[workers.GOOD_PASSWORD, ""] * 2),
+        patch("builtins.input", side_effect=[*prompts, *lookup]),
+        patch.object(InputUtils, "_terminal_line", return_value=answer) as terminal,
+    ):
+        assert main(dry_run=answer == "dry-run") == 0
+        assert main() == 0
+    output = capsys.readouterr().out
+    assert terminal.call_count == int(answer != "dry-run")
+    assert f"Source switch {staging.FLOOR} -> new unattached switch profile lab-floor-1" in output
+    assert "172.20.1.17" in output and "10.0.0.17" not in output and "lab-floor-2" not in output
+    assert ("Saved profile result for lab-floor-1: Created and verified" in output) == (answer == "CONFIRM")
+
+
+@pytest.mark.parametrize("answer", ["CONFIRM", "confirm", "dry-run"])
 def test_cli_profiles(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer: str) -> None:
     """Recover the second router from a different login without an assignment request."""
     service = OperatorSessionService(OperatorSessionStore(), router_client, tmp_path)

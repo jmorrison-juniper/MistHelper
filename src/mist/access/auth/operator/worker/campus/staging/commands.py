@@ -40,7 +40,7 @@ class Decision:
         reference = args.get("reference")
         if set(args) != fields or not isinstance(reference, str):
             raise ValueError("Invalid decision fields.")
-        if not re.fullmatch("(?:pair-|site-|profiles-)?[0-9a-f]{64}", reference):
+        if not re.fullmatch("(?:pair-|site-|profiles-|switches-[1-5]-)?[0-9a-f]{64}", reference):
             raise ValueError("Invalid switch review reference.")
         if name == "cancel":
             return cls(reference, None)
@@ -136,7 +136,7 @@ class PendingReview:
         reference = secrets.token_hex(32)
         if isinstance(command, ProfileRequest):
             review = self._staging.prepare_profiles(command)
-            reference = "profiles-" + reference
+            reference = command.reference_prefix + reference
             fields = {"profiles": review.public()}
         elif isinstance(command, PairRequest):
             review = self._staging.prepare_pair(command.switch, new_site=command.new_site)
@@ -161,7 +161,10 @@ class PendingReview:
             LOGGER.info("Canceled the pending template review.")
             return {"ok": True, "status": "canceled"}
         if isinstance(pending[1], ProfileReview):
-            return {"ok": True, **self._staging.apply_profiles(pending[1], command.answer)}
+            results = self._staging.apply_profiles(pending[1], command.answer)
+            if pending[1].request.kind == "switch":
+                return {"ok": True, "statuses": results}
+            return {"ok": True, "first": results[0], "second": results[1]}
         if isinstance(pending[1], PairedReview):
             return {"ok": True, **self._staging.apply_pair(pending[1], command.answer)}
         return {"ok": True, "status": self._staging.apply(pending[1], command.answer)}

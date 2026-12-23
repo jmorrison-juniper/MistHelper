@@ -20,7 +20,12 @@ from src.mist.access.auth.operator.sessions.session_store import SESSION_COOKIE_
 from src.mist.access.auth.operator.worker.campus.composition import CampusReads
 from src.mist.access.auth.operator.worker.campus.staging.commands import SwitchCommands
 from tests.integration.campus_clone.resources import test_switch_staging as staging
-from tests.integration.campus_clone.resources.test_dispatch import mapping_client, private_client, router_client
+from tests.integration.campus_clone.resources.test_dispatch import (
+    mapping_client,
+    private_client,
+    profile_client,
+    router_client,
+)
 from tests.integration.web_portal.licensing_comparison.access.test_operator_routes import SyntheticLicensingWorker
 
 PAGE = "/operations/campus-clone"
@@ -1080,6 +1085,78 @@ def test_comparison_without_review(
     switch_cloud.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize("case", ["create", "rejected", "unknown", "changed", "empty", "collision", "mixed", "drift"])
+def test_switch_profiles(operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str) -> None:
+    """Verify independent names and interface maps with one common allocation."""
+    client, _ = operator_client
+    cloud = switch_cloud
+    cloud.mapped_switches()
+    for index, device in enumerate(cloud.devices[staging.WEST], 1):
+        interface = {"ip": f"10.0.0.{index}", "type": "static", "evpn_anycast": False}
+        device.update(org_id=staging.PROD, networks={"users": {"vlan_id": 40, "subnet": "10.0.0.0/24"}})
+        device["other_ip_configs"] = {} if case == "empty" else {"users": interface}
+    fields = selected_fields(client)
+    del fields["device_type"]
+    components = ["fabric_topology", "device_configuration", "networks"]
+    fields.update(device=[staging.FLOOR, staging.OTHER], component=components)
+    page = client.post(PAGE, data=fields)
+    if case == "empty":
+        assert page.status_code == 200 and b"campus-selected-profiles" not in page.data
+        cloud.session.mist_post.assert_not_called()
+        return
+    assert b"Review 2 unattached switch profiles" in page.data
+    proof = re.findall(rb'name="selection_proof" value="([^"]+)"', page.data)[0].decode()
+    fields.update(switch="profile_review", name="lab-core", selection_proof=proof)
+    check_switch_review(client, cloud, fields, case)
+
+
+def check_switch_review(client: FlaskClient, cloud: staging.Cloud, fields: dict[str, object], case: str) -> None:
+    """Refuse a different decision, a cross-type collision, or changed source evidence."""
+    if case == "collision":
+        cloud.profiles.append({"id": staging.NEW, "org_id": staging.LAB, "type": "gateway", "name": "LAB-CORE-2"})
+    if case == "mixed":
+        fields["switch"] = "selected_review"
+    review = client.post(PAGE, data=fields)
+    cloud.session.mist_post.assert_not_called()
+    if case in ("collision", "mixed"):
+        assert review.status_code == 422 and b"campus-switch-apply" not in review.data
+        return
+    assert b"lab-core-2" in review.data and b"10.0.0.2" not in review.data
+    decision = form_proofs(review.data)
+    for key in ("reference", "review_proof"):
+        decision[key] = re.findall(rf'name="{key}" value="([^"]+)"'.encode(), review.data)[0].decode()
+    assert decision["reference"].startswith("switches-2-")
+    if case == "changed":
+        cloud.devices[staging.WEST][1]["other_ip_configs"]["users"]["ip"] = "10.0.0.20"
+    if case == "drift":
+        cloud.session.mist_get.side_effect = staging.profile_read(cloud, "changed")
+    submit_switch_profiles(client, cloud, decision, case)
+
+
+def submit_switch_profiles(client: FlaskClient, cloud: staging.Cloud, decision: dict[str, str], case: str) -> None:
+    """Check actual POST bodies and distinguish a rejection from an uncertain result."""
+
+    def submit(uri: str, body: dict[str, object]) -> object:
+        """Keep both VLAN maps independent, even when the first submission fails."""
+        offset = int(str(body["name"])[-1])
+        assert body["type"] == "switch" and body["networks"] == {"users": {"vlan_id": 40, "subnet": "172.20.1.0/24"}}
+        settings = {"type": "static", "ip": f"172.20.1.{offset}", "evpn_anycast": False}
+        assert body["other_ip_configs"] == {"users": settings}
+        if case in ("unknown", "rejected") and offset == 1:
+            return SimpleNamespace(proxy_error=False, status_code=500 if case == "unknown" else 400)
+        return cloud.create(uri, body)
+
+    cloud.session.mist_post.side_effect = submit
+    result = client.post(PAGE, data={**decision, "switch": "apply", "answer": "CONFIRM"})
+    assert cloud.session.mist_post.call_count == {"changed": 0, "unknown": 1, "drift": 1}.get(case, 2)
+    first = {"changed": b"The review", "unknown": b"Unknown", "rejected": b"Mist rejected"}.get(case, b"Created")
+    assert b"Profile 1: " + first in result.data
+    second = b"Skipped" if case in ("changed", "unknown") else b"Created and verified"
+    if case == "drift":
+        second = b"The review expired or a check failed"
+    assert b"Profile 2: " + second in result.data
+
+
 @pytest.mark.parametrize("case", ["changed", "vlan", "subnet", "absent", "empty"])
 def test_switch_interface_comparison(
     operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str
@@ -1679,6 +1756,30 @@ def test_device_map_browser(page: Page, campus_server: str, review_login: str) -
     assert page.get_by_test_id("campus-switch-apply").count() == 0
 
 
+@pytest.mark.parametrize("review_login", [profile_client], indirect=True)
+def test_switch_profile_browser(page: Page, campus_server: str, review_login: str) -> None:
+    """Use the signed switch-only selection and read the verified result by its full name."""
+    page.context.add_cookies([{"name": SESSION_COOKIE_NAME, "value": review_login, "url": campus_server}])
+    page.goto(campus_server + PAGE)
+    page.get_by_test_id("campus-switch-start").click()
+    select_sites(page)
+    page.get_by_test_id("campus-devices").click()
+    page.get_by_test_id("campus-device-" + staging.FLOOR).check()
+    for component in ("fabric_topology", "networks", "device_configuration"):
+        page.get_by_test_id("campus-component-" + component).check()
+    page.get_by_test_id("campus-fabric-pool").fill("172.20.0.0/21")
+    page.get_by_test_id("campus-fabric-protected").fill(staging.POOL.protected)
+    page.get_by_test_id("campus-compare").click()
+    page.get_by_test_id("campus-selected-name").fill("lab-core")
+    page.get_by_test_id("campus-selected-profiles").click()
+    expect(page.get_by_test_id("campus-switch-review")).to_contain_text("172.20.1.17")
+    expect(page.get_by_test_id("campus-switch-apply")).to_have_text("Create 1 unattached switch profile")
+    page.get_by_test_id("campus-switch-answer").fill("CONFIRM")
+    page.get_by_test_id("campus-switch-apply").click()
+    expect(page.get_by_test_id("campus-switch-status")).to_contain_text("Profile 1: Created and verified")
+    check_browser_profile(page, "lab-core-1")
+
+
 @pytest.mark.parametrize("review_login", [router_client], indirect=True)
 def test_gateway_profile_browser(page: Page, campus_server: str, review_login: str) -> None:
     """Use the real login worker and recover the second profile by its exact name."""
@@ -1716,7 +1817,7 @@ def check_browser_profile(page: Page, name: str) -> None:
     saved = page.get_by_test_id("campus-switch-status")
     expect(saved).to_contain_text(f"Saved profile result for {name}")
     assert saved.inner_text() == (
-        f"Saved profile result for {name}: Created and verified the gateway profile. No device assignment occurred."
+        f"Saved profile result for {name}: Created and verified the device profile. No device assignment occurred."
     )
 
 

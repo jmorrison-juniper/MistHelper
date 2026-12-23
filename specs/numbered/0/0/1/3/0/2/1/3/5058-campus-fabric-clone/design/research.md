@@ -214,6 +214,13 @@ The site derived endpoints do not establish precedence between records.
 Require one record and compare its complete settings with the organization detail when no direct assignment exists.
 This verifies a template copy, not the effective configuration of a device.
 
+## Switch profile creation
+
+`deviceprofile_switch` and `device_switch` use the same `switch_networks` and `junos_other_ip_config` definitions.
+The profile requires `name` and `type`. A switch network requires `vlan_id`. Gateway network arrays do not fit this schema.
+The profile endpoint separates creation from assignment. Do not submit the switch router ID, management settings, or a site ID.
+The API contract does not prove active forwarding. A successful profile read verifies stored settings only.
+
 ## Device identity and EVPN membership
 
 The site role report alone cannot identify a lab switch without a MAC address.
