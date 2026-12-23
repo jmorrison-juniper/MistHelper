@@ -288,6 +288,9 @@ Never pair address positions with peer positions. No placement field grants perm
 For `fabric_interfaces`, include `interface_sources` for exactly the selected switches.
 Use ordered source labels `device`, `member`, and `topology`. An empty list means that no interface map was reported.
 Bind the labels to the comparison. Reject conflicting maps, duplicate normalized keys, and overrides without a member.
+Use the verified `interfaces` and `router_plan` records to derive additional network references. Do not accept a caller-supplied list of network names.
+The worker must reconstruct the same network set before profile creation. A missing or incompatible record blocks the decision.
+The private `router_plan` contains the only accepted device BGP and policy references. Never join policies by name across routers.
 For each member, return `device`, `role`, `pod`, `evpn_id`, and `peers`. Use null for an unmatched device.
 Use three peer lists in this order: uplinks, downlinks, ESI-LAG. Preserve null and empty lists separately.
 Use one-based member numbers within the same topology. Reject self links, repeated peers in a list, and unresolved peers.

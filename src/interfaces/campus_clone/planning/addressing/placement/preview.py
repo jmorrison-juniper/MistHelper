@@ -6,6 +6,7 @@ import json
 import logging
 from dataclasses import dataclass
 from ipaddress import IPv4Network, IPv6Network, ip_network
+from typing import TYPE_CHECKING
 
 from src.interfaces.campus_clone.planning.addressing.placement.advisory import WanComparison
 from src.interfaces.campus_clone.planning.addressing.rules import AddressPoolExhaustedError, SchemaRules
@@ -17,9 +18,13 @@ from src.interfaces.campus_clone.planning.composition import (
     NetworkDependencyComposition,
 )
 from src.interfaces.campus_clone.planning.composition.networks import NetworkReport
-from src.interfaces.campus_clone.planning.composition.templates import TemplateSubnets
+from src.interfaces.campus_clone.planning.composition.templates import TemplateFields, TemplateSubnets
 from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsSchema
 from src.interfaces.campus_clone.planning.routing.gateway.schema import TemplateReferenceError
+
+if TYPE_CHECKING:
+    from src.interfaces.campus_clone.discovery.site.devices.behavior.switch_interfaces import SwitchInterfaces
+    from src.interfaces.campus_clone.discovery.site.devices.schema.routers import RouterPair
 
 LOGGER = logging.getLogger(__name__)
 
@@ -166,6 +171,29 @@ class FabricPool:
     pool: str
     protected: str
 
+    @dataclass(frozen=True, slots=True, repr=False)
+    class DeviceInputs:
+        """Keep selected network names separate from the topology options and additional address claims."""
+
+        names: tuple[str, ...]
+        secondary: tuple[str, ...]
+
+        @classmethod
+        def read(cls, switches: SwitchInterfaces | None, routers: RouterPair | None) -> FabricPool.DeviceInputs:
+            """Keep identically named policies on separate routers until each supplies its own references."""
+            LOGGER.info("Checking network references on selected interfaces and routers.")
+            names: set[str] = set()
+            if switches:
+                names.update(address.name for _, rows in switches.devices for address in rows or ())
+            if routers:
+                for row in routers.rows():
+                    names.update(TemplateFields.named(row.get("ip_configs", {})))
+                    sessions = TemplateFields.named(row["bgp_config"])
+                    policies = TemplateFields.named(row["routing_policies"])
+                    names.update(NetworkDependencyComposition.routing_names(sessions, policies))
+            LOGGER.debug("Resolved %d selected device network names.", len(names))
+            return cls(tuple(sorted(names)), routers.secondary_prefixes() if routers else ())
+
     @classmethod
     def optional(cls, components: tuple[str, ...], pool: str, protected: str) -> FabricPool | None:
         """Two blank fields request a comparison without an address preview."""
@@ -178,12 +206,14 @@ class FabricPool:
         return cls(pool.strip(), protected)
 
     @staticmethod
-    def _reachable(options: dict[str, object], source: NetworkReport) -> tuple[dict[str, object], ...]:
+    def _reachable(
+        options: dict[str, object], source: NetworkReport, names: tuple[str, ...]
+    ) -> tuple[dict[str, object], ...]:
         """Follow exact network references. Never import unrelated organization resources."""
         records = {row.name: json.loads(row.settings) for row in source.rows}
-        graph = NetworkDependencyComposition.preview(options, tuple(records.values()))
+        graph = NetworkDependencyComposition.preview(options, tuple(records.values()), names)
         if graph.missing:
-            raise PreviewError("A selected topology references a missing network. Check its routing references.")
+            raise PreviewError("A topology or device references a missing network. Check its routing references.")
         return tuple(records[name] for name in graph.networks)
 
     @staticmethod
@@ -210,14 +240,14 @@ class FabricPool:
         networks: tuple[NetworkReport, NetworkReport],
         excluded: set[str],
         templates: tuple[AssignedTemplate, ...] = (),
-        secondary: tuple[str, ...] = (),
+        devices: DeviceInputs = DeviceInputs((), ()),
     ) -> LabPreview:
         """Do not infer implicit source pools or translate an unresolved dependency."""
         source, lab = networks
         if source.blocked or lab.blocked:
             raise PreviewError("Unsupported network records block the address preview. Check both organizations.")
-        records = self._reachable(options, source)
-        prefixes = self._sources(options, records, templates, secondary)
+        records = self._reachable(options, source, devices.names)
+        prefixes = self._sources(options, records, templates, devices.secondary)
         if not prefixes:
             raise PreviewError("The selected topology and its referenced networks report no explicit prefixes.")
         lab_ranges = excluded.union(str(prefix) for row in lab.rows for prefix in row.prefixes)

@@ -339,6 +339,10 @@ The [VMM measurements](https://github.com/jmorrison-juniper/vmm-topology-automat
 The build with `overwrite=false` did not store the topology. The stored topology with `overwrite=true` changed each member.
 The VMM workflow supplies routed VLAN addresses in `switches[].config.other_ip_configs`.
 The Mist contract also permits overrides in `switch_configs` by MAC address. Neither observation establishes precedence over device settings.
+The VMM `evpn_options` builder uses no `vs_instances` for its routed interface example.
+The member and router interfaces can therefore establish network references independently of a virtual switch.
+Gateway BGP `networks` and routing policy `matching.network` identify additional networks without an interface address.
+The final routing validator requires each name. The allocator must visit these names before translation.
 
 The Mist SDK sends `for_site` only for a nonempty value. Pass the string `false`, not a Boolean.
 The OpenAPI list operation distinguishes `any`, `true`, and `false`. An organization topology must not name a site.

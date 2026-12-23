@@ -286,7 +286,7 @@ class FabricSettings:
         selected: tuple[Device, ...],
         networks: tuple[NetworkReport, NetworkReport],
         pool: FabricPool,
-        secondary: tuple[str, ...] = (),
+        routers: RouterPair | None = None,
     ) -> tuple[LabPreview, tuple[str, ...]]:
         """Keep the address map separate from the display text for a later comparison."""
         topology = self.selected_topology(selected)
@@ -295,7 +295,8 @@ class FabricSettings:
         for _, settings in self.lab.options:
             excluded.update(EvpnOptionsSchema.protected_prefixes(FabricEvidence.decode(settings)))
         try:
-            result = pool.translate(options, networks, excluded, self.templates, secondary)
+            devices = FabricPool.DeviceInputs.read(self.source.interfaces, routers)
+            result = pool.translate(options, networks, excluded, self.templates, devices)
             targets = MemberPools.read(options, dict(result.prefixes))
             members = self.source.dependencies.lines(topology, {item.identifier for item in selected}, targets)
         except PreviewError:

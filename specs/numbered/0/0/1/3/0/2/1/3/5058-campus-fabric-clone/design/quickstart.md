@@ -179,6 +179,10 @@ Move a synthetic switch interface and its network from the device into the membe
 Verify the same translated profile in both interfaces. Repeat with a topology override.
 Change the origin after review. Verify that the worker sends no request to create a profile.
 Add a lab override outside the automatic pools. Verify that the allocation avoids its subnet.
+Remove `vs_instances` from the synthetic topology. Keep the selected interfaces and their organization network.
+Check the switch and both router profiles in the CLI and portal. Remove the network and verify refusal before creation.
+Give the first router a BGP network. Give the second router a different network in a policy term.
+Verify both translated networks in the review. Verify that the first router retains its original policy.
 
 In the source topology, use pods `3,1` and a downlink of `10.1.0.5/31` in `10.1.0.0/24`.
 Verify that the translated downlink retains offset 5 and mask 31. Check the pod order and an unmapped router ID.

@@ -1930,6 +1930,8 @@ def test_site_profiles_browser(page: Page, campus_server: str, review_login: str
     review = page.get_by_test_id("campus-switch-review").inner_text()
     assert "New site: lab-floor" in review and "lab-floor-3" in review and "172.20.4.12/26" in review
     assert "Protected site: Test" in review and "172.20.2.17" in review and "172.20.2.2" in review
+    assert "bgp-only" in review and "policy-only" in review
+    assert "172.20.4.64/28" in review and "172.20.4.80/28" in review
     page.get_by_test_id("campus-switch-answer").fill("CONFIRM")
     page.get_by_test_id("campus-switch-apply").click()
     status = page.get_by_test_id("campus-switch-status").inner_text()

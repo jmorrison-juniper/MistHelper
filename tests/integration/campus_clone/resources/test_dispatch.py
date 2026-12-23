@@ -52,6 +52,7 @@ if sys.argv[2:] in (["profiles"], ["dual-profile"]):
         other_ip_configs={"users": {"type": "static", "ip": "10.0.0.17", "evpn_anycast": True}},
     )
     if sys.argv[2:] == ["dual-profile"]:
+        cloud.options.pop("vs_instances")
         cloud.members[0].update(downlink_ips=["10.1.0.5/31", "10.1.0.8"], router_id="192.0.2.9")
         cloud.organization_fabric[0].update(
             evpn_options={}, switches=[{"mac": "0200000000ab", "role": "core", "downlink_ips": ["172.20.1.5"]}]
@@ -95,7 +96,15 @@ if sys.argv[2:] == ["applications"]:
 if sys.argv[2:] in (["routers"], ["dual-routers"]):
     cloud.router_interfaces(ipv6=sys.argv[2:] == ["dual-routers"])
     if sys.argv[2:] == ["dual-routers"]:
+        cloud.options.pop("vs_instances")
         cloud.shared_switch()
+        for suffix, name in enumerate(("bgp-only", "policy-only"), 3):
+            cloud.source_networks.append({
+                "id": f"00000000-0000-0000-0000-00000000010{suffix}", "org_id": PROD,
+                "name": name, "subnet": f"10.{suffix}.0.0/28",
+            })
+        cloud.devices[WEST][1]["bgp_config"]["inside"]["networks"].append("bgp-only")
+        cloud.devices[WEST][2]["routing_policies"]["edge"]["terms"][0]["matching"]["network"] = ["policy-only"]
         cloud.expected_switch = {"name": "lab-floor", "networks": {"users": {"vlan_id": 40, "subnet": "172.20.2.0/24"}}}
     for index in (1, 2):
         router = cloud.devices[WEST][index]
@@ -643,6 +652,7 @@ def test_cli_profiles(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer
     assert (f"Saved profile result for {last}: Created and verified" in output) == (answer == "CONFIRM")
     assert ("Created and verified" in output) == (answer == "CONFIRM")
     assert "172.20.4.12/26" in output and "PRIVATE-DEVICE" not in output
+    assert "Prefix: 10.3.0.0/28 -> 172.20.4.64/28" in output and "Prefix: 10.4.0.0/28 -> 172.20.4.80/28" in output
     assert "fd00:0:0:1::61" in output and "fd00:0:0:1::62" in output and "2001:db8:1::6" not in output
 
 

@@ -107,7 +107,10 @@ Enter at least one protected prefix per family. Separate the pools with a comma.
 Include management, transit, inherited, and organization-wide fabric routes. Use commas between protected prefixes.
 The preview excludes known lab switch and gateway template subnets and explicit gateway router IDs, even without a template comparison.
 If the worker cannot verify those subnets, the preview stops. Use `-` to compare without a pool.
-The preview follows explicit virtual switch references and routing references. It does not translate unrelated organization networks.
+The preview follows explicit virtual switch references, selected static interface networks, and their routing references.
+The switch and gateway interfaces can identify networks without `vs_instances`. The worker does not add a virtual switch.
+For two gateways, the worker also checks the network names in each BGP session and routing policy.
+Each referenced network needs an exact source organization record. The worker does not translate unrelated organization networks.
 See [the address example and limits](wiki/Campus-Fabric-Preview.md#address-example).
 
 For additional static switch interfaces, select source switches and enter `1,2,5`.

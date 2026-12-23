@@ -165,6 +165,9 @@ Its immutable field tuple does not prove inventory completeness or authorize a w
 Its default representation omits configuration. Direct access and serialization still expose it.
 
 The separate network dependency preview starts with the supplied EVPN virtual-switch network names.
+The selected device workflow adds an immutable list of explicit interface network names and secondary router prefixes.
+Multiple devices can reference the same network. Each named network still requires an organization record.
+Include the names in `bgp_config` network lists and `matching.network` lists from both gateway policy dictionaries.
 It follows the supplied `routed_for_networks` references, reports missing names, and preserves cyclic links.
 It accepts at most 10,000 root references, network records, and network links in each category.
 It rejects unsupported fields, invalid names, and duplicate records or links.

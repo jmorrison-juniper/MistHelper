@@ -450,9 +450,7 @@ class SwitchFlow:
         if pool is None:
             raise PreviewError("Supply a lab pool for the fabric map.")
         routers, pair = self._router_plan(survey.scope, selection)
-        preview, lines = settings.preview(
-            selection.selected, networks, pool, routers.secondary_prefixes() if routers else ()
-        )
+        preview, lines = settings.preview(selection.selected, networks, pool, routers)
         if routers:
             lines = (*lines, *DeviceRouting.lines(routers, preview))
         evidence = SourceEvidence(

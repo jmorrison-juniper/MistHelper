@@ -109,7 +109,7 @@ class ProfileInventory:
         request = self.request
         inputs = request.allocation
         devices = self._devices(verified)
-        secondary = devices.routers.secondary_prefixes() if devices.routers else ()
+        references = FabricPool.DeviceInputs.read(devices.switches, devices.routers)
         options = self._options(verified["fabric_interfaces" if devices.switches else "fabric_plan"])
         scope = request.destination
         command = CampusRequest("networks", (request.msp, scope.org_id, scope.site_id))
@@ -118,7 +118,7 @@ class ProfileInventory:
             reads.networks(command), scope
         )
         pool = FabricPool(inputs.pool, inputs.protected)
-        preview = pool.translate(options, reports, set(lab.exclusions), self._assigned(), secondary)
+        preview = pool.translate(options, reports, set(lab.exclusions), self._assigned(), references)
         if inputs.sources != ",".join(source for source, _ in preview.prefixes):
             raise ValueError("The original fabric ranges changed.")
         return preview, devices

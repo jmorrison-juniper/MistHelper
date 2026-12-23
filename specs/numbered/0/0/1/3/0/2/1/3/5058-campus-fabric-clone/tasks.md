@@ -133,6 +133,8 @@ description: "Tasks for the campus fabric clone"
 - [X] T117 [US3] Protect member addresses in both lab scopes. Test the CLI and portal, malformed settings, and changes before and after submission. (#5617)
 - [X] T118 [US3] Preserve explicit pod lists and translate verified router and downlink offsets. Test the CLI, portal, private report, and source changes. (#5620)
 - [X] T119 [US3] Resolve EVPN switch interface overrides. Verify both lab scopes, source agreement, origin changes, exact profiles, and both operator interfaces. (#5624)
+- [X] T120 [US3] Follow selected interface networks and routing references during comparison and profile creation. Test missing records and absent virtual switches. (#5627)
+- [X] T121 [US3] Resolve networks from both routers through BGP lists and policy terms. Verify isolated policy names and missing dependencies. (#5629)
 - [X] T029 [US3] Report supported reference-design deviations without changing the source design in `src/interfaces/campus_clone/planning/`. Compare the explicit local AS, group hold time, and BFD multiplier for two IPv4 eBGP groups. Report absent evidence separately.
 
 ## Phase 6: User Story 4 - Inspect progress and results
