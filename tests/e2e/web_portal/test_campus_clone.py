@@ -1979,7 +1979,12 @@ def test_new_site_browser(page: Page, campus_server: str, review_login: str, sel
     expect(review).to_contain_text("172.20.1.2")
     page.get_by_test_id("campus-switch-answer").fill("CONFIRM")
     page.get_by_test_id("campus-switch-apply").click()
-    expect(page.get_by_test_id("campus-switch-status")).to_contain_text("Created and verified the new site")
+    result = page.get_by_test_id("campus-switch-status")
+    expect(result).to_contain_text("Created and verified the new site")
+    assert result.inner_text() == (
+        "Switch and gateway templates: created and verified. "
+        "Site: Created and verified the new site and both template assignments. No device moved."
+    )
     check_browser_site(page)
 
 
