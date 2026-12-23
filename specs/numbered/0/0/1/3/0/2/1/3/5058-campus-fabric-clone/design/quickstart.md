@@ -175,6 +175,9 @@ Check for `172.20.1.128/25` with the same attributes. Change the preference afte
 
 ### Check organization EVPN pools
 
+In the source topology, use pods `3,1` and a downlink of `10.1.0.5/31` in `10.1.0.0/24`.
+Verify that the translated downlink retains offset 5 and mask 31. Check the pod order and an unmapped router ID.
+
 Set a lab switch router ID to `172.20.1.9` outside the automatic ranges. Verify that neither interface allocates `172.20.1.0/24`.
 Repeat with a lab site downlink. Change its host after review. Verify that the worker refuses the submission.
 

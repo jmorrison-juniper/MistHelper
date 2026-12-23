@@ -43,19 +43,26 @@ class EvpnSwitchMember:
         downlinks: tuple[str, ...] | None
         esilag: tuple[str, ...] | None
 
-    mac: str  # Switch MAC address in lowercase hex without separators
+    @dataclass(frozen=True, slots=True, repr=False)
+    class Addresses:
+        """Keep literal member observations inside the private topology record."""
+
+        router_id: str | None
+        downlink_ips: tuple[str, ...] | None
+
+    mac: str = field(repr=False)
     role: str  # EVPN role from the fixed enum
     pod: int | None  # Pod number, or None when the response omitted it
     evpn_id: int | None  # Topology identifier number, or None when the response omitted it
     links: Links = field(repr=False)
-    router_id: str | None = field(default=None, repr=False)
-    downlink_ips: tuple[str, ...] | None = field(default=None, repr=False)
+    addresses: Addresses = field(repr=False)
+    pods: tuple[int, ...] | None = None
 
     def protected_prefixes(self) -> set[str]:
         """Exclude reported addresses even if no device matches the topology member."""
-        prefixes = {str(ip_interface(value).network) for value in self.downlink_ips or ()}
-        if self.router_id is not None:
-            prefixes.add(f"{self.router_id}/32")
+        prefixes = {str(ip_interface(value).network) for value in self.addresses.downlink_ips or ()}
+        if self.addresses.router_id is not None:
+            prefixes.add(f"{self.addresses.router_id}/32")
         return prefixes
 
 

@@ -281,6 +281,10 @@ For each selection without an inventory reader, identify the unavailable setting
 The optional `fabric_plan` command has the same scope as `fabric`. Require paging evidence for both sites.
 Add an `options` object keyed by each listed topology ID. Reject missing, unsupported, or foreign options.
 Add `dependencies` with the same topology keys. Never return switch addresses or raw topology records.
+When a member reports `pods`, preserve each unique integer from 1 through 255 in order.
+When a member reports addresses, include `placement` with a fingerprint and only the reported `router` and `downlinks` fields.
+Each position holds a host offset and optional mask, or `unmapped`. Reject invalid and out-of-range positions.
+Never pair address positions with peer positions. No placement field grants permission to change a switch.
 For each member, return `device`, `role`, `pod`, `evpn_id`, and `peers`. Use null for an unmatched device.
 Use three peer lists in this order: uplinks, downlinks, ESI-LAG. Preserve null and empty lists separately.
 Use one-based member numbers within the same topology. Reject self links, repeated peers in a list, and unresolved peers.

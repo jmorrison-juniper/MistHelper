@@ -92,8 +92,8 @@ class TestDetailHappyPath:
         member = switch(router_id="192.0.2.1", downlink_ips=addresses)
         detail, _ = read(FakeResponse(data=topology_body([member])))
         addresses.clear()
-        assert detail.switches[0].downlink_ips == ("192.0.2.13/31", "2001:db8::2", "198.51.100.1")
-        assert detail.switches[0].router_id == "192.0.2.1"
+        assert detail.switches[0].addresses.downlink_ips == ("192.0.2.13/31", "2001:db8::2", "198.51.100.1")
+        assert detail.switches[0].addresses.router_id == "192.0.2.1"
         assert "192.0.2." not in repr(detail) and "2001:db8:" not in repr(detail)
 
     @pytest.mark.parametrize(
@@ -140,7 +140,7 @@ class TestDetailHappyPath:
         assert member.links.uplinks is None
         assert member.links.downlinks is None
         assert member.links.esilag is None
-        assert member.router_id is None and member.downlink_ips is None
+        assert member.addresses.router_id is None and member.addresses.downlink_ips is None
         assert member.pod is None  # The absent pod stays None
 
     def test_not_proven_names_the_limits_of_one_read(self) -> None:

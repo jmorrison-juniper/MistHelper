@@ -38,6 +38,7 @@ folder = Path(sys.argv[1])
 cloud = CampusTransport()
 if sys.argv[2:] == ["map"]:
     cloud.mapped_switches()
+    cloud.members[0]["pods"] = [3, 1]
 if sys.argv[2:] == ["invalid-profile"]:
     cloud.detail["port_usages"] = {"private-marker": {"mode": "dynamic"}}
 if sys.argv[2:] in (["profiles"], ["dual-profile"]):
@@ -51,6 +52,7 @@ if sys.argv[2:] in (["profiles"], ["dual-profile"]):
         other_ip_configs={"users": {"type": "static", "ip": "10.0.0.17", "evpn_anycast": True}},
     )
     if sys.argv[2:] == ["dual-profile"]:
+        cloud.members[0].update(downlink_ips=["10.1.0.5/31", "10.1.0.8"], router_id="192.0.2.9")
         cloud.organization_fabric[0].update(
             evpn_options={}, switches=[{"mac": "0200000000ab", "role": "core", "downlink_ips": ["172.20.1.5"]}]
         )
@@ -576,6 +578,7 @@ def test_cli_device_map(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> N
         assert main() == 0
         output = capsys.readouterr().out
         assert f"Lab switch {staging.USER}: role border, pod 2, EVPN ID 7" in output
+        assert "pods 3, 1" in output
         assert f"uplinks unavailable, downlinks {staging.NEW}, ESI-LAG none" in output
         assert f"uplinks {staging.USER}, downlinks unavailable" in output
         terminal.assert_not_called()
@@ -607,6 +610,8 @@ def test_cli_switch_profiles(tmp_path: Path, capsys: pytest.CaptureFixture[str],
     assert f"Source switch {staging.FLOOR} -> new unattached switch profile lab-floor-1" in output
     assert "172.20.2.17" in output and "10.0.0.17" not in output and "lab-floor-2" not in output
     assert "172.20.1.17" not in output and "0200000000ab" not in output
+    assert "Member 1 lab router ID: unmapped. Downlink addresses: 172.20.3.5/31, 172.20.3.8." in output
+    assert "192.0.2.9" not in output and "10.1.0.5" not in output
     assert "fd00:0:0:1::42" in output and "2001:db8:2::42" not in output
     assert ("Saved profile result for lab-floor-1: Created and verified" in output) == (answer == "CONFIRM")
 
@@ -702,6 +707,18 @@ def test_cli_new_site(tmp_path: Path, capsys: pytest.CaptureFixture[str], answer
         assert terminal.call_count == int(answer != "dry-run")
 
 
+def cli_failure(output: str) -> str:
+    """Identify the failed stage without including private terminal output in the assertion."""
+    reasons = (
+        "The MSP login timed out.",
+        "Mist did not verify MSP access.",
+        "The private session failed.",
+        "Check the MSP, both sites, the lab name, and the address fields.",
+        "Campus operation interrupted.",
+    )
+    return next((reason for reason in reasons if reason in output), "The campus command failed without a known reason.")
+
+
 @pytest.mark.parametrize("family", ["switch", "gateway", "pair"])
 @pytest.mark.parametrize("answer", ["CONFIRM", " CONFIRM", "", "dry-run"])
 def test_cli_switch(
@@ -723,8 +740,9 @@ def test_cli_switch(
         patch("builtins.input", side_effect=prompts),
         patch.object(InputUtils, "_terminal_line", return_value=answer) as terminal,
     ):
-        assert main(dry_run=answer == "dry-run") == 0
+        review_status = main(dry_run=answer == "dry-run")
         output = capsys.readouterr().out
+        assert review_status == 0, f"Review: {cli_failure(output)}"
         assert "172.20.1.0/24" in output and "Production" in output and "Another client" in output
         assert "The lab check covers reported direct assignments only." in output
         for kind in ("switch", "gateway") if family == "pair" else (family,):
@@ -747,8 +765,9 @@ def test_cli_switch(
         else:
             assert "Canceling the review without a creation request." in output
             assert "Checking the source and lab before each submission." not in output
-        assert main() == 0
+        recovery_status = main()
         saved = capsys.readouterr().out
+        assert recovery_status == 0, f"Recovery: {cli_failure(saved)}"
         kind = "gateway" if lookup == "gateway-result" else "switch"
         assert f"Reading the saved {kind} template result." in saved
         assert ("Created and verified" if answer == "CONFIRM" else "No result exists") in saved

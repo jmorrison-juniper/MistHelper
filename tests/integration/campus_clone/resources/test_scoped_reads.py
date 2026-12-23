@@ -720,6 +720,21 @@ def test_private_fabric_links(caplog: pytest.LogCaptureFixture, duplicate: bool)
     source.session.mist_post.assert_not_called()
 
 
+def test_private_placement_offsets(caplog: pytest.LogCaptureFixture) -> None:
+    """Do not release a raw member host even when its subnet extends outside the pool."""
+    caplog.set_level(logging.DEBUG)
+    source = cloud.CampusTransport()
+    source.members[0].update(pods=[3, 1], router_id="192.0.2.9", downlink_ips=["10.1.0.5/31", "10.1.0.7/23"])
+    scope = {"msp_id": cloud.MSP, "org_id": cloud.PROD, "site_id": cloud.WEST}
+    reply = CampusReads(source.session, source.identity).run({"op": "campus", "name": "fabric_plan", "args": scope})
+    member = reply["dependencies"][cloud.OTHER][0]
+    assert member["pods"] == [3, 1]
+    assert member["placement"]["router"] == "unmapped"
+    assert member["placement"]["downlinks"] == [[5, 31], "unmapped"]
+    assert not any(host in str(reply) + caplog.text for host in ("192.0.2.9", "10.1.0.5", "10.1.0.7", "0200000000ab"))
+    source.session.mist_post.assert_not_called()
+
+
 def test_private_switch_matches_use_only_reported_addresses(caplog: pytest.LogCaptureFixture) -> None:
     """The normalized address never leaves the worker, including on a successful read."""
     caplog.set_level(logging.DEBUG)

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from src.interfaces.campus_clone.discovery.evpn.schemas.checks.switch import SwitchFieldRules
 from src.interfaces.campus_clone.discovery.evpn.schemas.foundation.limits import MAX_SWITCHES
 from src.interfaces.campus_clone.discovery.evpn.schemas.records.dependencies import FabricDependencies
+from src.interfaces.campus_clone.discovery.evpn.schemas.records.placement import MemberPools
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.templates import LabPrefixes
 from src.interfaces.campus_clone.discovery.site.devices.behavior.switch_interfaces import SwitchInterfaces
 from src.interfaces.campus_clone.discovery.site.devices.schema.routers import RouterPair
@@ -104,7 +105,10 @@ class FabricEvidence:
 
     @staticmethod
     def dependencies(
-        reply: dict[str, object], ids: set[str], switches: tuple[SwitchRole, ...], unmatched: int
+        reply: dict[str, object],
+        options: tuple[tuple[str, bytes], ...],
+        switches: tuple[SwitchRole, ...],
+        unmatched: int,
     ) -> FabricDependencies:
         """Only a planning reply can have links after the scope check."""
         if "dependencies" not in reply:
@@ -114,7 +118,8 @@ class FabricEvidence:
             for item in switches
             if item.topology is not None and item.role is not None
         }
-        return FabricDependencies.parse(reply["dependencies"], ids, roles, unmatched)
+        pools = {key: MemberPools.read(FabricEvidence.decode(settings)) for key, settings in options}
+        return FabricDependencies.parse(reply["dependencies"], pools, roles, unmatched)
 
     @staticmethod
     def scope(reply: dict[str, object], site: str, planning: bool, interfaces: bool = False) -> None:
@@ -196,7 +201,7 @@ class FabricReport:
             switches,
             options,
             SourceEvidence.fingerprint(reply),
-            FabricEvidence.dependencies(reply, ids, switches, unmatched),
+            FabricEvidence.dependencies(reply, options, switches, unmatched),
             SwitchInterfaces.parse(reply.get("interfaces", {}), selected),
         )
 
@@ -290,18 +295,20 @@ class FabricSettings:
             excluded.update(EvpnOptionsSchema.protected_prefixes(FabricEvidence.decode(settings)))
         try:
             result = pool.translate(options, networks, excluded, self.templates, secondary)
+            targets = MemberPools.read(options, dict(result.prefixes))
+            members = self.source.dependencies.lines(topology, {item.identifier for item in selected}, targets)
         except PreviewError:
             raise
         except ValueError:
             raise PreviewError("Check the lab pool, source address ranges, and network dependencies.") from None
-        lines = self._lines(topology, {item.identifier for item in selected}, pool, result)
+        lines = self._lines(topology, members, pool, result)
         return result, (*lines, *self.source.interface_lines(result))
 
-    def _lines(self, topology: str, selected: set[str], pool: FabricPool, result: LabPreview) -> tuple[str, ...]:
+    def _lines(self, topology: str, members: tuple[str, ...], pool: FabricPool, result: LabPreview) -> tuple[str, ...]:
         """Report the proposed map and its scope without granting permission to write."""
         return (
             f"Address preview for source topology {topology}. This comparison makes no changes.",
-            *self.source.dependencies.lines(topology, selected),
+            *members,
             f"Lab pool: {pool.pool}. Operator protections: {pool.protected}.",
             *self.exclusions.lines(),
             "Protect dynamic and unreported routes separately. The check cannot verify live connectivity.",

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from ..checks.switch import SwitchFieldRules
 from ..foundation.limits import MAX_POD, MAX_SWITCHES
+from .placement import MemberPlacement, MemberPools
 from .topology import EvpnSwitchMember
 
 
@@ -16,9 +17,13 @@ class MemberLinks:
     pod: int | None
     evpn_id: int | None
     peers: tuple[tuple[int, ...] | None, ...]
+    pods: tuple[int, ...] | None = None
+    placement: MemberPlacement | None = None
 
     @staticmethod
-    def project(members: tuple[EvpnSwitchMember, ...], devices: dict[str, str]) -> list[dict[str, object]]:
+    def project(
+        members: tuple[EvpnSwitchMember, ...], devices: dict[str, str], pools: MemberPools
+    ) -> list[dict[str, object]]:
         """Resolve only reported links inside this topology, never suggested or inferred links."""
         numbers = {member.mac: number for number, member in enumerate(members, 1)}
         rows: list[dict[str, object]] = []
@@ -30,6 +35,8 @@ class MemberLinks:
                     "pod": member.pod,
                     "evpn_id": member.evpn_id,
                     "peers": [MemberLinks._resolve(links, numbers, number) for links in member.links],
+                    **({"pods": list(member.pods)} if member.pods is not None else {}),
+                    **pools.project(member.addresses),
                 }
             )
         return rows
@@ -60,9 +67,10 @@ class MemberLinks:
         return tuple(values)
 
     @classmethod
-    def parse(cls, row: object, number: int, count: int) -> MemberLinks:
+    def parse(cls, row: object, number: int, count: int, pools: MemberPools) -> MemberLinks:
         """Verify each relationship again at the receiving boundary."""
-        if not isinstance(row, dict) or set(row) != {"device", "role", "pod", "evpn_id", "peers"}:
+        required = {"device", "role", "pod", "evpn_id", "peers"}
+        if not isinstance(row, dict) or set(row) - {"pods", "placement"} != required:
             raise ValueError("Invalid EVPN member fields.")
         peers = row["peers"]
         if not isinstance(peers, list) or len(peers) != 3:
@@ -75,6 +83,8 @@ class MemberLinks:
             SwitchFieldRules.optional_int("pod", row["pod"], 1, MAX_POD),
             SwitchFieldRules.optional_int("EVPN ID", row["evpn_id"], 1, None),
             tuple(cls._checked(values, number, count) for values in peers),
+            SwitchFieldRules.pods(row),
+            MemberPlacement.parse(row["placement"], pools) if "placement" in row else None,
         )
 
     def line(self, number: int, selected: set[str]) -> str:
@@ -94,6 +104,8 @@ class MemberLinks:
                 names = (str(peer) if lab_ids is None else lab_ids[peer - 1] for peer in peers)
                 values = ", ".join(names) or "none"
             details.append(f"{label} {values}")
+        if self.pods is not None:
+            details.append("pods " + (", ".join(map(str, self.pods)) or "none"))
         return (
             f"role {self.role}, pod {self.pod or 'unavailable'}, "
             f"EVPN ID {self.evpn_id or 'unavailable'}, {', '.join(details)}"
@@ -107,20 +119,20 @@ class FabricDependencies:
     groups: tuple[tuple[str, tuple[MemberLinks, ...]], ...]
 
     @staticmethod
-    def _members(rows: object) -> tuple[MemberLinks, ...]:
+    def _members(rows: object, pools: MemberPools) -> tuple[MemberLinks, ...]:
         """Number peers within their own bounded topology."""
         if not isinstance(rows, list) or len(rows) > MAX_SWITCHES:
             raise ValueError("Invalid EVPN member list.")
-        return tuple(MemberLinks.parse(row, index, len(rows)) for index, row in enumerate(rows, 1))
+        return tuple(MemberLinks.parse(row, index, len(rows), pools) for index, row in enumerate(rows, 1))
 
     @classmethod
     def parse(
-        cls, raw: object, topologies: set[str], expected: dict[str, tuple[str, str]], unmatched: int
+        cls, raw: object, pools: dict[str, MemberPools], expected: dict[str, tuple[str, str]], unmatched: int
     ) -> FabricDependencies:
         """Reject omitted, extra, duplicated, or incorrectly assigned switches."""
-        if not isinstance(raw, dict) or set(raw) != topologies:
+        if not isinstance(raw, dict) or raw.keys() != pools.keys():
             raise ValueError("The link evidence does not match the listed topologies.")
-        result = cls(tuple((key, cls._members(raw[key])) for key in sorted(topologies)))
+        result = cls(tuple((key, cls._members(raw[key], pools[key])) for key in sorted(pools)))
         result._verify(expected.copy(), unmatched)
         return result
 
@@ -135,11 +147,18 @@ class FabricDependencies:
         if remaining or unmatched:
             raise ValueError("Incomplete EVPN membership evidence.")
 
-    def lines(self, topology: str, selected: set[str]) -> tuple[str, ...]:
+    def lines(self, topology: str, selected: set[str], pools: MemberPools) -> tuple[str, ...]:
         """Limit the detailed report to the one topology that supplies the address map."""
         members = dict(self.groups)[topology]
+        positions = tuple(
+            member.placement.line(number, pools)
+            for number, member in enumerate(members, 1)
+            if member.placement is not None
+        )
         return (
             "EVPN links use member numbers in this topology. Other members stay outside the selection.",
             *(member.line(number, selected) for number, member in enumerate(members, 1)),
+            *positions,
+            *(("Mist controls member addresses. These estimates do not assign them.",) if positions else ()),
             "Reported links do not verify cabling or available ports. The worker does not attach switches.",
         )

@@ -79,6 +79,11 @@ The address preview lists all members of the selected topology. It distinguishes
 Read each uplink, downlink, and ESI-LAG reference as a member number in that topology.
 An unavailable list does not mean that the switch has no links. The preview does not add suggested or reverse links.
 Check the reported pods and links before approval. A change to this evidence stops the next selected template creation.
+The `pod` number and the ordered `pods` list are separate. An omitted list differs from `pods none`.
+The lab address estimate uses the explicit router ID pool or underlay of that topology.
+Each estimate keeps the host offset and any mask. `unmapped` means that no explicit pool covers the full range.
+`unavailable` means that Mist omitted the field. Do not match addresses to peers by list position.
+The worker does not submit these estimates to Mist.
 
 To preview additional static switch interfaces, select **Device configuration**, **Fabric topology**, and **Networks** with a lab pool.
 Select switches on one topology. Check each proposed address and the optional EVPN anycast setting.

@@ -346,6 +346,8 @@ The private worker retains immutable organization topology details beside the la
 Each detail identifies its scope. The comparison receives the combined site and organization prefixes without names or members.
 Each private switch record retains its optional IPv4 router ID and ordered IPv4 or IPv6 downlink addresses.
 An absent list differs from an empty list. An explicit null is invalid.
+The member report distinguishes `pod` from the ordered `pods` list. Address offsets refer only to the selected topology.
+The source fingerprint includes unmapped values so that a change still invalidates a selected review.
 The operator must still protect unreported routes and other sites.
 
 ## Site and profile review

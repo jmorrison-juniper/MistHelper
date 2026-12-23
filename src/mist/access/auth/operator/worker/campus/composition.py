@@ -186,8 +186,9 @@ class ScopeReads:
             index.require_targets(request.switches, pools.details)
             reply.update(targets=list(request.switches), org_id=organization)
         elif request.name != "fabric":
-            reply["options"] = FabricPools(fabric.details).options()
-            reply["dependencies"] = index.dependencies(fabric.details)
+            options = FabricPools(fabric.details).options()
+            reply["options"] = options
+            reply["dependencies"] = index.dependencies(fabric.details, options)
         if interfaces:
             reply["interfaces"] = index.interfaces.verified(reply["rows"])
         return CampusRows.bounded(reply)

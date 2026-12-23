@@ -221,8 +221,11 @@ class TopologyMembers:
             role=SwitchFieldRules.require_role(f"switch member {position} role", entry.get("role")),
             pod=SwitchFieldRules.optional_int(f"switch member {position} pod", entry.get("pod"), 1, MAX_POD),
             evpn_id=SwitchFieldRules.optional_int(f"switch member {position} evpn_id", entry.get("evpn_id"), 1, None),
-            router_id=SwitchFieldRules.address(entry["router_id"], router=True) if "router_id" in entry else None,
-            downlink_ips=SwitchFieldRules.downlinks(entry),
+            addresses=EvpnSwitchMember.Addresses(
+                SwitchFieldRules.address(entry["router_id"], router=True) if "router_id" in entry else None,
+                SwitchFieldRules.downlinks(entry),
+            ),
+            pods=SwitchFieldRules.pods(entry),
             links=EvpnSwitchMember.Links(
                 SwitchFieldRules.optional_mac_list(f"switch member {position} uplinks", entry.get("uplinks")),
                 SwitchFieldRules.optional_mac_list(f"switch member {position} downlinks", entry.get("downlinks")),

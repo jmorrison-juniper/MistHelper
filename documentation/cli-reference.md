@@ -134,6 +134,10 @@ Component `3` selects switch templates. Component `4` selects gateway templates.
 The preview uses one map for EVPN, reachable networks, and the selected templates.
 It numbers the members of the selected topology in response order. Each number applies only to that topology.
 Check the pod, EVPN ID, uplinks, downlinks, and ESI-LAG links for each member.
+The separate `pods` list keeps the reported order. An empty list shows `pods none`.
+Check each proposed lab router ID and downlink address against its explicit infrastructure pool.
+`unmapped` means that the pool is absent or does not contain the entire address range.
+`unavailable` means that Mist did not report the field. Mist controls the actual assignments.
 `not selected` identifies another inventory switch. `unmatched` means the worker cannot identify the member in the site inventory.
 `none` means an empty link list. `unavailable` means Mist did not report a list.
 The worker ignores suggested links. It rejects a repeated peer in one list, a self link, or a peer outside the topology.

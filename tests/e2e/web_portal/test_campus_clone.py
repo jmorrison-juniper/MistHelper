@@ -880,12 +880,16 @@ def test_fabric_dependencies(operator_client: tuple[FlaskClient, Mock], switch_c
     """Show a reported dependency without disclosing addresses or accepting an invalid peer."""
     client, _ = operator_client
     switch_cloud.members[0].update(pod=2, evpn_id=7, downlinks=[peer], esilaglinks=[])
+    switch_cloud.members[0].update(pods=[3, 1], router_id="10.2.0.9", downlink_ips=["10.1.0.5/31", "10.1.0.2"])
+    switch_cloud.options["auto_router_id_subnet"] = "10.2.0.0/24"
     switch_cloud.members[1].update(uplinks=["0200000000ab"])
     response = client.post(PAGE, data=selected_fields(client))
     if peer == "0200000000cc":
         assert response.status_code == 200
         assert b"Member 1: selected" in response.data and b"pod 2, EVPN ID 7" in response.data
         assert b"uplinks unavailable, downlinks 2, ESI-LAG none" in response.data
+        assert b"pods 3, 1" in response.data and b"10.2.0.9" not in response.data
+        assert b"Member 1 lab router ID: 172.20.3.9. Downlink addresses: 172.20.2.5/31, 172.20.2.2." in response.data
         assert b"Member 2: unmatched" in response.data and b"uplinks 1" in response.data
     else:
         assert response.status_code == 422 and b"campus-selected-review" not in response.data

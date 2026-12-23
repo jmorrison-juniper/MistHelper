@@ -131,6 +131,7 @@ description: "Tasks for the campus fabric clone"
 - [X] T115 [US2] Verify a shared profile and site review. Record every action together. Test drift, rejection, uncertainty, and recovery. (#5608)
 - [X] T116 [US2] Offer the separate decision in both interfaces. Verify the exact bodies, scope, confirmation, and results. Update both procedures. (#5608)
 - [X] T117 [US3] Protect member addresses in both lab scopes. Test the CLI and portal, malformed settings, and changes before and after submission. (#5617)
+- [X] T118 [US3] Preserve explicit pod lists and translate verified router and downlink offsets. Test the CLI, portal, private report, and source changes. (#5620)
 - [X] T029 [US3] Report supported reference-design deviations without changing the source design in `src/interfaces/campus_clone/planning/`. Compare the explicit local AS, group hold time, and BFD multiplier for two IPv4 eBGP groups. Report absent evidence separately.
 
 ## Phase 6: User Story 4 - Inspect progress and results
