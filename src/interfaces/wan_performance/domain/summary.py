@@ -268,8 +268,8 @@ class ThresholdObservations:
 
     @staticmethod
     def _count(name: str, threshold: int, samples: dict[datetime, float | int]) -> ThresholdObservation:
-        """Break a run at every unknown, absent, or non-exceeding hour."""
-        above = sorted(instant for instant, value in samples.items() if value > threshold)
+        """Break a run at every unknown, absent, or below-threshold hour."""
+        above = sorted(instant for instant, value in samples.items() if value >= threshold)  # Equal counts as above.
         previous = None
         longest = run = 0
         for instant in above:

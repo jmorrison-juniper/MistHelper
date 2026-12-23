@@ -188,7 +188,7 @@ class ObservationStatistics:
         previous: datetime | None = None
         for point in sorted(plot.points, key=lambda point: point[2]):
             hour = datetime.fromisoformat(point[2])
-            if point[3] > threshold:
+            if point[3] >= threshold:  # Equal values count as above.
                 current = current + 1 if previous is not None and hour - previous == timedelta(hours=1) else 1
                 count += 1
                 longest = max(longest, current)

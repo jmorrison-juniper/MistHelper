@@ -508,10 +508,10 @@ def test_threshold_counts_break_runs_at_missing_and_unknown_hours() -> None:
     assert daily.period.expected_hours == 24
     counts = {(entry.metric_name, entry.threshold_percent): entry for entry in daily.threshold_observations}
     receive = counts[("rx_utilization_percent", 70)]
-    assert (receive.valid_hours, receive.above_hours, receive.longest_run) == (5, 4, 2)
-    assert counts[("rx_utilization_percent", 80)].above_hours == 3
-    assert counts[("rx_utilization_percent", 90)].above_hours == 2
-    assert counts[("tx_utilization_percent", 70)].above_hours == 0
+    assert (receive.valid_hours, receive.above_hours, receive.longest_run) == (5, 5, 3)  # The exact 70 counts.
+    assert counts[("rx_utilization_percent", 80)].above_hours == 4  # The exact 80 counts as at or above.
+    assert counts[("rx_utilization_percent", 90)].above_hours == 3  # The exact 90 counts as at or above.
+    assert counts[("tx_utilization_percent", 70)].above_hours == 6  # Every observed tx hour is exactly 70.
 
 
 def test_weekly_threshold_run_crosses_midnight_without_counting_missing_days() -> None:
@@ -698,9 +698,9 @@ def test_replacement_statistics_keep_exact_values_and_stable_means(values, mean,
     assert tuple(record.metrics["value"].value for record in records) == values
 
 
-@pytest.mark.parametrize(("threshold", "above", "longest"), [(0, 4, 2), (80, 2, 1), (90, 1, 1), (100, 0, 0)])
+@pytest.mark.parametrize(("threshold", "above", "longest"), [(0, 5, 3), (80, 3, 2), (90, 2, 1), (100, 1, 1)])
 def test_replacement_threshold_runs_break_at_missing_hours_and_values(threshold, above, longest) -> None:
-    """Count strict exceedances without substituting missing values or elapsed durations."""
+    """Count values at or above the threshold without substituting missing values or elapsed durations."""
     from src.interfaces.wan_performance.presentation.inspection.windows import (
         ObservationStatistics,
         ObservationWindow,
@@ -739,7 +739,7 @@ def test_replacement_statistics_preserve_unit_groups_and_empty_results() -> None
     assert [(row["unit"], row["above"], row["longest"]) for row in rows] == [
         ("%", 1, 1),
         ("ms", None, None),
-        ("percent", 0, 0),
+        ("percent", 1, 1),  # The exact 80 counts as at or above the threshold.
     ]
     assert ObservationStatistics.build((), 80) == ()
 

@@ -438,7 +438,7 @@ class GatewayInsights(SnapshotSession):
             "metric": f"congestion_minutes_over_{threshold}_pct",
             "unit": "min",
             "hour_start_utc": None,
-            "value": sum(value > threshold for value in values) * 10 if sample_count == 6 else None,
+            "value": sum(value >= threshold for value in values) * 10 if sample_count == 6 else None,  # Equal counts.
             "sample_count": sample_count,
             "coverage_fraction": sample_count / 6,
             "missing_reason": None if sample_count == 6 else "Congestion duration requires six aligned samples.",

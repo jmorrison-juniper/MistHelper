@@ -758,12 +758,12 @@ def test_replacement_statistics_browser_controls_preserve_retained_records(
     page.goto(live_browser_url + "/wan-performance/live/port/site-one/ge-0/0/0?gateway_id=aabbccddeeff&window=6h")
     report = page.get_by_test_id("wan-observation-statistics")
     expect(report).to_contain_text("67.5")
-    expect(report.locator("tbody tr").first.locator("td").nth(7)).to_have_text("2")
+    expect(report.locator("tbody tr").first.locator("td").nth(7)).to_have_text("3")  # The exact 80 now counts as above.
     original = page.get_by_test_id("wan-retained-records").inner_text()
     page.get_by_test_id("wan-observation-threshold").fill("90")
     page.get_by_test_id("wan-observation-apply").click()
     expect(page).to_have_url(re.compile("observation_threshold=90"))
-    expect(report.locator("tbody tr").first.locator("td").nth(7)).to_have_text("1")
+    expect(report.locator("tbody tr").first.locator("td").nth(7)).to_have_text("2")  # The exact 90 now counts as above.
     assert page.get_by_test_id("wan-retained-records").inner_text() == original
     before = report.inner_text()
     page.get_by_test_id("wan-retained-zoom-in").first.click()

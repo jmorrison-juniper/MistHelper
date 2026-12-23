@@ -293,11 +293,11 @@
                     name="observation_threshold" value="{{ observation_threshold }}" min="0" max="100" step="1" required>
                 <button type="submit" data-testid="wan-observation-apply">Apply observation threshold</button>
             </form>
-            <p>Only percentage metrics use this threshold. Values must be strictly above it.
+            <p>Only percentage metrics use this threshold. Values must be at or above it to count.
                 Runs count adjacent observed UTC hour keys, not elapsed duration or availability.</p>
             <div class="table-responsive"><table class="table" data-testid="wan-observation-statistics">
                 <thead><tr><th>Metric</th><th>Unit</th><th>Present values</th><th>Minimum</th><th>Mean</th>
-                    <th>nearest-rank p95</th><th>Maximum</th><th>Above {{ observation_threshold }}%</th>
+                    <th>nearest-rank p95</th><th>Maximum</th><th>At or above {{ observation_threshold }}%</th>
                     <th>Longest adjacent observed-hour run</th></tr></thead>
                 <tbody>{% for row in observation_statistics %}<tr>
                     <td>{{ row.name }}</td><td>{{ row.unit }}</td><td>{{ row.count }}</td><td>{{ row.minimum }}</td>
@@ -423,7 +423,7 @@
                 <p>Each counted sample represents 10 minutes above the threshold.
                     Hours with missing samples do not contribute a duration.</p>
                 {% for duration in summary.congestion_durations %}
-                <p>Above {{ duration.threshold_percent }}%: {{ duration.minutes }} minutes across
+                <p>At or above {{ duration.threshold_percent }}%: {{ duration.minutes }} minutes across
                     {{ duration.complete_hours }} complete hours of {{ duration.expected_hours }} expected hours.</p>
                 {% endfor %}
             </div>
