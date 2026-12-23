@@ -59,6 +59,9 @@ if sys.argv[2:] in (["profiles"], ["dual-profile"]):
         cloud.source_networks[0]["subnet6"] = "2001:db8:2::/64"
         cloud.devices[WEST][0]["networks"]["users"]["subnet6"] = "2001:db8:2::/64"
         cloud.devices[WEST][0]["other_ip_configs"]["users"].update(type6="static", ip6="2001:db8:2::42")
+        cloud.members[0]["config"] = {
+            key: cloud.devices[WEST][0].pop(key) for key in ("networks", "other_ip_configs")
+        }
     profiles = {"floor-link": {"mode": "trunk", "networks": ["users"]}}
     cloud.detail["port_usages"] = profiles
     cloud.expected_switch = {**cloud.expected_switch, "port_usages": profiles}
@@ -611,6 +614,7 @@ def test_cli_switch_profiles(tmp_path: Path, capsys: pytest.CaptureFixture[str],
     assert "172.20.2.17" in output and "10.0.0.17" not in output and "lab-floor-2" not in output
     assert "172.20.1.17" not in output and "0200000000ab" not in output
     assert "Member 1 lab router ID: unmapped. Downlink addresses: 172.20.3.5/31, 172.20.3.8." in output
+    assert f"Interface sources for {staging.FLOOR}: member." in output
     assert "192.0.2.9" not in output and "10.1.0.5" not in output
     assert "fd00:0:0:1::42" in output and "2001:db8:2::42" not in output
     assert ("Saved profile result for lab-floor-1: Created and verified" in output) == (answer == "CONFIRM")

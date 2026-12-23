@@ -112,6 +112,10 @@ See [the address example and limits](wiki/Campus-Fabric-Preview.md#address-examp
 
 For additional static switch interfaces, select source switches and enter `1,2,5`.
 Supply a lab pool and protected prefixes. The report shows translated addresses for the selected switches only.
+Check **Interface sources** for each switch. `device` identifies device settings. `member` identifies the EVPN member configuration.
+`topology` identifies a switch override in `switch_configs`. If the maps disagree, the worker stops.
+If the source changes after review, repeat the comparison even if the addresses did not change.
+Lab protection includes override networks, static interface subnets, and router IDs in site and organization topologies.
 Each `other_ip_configs` entry can use static IPv4, static IPv6, or both on one local switch network.
 The exact name, numeric VLAN, and each subnet must match a reachable fabric network.
 For both families, supply one lab pool and at least one protected prefix per family.

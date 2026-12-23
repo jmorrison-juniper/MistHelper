@@ -348,6 +348,9 @@ Each private switch record retains its optional IPv4 router ID and ordered IPv4 
 An absent list differs from an empty list. An explicit null is invalid.
 The member report distinguishes `pod` from the ordered `pods` list. Address offsets refer only to the selected topology.
 The source fingerprint includes unmapped values so that a change still invalidates a selected review.
+Private override evidence separates member `config` from topology `switch_configs`.
+Keep only the router ID, named network fields, and additional interface settings. Do not retain port data.
+Preserve the distinction between no interface map and an empty map.
 The operator must still protect unreported routes and other sites.
 
 ## Site and profile review

@@ -285,6 +285,9 @@ When a member reports `pods`, preserve each unique integer from 1 through 255 in
 When a member reports addresses, include `placement` with a fingerprint and only the reported `router` and `downlinks` fields.
 Each position holds a host offset and optional mask, or `unmapped`. Reject invalid and out-of-range positions.
 Never pair address positions with peer positions. No placement field grants permission to change a switch.
+For `fabric_interfaces`, include `interface_sources` for exactly the selected switches.
+Use ordered source labels `device`, `member`, and `topology`. An empty list means that no interface map was reported.
+Bind the labels to the comparison. Reject conflicting maps, duplicate normalized keys, and overrides without a member.
 For each member, return `device`, `role`, `pod`, `evpn_id`, and `peers`. Use null for an unmatched device.
 Use three peer lists in this order: uplinks, downlinks, ESI-LAG. Preserve null and empty lists separately.
 Use one-based member numbers within the same topology. Reject self links, repeated peers in a list, and unresolved peers.

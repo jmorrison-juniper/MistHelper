@@ -1626,6 +1626,20 @@ def profile_inputs(cloud: Cloud, *, dual: bool = False, combined: bool = False) 
     }
 
 
+def test_switch_override_origin_change(tmp_path: Path) -> None:
+    """A matching new override still changes the reviewed source of the interface."""
+    cloud = Cloud(tmp_path)
+    args = profile_inputs(cloud, combined=True)
+    commands = SwitchCommands(cloud.staging)
+    review = exchange(commands, "site_profiles_review", **args)
+    assert review["ok"] is True
+    device = cloud.devices[WEST][0]
+    cloud.members[0]["config"] = {key: device[key] for key in ("networks", "other_ip_configs")}
+    result = exchange(commands, "apply", reference=review["reference"], answer="CONFIRM")
+    assert result["statuses"] == ["blocked", "skipped", "skipped"]
+    cloud.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("field,changed", [("pods", [1, 3]), ("router_id", "192.0.2.2"), ("downlink_ips", [])])
 def test_source_placement_change(tmp_path: Path, field: str, changed: object) -> None:
     """Changing even an unmapped source host must invalidate the pending approval."""
@@ -3232,6 +3246,34 @@ def test_site_fabric_member_hosts_protect_the_lab(site_fabric: Cloud) -> None:
     assert set(review.exclusions) == {"172.20.1.8/32", "172.20.2.4/31"}
     assert review.prefixes == ((POOL.sources, "172.20.3.0/24"),)
     assert "0200000000ab" not in json.dumps(asdict(review))
+    site_fabric.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("scope", ["site", "organization"])
+def test_lab_override_protection(site_fabric: Cloud, scope: str) -> None:
+    """Protect unmatched override networks and detect a host change inside a protected subnet."""
+    topology = site_fabric.lab_fabric[0]
+    if scope == "organization":
+        site_fabric.lab_fabric.clear()
+        topology.pop("site_id")
+        topology["for_site"] = False
+        site_fabric.organization_fabric.append(topology)
+    settings = {"type": "static", "ip": "172.20.1.8", "netmask": "/24"}
+    topology["switches"] = [{"mac": "0200000000ab", "role": "core", "config": {"router_id": "172.20.3.8"}}]
+    topology["switch_configs"] = {
+        "0200000000ab": {
+            "networks": {"guest": {"vlan_id": 10, "subnet": "172.20.2.0/24"}},
+            "other_ip_configs": {"users": settings},
+        }
+    }
+    with pytest.raises(ValueError, match="address pool"):
+        site_fabric.staging.prepare(REQUEST)
+    wider = replace(REQUEST, allocation=replace(POOL, pool="172.20.0.0/21"))
+    review = site_fabric.staging.prepare(wider)
+    assert review.prefixes == ((POOL.sources, "172.20.4.0/24"),)
+    assert set(review.exclusions) == {"172.20.1.0/24", "172.20.2.0/24", "172.20.3.8/32"}
+    settings["ip"] = "172.20.1.9"
+    assert site_fabric.staging.apply(review, "CONFIRM") == "blocked"
     site_fabric.session.mist_post.assert_not_called()
 
 
