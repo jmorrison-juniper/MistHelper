@@ -22,14 +22,14 @@
   </section>
   <input type="hidden" name="reference" value="{{ switch.review.reference }}">
   <input type="hidden" name="review_proof" value="{{ proof }}">
-  {% set profiles = switch.review.reference.startswith("profiles-") %}
-  <label class="form-label" for="campus-switch-answer">Type CONFIRM to create {{ "both unattached gateway profiles" if profiles else "both templates and the new site" if switch.review.new_site else "both templates" if switch.review.gateway else "this template" }}. Any other answer cancels the review.</label>
+  {% set profiles = switch.review.subject is defined %}
+  <label class="form-label" for="campus-switch-answer">Type CONFIRM to create {{ switch.review.subject if profiles else "both templates and the new site" if switch.review.new_site else "both templates" if switch.review.gateway else "this template" }}. Any other answer cancels the review.</label>
   <input class="form-control mb-3" id="campus-switch-answer" data-testid="campus-switch-answer"
          name="answer" maxlength="128" spellcheck="false" autocapitalize="off">
   <button class="btn btn-secondary" type="submit" name="switch" value="cancel" data-testid="campus-switch-cancel"
           data-progress="{{ switch.review.progress('cancel') }}">Cancel review</button>
   <button class="btn btn-danger" type="submit" name="switch" value="apply" data-testid="campus-switch-apply"
-          data-progress="{{ switch.review.progress('apply') }}">{{ "Create both unattached gateway profiles" if profiles else "Create both templates and the new site" if switch.review.new_site else "Create two unattached templates" if switch.review.gateway else "Create one unattached template" }}</button>
+          data-progress="{{ switch.review.progress('apply') }}">{{ "Create " ~ switch.review.subject if profiles else "Create both templates and the new site" if switch.review.new_site else "Create two unattached templates" if switch.review.gateway else "Create one unattached template" }}</button>
   {% elif not switch.msp %}
   {{ select_choice("msp", "MSP that manages both organizations", switch.choices) }}
   <button class="btn btn-primary" type="submit" name="switch" value="organizations" data-testid="campus-switch-organizations">Read organizations</button>
@@ -48,6 +48,7 @@
   {% endfor %}
   <h2 class="h5">Compare devices and select components</h2>
   <p>For two gateway profiles, select a fabric switch and two gateways. Select only fabric topology, networks, routing, and routing policies.</p>
+  <p>For switch profiles, select one to five switches from one topology. Select only fabric topology, device configuration, and networks. Each switch needs an additional static interface.</p>
   <p>This read-only report needs only the two sites. Leave the template and address fields empty.</p>
   <button class="btn btn-outline-primary mb-3" type="submit" name="switch" value="devices"
           formnovalidate data-testid="campus-devices">Read both device lists</button>
@@ -75,7 +76,7 @@
     The worker assigns both templates only to the new site. It does not move devices or deploy EVPN.</p>
   <button class="btn btn-primary" type="submit" name="switch" value="site_review" data-testid="campus-site-prepare">Review new site and both templates</button>
   <button class="btn btn-outline-primary" type="submit" name="switch" value="site_result" data-testid="campus-site-result">Check site result</button>
-  <p class="mt-3">For a gateway profile result, include the -1 or -2 suffix in the lab name.</p>
+  <p class="mt-3">For a device profile result, include the numbered suffix in the lab name.</p>
   <button class="btn btn-outline-primary" type="submit" name="switch" value="profile_result" data-testid="campus-profile-result">Check profile result</button>
   {% endif %}
   {% endif %}

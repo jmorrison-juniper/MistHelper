@@ -277,6 +277,13 @@ Start a new login for each result. Verify that the gateway result says `skipped`
 Check the switch result with and without a matching destination template. Both results must remain `unknown`.
 Revoke administrator access during the detail read. Verify that the worker returns no settings or observation.
 
+### Check independent switch profiles
+
+Select only switches with additional static interfaces. Select components `1,2,5` and enter the lab pool and protected ranges.
+Check each VLAN, host offset, and source switch before confirmation. Confirm only in the synthetic test.
+Change the first stored profile before the next submission. Verify that the next action stops.
+Use `profile-result` with each full name. Verify that no assignment request occurred.
+
 ### Check the device map
 
 1. Use two source switches in one topology and two lab switches with the same model.

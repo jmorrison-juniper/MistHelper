@@ -86,6 +86,12 @@ The switch network must match a reachable fabric network by name, VLAN, and subn
 An absent interface map does not prove that the switch has no inherited addresses.
 The worker checks these settings again before each selected template creation. It never changes a switch.
 
+**Create separate switch profiles.** Select only the three components above and one to five switches with additional static interfaces.
+With an MSP administrator login, enter a new `lab-` base name of at most 61 characters.
+Select the profile review button. Check each source switch, numbered name, translated address, and VLAN.
+Type `CONFIRM` to create the unattached profiles. No device receives a profile. No port or EVPN setting changes.
+If a result is unknown, the worker stops. Select **Check profile result** for each full name, including its numbered suffix.
+
 To see device routing, select exactly two gateways in addition to switches on the selected topology.
 Select **Routing, BGP, and BFD** and **Routing policies** with **Fabric topology**, **Networks**, and the lab pool.
 The report shows explicit LAN sessions and local policies separately for each gateway.

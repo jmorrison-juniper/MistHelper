@@ -116,6 +116,15 @@ If Mist omits the mask, the worker uses the local subnet and leaves the mask abs
 The report preserves an explicit `evpn_anycast` value. It distinguishes a missing interface map from an empty map.
 The worker does not infer inherited addresses or change a switch.
 
+**Create separate switch profiles.** With an MSP administrator login, select only one to five switches from one topology.
+Use `1,2,5`. Each switch needs at least one additional static interface.
+Enter a new `lab-` base name of at most 61 characters. The worker adds `-1`, `-2`, and subsequent numbers in source order.
+Check each source ID, new name, translated interface, and local VLAN before you type `CONFIRM`.
+The worker checks all three profile lists and each previous success before each submission.
+A definite rejection permits the next independent profile. An unknown result stops later submissions.
+Use `profile-result` with each full name, such as `lab-core-1`.
+The profiles do not include management addresses, physical ports, or EVPN settings. No device receives a profile.
+
 To include both assigned templates in the address preview, select source switches and gateways. Enter `1,3,4,5`.
 Component `3` selects switch templates. Component `4` selects gateway templates.
 The preview uses one map for EVPN, reachable networks, and the selected templates.

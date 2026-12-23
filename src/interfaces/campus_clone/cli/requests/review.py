@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass, fields, replace
 
 from src.foundation.support.utils.input_utils import InputUtils
 from src.interfaces.campus_clone.discovery.inventory_pages.resources.selection import CampusScope
+from src.interfaces.campus_clone.discovery.site.devices.behavior.switch_interfaces import SwitchInterfaces
 from src.interfaces.campus_clone.discovery.site.devices.schema.routers import RouterPair
 from src.interfaces.campus_clone.discovery.site.template_references import DirectAssignments
 from src.interfaces.campus_clone.domain.device_selection import Device
@@ -382,7 +383,7 @@ class SwitchDisplay:
 
 @dataclass(frozen=True, slots=True, repr=False)
 class ProfilePlan:
-    """Keep the ordered routing comparison separate from any template decision."""
+    """Keep the ordered device comparison separate from any template decision."""
 
     scope: CampusScope
     pool: FabricPool
@@ -390,9 +391,16 @@ class ProfilePlan:
     evidence: SourceEvidence
     topology: str
     members: tuple[str, ...]
-    routers: RouterPair
-    label = "gateway profiles"
+    devices: RouterPair | SwitchInterfaces
     site_eligible = False
+
+    @property
+    def label(self) -> str:
+        """Identify the number and type of independent profiles before a name is entered."""
+        if isinstance(self.devices, RouterPair):
+            return "two unattached gateway profiles"
+        count = len(self.members)
+        return f"{count} unattached switch profile" + ("s" if count != 1 else "")
 
     def request(self, name: str) -> ProfileRequest:
         """Send evidence and allocation inputs instead of destination settings."""
@@ -407,21 +415,21 @@ class ProfilePlan:
         """Reproduce both canonical bodies before exposing any private worker response."""
         CampusRows.bounded(reply)
         envelope = SwitchCommand.fields(reply, {"ok", "reference", "profiles", "warning"})
-        if envelope["ok"] is not True or envelope["warning"] != ProfileReview.warning:
-            raise ValueError("Missing profile warning.")
         value = SwitchCommand.fields(envelope["profiles"], {"request", "source", "destination", "prefixes", "bodies"})
         source = ReviewFields.pair(value["source"])
         lab = ReviewFields.pair(value["destination"])
-        actions = ProfileReview.translate(request, self.routers, self.preview)
+        actions = ProfileReview.translate(request, self.devices, self.preview)
         expected = ProfileReview(request, source, lab, self.preview.prefixes, actions)
+        if envelope["ok"] is not True or envelope["warning"] != expected.warning:
+            raise ValueError("Missing profile warning.")
         if json.dumps(value, sort_keys=True, allow_nan=False) != json.dumps(expected.public(), sort_keys=True):
-            raise ValueError("The gateway profile comparison changed.")
+            raise ValueError("The device profile comparison changed.")
         return expected
 
 
 @dataclass(frozen=True, slots=True, repr=False)
 class ProfileDisplay:
-    """Present both unattached profiles with the one decision that can create them."""
+    """Present all unattached profiles with the one decision that can create them."""
 
     reference: str
     review: ProfileReview
@@ -440,13 +448,22 @@ class ProfileDisplay:
             *(f"Prefix: {source} -> {target}" for source, target in review.prefixes),
         ]
         evidence = inputs.evidence
-        if not evidence or not evidence.router_plan:
-            raise PreviewError("Repeat the two-gateway comparison.")
+        if not evidence:
+            raise PreviewError("Repeat the device comparison.")
         pair = evidence.router_plan
-        for device, action in zip((pair.first, pair.second), review.actions, strict=True):
-            lines.append(f"Source gateway {device} -> new unattached gateway profile {action.request.name}")
+        identifiers = (pair.first, pair.second) if pair else evidence.switches
+        for device, action in zip(identifiers, review.actions, strict=True):
+            lines.append(f"Source {scope.kind} {device} -> new unattached {scope.kind} profile {action.request.name}")
             lines.append(json.dumps(json.loads(action.body), indent=2))
         return (*lines, review.warning)
+
+    @property
+    def subject(self) -> str:
+        """Use the verified action count in both final prompts."""
+        if self.review.request.kind == "gateway":
+            return "both unattached gateway profiles"
+        count = len(self.review.actions)
+        return f"{count} unattached switch profile" + ("s" if count != 1 else "")
 
     @staticmethod
     def progress(operation: str) -> str:
@@ -455,7 +472,7 @@ class ProfileDisplay:
             return "Canceling the review without a creation request."
         return (
             "Checking both sites and all profile names before each submission. "
-            "An unknown first result stops the second request. Check both saved results before another review."
+            "An unknown result stops later requests. Check each saved result before another review."
         )
 
     def terminal(self, *, dry_run: bool = False) -> dict[str, object]:
@@ -463,8 +480,8 @@ class ProfileDisplay:
         for line in self.lines():
             print(line.encode("ascii", "backslashreplace").decode("ascii"))
         if dry_run:
-            print("Dry run. The worker will discard both profiles without a submission.")
+            print("Dry run. The worker will discard the profiles without a submission.")
             return SwitchDisplay.decision(self.reference, "")
-        prompt = "Type CONFIRM to create both unattached gateway profiles: "
+        prompt = f"Type CONFIRM to create {self.subject}: "
         answer = InputUtils.safe_input(prompt, context="campus", exact_terminal=True)
         return SwitchDisplay.decision(self.reference, answer)

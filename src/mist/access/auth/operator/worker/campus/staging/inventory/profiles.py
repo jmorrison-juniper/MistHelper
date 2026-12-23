@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from mistapi.api.v1.orgs.deviceprofiles import createOrgDeviceProfile, getOrgDeviceProfile, listOrgDeviceProfiles
 from requests import Session
 
 from src.interfaces.campus_clone.discovery.site.derived_templates import DerivedTemplateDiscovery, DerivedTemplatePage
+from src.interfaces.campus_clone.discovery.site.devices.behavior.switch_interfaces import SwitchInterfaces
 from src.interfaces.campus_clone.discovery.site.devices.schema.routers import RouterPair
 from src.interfaces.campus_clone.planning.addressing.placement.preview import FabricPool, LabPreview
 from src.interfaces.campus_clone.planning.composition.names import TemplateNames
@@ -61,14 +62,14 @@ class ProfileInventory:
         """Check the exact profile at creation and before a second submission."""
         org = self.request.destination.org_id
         self.inventory.grants.current(admin_msp=self.request.msp)
-        LOGGER.info("Reading the gateway profile independently.")
+        LOGGER.info("Reading the %s profile independently.", self.request.kind)
         detail = Record.detail(getOrgDeviceProfile(self.inventory.session, org, identifier))
         for row in (detail,) if created is None else (created, detail):
             if row.get("org_id") != org or row.get("id") != identifier:
                 raise ValueError("The profile owner or identifier changed.")
             if json.dumps(Record.settings(row), sort_keys=True, allow_nan=False) != action.body:
-                raise ValueError("The gateway profile does not match the review.")
-        LOGGER.debug("Verified the gateway profile settings.")
+                raise ValueError("The device profile does not match the review.")
+        LOGGER.debug("Verified the %s profile settings.", self.request.kind)
 
     def compare(self) -> tuple[ProfileReview, LabAssignments, LabEvidence]:
         """Rebuild the common allocation from both organizations, never from a client body."""
@@ -78,20 +79,19 @@ class ProfileInventory:
         verified = self.inventory.verify_comparison(request)
         target, assignment = self.inventory.lab_sites(request)
         lab = self.inventory.lab_evidence(request, assignment)
-        preview, routers = self._translate(verified, lab)
-        actions = ProfileReview.translate(request, routers, preview)
+        preview, devices = self._translate(verified, lab)
+        actions = ProfileReview.translate(request, devices, preview)
         return ProfileReview(request, source, target, preview.prefixes, actions), assignment, lab
 
-    def _translate(self, verified: dict[str, dict[str, object]], lab: LabEvidence) -> tuple[LabPreview, RouterPair]:
+    def _translate(
+        self, verified: dict[str, dict[str, object]], lab: LabEvidence
+    ) -> tuple[LabPreview, RouterPair | SwitchInterfaces]:
         """Resolve only the reachable networks of a source topology with an actual member."""
         request = self.request
         inputs = request.allocation
-        evidence = inputs.evidence
-        if evidence is None or evidence.router_plan is None:
-            raise ValueError("The router evidence is missing.")
-        pair = evidence.router_plan
-        routers = RouterPair.checked(verified["router_plan"]["routers"], (pair.first, pair.second))
-        options = self._options(verified["fabric_plan"])
+        devices = self._devices(verified)
+        secondary = devices.secondary_prefixes() if isinstance(devices, RouterPair) else ()
+        options = self._options(verified["fabric_interfaces" if request.kind == "switch" else "fabric_plan"])
         scope = request.destination
         command = CampusRequest("networks", (request.msp, scope.org_id, scope.site_id))
         reads = ScopeReads(self.inventory.session, self.inventory.grants)
@@ -99,10 +99,20 @@ class ProfileInventory:
             reads.networks(command), scope
         )
         pool = FabricPool(inputs.pool, inputs.protected)
-        preview = pool.translate(options, reports, set(lab.exclusions), secondary=routers.secondary_prefixes())
+        preview = pool.translate(options, reports, set(lab.exclusions), secondary=secondary)
         if inputs.sources != ",".join(source for source, _ in preview.prefixes):
             raise ValueError("The original fabric ranges changed.")
-        return preview, routers
+        return preview, devices
+
+    def _devices(self, verified: dict[str, dict[str, object]]) -> RouterPair | SwitchInterfaces:
+        """Use only the projection that the worker just checked against the original evidence."""
+        if self.request.kind == "switch":
+            return SwitchInterfaces.parse(verified["fabric_interfaces"].get("interfaces"), self.request.members)
+        evidence = self.request.allocation.evidence
+        if evidence is None or evidence.router_plan is None:
+            raise ValueError("The router evidence is missing.")
+        pair = evidence.router_plan
+        return RouterPair.checked(verified["router_plan"]["routers"], (pair.first, pair.second))
 
     def _options(self, fabric: dict[str, object]) -> dict[str, object]:
         """Require a listed switch with a real role on the requested source topology."""
@@ -125,20 +135,20 @@ class ProfileInventory:
 
 @dataclass(slots=True, repr=False)
 class ProfileRun:
-    """Track only verified inventory additions within a consumed two-profile decision."""
+    """Track only verified inventory additions within one consumed decision."""
 
     reader: ProfileInventory
     comparison: tuple[ProfileReview, LabAssignments, LabEvidence]
     expected: Directory
     review: ProfileAction
-    first_id: str | None = None
+    verified: dict[str, ProfileAction] = field(default_factory=dict)
 
     def check(self) -> None:
         """Keep the complete profile directory as the final read before the reservation."""
         if self.reader.compare() != self.comparison:
             raise ValueError("The source or laboratory changed during profile creation.")
-        if self.first_id is not None:
-            self.reader.verify_detail(self.first_id, self.comparison[0].actions[0])
+        for identifier, action in self.verified.items():
+            self.reader.verify_detail(identifier, action)
         if self.reader.directory() != self.expected:
             raise ValueError("The laboratory profile directory changed.")
 
@@ -146,7 +156,7 @@ class ProfileRun:
         """Send one create request without retry or redirection. Never call the assignment endpoint."""
         scope = self.review.request
         previous = transport.max_redirects
-        LOGGER.info("Submitting one new gateway profile without a device assignment.")
+        LOGGER.info("Submitting one new %s profile without a device assignment.", self.reader.request.kind)
         try:
             transport.max_redirects = 0
             reply = createOrgDeviceProfile(
@@ -156,7 +166,7 @@ class ProfileRun:
             transport.max_redirects = previous
         LOGGER.debug("Received the profile submission response.")
         if getattr(reply, "proxy_error", None) is False and getattr(reply, "status_code", None) in (400, 401, 403, 404):
-            LOGGER.error("Mist rejected the gateway profile with HTTP %d.", reply.status_code)
+            LOGGER.error("Mist rejected the device profile with HTTP %d.", reply.status_code)
             return "failed"
         self._verify(Record.detail(reply))
         return "created"
@@ -168,12 +178,11 @@ class ProfileRun:
         if identifier in {row[0] for row in self.expected}:
             raise ValueError("Mist returned an existing profile identifier.")
         self.reader.verify_detail(identifier, self.review, created)
-        self.expected = tuple(sorted((*self.expected, (identifier, "gateway", scope.name))))
+        self.expected = tuple(sorted((*self.expected, (identifier, self.reader.request.kind, scope.name))))
         self.check()
         self.reader.inventory.grants.current(admin_msp=scope.msp)
-        if self.review is self.comparison[0].actions[0]:
-            self.first_id = identifier  # The name alone cannot prove that the first router settings did not change.
-        LOGGER.debug("Verified one new gateway profile.")
+        self.verified[identifier] = self.review  # A name cannot prove that the earlier settings still match.
+        LOGGER.debug("Verified one new %s profile.", self.reader.request.kind)
 
     @classmethod
     def prepare(cls, reader: ProfileInventory) -> ProfileRun:
@@ -184,6 +193,6 @@ class ProfileRun:
         for kind in ("ap", "switch", "gateway"):
             existing = [name for _, family, name in directory if family == kind]
             TemplateNames.require_free("profile", names, existing)
-            if kind == "gateway" and len(existing) + len(names) > 1000:
-                raise ValueError("The new profiles would exceed the verified gateway page.")
+            if kind == reader.request.kind and len(existing) + len(names) > 1000:
+                raise ValueError("The new profiles would exceed the verified profile page.")
         return cls(reader, comparison, directory, comparison[0].actions[0])

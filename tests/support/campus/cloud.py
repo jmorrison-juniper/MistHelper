@@ -209,7 +209,9 @@ class CampusTransport:
         row = {"org_id": LAB, "id": NEW, **body}
         if uri == PROFILES:
             assert self.profile_reads[-3:] == ["ap", "switch", "gateway"]
-            assert body["type"] == "gateway" and "id" not in body and "org_id" not in body
+            assert body["type"] in ("switch", "gateway") and not {"id", "org_id", "site_id"}.intersection(body)
+            if body["type"] == "switch":
+                assert set(body) == {"name", "type", "networks", "other_ip_configs"}
             row["id"] = str(UUID(int=201 + len(self.profiles)))
             self.profiles.append(row.copy())
         elif uri == SITES:

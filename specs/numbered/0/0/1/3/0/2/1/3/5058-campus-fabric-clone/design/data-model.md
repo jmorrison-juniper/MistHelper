@@ -182,6 +182,12 @@ SDK network GET with explicit page parameters. It is not connected to the operat
 Its result does not prove a consistent snapshot, complete dependencies, or write safety.
 The default representation omits network identifiers. Direct access and serialization expose them.
 
+## Switch interface profile
+
+Each action contains a new name, `type: switch`, `networks`, and `other_ip_configs`.
+Key both maps by the exact local network name. Retain only the VLAN and translated subnet of the selected interface family.
+Keep the ordered source IDs outside the submitted body. Use a separate reservation for each name.
+
 ## Inventory device map
 
 `DeviceMap` holds an ordered tuple of source and lab device pairs from a `DeviceSurvey`.

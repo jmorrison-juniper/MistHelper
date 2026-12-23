@@ -118,6 +118,7 @@ class CampusConsole:
         print("Enter pair to review both unattached templates with the same name and address map.")
         print("Enter new-site to create both templates and a separate site. Enter site-result to check the site.")
         print("Use devices and 1,5,6,8 for two unattached gateway profiles. Use profile-result for each name.")
+        print("Use devices and 1,2,5 for one to five switch profiles with additional static interfaces only.")
         print("For these site actions, select the existing lab site to protect. It will not change.")
         print("Enter result for a switch result or gateway-result for a gateway result.")
         print("Enter devices to compare source and lab device counts by type and model without changes.")
@@ -266,9 +267,11 @@ class InventoryConsole:
     @staticmethod
     def _offer(plan: SelectedPlan | ProfilePlan) -> tuple[str, bool]:
         """Keep a normal lab name limited to templates, even when a new site is available."""
-        print(f"Review only the unattached {plan.label}. Devices, networks, and EVPN remain unchanged.")
         if isinstance(plan, ProfilePlan):
-            print("Use at most 61 characters. The worker adds -1 and -2 in source gateway order.")
+            print(f"Review {plan.label}. Devices, organization networks, and EVPN remain unchanged.")
+            print("Use at most 61 characters. The worker adds a suffix starting at -1 in source device order.")
+        else:
+            print(f"Review only the unattached {plan.label}. Devices, networks, and EVPN remain unchanged.")
         if plan.site_eligible:
             print("Alternatively, enter new-site to review a separate lab site with both new templates.")
         name = CampusConsole.ask("Enter a new lab- name for a separate review or - to finish: ")

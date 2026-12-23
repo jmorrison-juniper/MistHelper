@@ -341,6 +341,14 @@ Repeat the comparison before review. Reject changes to either template, the serv
 Display the blocked gateway before the switch decision. Require exact `CONFIRM` for the single switch action.
 Do not submit services, policies, or the gateway. Do not convert an existing paired review to a switch review.
 
+### Switch interface profiles
+
+For `profile_review`, require the exact ordered `members` in the switch evidence and no router evidence.
+Accept one to five switches with nonempty static interface maps. Use `switches-N-` before the random reference, where N is the count.
+Use the base name and the suffixes `-1` through `-N`. Review each body before exact `CONFIRM`.
+Return an ordered `statuses` array. Reject missing or extra results and any action after an unknown, blocked, or skipped result.
+One definite rejection permits the next independent action. Require a new decision after a stopped run.
+
 ### Device map
 
 `map` accepts 1 to 200 comma-separated `source:lab` pairs. Numbers start at 1 in each displayed inventory.
