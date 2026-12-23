@@ -162,7 +162,7 @@ description: "Tasks for the campus fabric clone"
 
 ## Phase 7: Documentation and validation
 
-- [ ] T033 Update `README.md`, relevant `documentation/` pages, generated wiki references, and `changelog.d/` for the supported behavior and limits.
+- [X] T033 Update `README.md`, relevant `documentation/` pages, generated wiki references, and `changelog.d/` for the supported behavior and limits. (#5668)
 - [ ] T034 Run focused unit, integration, contract, and browser tests and the applicable local gates from `.github/copilot-instructions.md`.
 - [ ] T035 Run the Spec Kit consistency analysis against `spec.md`, `plan.md`, and `tasks.md`.
 - [ ] T036 Commit the verified feature, push the branch, and inspect remote CI. Require a reviewed lab target and exact confirmation for each live change.

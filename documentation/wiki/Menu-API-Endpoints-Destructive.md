@@ -1184,14 +1184,14 @@ flowchart LR
 
 ## Menu 310
 
-- Title: Preview campus settings or create lab templates, two gateway profiles, or a site with both templates
+- Title: Plan a campus clone, preview EVPN, or create lab templates, device profiles, or a new site
 - Handler: `lambda dry_run=None: _preview_campus_addresses(dry_run)`
 - Shared helpers: [`InputUtils`](Menu-API-Endpoints#inpututils)
 - Endpoints: 27
 
 ```mermaid
 flowchart LR
-    menu["Menu 310: Preview<br/>campus settings or<br/>create lab..."]
+    menu["Menu 310: Plan a<br/>campus clone,<br/>preview EVPN, or..."]
     menu --> c1["SwitchConsole"]
     c1 --> e1["GET<br/>/api/v1/msps<br/>/{msp_id}/orgs"]
     c1 --> e2["GET<br/>/api/v1/orgs<br/>/{org_id}<br/>/deviceprofiles"]
