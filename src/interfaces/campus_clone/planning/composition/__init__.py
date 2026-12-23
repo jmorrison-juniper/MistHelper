@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
 from ipaddress import ip_address, ip_network
 
@@ -225,19 +226,30 @@ class NetworkDependencyComposition:
         entries = cls._records(fabric.networks) if fabric else ()
         roots = set(cls._roots(fabric.options)) if fabric else set()
         roots.update(name for name, _ in entries)  # Also follow links on isolated records.
+        roots.update(cls.routing_names(gateways, policies))
+        if NetworkDependencyResolver.resolve(tuple(sorted(roots)), entries).missing:
+            raise ValueError("A referenced network is missing.")
+
+    @staticmethod
+    def routing_names(gateways: Mapping[str, object], policies: Mapping[str, object]) -> set[str]:
+        """Collect the same explicit references before allocation and after translation."""
+        roots: set[str] = set()
         for settings in gateways.values():
+            if not isinstance(settings, dict):
+                raise ValueError("Invalid gateway BGP settings.")
             names = settings.get("networks", [])
             if not isinstance(names, list):
                 raise ValueError("Invalid gateway network references.")
             roots.update(names)
         for policy in policies.values():
-            terms = policy["terms"]
+            if not isinstance(policy, dict):
+                raise ValueError("Invalid routing policy.")
+            terms = policy.get("terms")
             if not isinstance(terms, list):
                 raise ValueError("Invalid routing policy terms.")
             for term in terms:
                 roots.update(term.get("matching", {}).get("network", []))
-        if NetworkDependencyResolver.resolve(tuple(sorted(roots)), entries).missing:
-            raise ValueError("A referenced network is missing.")
+        return roots
 
     @staticmethod
     def _roots(options: object) -> tuple[str, ...]:
@@ -277,11 +289,12 @@ class NetworkDependencyComposition:
         return tuple(result)
 
     @classmethod
-    def preview(cls, options: object, records: object) -> NetworkDependencyPreview:
+    def preview(cls, options: object, records: object, device_names: tuple[str, ...] = ()) -> NetworkDependencyPreview:
         """Preview references from supplied records without proving discovery completeness."""
         LOGGER.info("Validating EVPN and network records for a dependency preview.")
         try:
-            roots, entries = cls._roots(options), cls._records(records)
+            roots = tuple(dict.fromkeys((*cls._roots(options), *device_names)))
+            entries = cls._records(records)
             preview = NetworkDependencyResolver.resolve(roots, entries)
         except ValueError:
             LOGGER.error("The EVPN or network dependency input is invalid.")

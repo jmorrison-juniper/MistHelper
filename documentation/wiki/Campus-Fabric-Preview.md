@@ -92,6 +92,9 @@ Check **Interface sources** for each switch. `device` identifies device settings
 If the source changes, repeat the comparison. The worker never copies physical ports into a profile.
 The address pool excludes lab override networks, static interface subnets, and router IDs in both EVPN scopes.
 The switch network must match a reachable fabric network by name, VLAN, and each configured subnet.
+Selected static switch and gateway interfaces can identify networks even if Mist reports no virtual switches.
+Each selected gateway can also reference a network in a BGP session or a routing policy.
+The worker follows their routing references. A missing organization network stops the comparison.
 For a switch with both static address families on one VLAN, enter both pools and both sets of protected prefixes.
 Check both translated hosts before confirmation. A change to either host stops the submission.
 An absent interface map does not prove that the switch has no inherited addresses.

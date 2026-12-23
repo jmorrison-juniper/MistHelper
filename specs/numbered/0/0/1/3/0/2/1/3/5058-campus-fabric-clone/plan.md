@@ -167,6 +167,10 @@ Use the same report for the terminal and portal. List unsupported selections ins
 
 When the operator supplies a pool and protections for both Fabric topology and Networks, request the checked site options.
 Use one topology for the selected switches and resolve its virtual switch references against the organization network records.
+For T120, include the exact network names of verified static interfaces on selected switches and both selected routers.
+Follow each routing reference once. Use the same inputs for the worker and the comparison. Never insert a virtual switch.
+For T121, share the routing reference reader between network selection and final validation.
+Read the BGP sessions and policies of each router separately before combining the network names.
 Pass only the reachable networks and explicit EVPN options to the existing allocation and translation code.
 When the operator also requests a template family, verify the direct assignment against a single derived record.
 Validate supported settings before they leave the worker. Recheck the family, site, and identifier against the comparison evidence.

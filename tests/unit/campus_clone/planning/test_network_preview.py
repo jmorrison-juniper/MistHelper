@@ -758,7 +758,8 @@ def test_network_report_rejects_changed_evidence(change: dict[str, object]) -> N
         NetworkReport.parse(network_reply() | change, SiteScope(cloud.PROD, cloud.WEST))
 
 
-def test_discovered_ipv6_exclusions_and_transitive_routes() -> None:
+@pytest.mark.parametrize("virtual", [True, False])
+def test_discovered_ipv6_exclusions_and_transitive_routes(virtual: bool) -> None:
     """Reserve a lab network, a topology range, and operator protection before translating a cyclic pair."""
     first = {"id": cloud.NEW, "name": "edge", "routed_for_networks": ["users"]}
     second = {
@@ -768,19 +769,24 @@ def test_discovered_ipv6_exclusions_and_transitive_routes() -> None:
         "gateway6": "2001:db8:1::9",
         "routed_for_networks": ["edge"],
     }
+    unrelated = {"id": cloud.OTHER, "name": "unselected", "subnet6": "2001:db8:2::/64"}
     source = NetworkReport.parse(
-        dict(network_reply(), rows=[first, second], blocked=[]), SiteScope(cloud.PROD, cloud.WEST)
+        dict(network_reply(), rows=[first, second, unrelated], blocked=[]), SiteScope(cloud.PROD, cloud.WEST)
     )
     lab = {"id": cloud.NEW, "name": "lab", "subnet6": "fd00:0:0:1::/64"}
     reply = dict(network_reply(), org_id=cloud.LAB, site_id=cloud.EAST, rows=[lab], blocked=[])
     target = NetworkReport.parse(reply, SiteScope(cloud.LAB, cloud.EAST))
-    settings = {"vs_instances": {"blue": {"networks": ["edge"]}}}
+    settings = {"vs_instances": {"blue": {"networks": ["edge"]}}} if virtual else {}
     pool = FabricPool("fd00::/62", "fd00::/64")
-    result = pool.translate(settings, (source, target), {"fd00:0:0:2::/64", "192.0.2.0/24"})
+    devices = FabricPool.DeviceInputs(("edge",), ())
+    result = pool.translate(settings, (source, target), {"fd00:0:0:2::/64", "192.0.2.0/24"}, devices=devices)
     assert result.prefixes == (("2001:db8:1::/64", "fd00:0:0:3::/64"),)
+    assert json.loads(result.routing)["fabric"]["options"] == settings
     records = json.loads(result.routing)["fabric"]["networks"]
     assert [item["name"] for item in records] == ["edge", "users"]
     assert records[1]["gateway6"] == "fd00:0:0:3::9" and records[1]["routed_for_networks"] == ["edge"]
+    with pytest.raises(PreviewError, match="missing network"):
+        pool.translate({}, (source, target), set(), devices=FabricPool.DeviceInputs(("missing",), ()))
 
 
 @pytest.mark.parametrize("component", ["fabric_topology", "networks"])
@@ -829,6 +835,15 @@ def test_dependency_preview_reports_a_missing_root() -> None:
     assert preview.networks == ()
     assert preview.missing == ("missing",)
     assert preview.edges == ()
+
+
+@pytest.mark.parametrize("family", ["bgp", "policy"])
+def test_device_network_rejects_invalid_container(family: str) -> None:
+    """Reject a missing definition instead of accepting it as an empty reference list."""
+    gateways = {"inside": None} if family == "bgp" else {}
+    policies = {"edge": None} if family == "policy" else {}
+    with pytest.raises(ValueError, match="Invalid gateway BGP settings|Invalid routing policy"):
+        NetworkDependencyComposition.routing_names(gateways, policies)
 
 
 def test_dependency_composition_keeps_one_root_across_virtual_switches() -> None:
