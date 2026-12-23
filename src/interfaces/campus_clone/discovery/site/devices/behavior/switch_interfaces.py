@@ -103,28 +103,28 @@ class SwitchAddress:
         return settings
 
 
-class SwitchProjection:
-    """Keep selected device evidence private until every inventory page passes."""
+class InterfaceEvidence:
+    """Resolve selected interface settings without assuming a precedence between Mist records."""
 
-    def __init__(self, identifiers: tuple[str, ...]) -> None:
-        """Bind the projection to the original selection."""
-        self._selected = frozenset(identifiers)
-        self._rows: dict[str, list[dict[str, object]] | None] = {}
+    def __init__(self) -> None:
+        """Keep each reported network map for independent comparison."""
+        self.origins: list[str] = []
+        self._networks: list[dict[str, object]] = []
+        self._interfaces: dict[str, object] | None = None
 
-    def capture(self, identifier: str, entry: dict[str, object], organization: str) -> None:
-        """A verified site alone cannot substitute for a selected switch owner."""
-        if identifier not in self._selected:
-            return
-        if entry.get("org_id") != organization or entry.get("type") != "switch":
-            raise ValueError("Check the selected switch owner and type.")
+    def include(self, origin: str, entry: dict[str, object]) -> None:
+        """An explicit empty map contradicts any nonempty map."""
+        if "networks" in entry:
+            self._networks.append(self._named(entry["networks"]))
         if "other_ip_configs" not in entry:
-            self._rows[identifier] = None
             return
-        interfaces = self._named(entry["other_ip_configs"])
-        networks = self._named(entry.get("networks", {}))
-        self._rows[identifier] = [
-            self._record(name, interfaces[name], networks.get(name)) for name in sorted(interfaces)
-        ]
+        fields = self._named(entry["other_ip_configs"])
+        if self._interfaces is not None and json.dumps(fields, sort_keys=True) != json.dumps(
+            self._interfaces, sort_keys=True
+        ):
+            raise ValueError("The device and EVPN interface settings differ.")
+        self._interfaces = fields
+        self.origins.append(origin)
 
     @staticmethod
     def _named(value: object) -> dict[str, object]:
@@ -135,26 +135,75 @@ class SwitchProjection:
             raise ValueError("Ambiguous switch network names.")
         return value
 
-    @staticmethod
-    def _record(name: str, settings: object, network: object) -> dict[str, object]:
-        """Discard unrelated network properties before the reply leaves the worker."""
-        if not isinstance(network, dict) or not isinstance(settings, dict):
-            raise ValueError("The switch interface has no verified local network.")
-        fields = {"subnet" + suffix: network.get("subnet" + suffix) for suffix in _StaticFamilies.suffixes(settings)}
-        row = {"name": name, "vlan_id": network.get("vlan_id"), **fields, "settings": settings}
-        return SwitchAddress.read(row).record()
+    def rows(self) -> list[dict[str, object]] | None:
+        """Resolve each static host against all explicit definitions of its network."""
+        if self._interfaces is None:
+            return None
+        return [self._record(name, self._interfaces[name]) for name in sorted(self._interfaces)]
 
-    def verified(self, rows: object) -> dict[str, list[dict[str, object]] | None]:
-        """Release settings only for verified members of the same source topology."""
-        if self._rows.keys() != self._selected:
+    def _record(self, name: str, settings: object) -> dict[str, object]:
+        """Require exact names, VLANs, and active subnets in every matching definition."""
+        if not isinstance(settings, dict):
+            raise ValueError("Invalid switch interface.")
+        suffixes = _StaticFamilies.suffixes(settings)
+        records = []
+        for networks in self._networks:
+            for key, network in networks.items():
+                if TemplateNames.key(key) != TemplateNames.key(name):
+                    continue
+                if key != name or not isinstance(network, dict):
+                    raise ValueError("Ambiguous switch network.")
+                fields = {"subnet" + suffix: network.get("subnet" + suffix) for suffix in suffixes}
+                row = {"name": name, "vlan_id": network.get("vlan_id"), **fields, "settings": settings}
+                records.append(SwitchAddress.read(row))
+        if len(set(records)) != 1:
+            raise ValueError("The switch interface has no unique local network.")
+        return records[0].record()
+
+
+class SwitchProjection:
+    """Keep selected device evidence private until every inventory page passes."""
+
+    def __init__(self, identifiers: tuple[str, ...]) -> None:
+        """Bind the projection to the original selection."""
+        self._selected = frozenset(identifiers)
+        self._devices: dict[str, InterfaceEvidence] = {}
+
+    def capture(self, identifier: str, entry: dict[str, object], organization: str) -> None:
+        """A verified site alone cannot substitute for a selected switch owner."""
+        if identifier not in self._selected:
+            return
+        if entry.get("org_id") != organization or entry.get("type") != "switch":
+            raise ValueError("Check the selected switch owner and type.")
+        self._devices[identifier] = InterfaceEvidence()
+        self.include(identifier, "device", entry)
+
+    def include(self, identifier: str, origin: str, entry: dict[str, object]) -> None:
+        """Exclude unrelated devices even when their topology also contains selected members."""
+        if identifier in self._devices:
+            self._devices[identifier].include(origin, entry)
+
+    def _membership(self, rows: object) -> None:
+        """Require one verified source topology before resolving any interface."""
+        if self._devices.keys() != self._selected:
             raise ValueError("The selected switch inventory changed.")
         if not isinstance(rows, list):
             raise ValueError("Missing switch membership evidence.")
         members = [row for row in rows if row["id"] in self._selected and row["role"] not in (None, "none")]
         if len(members) != len(self._selected) or len({row["topology_id"] for row in members}) != 1:
             raise ValueError("Select switches from one verified topology.")
-        SwitchInterfaces.parse(self._rows, tuple(self._selected))
-        return self._rows
+
+    def verified(self, rows: object) -> dict[str, object]:
+        """Release settings only for verified members of the same source topology."""
+        LOGGER.info("Checking selected switch interface sources.")
+        self._membership(rows)
+        report = {
+            "interfaces": {key: device.rows() for key, device in self._devices.items()},
+            "interface_sources": {key: device.origins for key, device in self._devices.items()},
+        }
+        SwitchInterfaces.report(report, tuple(self._selected))
+        LOGGER.debug("Checked interface sources for %d switches.", len(self._devices))
+        return report
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -162,6 +211,24 @@ class SwitchInterfaces:
     """Keep absent and explicitly empty maps distinct across review and preflight."""
 
     devices: tuple[tuple[str, tuple[SwitchAddress, ...] | None], ...]
+    origins: tuple[tuple[str, ...], ...] = ()
+
+    @classmethod
+    def report(cls, reply: dict[str, object], selected: tuple[str, ...]) -> SwitchInterfaces:
+        """Bind each source label to the reviewed device and distinguish missing and empty maps."""
+        parsed = cls.parse(reply.get("interfaces", {}), selected)
+        origins = reply.get("interface_sources", {})
+        if not isinstance(origins, dict) or origins.keys() != set(selected):
+            raise ValueError("Missing switch interface sources.")
+        ordered = []
+        for identifier, addresses in parsed.devices:
+            labels = origins[identifier]
+            if not isinstance(labels, list) or len(labels) > 3 or bool(labels) != (addresses is not None):
+                raise ValueError("Inconsistent switch interface sources.")
+            if labels != [key for key in ("device", "member", "topology") if key in labels]:
+                raise ValueError("Invalid switch interface source order.")
+            ordered.append(tuple(labels))
+        return cls(parsed.devices, tuple(ordered))
 
     @classmethod
     def parse(cls, raw: object, selected: tuple[str, ...]) -> SwitchInterfaces:

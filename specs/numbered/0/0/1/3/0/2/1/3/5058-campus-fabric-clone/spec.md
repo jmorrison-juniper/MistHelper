@@ -127,6 +127,7 @@ An operator follows detailed progress in the CLI or web portal and receives a re
 - **FR-041**: Record all actions before the first submission. Verify the earlier profiles before each template and site request. Only the two new verified template IDs permit the site.
 - **FR-042**: Protect explicit EVPN router IDs and downlink addresses in both lab scopes, even outside automatic pools. Reject malformed addresses and verify changes before and after submission.
 - **FR-043**: Preserve ordered EVPN pod lists. Show lab equivalents for router IDs and downlink addresses only within explicit source infrastructure pools. Label other addresses as unmapped.
+- **FR-044**: Translate verified static switch interfaces from EVPN member settings and address-keyed overrides. Reject conflicting device evidence. Protect corresponding lab networks in both scopes.
 
 ### Mist Cloud Transport Requirements *(include if feature uses Mist Cloud)*
 

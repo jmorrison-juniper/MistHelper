@@ -335,6 +335,11 @@ The automatic pools do not establish the location of every explicit address. Pro
 The `pods` list can restrict the pods that a core switch serves. The separate `pod` field does not replace that list.
 The contract does not guarantee that downlink addresses and peer MAC addresses use the same order.
 
+The [VMM measurements](https://github.com/jmorrison-juniper/vmm-topology-automation/blob/0a2b309ffd1387bba9a0faac12994d9c683c7ec2/specs/021-mist-evpn-vxlan/contracts/mist-lifecycle.md) used disposable vJunos switches.
+The build with `overwrite=false` did not store the topology. The stored topology with `overwrite=true` changed each member.
+The VMM workflow supplies routed VLAN addresses in `switches[].config.other_ip_configs`.
+The Mist contract also permits overrides in `switch_configs` by MAC address. Neither observation establishes precedence over device settings.
+
 The Mist SDK sends `for_site` only for a nonempty value. Pass the string `false`, not a Boolean.
 The OpenAPI list operation distinguishes `any`, `true`, and `false`. An organization topology must not name a site.
 Use `getOrgEvpnTopology` only for an explicit organization scope. Never retry a failed read at another endpoint.

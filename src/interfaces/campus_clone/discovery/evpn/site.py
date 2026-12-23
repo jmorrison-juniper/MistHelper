@@ -1,5 +1,6 @@
 """Resolve site EVPN membership without releasing switch addresses or configuration."""
 
+import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -73,6 +74,10 @@ class SwitchIndex(ConfigurationPage):
         for item in details:
             key = item.topology_id.lower()
             groups[key] = MemberLinks.project(item.switches, self._identifiers, MemberPools.read(options[key]))
+            for override in item.overrides:
+                identifier = self._identifiers.get(override.mac)
+                if identifier is not None:
+                    self.interfaces.include(identifier, override.origin, json.loads(override.evidence))
         LOGGER.debug("Resolved link evidence for %d topologies.", len(groups))
         return groups
 
@@ -173,6 +178,8 @@ class FabricPools:
         for options in self.options().values():
             prefixes.update(EvpnOptionsSchema.protected_prefixes(options))
         for detail in self.details:
+            for override in detail.overrides:
+                prefixes.update(override.protected_prefixes())
             for member in detail.switches:
                 prefixes.update(member.protected_prefixes())
         LOGGER.debug("Checked %d distinct lab EVPN prefixes.", len(prefixes))

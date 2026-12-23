@@ -130,7 +130,7 @@ class ProfileInventory:
             raise ValueError("The profile evidence is missing.")
         switches = None
         if evidence.switches:
-            switches = SwitchInterfaces.parse(verified["fabric_interfaces"].get("interfaces"), evidence.switches)
+            switches = SwitchInterfaces.report(verified["fabric_interfaces"], evidence.switches)
         pair = evidence.router_plan
         routers = RouterPair.checked(verified["router_plan"]["routers"], (pair.first, pair.second)) if pair else None
         return ProfileDevices(switches, routers)

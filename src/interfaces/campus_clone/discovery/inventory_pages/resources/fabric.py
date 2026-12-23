@@ -128,7 +128,7 @@ class FabricEvidence:
         if planning:
             fields.update(("options", "dependencies"))
             if interfaces:
-                fields.add("interfaces")
+                fields.update(("interfaces", "interface_sources"))
         if set(reply) != fields or reply["ok"] is not True or reply["complete"] is not False:
             raise ValueError("Invalid fabric evidence.")
         if reply["site_id"] != site:
@@ -202,7 +202,7 @@ class FabricReport:
             options,
             SourceEvidence.fingerprint(reply),
             FabricEvidence.dependencies(reply, options, switches, unmatched),
-            SwitchInterfaces.parse(reply.get("interfaces", {}), selected),
+            SwitchInterfaces.report(reply, selected),
         )
 
     def interface_lines(self, result: LabPreview) -> tuple[str, ...]:
@@ -216,7 +216,8 @@ class FabricReport:
             LOGGER.error("The selected switch interfaces do not match the translated fabric.")
             raise PreviewError("Check selected switch network names, VLANs, and subnets against the fabric.") from None
         lines = ["Device configuration: additional static switch interfaces only. No device will change."]
-        for identifier, settings in targets.items():
+        for (identifier, settings), origins in zip(targets.items(), self.interfaces.origins, strict=True):
+            lines.append(f"Interface sources for {identifier}: {', '.join(origins) or 'unavailable'}.")
             if settings:
                 detail = json.dumps(settings, ensure_ascii=True, sort_keys=True)
             else:

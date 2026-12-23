@@ -86,6 +86,34 @@ def _forbidden_site_get(mist_session: Any, site_id: str, evpn_topology_id: str) 
 class TestDetailHappyPath:
     """A valid body becomes one record with normalized MAC addresses and no switch configuration."""
 
+    @pytest.mark.parametrize("address", ["2001:db8::17", "2001:db8:1::17"])
+    def test_override_mask_requires_local_network(self, address: str) -> None:
+        """Bind a missing mask to the same local subnet without copying any port data."""
+        interface = {"type6": "static", "ip6": address}
+        settings = {
+            "other_ip_configs": {"users": interface},
+            "networks": {"users": {"vlan_id": 40, "subnet6": "2001:db8::/64"}},
+            "port_config": {"private": SECRET_TEXT},
+        }
+        detail, _ = read(FakeResponse(data=topology_body([switch(config=settings)])))
+        interface.clear()
+        override = detail.overrides[0]
+        assert SECRET_TEXT.encode() not in override.evidence and address not in repr(detail)
+        if address == "2001:db8::17":
+            assert override.protected_prefixes() == {"2001:db8::/64"}
+        else:
+            with pytest.raises(ValueError, match="differs from its network"):
+                override.protected_prefixes()
+
+    @pytest.mark.parametrize(
+        "config",
+        [None, {"error": "partial"}, {"networks": []}, {"other_ip_configs": {"users": {"ip": []}}}],
+    )
+    def test_malformed_override(self, config: object) -> None:
+        """Refuse malformed private evidence even on an unmatched member."""
+        with pytest.raises(ValueError, match="override"):
+            read(FakeResponse(data=topology_body([switch(config=config)])))
+
     def test_member_addresses_stay_private(self) -> None:
         """Preserve host offsets for drift checks even when two addresses share a subnet."""
         addresses = ["192.0.2.13/31", "2001:db8::2", "198.51.100.1"]

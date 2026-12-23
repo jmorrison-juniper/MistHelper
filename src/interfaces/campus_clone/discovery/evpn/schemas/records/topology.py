@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from ipaddress import ip_interface
-from typing import Literal, NamedTuple
+from typing import ClassVar, Literal, NamedTuple
 
+from ..checks.overrides import SwitchOverride
 from ..foundation.claims import DETAIL_NOT_PROVEN, LIST_NOT_PROVEN
 
 
@@ -84,4 +85,5 @@ class EvpnTopologyDetail:
     site_id: str | None  # Site identifier, or None when the response omitted it
     switches: tuple[EvpnSwitchMember, ...]  # Switch members in response order, with each MAC unique
     options: EvpnOptionsProjection  # Unsupported options cannot be used for a preview
-    not_proven: tuple[str, ...] = DETAIL_NOT_PROVEN  # Limits that the caller must not treat as proven
+    not_proven: ClassVar[tuple[str, ...]] = DETAIL_NOT_PROVEN  # These limits apply to every topology.
+    overrides: tuple[SwitchOverride, ...] = field(default=(), repr=False)

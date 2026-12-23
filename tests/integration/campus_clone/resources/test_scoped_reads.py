@@ -696,6 +696,49 @@ def test_private_switch_interfaces(case: str, caplog: pytest.LogCaptureFixture) 
     source.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize("case", ["member", "topology", "both", "conflict", "orphan", "duplicate", "null", "vlan"])
+def test_private_member_interfaces(case: str, caplog: pytest.LogCaptureFixture) -> None:
+    """Require exact membership and agreement before revealing a selected static interface."""
+    source = cloud.CampusTransport()
+    device = source.devices[cloud.WEST][0]
+    device["org_id"] = cloud.PROD
+    address = {"type": "static", "ip": "10.0.0.17", "netmask": "/24", "evpn_anycast": True}
+    networks = {"users": {"vlan_id": 40, "subnet": "10.0.0.0/24"}}
+    settings = {"networks": networks, "other_ip_configs": {"users": address}, "port_config": {"private": {}}}
+    configure_overrides(source, settings, case)
+    args = {"msp_id": cloud.MSP, "org_id": cloud.PROD, "site_id": cloud.WEST, "switches": [cloud.FLOOR]}
+    reply = CampusReads(source.session, source.identity).run(
+        {"op": "campus", "name": "fabric_interfaces", "args": args}
+    )
+    if case in {"member", "topology", "both"}:
+        expected = ["device", "member", "topology"] if case == "both" else [case]
+        assert reply["interface_sources"] == {cloud.FLOOR: expected}
+        assert reply["interfaces"][cloud.FLOOR] == [{"name": "users", **networks["users"], "settings": address}]
+    else:
+        assert reply["ok"] is False and "interfaces" not in reply
+    assert "private" not in str(reply) and "0200000000ab" not in str(reply) + caplog.text
+    source.session.mist_post.assert_not_called()
+
+
+def configure_overrides(source: cloud.CampusTransport, settings: dict[str, object], case: str) -> None:
+    """Vary the location of the same interface and introduce one disagreement at a time."""
+    if case in {"member", "both", "conflict", "vlan"}:
+        source.members[0]["config"] = settings
+    if case == "member":
+        return
+    if case == "both":
+        source.devices[cloud.WEST][0].update(settings)
+    if case == "vlan":
+        source.devices[cloud.WEST][0]["networks"] = {"users": {"vlan_id": 41, "subnet": "10.0.0.0/24"}}
+    key = "020000000099" if case == "orphan" else "02:00:00:00:00:AB"
+    overrides = {key: None if case == "null" else settings}
+    if case == "duplicate":
+        overrides["0200000000ab"] = settings
+    if case == "conflict":
+        overrides[key] = dict(settings, other_ip_configs={})
+    source.fabric["switch_configs"] = overrides
+
+
 @pytest.mark.parametrize("duplicate", [False, True])
 def test_private_fabric_links(caplog: pytest.LogCaptureFixture, duplicate: bool) -> None:
     """Accept only reported local peers and never release raw or suggested addresses."""

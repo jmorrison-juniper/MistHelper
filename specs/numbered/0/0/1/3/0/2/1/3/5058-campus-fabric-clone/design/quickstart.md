@@ -175,6 +175,11 @@ Check for `172.20.1.128/25` with the same attributes. Change the preference afte
 
 ### Check organization EVPN pools
 
+Move a synthetic switch interface and its network from the device into the member configuration.
+Verify the same translated profile in both interfaces. Repeat with a topology override.
+Change the origin after review. Verify that the worker sends no request to create a profile.
+Add a lab override outside the automatic pools. Verify that the allocation avoids its subnet.
+
 In the source topology, use pods `3,1` and a downlink of `10.1.0.5/31` in `10.1.0.0/24`.
 Verify that the translated downlink retains offset 5 and mask 31. Check the pod order and an unmapped router ID.
 

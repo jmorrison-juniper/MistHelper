@@ -190,7 +190,7 @@ class ScopeReads:
             reply["options"] = options
             reply["dependencies"] = index.dependencies(fabric.details, options)
         if interfaces:
-            reply["interfaces"] = index.interfaces.verified(reply["rows"])
+            reply.update(index.interfaces.verified(reply["rows"]))
         return CampusRows.bounded(reply)
 
 

@@ -1867,6 +1867,7 @@ def test_switch_profile_browser(page: Page, campus_server: str, review_login: st
     page.get_by_test_id("campus-fabric-pool").fill("172.20.0.0/21,fd00::/62")
     page.get_by_test_id("campus-fabric-protected").fill(staging.POOL.protected + ",fd00::/64")
     page.get_by_test_id("campus-compare").click()
+    expect(page.get_by_text(f"Interface sources for {staging.FLOOR}: member.", exact=False)).to_be_visible()
     page.get_by_test_id("campus-selected-name").fill("lab-core")
     page.get_by_test_id("campus-selected-profiles").click()
     review = page.get_by_test_id("campus-switch-review")

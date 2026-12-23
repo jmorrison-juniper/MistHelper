@@ -401,6 +401,11 @@ Do not use the address list to infer cabling or device ownership.
 
 ### Source EVPN member placement
 
+For T119, bind `switch_configs` to the exact topology members before the worker matches selected devices.
+Compare explicit interface maps and the relevant network fields. Reject a disagreement rather than guessing precedence.
+Use the existing verified switch profile translator. Keep all port and device assignment settings outside the profile.
+Protect explicit lab override networks, static interfaces, and router IDs even for members without a device match.
+
 Use a separate placement schema for pod lists and host offsets. Retain a fingerprint for changes outside the declared pools.
 Resolve offsets only against the translated router ID pool and underlay of the same topology.
 Keep masks and order. Never use endpoint networks or implicit defaults for this comparison.

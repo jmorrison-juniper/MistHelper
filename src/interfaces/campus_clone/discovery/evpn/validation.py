@@ -12,6 +12,7 @@ from collections.abc import Callable, Mapping  # Accept a projection behavior wi
 
 from .schemas.checks.identifiers import IdentifierRules
 from .schemas.checks.mac import MacRules
+from .schemas.checks.overrides import SwitchOverride
 from .schemas.checks.switch import SwitchFieldRules
 from .schemas.foundation.codes import HTTP_AUTH_FAILURES, HTTP_OK
 from .schemas.foundation.errors import EvpnDiscoveryError
@@ -149,12 +150,14 @@ class TopologyDetailValidator:
         if returned_id.lower() != scope.topology_id.lower():  # The body must describe the topology that was requested
             raise EvpnDiscoveryError("response names a different EVPN topology than the one requested")
         site = self.validate_scope(body, scope)
+        switches = TopologyMembers.parse(body.get("switches"))
         detail = EvpnTopologyDetail(
             topology_id=returned_id,  # Identifier that matched the request
             org_id=FieldRules.require_same_org("org_id", body.get("org_id"), scope.org_id),  # Organization must match
             name=FieldRules.optional_text("topology name", body.get("name")),  # Keep a name when given
             site_id=site,
-            switches=TopologyMembers.parse(body.get("switches")),  # Switch members are required
+            switches=switches,
+            overrides=SwitchOverride.read(body, tuple(member.mac for member in switches)),
             options=(
                 self._project_options(body["evpn_options"])
                 if "evpn_options" in body

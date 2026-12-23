@@ -28,6 +28,14 @@ from src.interfaces.campus_clone.planning.routing.schema import NetworkDependenc
 from tests.support.campus import cloud
 
 
+@pytest.mark.parametrize("origins", [None, [], ["device", "device"], ["topology", "device"], ["other"], "member"])
+def test_invalid_interface_origin(origins: object) -> None:
+    """An explicit empty map still requires one or more ordered, unique origins."""
+    reply = {"interfaces": {cloud.FLOOR: []}, "interface_sources": {cloud.FLOOR: origins}}
+    with pytest.raises(ValueError, match="source"):
+        SwitchInterfaces.report(reply, (cloud.FLOOR,))
+
+
 @pytest.mark.parametrize("mask", [None, "/64"])
 @pytest.mark.parametrize("anycast", [None, False, True])
 def test_switch_interface_translation(mask: str | None, anycast: bool | None) -> None:

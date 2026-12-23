@@ -87,6 +87,10 @@ The worker does not submit these estimates to Mist.
 
 To preview additional static switch interfaces, select **Device configuration**, **Fabric topology**, and **Networks** with a lab pool.
 Select switches on one topology. Check each proposed address and the optional EVPN anycast setting.
+Check **Interface sources** for each switch. `device` identifies device settings. `member` identifies EVPN member settings.
+`topology` identifies an override for that switch in the topology. All reported interface maps must agree.
+If the source changes, repeat the comparison. The worker never copies physical ports into a profile.
+The address pool excludes lab override networks, static interface subnets, and router IDs in both EVPN scopes.
 The switch network must match a reachable fabric network by name, VLAN, and each configured subnet.
 For a switch with both static address families on one VLAN, enter both pools and both sets of protected prefixes.
 Check both translated hosts before confirmation. A change to either host stops the submission.
