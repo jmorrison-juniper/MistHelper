@@ -920,9 +920,9 @@ The 47 task IDs below were checked against current code, tests, and evidence.
 | T010 | Complete | P45-P48 map peer quality, MOS, path fields, tunnel scope, and destination links. |
 | T011 | Complete | `test_wan_performance_offline.py` covers direct routes, encoded paths, scope, and four-journey navigation. |
 | T012 | Open acceptance | T052 and T056-T057 provide independent scoped navigation and actual chart/table interactions. Complete source journey equivalence remains unaccepted. |
-| T013 | Blocked E3 | Source capacity, region membership, role history, and complete-hour semantics remain unverified. |
-| T014 | Blocked E3 | Destination tests preserve unknown capacity, but source capacity units and boundaries are not established. |
-| T015 | Blocked E7 | The exact source interval, coverage, and duration rules are unavailable. |
+| T013 | Complete | Capacity units, zero-capacity behavior, threshold boundary, region membership, and role effective times are verified in `design/contracts/parity.md` (T013 section). The zero-capacity and threshold conflicts stay open for owner decisions. |
+| T014 | Blocked by named paths | Utilization tests live in `test_snapshot_records.py`, and `domain/measurement.py` has no utilization function. The source returns 0.0 for zero capacity, while the destination keeps unknown. |
+| T015 | Blocked E7 | Source continuous runs bridge missing hours, and cumulative hours count present records. The 300-second one-hour sample claim remains unverified. |
 | T016 | Blocked E7 | Local gap tests pass, but source duration boundaries and continuous-versus-cumulative semantics remain unknown. |
 | T017 | Blocked E4 | Source event definitions, ordering, duplicate policy, flap rule, and availability denominator remain unverified. |
 | T018 | Complete | `test_snapshot_records.py` covers complete and incomplete event states. The full selected suite passed. |
@@ -930,13 +930,13 @@ The 47 task IDs below were checked against current code, tests, and evidence.
 | T020 | Blocked E3/E4 | Do not calculate primary/secondary or failover results before source role and event rules are known. |
 | T021 | Blocked E3/E4 | Current browser tests cover threshold and sampled-state displays. Source ranking and failover expectations remain unavailable. |
 | T022 | Blocked E3/E4 | Do not wire unverified role, ranking, or availability calculations into presentation pages. |
-| T023 | Blocked E5 | Peer statistics have scalar values and no metric timestamp. Source averaging, maximum, and p95 rules remain unknown. |
+| T023 | Blocked E5 | Source averaging, maximum, and p95 methods are verified. The sample field names depend on the API response by the source's own comment, so the sampling contract stays unverified. |
 | T024 | Blocked E5 | Poll samples are tested and retained, but they do not prove source quality history or raw-sample percentiles. |
 | T025 | Blocked E6 | T049 verifies enabled catalog choices, gateway identity fields, and bounded raw-response handling. Source score meanings, classifier mappings, duration units, and source-equivalent impact semantics remain unverified. |
 | T026 | Blocked E6 | T049 implements independent catalog-validated site inspection and raw impacted-gateway results. Source-specific score calculations and equivalent drilldowns remain blocked by missing contracts. |
-| T027 | Blocked E3/E7 | Region membership, circuit weights, canonical source hours, and source coverage rules remain unknown. |
+| T027 | Blocked E3/E7 | Source threshold, weighting, rollup, missing-value, role, region, and history-span behavior are verified. Open items: the 300-second one-hour claim, weighting, p95 choice, bucket labels, and consecutive-run bridging. |
 | T028 | Blocked E3/E7 | Local 3h, 12h, 24h, and calendar tests pass. Source aggregation and coverage acceptance remain blocked. |
-| T029 | Blocked E7 | Existing 13-month data, backfill, retention, capacity, and completeness have no proof. |
+| T029 | Blocked E7 | Source history reads and the Redis TTL default to 31 days, while the docs claim 13 months. No historical backfill was found. Storage capacity and completeness remain unverified. |
 | T030 | Blocked E7 | Both stores pass append-only replay tests. No retention or backfill policy is approved. |
 | T031 | Complete | The audience table maps executive, engineering, and SLE goals to selectors or explicit gaps. T049-T051 add independent SLE, cached-table, and export controls without claiming audience parity. |
 | T032 | Open acceptance, E3/E6 | T050-T051 and T056-T057 provide independent cached controls, CSV, PNG, and raw SLE display pages. Source audience/export equivalence and SLE score mappings remain unverified. |

@@ -41,9 +41,12 @@ Independent test: complete all source-mapped transitions with correct identity a
 
 ## Phase 4 - US2: Utilization and failure views
 
-- [ ] T013 [US2] Verify capacity, units, threshold boundaries, region membership, and role effective times in design/contracts/parity.md.
+- [X] T013 [US2] Verify capacity, units, threshold boundaries, region membership, and role effective times in design/contracts/parity.md.
+  - Evidence recorded in `design/contracts/parity.md` under "Capacity, units, threshold, region, and role contract (T013)". The zero-capacity and threshold conflicts stay open for owner decisions and do not block this verification.
 - [ ] T014 [US2] Test utilization in tests/unit/wan_performance/test_domain.py before repairing src/interfaces/wan_performance/domain/measurement.py after E3 passes. An absent or zero capacity prevents utilization calculation.
+  - Blocked by named paths. Utilization tests are in `tests/unit/wan_performance/test_snapshot_records.py`, and `src/interfaces/wan_performance/domain/measurement.py` has no utilization function. The source returns `0.0` for zero capacity, which conflicts with this task. The destination keeps unknown.
 - [ ] T015 [US2] Define interval coverage, gaps, continuous runs, cumulative duration, and configurable thresholds in design/contracts/parity.md.
+  - Blocked. Source continuous runs bridge missing hours, and source cumulative hours count present records. The 300-second one-hour sample claim needs source evidence, because MistCircuitStats documents 600 seconds.
 - [ ] T016 [US2] Test duration boundaries and missing intervals in tests/unit/wan_performance/test_calendar_summaries.py before repairing src/interfaces/wan_performance/domain/summary.py after the interval portion of E7 passes.
 - [ ] T017 [US2] Verify event types, transition ordering, duplicate handling, flap counting, and availability denominator in design/contracts/parity.md.
 - [X] T018 [US2] Test status and availability with complete and incomplete events in tests/unit/wan_performance/test_snapshot_records.py before repairing src/interfaces/wan_performance/collection/snapshot_records.py after E4 passes.
@@ -58,6 +61,7 @@ Independent test: independently calculated intervals and failures produce exact 
 ## Phase 5 - US3: Quality and SLE
 
 - [ ] T023 [US3] Verify peer sampling, timestamp source, units, averaging weights, maximum, and p95 method in design/contracts/parity.md.
+  - Blocked. Source averaging, maximum, and p95 methods are recorded in the contract. The source field names depend on the API response by its own comment, so the sampling contract stays unverified against the documented schema.
 - [ ] T024 [US3] Test quality history in tests/unit/wan_performance/test_peer_insights.py before repairing src/interfaces/wan_performance/collection/peer_insights.py after E5 passes. An absent timestamp prevents historical placement.
 - [ ] T025 [US3] Verify supported SLE methods, score semantics, classifiers, impact fields, and entity mappings in design/contracts/parity.md.
 - [ ] T026 [US3] Test SLE contracts, 4xx/5xx, and drilldowns in tests/e2e/web_portal/test_wan_performance_live.py before updating src/interfaces/wan_performance/collection/live_service.py and src/interfaces/wan_performance/presentation/live_routes.py after E6 passes.
@@ -69,9 +73,10 @@ Independent test: approved quality results and SLE impacts preserve identity and
 
 - [ ] T027 [US4] Define region/site/circuit weighting, canonical hours, UTC boundaries, short windows, and daily/weekly/monthly coverage in design/contracts/parity.md.
   - Evidence recorded in `design/contracts/parity.md` under "Window, weighting, and coverage contract (T027)". Destination defaults: UTC hour buckets, half-open short windows, strictly-above thresholds, complete six-sample hours, no weighted aggregates, and no 13-month claim.
-  - Still open: the source weighting contract, source rollup semantics, source threshold equivalence, source one-hour resolution, the source p95 methods, and source bucket-label semantics. These need source-equivalence evidence or an approved product contract. No live Mist read is permitted under #5460.
+  - Source verification pass is recorded in the same section. Verified source facts include the `>=` threshold, equal-weight fleet averages, equal-weight daily rollups, three p95 methods, and the consecutive-run bridge. Still open: the 300-second one-hour sample claim, the weighting choice, the p95 choice, the bucket-label convention, and consecutive-run bridging. No live Mist read is permitted under #5460.
 - [ ] T028 [US4] Test 3h/12h/24h and calendar rollups in tests/unit/wan_performance/test_calendar_summaries.py before repairing src/interfaces/wan_performance/domain/calendar.py and src/interfaces/wan_performance/domain/summary.py after E3 and interval E7 pass.
 - [ ] T029 [US4] Verify 13-month reads, source backfill, storage capacity, retention, and incomplete-history rules in design/contracts/parity.md.
+  - Blocked. Source history reads default to 31 days, the Redis TTL is 31 days, and the docs claim 13 months. This pass found no historical backfill. Storage capacity and completeness remain unverified.
 - [ ] T030 [US4] Test both stores in tests/unit/wan_performance/test_history_repository.py before updating src/interfaces/wan_performance/integration/sqlite_history.py and src/interfaces/wan_performance/integration/arango_history.py after retention E7 passes.
 - [X] T031 [US4] Define executive, engineering, and SLE audience controls and summaries in design/contracts/parity.md from verified source goals.
 - [ ] T032 [US4] Test audience filters, report scope, and required top-offender exports in tests/e2e/web_portal/test_wan_performance_live.py before updating src/interfaces/wan_performance/presentation/live_routes.py after T027-T031 pass.
@@ -85,8 +90,9 @@ Independent test: each approved scope and window matches independent results wit
 - [X] T034 [US1] Inventory layout, typography, colors, chart semantics, table behavior, and responsive differences in design/contracts/parity.md.
 - [X] T035 [US1] Add failing layout, keyboard, overlap, and selector assertions in tests/e2e/web_portal/test_wan_performance_offline.py. The file was removed with the synthetic preview.
 - [ ] T036 [US1] Repair approved visual differences in web_portal/static/css/wan_performance.css and src/interfaces/wan_performance/presentation/templates/wan_performance/ after T033-T035 pass.
-  - Rights: approved for material from MistWANPerformance and MistCircuitStats (owner-controlled approval section in `design/research.md`). Rights no longer block this task. Third-party assets and dependencies stay excluded.
-  - Missing source evidence: no side-by-side captures of the source dashboard and the MistHelper WAN performance tab exist. The source documents only 1440-by-1100 captures. Capture cached views only, with no refresh and no Mist write.
+  - Rights: the user's direct written instruction is the rights decision for MistWANPerformance and MistCircuitStats (owner-controlled approval section in `design/research.md`). Rights no longer block this task. MistCircuitStats-Redis, third-party assets, and dependencies stay excluded.
+  - Paired historical evidence: the coordinator reports two existing artifacts, `test-artifacts/mistcircuitstats-live.png` (source) and `test-artifacts/misthelper-wan-live.png` (target). The source shows 17 gateways, 15 connected, 67 WAN ports, and 47 active. The target shows 17 gateways, 15 connected, 64 WAN ports, and 47 active. The target also shows a failed stale refresh with zero site pages. These artifacts are not contemporaneous, and this worktree does not contain them. They do not establish current parity. WAS07004 is not defined in this repository, so it stays unresolved.
+  - Missing contemporaneous evidence: fresh side-by-side captures of cached views are still required. Capture cached views only, with no refresh and no Mist write. The source documents only 1440-by-1100 captures.
   - Unverified implementation: T035 is checked, but its failing-first assertions file was removed with the synthetic preview. Recreate those assertions against the approved source evidence before repairing visuals.
 
 Goal: preserve reviewed appearance without reproducing protected material.

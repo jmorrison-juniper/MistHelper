@@ -529,7 +529,51 @@ Source evidence is the source research reported to the coordinator at MistWANPer
 | History span | No 13-month claim. Retention remains unverified. | Source Redis TTL is 31 days, which conflicts with a 13-month claim (reported) | Line 169 above |
 | Labels | UTC labels for retained windows and plots | Source browser times show local time without a zone label (reported) | Lines 55, 196, and 203 above |
 
-Open evidence gaps keep T027 open: the source weighting contract, source rollup semantics, source threshold equivalence (`>=` against "above"), source one-hour resolution (300 seconds against 600 seconds), the three source p95 methods, and source bucket-label semantics. Each gap needs source-equivalence evidence or an approved product contract. The destination defaults above need no user decision.
+### Source verification pass (T013 and T027)
+
+This pass read pinned clones of MistWANPerformance `2d1c2199fa1e31c129ef1e051c5389349a207785` and MistCircuitStats `24f57f653953e2e3984d617909ad5d224f5a64e2`. It used no live Mist request, no simulated data, and no copied source code. Rows marked "reported" keep that status unless this section confirms them.
+
+Verified source behavior:
+
+- Canonical hour: utilization uses the processing-time hour (`run_dashboard.py:654`). Peer quality uses the collection window end (`src/collectors/quality_collector.py`, `end_time.strftime`). The two conventions differ.
+- Threshold: `CircuitUtilizationRecord.is_above_threshold` and the circuit counters use `>=` (`src/models/facts.py`, `src/dashboard/data_provider.py:1108-1117`). The docs say "above" (`ProjectGoals.md:159`).
+- Weighting: region and site summaries average records (`data_provider.py:751`). The circuit summary uses the maximum per circuit. The fleet average gives each circuit equal weight (`data_provider.py:1108-1117`, `1148-1150`).
+- Rollup weighting: weekly and monthly utilization averages the daily averages with equal weight, whatever the number of hours in each day (`src/aggregators/time_aggregator.py:108-110`). The weekly and monthly p95 is the maximum of the daily p95 values, not a percentile of the combined data (`time_aggregator.py:112`).
+- Missing values: aggregates publish `None` when no samples exist (`time_aggregator.py:98-101`, `484-487`). The ranking view publishes `100.0` for `None` and for `0.0` (`src/views/rankings.py:397`). The destination contract forbids both.
+- Consecutive runs: a run resets only on a present sample below the threshold. A missing hour does not break a run (`time_aggregator.py:514-525`). Cumulative hours count present records only (`time_aggregator.py:527-533`).
+- Percentiles: three implementations exist. The aggregator interpolates linearly (`time_aggregator.py:39-62`). The KPI calculator uses index `int(n * 0.95)` (`src/calculators/kpi_calculator.py:244-247`, `538-539`). Quality statistics use the same index for 20 or more samples and the maximum below 20 (`src/collectors/quality_collector.py:293-301`).
+- Capacity and units: the source converts Mbps speed and bits-per-second rates to a percentage, uses the larger of receive and transmit, and caps the result at 100 (`run_dashboard.py:393-406`). A speed of zero or less returns `0.0` (`run_dashboard.py:393-394`).
+- Region: the source assigns the first site group (`run_dashboard.py:135-139`, `445-449`, `889-893`, `1070-1075`) and labels a missing group `Unassigned`. Summaries join the current site map and label a missing region `Unknown` (`data_provider.py:59`, `751`, `927`). The utilization record stores no region, so a later region change applies to stored history.
+- Role: the source sets `primary` when `"0"` appears in the port identifier and `secondary` otherwise (`run_dashboard.py:774`). It stores no role effective time. Summaries count the current run's circuits.
+- History span: the Redis history TTL is 31 days (`src/cache/redis_cache.py:89`). History reads default to that span (`redis_cache.py:757`). The docs claim 13 months (`docs/operations.md:201`, `233`).
+- Backfill: the source uses the word "backfill" only for never-collected sites in the SLE refresh (`src/cache/background_refresh.py:835-841`). This pass found no historical backfill.
+- One-hour sample: MistCircuitStats uses a 10-minute, or 600-second, sample for its one-hour view (`docs/guide.md:821`, `854`, `tests/test_time_windows.py:28`). Its specification records a 14-day API retention limit for one-hour data (`specs/001-wan-insights-metrics/spec.md:129`). This pass found no 300-second one-hour sample.
+- Peer-quality sampling: the source reads `loss_samples`, `jitter_samples`, and `latency_samples`, with single-value fallbacks. Its own comment says the field names depend on the API response (`quality_collector.py`, `_create_quality_record_from_wan_interface`). The fallbacks use `or`, which turns a measured zero into a missing value.
+- Server labels: some server strings carry a UTC label (`src/dashboard/app.py:1572`, `2691`). The browser-time report is not verified in this pass.
+
+Remaining gaps keep T027 open:
+
+- The one-hour sample interval needs source-equivalence evidence for the 300-second claim.
+- The contract must choose either equal-weight daily averages or coverage-aware weighting.
+- The contract must choose one p95 method.
+- The contract must choose one bucket-label convention for processing time and window end.
+- The contract must decide whether a consecutive run bridges missing hours, as the source does, or breaks at a missing hour, as the destination does.
+
+Each gap needs source-equivalence evidence or an approved product contract. The destination keeps its fail-closed defaults until then. Product decisions requested: the threshold boundary (`>=` as in code, or strictly above as in the docs), the p95 method, the weighting for rollups, the role definition, and whether consecutive runs bridge missing hours.
+
+## Capacity, units, threshold, region, and role contract (T013)
+
+The source evidence is the pinned MistWANPerformance clone described above. The destination evidence is the current worktree.
+
+| Item | Source behavior | Destination behavior | Result |
+|---|---|---|---|
+| Units | Port speed is in Mbps. Receive and transmit rates are in bits per second. The source converts both to a percentage (`run_dashboard.py:376-406`). | A destination test asserts Mbps speed conversion from bits-per-second rates (`tests/unit/wan_performance/test_snapshot_records.py:292-305`). | Matches the documented units. |
+| Absent or zero capacity | A speed of zero or less returns `0.0` (`run_dashboard.py:393-394`). | Absent, zero, negative, boolean, string, fractional, and infinite speeds keep utilization unknown (`test_snapshot_records.py:307-316`). | Conflict. The destination keeps unknown as the contract requires. |
+| Utilization cap | The source caps utilization at `100.0` (`run_dashboard.py:405-406`). | Not verified in this pass. | Unverified. |
+| Threshold boundary | `>=` in code (`src/models/facts.py`, `data_provider.py:1108-1117`). The docs say "above" (`ProjectGoals.md:159`). | Strictly above (`value > threshold`). | Conflict. Owner decision requested. |
+| Region membership | The first site group is the region. A missing group is `Unassigned` in the fetch path and `Unknown` in the summary path (`run_dashboard.py:135-139`, `data_provider.py:59`, `751`). | Region comes only from operator declarations (`src/interfaces/wan_performance/integration/record_codec.py:95-100`). No site-group mapping was found. | Not source-equivalent. |
+| Role effective times | The source derives `primary` or `secondary` from `"0"` in the port identifier (`run_dashboard.py:774`). It stores no effective time. | Role comes only from operator declarations (`record_codec.py:95-100`). The declaration keys hold no effective time. | No source effective-time history exists. The destination has no equivalent history. |
+
 
 ## Required assertion matrix
 

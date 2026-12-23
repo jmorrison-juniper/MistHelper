@@ -148,11 +148,13 @@ Repository identities were verified with read-only GitHub metadata on 2026-12-23
 Scope of the approval:
 - The approval covers material from MistWANPerformance and MistCircuitStats. The quotes name "circuit stats" and "WAN performance".
 - The approval permits one-for-one verbatim copying from those repositories into MistHelper. The result must run in the MistHelper operations portal as its own tab.
-- MistCircuitStats-Redis is owner-controlled, but neither quote names it. It stays excluded until the user confirms it.
+- MistCircuitStats-Redis is owner-controlled, but neither quote names it. It stays excluded because the user did not clearly authorize it.
 - Third-party assets and dependencies stay excluded unless separately licensed. Examples named in the earlier investigation include the Darkly stylesheet, Plotly, Dash, Dash Bootstrap Components, Gunicorn, the Mist SDK, Redis, and the Snowflake connector.
 - Side-by-side validation uses cached views only. It makes no refresh request and no Mist write. The execution boundaries in the earlier sections still apply.
 
-Scope caveat: the MistWANPerformance `pyproject.toml` declares `Proprietary`, as recorded in the renewed investigation above. This record does not establish that the account owner holds rights in that code if it belongs to an employer. The user should confirm that point.
+Rights decision: the user's direct written instruction is the rights decision for MistWANPerformance and MistCircuitStats. The coordinator relayed the user's description of the source as "one of our other repos". The user authorized a one-for-one verbatim migration into the MistHelper operations portal as its own tab. No further confirmation is requested unless evidence shows that the user lacks authority over either repository.
+
+The MistWANPerformance `pyproject.toml` declares `Proprietary`, as recorded in the renewed investigation above. This declaration is license metadata in a repository under the owner account. It is not evidence that the user lacks authority, so it does not reopen the decision.
 
 Effect on the gates: T033 remains complete. Rights no longer block T036. T036 stays blocked for the evidence gaps recorded in `tasks.md`.
 
