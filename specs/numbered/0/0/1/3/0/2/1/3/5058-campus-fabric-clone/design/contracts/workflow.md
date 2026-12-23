@@ -353,6 +353,9 @@ Repeat these checks before the one template submission and after the independent
 Show the translated service definitions before `CONFIRM`. Never submit these definitions or attach the template.
 Verify each tenant address in the gateway template before and after creation.
 Keep a missing custom service `specs` list absent. If present, preserve the ordered list and each explicit port string.
+Compare ordered `app_subcategories` only on category services. Never put these definitions in a gateway request body.
+Preserve explicit Boolean `local_routing` and `appqoe.enabled` in each inline rule. Reject missing or additional keys inside `appqoe`.
+Reject a change to a rule or service before its submission. A later difference makes the result unknown.
 Treat a different protocol, port, or list order as a different lab service. Never display the lab definition.
 Keep device tenants separate from template tenants. Require a static interface of the matching family on the same source network.
 Compare the tenant maps again before each gateway profile submission and during the independent lab read.

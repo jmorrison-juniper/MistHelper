@@ -84,6 +84,59 @@ def test_invalid_service_matches(rules: object) -> None:
         ApplicationServices.validate(service)
 
 
+def test_category_service_projection() -> None:
+    """A later source edit must not change the reviewed order or widen a category match."""
+    categories, subcategories = ["Media"], ["Video", "Audio"]
+    source = {"name": "voice", "type": "app_categories", "app_categories": categories}
+    assert "app_subcategories" not in ApplicationServices.translate(source, str)
+    result = ApplicationServices.translate({**source, "app_subcategories": subcategories}, str)
+    categories.clear()
+    subcategories.reverse()
+    assert result["app_categories"] == ["Media"]
+    assert result["app_subcategories"] == ["Video", "Audio"]
+
+
+@pytest.mark.parametrize("values", [None, [], ["{{name}}"], ["Audio", "Audio"], [False], [str(i) for i in range(257)]])
+def test_category_match_refusal(values: object) -> None:
+    """Do not remove malformed subcategories to make a comparison succeed."""
+    source = {"name": "voice", "type": "app_categories", "app_categories": ["Media"]}
+    with pytest.raises(ValueError):
+        ApplicationServices.validate({**source, "app_subcategories": values})
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"local_routing": 1},
+        {"local_routing": None},
+        {"appqoe": {}},
+        {"appqoe": False},
+        {"appqoe": {"enabled": 0}},
+        {"appqoe": {"enabled": "false"}},
+        {"appqoe": {"enabled": True, "profile": "unknown"}},
+        {"servicepolicy_id": GATEWAY},
+    ],
+)
+def test_inline_options_refusal(options: dict[str, object]) -> None:
+    """Reject incomplete options and references that require a different organization."""
+    rule = {"name": "permit", "services": ["voice"], "tenants": ["users"], "action": "allow"}
+    with pytest.raises(ValueError, match="policy"):
+        ApplicationServices.policies([{**rule, **options}], {"voice"}, {"users"})
+
+
+def test_inline_options_independent() -> None:
+    """An absent rule option must remain distinct from an explicit false setting."""
+    rule = {"name": "first", "services": ["voice"], "tenants": ["users"], "action": "deny"}
+    quality = {"enabled": False}
+    second = {**rule, "name": "last", "local_routing": True, "appqoe": quality}
+    first, last = ApplicationServices.policies([rule, second], {"voice"}, {"users"})
+    quality["enabled"] = True
+    rule["services"].clear()
+    assert "appqoe" not in first and "local_routing" not in first
+    assert last["local_routing"] is True and last["appqoe"] == {"enabled": False}
+    assert first["services"] == last["services"] == ["voice"]
+
+
 def test_custom_service_matches() -> None:
     """Keep protocol numbers and the original port order across subnet translation."""
     rules = [{"protocol": ":1"}, {"protocol": "udp", "port_range": "65535,1-32"}, {"protocol": ":254"}]

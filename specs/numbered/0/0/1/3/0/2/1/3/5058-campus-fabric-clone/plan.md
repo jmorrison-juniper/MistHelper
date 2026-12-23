@@ -241,6 +241,10 @@ Use the matching translated fabric parent for each gateway. Build a separate net
 For T128, require components `1,4,5,7` and a separate gateway review with the translated service fingerprint.
 Compare each organization service with its derived record before review, before creation, and after creation.
 Keep both sets of service IDs private. Stop on a changed ID or definition. Never attach the template.
+For T131, validate subcategories and inline rule options in `ApplicationServices` before the existing comparison and creation checks.
+Use independent copies. Keep subcategories in external service evidence and the rule options in the exact template body.
+Test the original and changed evidence through both interfaces. Do not add an endpoint or an assignment.
+
 For T129, require `1,3,4,5,7` for a separate pair with inline policies. Verify the selected switches and gateways.
 Derive the gateway request from the one switch scope. Keep the same service evidence and address map through both submissions.
 Reject a site or profile request. Keep the independent switch option for unresolved lab service matches.

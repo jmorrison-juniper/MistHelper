@@ -135,10 +135,13 @@ Each organization network snapshot stores immutable tenant names and ordered mat
 
 The policy request binds a selected gateway to the fingerprint of its ordered translated service definitions.
 The private snapshot stores the source and lab service IDs in reference order. The template body contains only the inline rules and template settings.
-`PolicyPairRequest.members` contains one to 200 distinct selected source switch IDs.
+`PolicyPairRequest.members` contains at least one selected source switch ID. Both selections together permit at most 200 distinct IDs.
 `PolicyPairRequest.gateways` contains the distinct selected source gateway IDs. Both lists must match the source inventory by type.
 `PolicyPairRequest.service_digest` binds the translated definitions in first-reference order. The gateway inherits the same scope and allocation.
 For an assigned gateway, `AssignedTemplate.services` holds canonical JSON records in first-reference order.
+Only a category service can include `service.app_subcategories`. Require one to 256 distinct literal names in source order.
+The optional `service_policy.local_routing` requires a Boolean. An explicit `appqoe` requires exactly the Boolean `service_policy_appqoe.enabled`.
+Do not infer either value from an absent field.
 `ServiceDependencies` checks the same list in the private worker and in the client.
 The service list contains no server IDs or timestamps. The preview does not authorize service creation.
 `ServiceMatches` binds each proposed service name to its translated settings fingerprint.

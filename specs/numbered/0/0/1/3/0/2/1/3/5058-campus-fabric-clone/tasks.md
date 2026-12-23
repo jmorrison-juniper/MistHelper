@@ -145,6 +145,8 @@ description: "Tasks for the campus fabric clone"
 - [X] T129 [US2] Verify both selections and one address map for two unattached templates with inline gateway policies. Follow [data-model.md](design/data-model.md) for `PolicyPairRequest.members`, `PolicyPairRequest.gateways`, and `PolicyPairRequest.service_digest`. Test both interfaces, failed dependencies, partial results, and refusal of site creation. (#5662)
 - [X] T029 [US3] Report supported reference-design deviations without changing the source design in `src/interfaces/campus_clone/planning/`. Compare the explicit local AS, group hold time, and BFD multiplier for two IPv4 eBGP groups. Report absent evidence separately.
 
+- [X] T131 [US3] Preserve `service.app_subcategories`, `service_policy.local_routing`, and `service_policy_appqoe.enabled` per [data-model.md](design/data-model.md). Verify both reviews and refusal after a change. (#5665)
+
 ## Phase 6: User Story 4 - Inspect progress and results
 
 **Independent test**: Interrupt a simulated job and verify that both interfaces show completed and unknown actions.

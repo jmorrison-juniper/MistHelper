@@ -206,6 +206,9 @@ class CampusTransport:
     def matched_services(self) -> None:
         """Give the lab independent service identities and a translated custom rule."""
         self.application_policy()
+        self.gateway["service_policies"][0].update(local_routing=False, appqoe={"enabled": True})
+        self.gateway["service_policies"][1].update(local_routing=True, appqoe={"enabled": False})
+        self.services[1]["app_subcategories"] = ["Video", "Audio"]
         self.services[2]["specs"] = [{"protocol": "tcp", "port_range": "8080,8443"}]
         self.lab_services = [
             {**row, "org_id": LAB, "id": str(UUID(int=300 + index))} for index, row in enumerate(self.services[:3])

@@ -1758,6 +1758,31 @@ def test_policy_pair_scope(tmp_path: Path, operation: str) -> None:
     cloud.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize("paired", [False, True])
+@pytest.mark.parametrize("change", ["subcategory", "local", "quality"])
+def test_changed_policy_options(tmp_path: Path, paired: bool, change: str) -> None:
+    """A changed match or rule after review must stop even the first switch submission."""
+    cloud = Cloud(tmp_path)
+    commands = SwitchCommands(cloud.staging)
+    args = asdict(policy_request(cloud))
+    if paired:
+        args.update(family="switch", members=[FLOOR])
+    reply = exchange(commands, "policy_pair_review" if paired else "policy_review", **args)
+    assert reply["ok"] is True
+    if change == "subcategory":
+        for row in (cloud.lab_services[1], cloud.derived_services[EAST][1]):
+            row["app_subcategories"] = ["Audio", "Video"]
+    elif change == "local":
+        cloud.gateway["service_policies"][0]["local_routing"] = True
+    else:
+        del cloud.gateway["service_policies"][1]["appqoe"]
+    result = exchange(commands, "apply", reference=reply["reference"], answer="CONFIRM")
+    assert result == (
+        {"ok": True, "switch": "blocked", "gateway": "skipped"} if paired else {"ok": True, "status": "blocked"}
+    )
+    cloud.session.mist_post.assert_not_called()
+
+
 def test_policy_pair_shared_ranges(tmp_path: Path) -> None:
     """Bind an extra switch network to the policy decision and refuse a forged site offer."""
     cloud = Cloud(tmp_path)

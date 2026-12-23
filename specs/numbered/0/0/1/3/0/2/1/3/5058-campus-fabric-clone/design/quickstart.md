@@ -81,6 +81,13 @@ It rejects unknown fields and does not establish a safe destination or authorize
 7. Add another lab service named `TOOLS`. Verify `Lab service tools: ambiguous.`
 8. Remove `tools` from the simulated source organization. Verify that neither interface shows a partial plan.
 
+### Check inline rule options
+
+Use a simulated category service with two subcategories in both organizations and both site views.
+Select `1,4,5,7`, then repeat with `1,3,4,5,7`. Check the order in the service section.
+Check explicit `local_routing: false` and `appqoe.enabled: true` in the gateway settings.
+Reverse the lab subcategories after review. Confirm that the worker blocks the first submission.
+
 ### Check the independent switch
 
 First use matching services in both simulated organizations and sites with `1,3,4,5,7`.
