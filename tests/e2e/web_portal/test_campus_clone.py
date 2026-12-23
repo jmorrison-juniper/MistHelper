@@ -1518,7 +1518,12 @@ def test_new_site_browser(page: Page, campus_server: str, review_login: str, sel
     page.get_by_test_id("campus-switch-back").click()
     page.get_by_test_id("campus-switch-start").click()
     select_switch_scope(page, lookup=True, family="site")
-    expect(page.get_by_test_id("campus-switch-status")).to_contain_text("Saved site result for lab-floor")
+    saved = page.get_by_test_id("campus-switch-status")  # Wait for the lookup, not the earlier creation response.
+    expect(saved).to_contain_text("Saved site result for lab-floor")
+    assert saved.inner_text() == (
+        "Saved site result for lab-floor: Created and verified the new site and both template assignments. "
+        "No device moved."
+    )
 
 
 def confirm_and_check_result(page: Page, family: str) -> None:
