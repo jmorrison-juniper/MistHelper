@@ -921,9 +921,9 @@ The 47 task IDs below were checked against current code, tests, and evidence.
 | T011 | Complete | `test_wan_performance_offline.py` covers direct routes, encoded paths, scope, and four-journey navigation. |
 | T012 | Open acceptance | T052 and T056-T057 provide independent scoped navigation and actual chart/table interactions. Complete source journey equivalence remains unaccepted. |
 | T013 | Complete | Capacity units, zero-capacity behavior, threshold boundary, region membership, and role effective times are verified in `design/contracts/parity.md` (T013 section). The zero-capacity and threshold conflicts stay open for owner decisions. |
-| T014 | Blocked by named paths | Utilization tests live in `test_snapshot_records.py`, and `domain/measurement.py` has no utilization function. The source returns 0.0 for zero capacity, while the destination keeps unknown. |
-| T015 | Blocked E7 | Source continuous runs bridge missing hours, and cumulative hours count present records. The 300-second one-hour sample claim remains unverified. |
-| T016 | Blocked E7 | Local gap tests pass, but source duration boundaries and continuous-versus-cumulative semantics remain unknown. |
+| T014 | Complete | Utilization tests in `test_snapshot_records.py` and `test_gateway_insights.py` cover units, unknown zero or absent capacity, and the 100 percent ceiling. The path correction is in the task file. |
+| T015 | Complete | Interval coverage, gaps, continuous runs, cumulative duration, and configurable thresholds are defined in `design/contracts/parity.md` (T015 section). |
+| T016 | Complete | Duration boundaries and missing intervals are tested in `test_calendar_summaries.py` and pass. Boundary cases in `test_threshold_boundary.py` failed before the at-or-above repair. |
 | T017 | Complete | Event types, transition ordering, duplicate handling, flap counting, and the availability denominator are verified in the contract. Flap counting now counts state changes (#5666). |
 | T018 | Complete | `test_snapshot_records.py` covers complete and incomplete event states. The full selected suite passed. |
 | T019 | Complete | Source ranking scope, ties, top-N slicing, failover rules, and role heuristic are verified. The destination has no failover classification and no circuit or region ranking, and the contract records that gap. |

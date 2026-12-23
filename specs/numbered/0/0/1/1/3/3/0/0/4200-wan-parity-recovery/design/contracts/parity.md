@@ -627,6 +627,26 @@ The coordinator directed this record. Each decision uses source behavior first. 
 
 Owner decisions that remain: the utilization window p95 method, the failover view and circuit or region ranking scope, and the utilization cap at 100 if the owner wants source equivalence there.
 
+## Source-scope update for four remaining assumptions (2026-12-23)
+
+The coordinator asked for MistCircuitStats evidence first. Read-only clones were taken at `24f57f653953e2e3984d617909ad5d224f5a64e2` (MistCircuitStats) and `2d1c2199fa1e31c129ef1e051c5389349a207785` (MistWANPerformance). No live Mist request and no simulated data were used.
+
+| Item | Source evidence | Destination change | Status |
+|---|---|---|---|
+| Utilization ceiling | MistWANPerformance `run_dashboard.py` `calculate_utilization_pct` caps at 100 (lines 405-406), and the runtime collector calls it. | `snapshot_records.py` `PortSnapshotMetrics._utilization` and `snapshot_client.py` `GatewayInsights._utilization_value` cap at 100. Raw rates are unchanged. Missing or invalid values stay unknown. Tests: `test_snapshot_records.py` cap case and `test_gateway_insights.py::test_utilization_is_capped_at_the_source_ceiling`. | Implemented. |
+| Window p95 | MistCircuitStats has no p95, percentile, or quantile code in any tracked file. MistWANPerformance `time_aggregator.py` lines 39-62 interpolate between neighbors at index `(n-1)*p/100`. The rolling-window path has no runtime caller. | Retained window statistics (`presentation/inspection/windows.py`, `ObservationStatistics._linear_p95`) use the same linear method. It is computed exactly with `Fraction` and converted once, with no rounding. Tests: `test_calendar_summaries.py` exact cases, including `1e-310` and `1e308`. The E2E label reads "p95 (linear)". | Implemented on retained window samples. The source runtime does not display this method, so this limit is recorded. |
+| Failover view | MistWANPerformance defines `FailoverEventRecord` (`models/facts.py`) and consumes it (`current_state.py` lines 300-314). No code constructs it, and `update_failovers` has no caller, so the event-based list stays empty. The live source failover count is status-based (`data_provider.py` `get_active_failover_count`: primary down and secondary up) and uses the port-identifier role heuristic. MistCircuitStats has no failover code. | Not implemented. | Blocked. The source event path is never populated, so no event-based view can be copied as observed behavior. Human decision requested. |
+| Circuit and region rankings | MistWANPerformance `src/views/rankings.py` defines availability, flap, and region ranking functions. Their only callers are tests (`tests/test_views.py`). MistCircuitStats has no ranking code. | Not implemented. | Blocked. No runtime source UI caller exists for these rankings. Human decision requested. |
+
+## Interval coverage and runs (T015)
+
+- Coverage: observed hours divided by expected hours for the period. `CalendarSummaries` reports both values. A missing hour is unknown, not zero.
+- Gaps: a missing or unknown hour is not counted as observed. It breaks any consecutive run.
+- Continuous runs: the longest sequence of adjacent observed hours at or above the threshold. Adjacency means exactly one UTC hour between points (`domain/summary.py` `_count`, `presentation/inspection/windows.py` `_runs`).
+- Cumulative duration: the count of observed hours at or above the threshold, with each hour counted once. It is not an elapsed-time estimate.
+- Configurable thresholds: an integer from 0 through 100 (`live.html` range input, `windows.py` validation, default 80). The threshold applies to percentage metrics only.
+- Evidence: `test_calendar_summaries.py` and `test_threshold_boundary.py`.
+
 ## Required assertion matrix
 
 | Scenario | Required assertion | Evidence destination |
