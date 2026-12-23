@@ -943,7 +943,7 @@ The 47 task IDs below were checked against current code, tests, and evidence.
 | T033 | Complete | `design/research.md` records the later execution/internal-capture authorization and its limits. Protected implementation and asset imports remain unauthorized. |
 | T034 | Complete | The inventory now includes authorized private runtime captures and interaction records. Complete source visual acceptance remains unreviewed. |
 | T035 | Complete | Offline browser tests check stable selectors at 1440x1100, 1280x800, and 390x844, plus horizontal overflow, sibling overlap, Tab focus, and Enter activation. |
-| T036 | Open acceptance | Authorized captures and T056-T057's independent accessible chart/table controls exist. Complete reviewed visual equivalence is not established. |
+| T036 | Blocked by evidence | Fresh captures are reported outside this worktree, and the historical pair predates them. Visual review, recreated T035 assertions, and visual repairs remain open. |
 | T037 | Complete | `design/contracts/parity.md` records worker and cache bounds, Redis ownership, retries, stale states, and matching local tests. |
 | T038 | Complete | `test_background_refresh.py`, `test_refresh_store.py`, and `test_request_admission.py` cover limits, expiry, repeated requests, and outages. |
 | T039 | Complete | Added concurrent-owner, retry, and lost-lease regressions. All pass. No refresh-policy defect was reproduced, so no production code change was justified. |
@@ -952,7 +952,7 @@ The 47 task IDs below were checked against current code, tests, and evidence.
 | T042 | Complete | The same 408-test run covered portal smoke, converter routes, websocket routes, and synthetic isolation. No service or port changed. |
 | T043 | Complete | The coverage matrices below map all 50 inventory rows and 24 FR/SC entries to tasks, tests or explicit test gaps, evidence, and decisions. |
 | T044 | Complete | The feature-specific prerequisite, consistency review, task format audit, link scan, structure tests, and STE checks passed. The broader route contract has one unrelated failure, recorded below. |
-| T045 | Blocked by assignment scope | Local gates can run. Hosted exact-head CI is not authorized before parent review. |
+| T045 | Open, CI blocked | Local gates pass on the committed head. The external symbol-diff command reports approved historical removals. Exact-head CI fails on the pip-audit Pillow advisory. |
 | T046 | Complete | `documentation/wan-performance.md` and `changelog.d/pr-4208.md` describe replay, unknown event coverage, gateway scope, issues #4793-#4795, retained MOS compatibility, and independent SLE, table, cached-site, and retained-window controls. |
 | T047 | Blocked by assignment scope | Parent review must precede PR metadata or acceptance changes. No PR template or hosted state was changed. |
 
