@@ -143,6 +143,9 @@ The request contains the verified lab link instead of the expanded rule. Inline 
 `PolicyPairRequest.service_digest` binds the translated definitions in first-reference order. The gateway inherits the same scope and allocation.
 For an assigned gateway, `AssignedTemplate.services` holds canonical JSON records in first-reference order.
 Only a category service can include `service.app_subcategories`. Require one to 256 distinct literal names in source order.
+The optional `service.client_limit_down`, `service.client_limit_up`, `service.service_limit_down`, and `service.service_limit_up` require integers from 0 through 107374182.
+Zero means unlimited. The optional `service.sle_enabled` and `service.ssr_relaxed_tcp_state_enforcement` require Boolean values.
+If present, `service.failover_policy` must equal `none`, `revertible`, or `non_revertible`. Do not insert default values.
 The optional `service_policy.local_routing` requires a Boolean. An explicit `appqoe` requires exactly the Boolean `service_policy_appqoe.enabled`.
 Do not infer either value from an absent field.
 `ServiceDependencies` checks the same list in the private worker and in the client.

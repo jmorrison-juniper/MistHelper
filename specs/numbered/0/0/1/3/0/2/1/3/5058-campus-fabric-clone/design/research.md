@@ -84,6 +84,11 @@ The local OpenAPI `network_template.port_usages` references `switch_port_usages`
 Each gateway `service_policies` entry can contain a `servicepolicy_id` link and overrides.
 The Mist API describes both `listOrgServicePolicies` and `listSiteServicePoliciesDerived` with the `ServicePoliciesArray` response.
 Compare complete settings in both views. An override has no verified precedence here. Reject it instead of converting the link to an inline rule.
+
+The Mist OpenAPI `service` schema permits integer client and service limits from 0 through 107374182 in each direction.
+Zero removes the limit. The two flags for SLE and SSR TCP state require Boolean values.
+The `service_failover_policy` schema lists `none`, `revertible`, and `non_revertible`. Its default is `revertible`.
+Compare only supplied values. A default cannot prove that two service records have the same explicit settings.
 The `listOrgServices` response uses `ServicesArray`. Each element contains a `service` definition.
 For a preview, resolve exact service names against this list. Do not expand service groups or infer group membership.
 The schema also permits user tenants. Only explicit local gateway network names and their named tenants enter the preview.

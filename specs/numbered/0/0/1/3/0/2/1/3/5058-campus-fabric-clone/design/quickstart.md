@@ -87,6 +87,15 @@ Replace the first simulated gateway rule with a source policy link. Supply match
 Check the linked name and the order of both rules in each interface. Verify that the request contains only the lab ID for that rule.
 Change the lab ID before confirmation. Verify that no request starts. Repeat the change after submission and check the saved unknown result.
 
+### Check service controls
+
+1. In both simulated organizations and site views, set `client_limit_down` to `0` on `tools`.
+2. Set `sle_enabled` to `false` and `failover_policy` to `non_revertible` on `voice` in all four views.
+3. Check these values in the CLI and portal reviews for both templates.
+4. Before confirmation, remove the zero limit from both lab views. Verify that the worker submits neither template.
+5. Restore the limit. Start a new review. Change only the lab failover value to `revertible` before confirmation.
+6. Verify that the worker blocks creation again. Check that no request changes a service.
+
 ### Check inline rule options
 
 Use a simulated category service with two subcategories in both organizations and both site views.

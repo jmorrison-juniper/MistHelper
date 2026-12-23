@@ -362,6 +362,8 @@ Show the translated service definitions before `CONFIRM`. Never submit these def
 Verify each tenant address in the gateway template before and after creation.
 Keep a missing custom service `specs` list absent. If present, preserve the ordered list and each explicit port string.
 Compare ordered `app_subcategories` only on category services. Never put these definitions in a gateway request body.
+Preserve explicit limits, measurement flags, TCP state settings, and failover choices in the service comparison.
+If any value changes or disappears, reject the pending submission. If discovery fails after submission, report an unknown result.
 Preserve explicit Boolean `local_routing` and `appqoe.enabled` in each inline rule. Reject missing or additional keys inside `appqoe`.
 Reject a change to a rule or service before its submission. A later difference makes the result unknown.
 Treat a different protocol, port, or list order as a different lab service. Never display the lab definition.

@@ -447,6 +447,7 @@ def test_cli_linked_policy(tmp_path: Path, capsys: pytest.CaptureFixture[str], p
         assert main() == 0
     output = capsys.readouterr().out
     assert 'Verified lab policy links in rule order: ["first"]' in output
+    assert '"failover_policy": "non_revertible"' in output and '"client_limit_down": 0' in output
     assert "servicepolicy_id" not in output and "PRIVATE-MARKER" not in output
     assert output.index('"action": "deny"') < output.index('"action": "allow"')
     assert ("Gateway: Created and verified" if paired else "Created and verified one unattached template") in output
@@ -468,6 +469,7 @@ def test_cli_inline_policy(tmp_path: Path, capsys: pytest.CaptureFixture[str], a
     output = capsys.readouterr().out
     assert "Verified service references only" in output and "PRIVATE-MARKER" not in output
     assert '"app_subcategories": ["Video", "Audio"]' in output
+    assert '"service_limit_up": 300000' in output and '"sle_enabled": false' in output
     assert '"local_routing": false' in output and '"appqoe": {"enabled": true}' in output
     assert output.count("172.20.1.64/26") >= 2 and "10.0.0.64/26" not in output
     assert terminal.call_count == int(answer != "dry")

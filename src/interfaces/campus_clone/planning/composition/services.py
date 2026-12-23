@@ -216,13 +216,29 @@ class ApplicationServices:
             return start, end
 
     @staticmethod
+    def _controls(record: dict[str, object]) -> set[str]:
+        """Validate only supplied service controls so that zero and absence remain distinct."""
+        limits = {"client_limit_down", "client_limit_up", "service_limit_down", "service_limit_up"}
+        flags = {"sle_enabled", "ssr_relaxed_tcp_state_enforcement"}
+        for name in limits.intersection(record):
+            value = record[name]
+            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 107374182:
+                raise ValueError("Check the application service limit.")
+        for name in flags.intersection(record):
+            if not isinstance(record[name], bool):
+                raise ValueError("Check the application service flag.")
+        if "failover_policy" in record and record["failover_policy"] not in ("none", "revertible", "non_revertible"):
+            raise ValueError("Check the application service failover policy.")
+        return (limits | flags | {"failover_policy"}).intersection(record)
+
+    @staticmethod
     def validate(record: dict[str, object]) -> tuple[str, list[str]]:
         """Check source matches without applying the destination address rules."""
         mode = record.get("type")
         if not isinstance(mode, str) or mode not in ("apps", "app_categories", "custom"):
             raise ValueError("Unsupported application service type.")
         field = "addresses" if mode == "custom" else mode
-        required = {"name", "type", field}
+        required = {"name", "type", field} | ApplicationServices._controls(record)
         if mode == "custom" and "specs" in record:
             ApplicationServices.ProtocolRules.check(record["specs"])
             required.add("specs")
