@@ -598,6 +598,22 @@ def test_gateway_discovery_scope_failure_preserves_other_cached_records(client, 
     cached_gateway_statistics.store.acquire.assert_not_called()
 
 
+def test_cached_port_details_show_fields_and_paths_without_requests(client, live_service):
+    """Show cached port configuration and VPN path counts without acquisition, history writes, or Mist calls."""
+    live_service.store.cached.return_value["ports"][0].update(speed=1000, full_duplex=False, port_usage="wan")
+    text = client.get("/wan-performance/live/gateway/aabbccddeeff?site_id=site-one").get_data(as_text=True)
+    assert 'data-testid="wan-port-details"' in text and 'data-testid="wan-port-details-row"' in text
+    assert "1000 Mbps" in text and "Half duplex" in text and "<div>Port usage: wan</div>" in text
+    assert "1 complete VPN path(s) in the cache." in text
+    assert "Seven-day RX and TX totals are unavailable." in text
+    assert "Per-port Insights are not collected on this page." in text
+    overview = client.get("/wan-performance/live/").get_data(as_text=True)
+    assert 'data-testid="wan-port-details"' not in overview
+    assert live_service.session.mock_calls == []
+    live_service.store.acquire.assert_not_called()
+    live_service.history.upsert.assert_not_called()
+
+
 @pytest.mark.parametrize("viewport", [(1440, 1100), (1280, 800), (390, 844)])
 def test_browser_cached_gateway_statistics_remain_read_only(
     page: Page, live_browser_url: str, cached_gateway_statistics: LiveService, viewport, wan_browser_artifacts: Path

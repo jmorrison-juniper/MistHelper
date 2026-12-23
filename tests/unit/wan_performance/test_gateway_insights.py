@@ -105,6 +105,165 @@ class TestCachedGatewayStatistics:
         assert not any("125.25" in value for _, value in rows)
 
 
+class TestCachedPortDetails:
+    """Verify cached port configuration and complete VPN path counts without any request or history read."""
+
+    @staticmethod
+    def port(site_id: str, mac: str, port_id: str, **fields: object) -> dict[str, object]:
+        """Create one synthetic cached port row for a gateway."""
+        return {"org_id": "org-one", "site_id": site_id, "mac": mac, "port_id": port_id, **fields}
+
+    @staticmethod
+    def peer(port_id: str, peer_port_id: str, peer_mac: str | None, **fields: object) -> dict[str, object]:
+        """Create one synthetic cached peer row on the selected gateway unless fields override it."""
+        row: dict[str, object] = {
+            "org_id": "org-one",
+            "site_id": "site-one",
+            "mac": TARGET.gateway_id,
+            "port_id": port_id,
+            "peer_site_id": "site-two",
+            "peer_port_id": peer_port_id,
+            "peer_mac": peer_mac,
+            "type": "ipsec",
+        }
+        row.update(fields)
+        return row
+
+    @classmethod
+    def snapshot(cls) -> dict[str, object]:
+        """Create cached rows for the selected gateway, another gateway, and incomplete peer rows."""
+        return {
+            "org_id": "org-one",
+            "provenance": "live",
+            "ports": [
+                cls.port(
+                    "site-one",
+                    TARGET.gateway_id,
+                    "ge-0/0/1",
+                    speed=1000,
+                    full_duplex=True,
+                    port_usage="wan",
+                    disabled=False,
+                    unconfigured=False,
+                    port_mac="02:00:00:00:00:01",
+                    rx_bps=125,
+                    tx_bps=250,
+                ),
+                cls.port(
+                    "site-one",
+                    TARGET.gateway_id,
+                    "ge-0/0/0",
+                    speed=None,
+                    full_duplex="yes",
+                    port_usage="",
+                    disabled=None,
+                    unconfigured="no",
+                    port_mac=7,
+                    rx_bps=-1,
+                    tx_bps=float("nan"),
+                ),
+                cls.port("site-two", "other-gateway", "ge-0/0/0", speed=100),
+            ],
+            "peers": [
+                cls.peer("ge-0/0/1", "ge-0/0/9", "11:22:33:44:55:66"),
+                cls.peer("ge-0/0/1", "ge-0/0/9", "11:22:33:44:55:66"),
+                cls.peer("ge-0/0/1", "ge-0/0/8", "11:22:33:44:55:77"),
+                cls.peer("ge-0/0/1", "ge-0/0/7", None),
+                cls.peer("ge-0/0/1", "ge-0/0/6", "11:22:33:44:55:99", mac="other-gateway"),
+            ],
+            "peers_partial": False,
+        }
+
+    def test_selected_gateway_shows_documented_fields_and_counts_each_complete_path_once(self) -> None:
+        """Show documented port fields for the selected gateway and count each distinct complete path once."""
+        from src.interfaces.wan_performance.presentation.inspection.table import PortDetails
+
+        details = PortDetails.build(self.snapshot(), "org-one", TARGET.to_dict())
+        assert details is not None and details.message is None
+        rows = {row.port_name: row for row in details.rows}
+        assert list(rows) == ["ge-0/0/0", "ge-0/0/1"]
+        assert rows["ge-0/0/1"].configuration == (
+            ("Speed", "1000 Mbps"),
+            ("Duplex", "Full duplex"),
+            ("Port usage", "wan"),
+            ("Disabled", "No"),
+            ("Unconfigured", "No"),
+            ("Port MAC", "02:00:00:00:00:01"),
+        )
+        assert (rows["ge-0/0/1"].receive, rows["ge-0/0/1"].transmit) == (
+            "125 bit/s (last known)",
+            "250 bit/s (last known)",
+        )
+        assert rows["ge-0/0/1"].paths == "2 complete VPN path(s) in the cache."
+
+    def test_invalid_cached_values_stay_unknown_and_never_count_as_paths(self) -> None:
+        """Keep text, null, negative, and non-finite cached values unknown without inventing a value."""
+        from src.interfaces.wan_performance.presentation.inspection.table import PortDetails
+
+        details = PortDetails.build(self.snapshot(), "org-one", TARGET.to_dict())
+        assert details is not None and len(details.rows) == 2
+        row = next(row for row in details.rows if row.port_name == "ge-0/0/0")
+        assert row.configuration == (
+            ("Speed", "Unknown: the cached port row has no valid speed."),
+            ("Duplex", "Unknown: the cached port row has no duplex value."),
+            ("Port usage", "Unknown: the cached port row has no port usage."),
+            ("Disabled", "Unknown: the cached port row has no disabled value."),
+            ("Unconfigured", "Unknown: the cached port row has no unconfigured value."),
+            ("Port MAC", "Unknown: the cached port row has no port MAC."),
+        )
+        assert (row.receive, row.transmit) == (
+            "Unknown: the cached port row has no valid last-known rate.",
+            "Unknown: the cached port row has no valid last-known rate.",
+        )
+        assert row.paths == "0 complete VPN path(s) in the cache."
+
+    def test_partial_peer_snapshot_marks_the_path_count_as_possibly_low(self) -> None:
+        """Warn that a partial peer page can hide VPN paths instead of showing a healthy count."""
+        from src.interfaces.wan_performance.presentation.inspection.table import PortDetails
+
+        snapshot = self.snapshot()
+        snapshot["peers_partial"] = True
+        details = PortDetails.build(snapshot, "org-one", TARGET.to_dict())
+        assert details is not None and details.message is None
+        row = next(row for row in details.rows if row.port_name == "ge-0/0/1")
+        assert row.paths == (
+            "2 complete VPN path(s) in the cache. The peer snapshot is partial, so this count may be low."
+        )
+
+    @pytest.mark.parametrize(
+        "snapshot",
+        [
+            None,
+            {"org_id": "other-org", "provenance": "live", "ports": []},
+            {"org_id": "org-one", "provenance": "synthetic", "ports": []},
+        ],
+    )
+    def test_absent_or_foreign_cache_supplies_no_port_rows(self, snapshot: dict[str, object] | None) -> None:
+        """Refuse an absent, foreign, or synthetic cache with an explicit message and no row."""
+        from src.interfaces.wan_performance.presentation.inspection.table import PortDetails
+
+        details = PortDetails.build(snapshot, "org-one", TARGET.to_dict())
+        assert details is not None and details.rows == ()
+        assert details.message == "No cached WAN port rows are available for this gateway."
+
+    @pytest.mark.parametrize("ports", [[], "invalid"])
+    def test_gateway_without_a_valid_cached_port_list_gets_an_explicit_empty_state(self, ports: object) -> None:
+        """Name an empty or malformed port list instead of inventing port rows."""
+        from src.interfaces.wan_performance.presentation.inspection.table import PortDetails
+
+        details = PortDetails.build(
+            {"org_id": "org-one", "provenance": "live", "ports": ports}, "org-one", TARGET.to_dict()
+        )
+        assert details is not None and details.rows == ()
+        assert details.message == "No cached WAN ports match this gateway."
+
+    def test_pages_without_a_selected_gateway_receive_no_port_details(self) -> None:
+        """Keep the overview, site, and port pages free of gateway-only port details."""
+        from src.interfaces.wan_performance.presentation.inspection.table import PortDetails
+
+        assert PortDetails.build(self.snapshot(), "org-one", None) is None
+
+
 @pytest.fixture(autouse=True)
 def device_quality_response():
     """Keep selected-port stats tests on bounded synthetic responses."""

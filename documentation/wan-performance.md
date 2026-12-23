@@ -110,6 +110,20 @@ The table does not change with retained UTC windows or cached-row text filters.
 It does not calculate availability, historical CPU/memory behavior, complete port/peer counts, or HA roles.
 Independent cached statistics do not establish source equivalence.
 
+## Cached port configuration and VPN path counts
+
+The selected gateway page shows documented port fields from the cached port statistics.
+Speed uses Mbps. Duplex, port usage, disabled, unconfigured, and port MAC come from the same cached row.
+Last-known receive and transmit rates use bit/s and remain labeled as last known.
+VPN paths count distinct complete cached peer paths for this gateway and port.
+Peer rows without a complete path identity are not counted. The live page states how many rows were excluded.
+When the peer snapshot is partial, the page states that the count may be low.
+Missing or invalid values remain unknown. Measured zero remains zero.
+This table makes no Mist request, history read, or write.
+Seven-day RX and TX totals remain unavailable. Cumulative port counters reset at reboot, so they do not give seven-day totals.
+Per-port Insights remain unavailable on this page. Automatic per-port collection waits for measured request-load evidence under issue #4330.
+Cached configuration fields do not establish source equivalence for port role, provider, address, or MTU.
+
 ## Retained projection plots
 
 Select one detail identity and a retained UTC window to view discrete observation plots.

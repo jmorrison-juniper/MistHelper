@@ -31,7 +31,12 @@ from src.interfaces.wan_performance.presentation.inspection.sle_routes import (
     ReplacementPages,
     SlePages,
 )
-from src.interfaces.wan_performance.presentation.inspection.table import GatewayStatistics, RecordTable, TableOptions
+from src.interfaces.wan_performance.presentation.inspection.table import (
+    GatewayStatistics,
+    PortDetails,
+    RecordTable,
+    TableOptions,
+)
 from src.interfaces.wan_performance.presentation.inspection.windows import (
     ObservationStatistics,
     ObservationWindow,
@@ -164,6 +169,7 @@ class LivePages:
         gateways: tuple[GatewayIdentity, ...] = ()
         retained: RetainedWindow | None = None
         gateway_statistics: GatewayStatistics | None = None
+        port_details: PortDetails | None = None  # Cached port configuration and VPN path counts for the gateway page.
         history_error, instant, partial = None, None, False
         incomplete_peers = 0  # Count VPN peer rows that the cached page excluded.
         options = TableOptions.from_request()
@@ -185,9 +191,9 @@ class LivePages:
             records = cls.select(records, kind, filters)
             if filters and not records:
                 abort(404, description="The requested WAN identity is absent from the cached organization.")
-            gateway_statistics = GatewayStatistics.build(
-                snapshot, service.org_id, filters if kind == "gateway" else None
-            )
+            gateway_filters = filters if kind == "gateway" else None  # Limit gateway-only details to the gateway page.
+            gateway_statistics = GatewayStatistics.build(snapshot, service.org_id, gateway_filters)
+            port_details = PortDetails.build(snapshot, service.org_id, gateway_filters)  # Read cached ports only.
             retained = LiveHistory.window(service, records, kind, window, request.args.get("download") == "csv")
             summaries, history_error = LiveHistory.read(
                 service, records, kind, request.args.get("download") == "csv", window
@@ -215,6 +221,7 @@ class LivePages:
             states=states,
             gateways=gateways,
             gateway_statistics=gateway_statistics,
+            port_details=port_details,
             error=error,
             history_error=history_error,
             instant=instant,

@@ -7,10 +7,12 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 
 from flask import Response, abort, request, url_for
 
-from src.interfaces.wan_performance.domain.identity import GatewayIdentity, SiteIdentity
+from src.interfaces.wan_performance.collection.snapshot_records import SnapshotRecords
+from src.interfaces.wan_performance.domain.identity import GatewayIdentity, PeerPathIdentity, SiteIdentity
 from src.interfaces.wan_performance.domain.measurement import HourlyMeasurement
 
 logger = logging.getLogger(__name__)
@@ -266,3 +268,154 @@ class GatewayStatistics:
             return value if math.isfinite(value) and value >= 0 else None
         except OverflowError:
             return None
+
+
+@dataclass(frozen=True)
+class PortDetailRow:
+    """Hold one cached WAN port with its configured fields, last-known rates, and VPN path count."""
+
+    port_name: str
+    configuration: tuple[tuple[str, str], ...]
+    receive: str
+    transmit: str
+    paths: str
+
+
+@dataclass(frozen=True)
+class PortDetails:
+    """Show cached port configuration and complete VPN path counts without any Mist request."""
+
+    rows: tuple[PortDetailRow, ...] = ()
+    message: str | None = None
+
+    @classmethod
+    def build(cls, snapshot: dict[str, Any] | None, org_id: str, filters: dict[str, str] | None) -> PortDetails | None:
+        """Select exact cached gateway ports and keep each missing field explicit."""
+        if not filters:  # Only the selected gateway page shows port details.
+            return None  # Leave the other pages unchanged.
+        site = SiteIdentity(org_id, filters["site_id"])  # Scope the gateway to the selected site.
+        target = GatewayIdentity(site, filters["gateway_id"])  # Scope to one gateway in that site.
+        logger.info("Read cached WAN port details for %s.", target.natural_key)  # Log before the cache read.
+        if snapshot is None or not cls._is_live_for(snapshot, org_id):  # Refuse absent or foreign data.
+            logger.debug("No live cached WAN snapshot supplies port details.")  # Explain the empty result.
+            return cls(message="No cached WAN port rows are available for this gateway.")  # Keep the page explicit.
+        ports = cls._ports(snapshot, target)  # Select the cached rows for this gateway only.
+        if not ports:  # A gateway with no cached ports needs an explicit empty state.
+            return cls(message="No cached WAN ports match this gateway.")  # Name the empty result.
+        counts, partial = cls._path_counts(snapshot, org_id)  # Count complete VPN paths for each local port.
+        scope = (target.site.site_id, target.gateway_id)  # Name the selected gateway in each path key.
+        rows = tuple(  # Build one row for each selected cached port.
+            cls._row(name, port, counts.get((*scope, name), 0), partial) for name, port in ports
+        )
+        logger.debug("Built %d cached WAN port detail rows.", len(rows))  # Report the row count after the build.
+        return cls(rows=rows)  # Return the rows for rendering.
+
+    @staticmethod
+    def _is_live_for(snapshot: dict[str, Any], org_id: str) -> bool:
+        """Accept only a live cache whose tenant matches the selected organization."""
+        origin = (snapshot.get("org_id"), snapshot.get("provenance"))  # Read the tenant and provenance together.
+        return origin == (org_id, "live")  # Accept only a live cache for this tenant.
+
+    @staticmethod
+    def _ports(snapshot: dict[str, Any], target: GatewayIdentity) -> list[tuple[str, dict[str, Any]]]:
+        """Keep exact cached port rows for one organization, site, and gateway MAC."""
+        raw_ports = snapshot.get("ports")  # Read the cached port list without assuming its shape.
+        if not isinstance(raw_ports, list):  # A missing or malformed list supplies no rows.
+            logger.error("The cached WAN port list is invalid for port details.")  # Record the invalid cache shape.
+            return []  # Show no rows instead of guessing.
+        scope = (target.site.org_id, target.site.site_id, target.gateway_id)  # The exact gateway scope.
+        selected: list[tuple[str, dict[str, Any]]] = []  # Collect each cached row that matches the scope.
+        for row in raw_ports:  # Check each cached port row once.
+            if not isinstance(row, dict):  # Skip a malformed row without changing the other rows.
+                continue  # Keep checking the remaining rows.
+            if tuple(row.get(field) for field in ("org_id", "site_id", "mac")) != scope:  # Refuse another gateway.
+                continue  # Keep only rows for the selected gateway.
+            port_name = row.get("port_id")  # Read the exact local port name.
+            if isinstance(port_name, str) and port_name.strip():  # Keep only a named port.
+                selected.append((port_name, row))  # Retain the exact name and its row.
+        return sorted(selected, key=lambda item: item[0])  # Keep a stable lexical order for display.
+
+    @staticmethod
+    def _path_counts(snapshot: dict[str, Any], org_id: str) -> tuple[dict[tuple[str, str, str], int], bool]:
+        """Count distinct complete VPN paths for each gateway port without guessing incomplete rows."""
+        complete_rows, _excluded = SnapshotRecords.partition_peers(snapshot)  # Keep only complete peer paths.
+        paths: dict[tuple[str, str, str], set[tuple[str, ...]]] = {}  # Keep each distinct path once for each port.
+        for row in complete_rows:  # Process each complete peer row once.
+            identity = PeerPathIdentity.from_stats_row(row, org_id)  # Build the verified path identity from the row.
+            gateway = identity.gateway  # The gateway that carries this peer path.
+            key = (gateway.site.site_id, gateway.gateway_id, identity.port_name)  # Key by the local port.
+            paths.setdefault(key, set()).add(identity.natural_key)  # Count the path identity once.
+        counts = {key: len(values) for key, values in paths.items()}  # Convert each set of paths into a count.
+        return counts, bool(snapshot.get("peers_partial"))  # Report whether the peer snapshot is partial.
+
+    @classmethod
+    def _row(cls, name: str, port: dict[str, Any], count: int, partial: bool) -> PortDetailRow:
+        """Render one cached port with each missing or invalid field named as unknown."""
+        return PortDetailRow(
+            port_name=name,  # Keep the exact cached port name.
+            configuration=(  # Show configured fields in one fixed order.
+                ("Speed", cls._speed(port.get("speed"))),  # The documented port speed is a positive whole Mbps value.
+                ("Duplex", cls._duplex(port.get("full_duplex"))),  # The documented duplex value is a boolean.
+                ("Port usage", cls._text(port.get("port_usage"), "port usage")),  # The reported usage is profile text.
+                ("Disabled", cls._flag(port.get("disabled"), "disabled")),  # The disabled state is a boolean.
+                ("Unconfigured", cls._flag(port.get("unconfigured"), "unconfigured")),  # Documented boolean state.
+                ("Port MAC", cls._text(port.get("port_mac"), "port MAC")),  # The reported interface address is text.
+            ),
+            receive=cls._rate(port.get("rx_bps")),  # Last-known receive rate in bit/s.
+            transmit=cls._rate(port.get("tx_bps")),  # Last-known transmit rate in bit/s.
+            paths=cls._paths(count, partial),  # Complete VPN path count with its partial-snapshot caveat.
+        )
+
+    @staticmethod
+    def _speed(value: object) -> str:
+        """Show a positive whole Mbps port speed and never invent one."""
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:  # Reject booleans, text, and zero.
+            return "Unknown: the cached port row has no valid speed."  # Name the missing speed.
+        return f"{value} Mbps"  # The documented port speed uses Mbps.
+
+    @staticmethod
+    def _duplex(value: object) -> str:
+        """Show the duplex state only when the cached value is boolean."""
+        if not isinstance(value, bool):  # Text and missing values do not name a duplex state.
+            return "Unknown: the cached port row has no duplex value."  # Name the missing duplex value.
+        return "Full duplex" if value else "Half duplex"  # True means full duplex in the documented schema.
+
+    @staticmethod
+    def _flag(value: object, label: str) -> str:
+        """Show a yes or no state only when the cached value is boolean."""
+        if not isinstance(value, bool):  # Keep a missing or invalid flag unknown.
+            return f"Unknown: the cached port row has no {label} value."  # Name the missing flag.
+        return "Yes" if value else "No"  # Map the documented boolean to plain words.
+
+    @staticmethod
+    def _text(value: object, label: str) -> str:
+        """Show reported text exactly and keep an empty value unknown."""
+        if not isinstance(value, str) or not value.strip():  # Empty and non-text values are unknown.
+            return f"Unknown: the cached port row has no {label}."  # Name the missing text.
+        return value  # Keep the exact reported text.
+
+    @classmethod
+    def _rate(cls, value: object) -> str:
+        """Show a finite last-known bit rate without rounding or inferring availability."""
+        number = cls._finite(value)  # Reject text, booleans, null, negatives, and non-finite values.
+        if number is None:  # An invalid rate has no displayable value.
+            return "Unknown: the cached port row has no valid last-known rate."  # Name the unknown rate.
+        return f"{number} bit/s (last known)"  # Keep the exact reported number with its unit.
+
+    @staticmethod
+    def _finite(value: object) -> int | float | None:
+        """Return a non-negative finite number, or None for every other value."""
+        if isinstance(value, bool) or not isinstance(value, (int, float)):  # Reject booleans and non-numbers.
+            return None  # The value does not name a number.
+        try:  # Very large integers cannot always pass the finite check.
+            return value if math.isfinite(value) and value >= 0 else None  # Keep only finite non-negative values.
+        except OverflowError:  # Reject an integer that cannot be checked as a finite float.
+            return None  # The value has no displayable number.
+
+    @staticmethod
+    def _paths(count: int, partial: bool) -> str:
+        """Count complete cached paths and warn when the peer snapshot is partial."""
+        text = f"{count} complete VPN path(s) in the cache."  # Count only rows with a complete path identity.
+        if partial:  # A partial peer snapshot can hide paths, so the count is a lower bound.
+            return f"{text} The peer snapshot is partial, so this count may be low."  # Say the count may be low.
+        return text  # A complete peer snapshot supports the count as shown.
