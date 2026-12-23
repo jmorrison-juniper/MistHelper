@@ -9,13 +9,25 @@ from src.interfaces.campus_clone.discovery.evpn.schemas.checks.switch import Swi
 from src.interfaces.campus_clone.domain.plan.source import SwitchIds
 from src.interfaces.campus_clone.planning.addressing.placement.preview import LabInputs, LabPreview
 from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsSchema
-from src.mist.access.auth.operator.worker.campus.staging.inventory.generation import BuildOptions
+from src.mist.access.auth.operator.worker.campus.staging.inventory.generation import BuildOptions, PortRoles
 from src.mist.access.auth.operator.worker.campus.staging.schema import BuildRequest
 from src.mist.access.auth.operator.worker.campus.templates import Record
 
 
 class ReportFields:
     """Validate the two nested lists before the interface formats any row."""
+
+    REQUIRED = {
+        "labels",
+        "topology",
+        "prefixes",
+        "exclusions",
+        "options",
+        "switches",
+        "models",
+        "pod_names",
+        "port_roles",
+    }
 
     @staticmethod
     def prefixes(value: object) -> str:
@@ -56,25 +68,36 @@ class BuildReport:
 
     def lines(self, value: object) -> tuple[str, ...]:
         """Reject extra fields, private identifiers, and an incomplete address map."""
-        keys = {"labels", "topology", "prefixes", "exclusions", "options", "switches", "models", "pod_names"}
-        if not isinstance(value, dict) or set(value) != keys or value["models"] != list(self.models):
+        if not isinstance(value, dict) or set(value) != ReportFields.REQUIRED or value["models"] != list(self.models):
             raise ValueError("The EVPN build review changed.")
         topology = SwitchIds.required([value["topology"]])[0]
         source, lab = self._labels(value["labels"])
         settings = self._settings(value)
         names = SwitchFieldRules.pod_names(value) if value["pod_names"] is not None else None
-        pairs = zip(self.request.members, self.request.targets, self.models, strict=True)
         return (
             f"MSP: {self.request.msp}",
             f"Source: {source[0]} ({self.request.source.org_id}) / {source[1]} ({self.request.source.site_id})",
             f"Lab: {lab[0]} ({self.request.destination.org_id}) / {lab[1]} ({self.request.destination.site_id})",
             f"Source topology: {topology}. Lab build: {self.request.name}. overwrite=false.",
-            *(f"{model}: {member} -> {target}" for member, target, model in pairs),
+            *self._pairs(value["port_roles"]),
+            "Direct roles exclude inherited settings and cabling. The generation result excludes the port comparison.",
             *settings,
             "Pod names: " + ("not supplied" if names is None else json.dumps(dict(names))),
             *self._members(value["switches"]),
             "Warning: Another client can change the lab after the check. This request does not activate EVPN. "
             "It excludes ports, member overrides, tenant networks, and policies. It cannot verify connectivity.",
+        )
+
+    def _pairs(self, roles: object) -> tuple[str, ...]:
+        """Require one recognized status for every mapped lab switch before displaying any pair."""
+        if not isinstance(roles, dict) or roles.keys() != set(self.request.targets):
+            raise ValueError("Incomplete EVPN port comparison.")
+        if any(status not in PortRoles.STATUSES for status in roles.values()):
+            raise ValueError("Invalid EVPN port comparison.")
+        pairs = zip(self.request.members, self.request.targets, self.models, strict=True)
+        return tuple(
+            f"{model}: {member} -> {target}. Direct fabric port roles: {roles[target]}."
+            for member, target, model in pairs
         )
 
     @staticmethod

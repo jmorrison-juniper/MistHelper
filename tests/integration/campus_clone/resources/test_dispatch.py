@@ -674,6 +674,9 @@ def test_cli_evpn_build(tmp_path: Path, capsys: pytest.CaptureFixture[str], answ
         assert main() == 0
     output = capsys.readouterr().out
     assert "overwrite=false" in output and "02000000" not in output
+    assert f"{staging.USER}. Direct fabric port roles: different." in output
+    assert f"{staging.NEW}. Direct fabric port roles: matching." in output
+    assert "PRIVATE-PORT" not in output and "xe-0/0/41" not in output
     assert "10.2.0.0/24 -> 172.20.2.0/24" in output
     assert f"{staging.FLOOR} -> {staging.USER}" in output
     assert terminal.call_count == int(not dry_run)
@@ -681,6 +684,7 @@ def test_cli_evpn_build(tmp_path: Path, capsys: pytest.CaptureFixture[str], answ
         assert "Canceled" in output and "No saved build" in output
     else:
         assert output.count("Mist generated matching EVPN infrastructure") == 2
+        assert output.count("This result does not verify port roles or connectivity.") == 2
 
 
 def mapping_client(identifier: str, _email: str, directory: Path) -> WorkerClient:

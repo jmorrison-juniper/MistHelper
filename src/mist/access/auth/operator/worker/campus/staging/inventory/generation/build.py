@@ -18,7 +18,7 @@ from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.composition.names import TemplateNames
 from src.mist.access.auth.operator.worker.campus.composition import ScopeReads
 from src.mist.access.auth.operator.worker.campus.staging.inventory import Inventory
-from src.mist.access.auth.operator.worker.campus.staging.inventory.generation import BuildResult
+from src.mist.access.auth.operator.worker.campus.staging.inventory.generation import BuildResult, PortRoles
 from src.mist.access.auth.operator.worker.campus.staging.inventory.generation.projection import Infrastructure
 from src.mist.access.auth.operator.worker.campus.staging.schema import BuildRequest, LabAssignments, LabEvidence
 
@@ -32,6 +32,7 @@ class Hardware:
     mac: str
     model: str
     fingerprint: str
+    ports: PortRoles
 
 
 class BuildIndex(SwitchIndex):
@@ -61,7 +62,7 @@ class BuildIndex(SwitchIndex):
                 raise ValueError("A lab switch already reports EVPN settings.")
             mac = MacRules.require_mac("switch", row.get("mac"))
             evidence = SourceEvidence.fingerprint({"ok": True, "device": row})
-            self.entries[key] = Hardware(mac, device.model, evidence)
+            self.entries[key] = Hardware(mac, device.model, evidence, PortRoles.read(row))
         return page
 
     def read(self, reads: ScopeReads, msp: str, site: str) -> tuple[Hardware, ...]:
@@ -104,6 +105,10 @@ class BuildReview:
             "pod_names": dict(names) if names is not None else None,
             "switches": rows,
             "models": [item.model for item in self.devices[0]],
+            "port_roles": {
+                target: source.ports.compare(lab.ports)
+                for target, source, lab in zip(self.request.targets, *self.devices, strict=True)
+            },
         }
 
     def submit(self, inventory: Inventory, transport: Session) -> BuildResult:

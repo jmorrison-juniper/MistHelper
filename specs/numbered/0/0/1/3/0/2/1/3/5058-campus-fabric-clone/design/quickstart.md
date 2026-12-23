@@ -211,6 +211,8 @@ Check the switch and both router profiles in the CLI and portal. Remove the netw
 Give the first router a BGP network. Give the second router a different network in a policy term.
 Verify both translated networks in the review. Verify that the first router retains its original policy.
 Map two lab switches in reverse order. Review the infrastructure separately. Check that a dry run and lowercase confirmation make no submission.
+Use identical direct uplinks on one pair. Reverse the direct role on the other pair. Verify `matching` and `different` against the correct lab IDs.
+Change a port after review. Confirm that no submission occurs. Restore the original setting and request another review.
 Confirm with the synthetic transport. Check the lab MAC order, translated pools, peer direction, and Boolean false `overwrite`.
 Simulate unexpected persistence. Verify an uncertain result after a new login and refusal of another build for the same site.
 

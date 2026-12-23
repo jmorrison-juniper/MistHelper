@@ -7,6 +7,60 @@ import pytest
 
 from src.interfaces.campus_clone.domain.addressing.address_translation import AddressTranslation
 from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsError, EvpnOptionsPlanner, EvpnOptionsPreview
+from src.mist.access.auth.operator.worker.campus.staging.inventory.generation import PortRoles
+
+
+@pytest.mark.parametrize(
+    "other,status",
+    [
+        ({}, "unavailable"),
+        ({"port_config": {}}, "none reported"),
+        ({"port_config": {"ge-0/0/0": {"usage": "default"}}}, "none reported"),
+        ({"port_config": {"xe-0/0/0": {"usage": "evpn_downlink"}}}, "different"),
+        ({"port_config": {"ge-0/0/0-2": {"usage": "evpn_uplink"}}}, "unsupported"),
+        ({"port_config": None}, "unsupported"),
+        ({"port_config": {f"et-0/0/{index}": {"usage": "default"} for index in range(257)}}, "unsupported"),
+    ],
+)
+def test_direct_port_evidence(other: dict[str, object], status: str) -> None:
+    """An empty map must not prove that an absent or unsupported map also lacks roles."""
+    empty = PortRoles.read({"port_config": {}})
+    assert empty.compare(PortRoles.read(other)) == status
+
+
+@pytest.mark.parametrize(
+    "change,status",
+    [
+        ({"description": "private"}, "matching"),
+        ({"ae_idx": 1}, "different"),
+        ({"esilag": False}, "different"),
+        ({"usage": "another-trunk"}, "different"),
+        ({"usage": "{{trunk}}"}, "unsupported"),
+        ({"ae_idx": False}, "unsupported"),
+        ({"ae_idx": None}, "unsupported"),
+        ({"aggregated": 1}, "unsupported"),
+        ({"esilag": "true"}, "unsupported"),
+        ({"usage": "evpn_downlink"}, "unsupported"),
+        ({"dynamic_usage": "dynamic"}, "unsupported"),
+    ],
+)
+def test_aggregate_port_roles(change: dict[str, object], status: str) -> None:
+    """Compare aggregate identity without disclosing private usage names or descriptions."""
+    row = {"usage": "private-trunk", "aggregated": True, "ae_idx": 0, "esilag": True}
+    source = PortRoles.read({"port_config": {"xe-0/0/0": row}})
+    row.update(change)
+    lab = PortRoles.read({"port_config": {"xe-0/0/0": row}})
+    assert source.compare(lab) == status
+    assert "private" not in repr(source)
+
+
+def test_direct_port_order() -> None:
+    """A port move changes the role map, but a different response order does not."""
+    ports = {"xe-0/0/1": {"usage": "evpn_uplink"}, "xe-0/0/2": {"usage": "evpn_downlink"}}
+    source = PortRoles.read({"port_config": ports})
+    assert source.compare(PortRoles.read({"port_config": dict(reversed(ports.items()))})) == "matching"
+    ports["xe-0/0/3"] = ports.pop("xe-0/0/1")
+    assert source.compare(PortRoles.read({"port_config": ports})) == "different"
 
 
 def test_preview_preserves_bgp_and_translates_prefixes() -> None:

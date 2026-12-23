@@ -103,7 +103,7 @@ class SwitchOutcome:
         """Never present a generated comparison as a stored or active topology."""
         messages = {
             "generated": "Mist generated matching EVPN infrastructure. The lab checks found no change. "
-            "This does not verify connectivity.",
+            "This result does not verify port roles or connectivity.",
             "different": "Mist generated different EVPN settings or member addresses. "
             "Check the roles, links, pods, and address pools. The lab checks found no change.",
             "blocked": cls.MESSAGES["blocked"],
