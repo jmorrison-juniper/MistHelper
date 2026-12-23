@@ -487,6 +487,40 @@ class TestTokenRotation:
         assert len(cache.writes) == 2  # Store one shared cooldown for each token.
         assert all(write[2] == 60 for write in cache.writes)  # Keep every token cooldown at sixty seconds.
 
+    def test_clone_keeps_transport_settings_and_isolates_headers(self) -> None:
+        """The per-request clone keeps the configured transport and never edits the shared session."""
+        session = FakeMistSession()  # Keep SDK state local to this test.
+        session._apitoken = ["synthetic-token-a"]  # Use one non-production credential.
+        session._session.verify = "synthetic-ca-bundle.pem"  # Model a configured certificate bundle.
+        session._session.trust_env = False  # Model a session that ignores ambient proxy variables.
+        session._session.proxies = {"https": "http://synthetic-proxy.invalid:3128"}  # Model an explicit proxy.
+        runner = MistSessionRunner(session, "org-local", FakeCache())  # Exercise the production runner.
+
+        clone = runner._clone_session("synthetic-token-a")  # Build the isolated per-request SDK session.
+
+        assert clone._session is not session._session  # Use a separate transport object for the request.
+        assert clone._session.verify == "synthetic-ca-bundle.pem"  # Keep the configured certificate bundle.
+        assert clone._session.trust_env is False  # Keep the configured environment-proxy policy.
+        assert clone._session.proxies == {"https": "http://synthetic-proxy.invalid:3128"}  # Keep the proxy mapping.
+        assert clone._session.proxies is not session._session.proxies  # Isolate the mapping from the shared session.
+        assert clone._session.headers["Authorization"] == "Token synthetic-token-a"  # Bind only this clone's token.
+        assert session._session.headers.get("Authorization") is None  # Keep the shared session unchanged.
+
+    def test_transport_failure_without_a_status_reports_http_unknown(self) -> None:
+        """A transport wrapper with no HTTP status reports the unknown status and no response body."""
+        session = FakeMistSession()  # Keep SDK state local to this test.
+        session._apitoken = ["synthetic-token-a"]  # Use one non-production credential.
+        cache = FakeCache()  # Keep shared cooldown state local to this test.
+        runner = MistSessionRunner(session, "org-local", cache)  # Exercise the production runner.
+        function = MagicMock(return_value=FakeResponse(None, {}))  # Model a wrapper whose transport failed.
+
+        response, failure = runner.call(function, session, "org-local")  # Send one attempt with the single token.
+
+        assert failure == "http_unknown"  # Report the unknown status instead of a fabricated HTTP code.
+        assert response.data == {}  # Do not expose any response body on a transport failure.
+        assert function.call_count == 1  # Do not retry a transport failure within the same request.
+        assert cache.writes == []  # Do not start a cooldown for a transport failure.
+
 
 class TestDataValidation:
     """Prove malformed identifiers and metric arrays remain safe."""
