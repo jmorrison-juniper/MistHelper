@@ -5,6 +5,7 @@ import logging
 import os
 import subprocess
 import sys
+from collections.abc import Iterator  # Type the lifetime of the capture filter.
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,22 @@ from unittest.mock import patch
 import pytest
 
 from scripts.pr_title_guard import PullRequestTitleGuard
+
+
+class _TitleGuardRecords(logging.Filter):
+    """Keep all messages from the guard, including unexpected diagnostics."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        """Identify the source because other tasks also use the root logger."""
+        return record.pathname == PullRequestTitleGuard.main.__code__.co_filename  # Do not match by message text.
+
+
+@pytest.fixture(autouse=True)
+def _capture_title_guard(caplog: pytest.LogCaptureFixture) -> Iterator[None]:
+    """Limit the test capture without changing application or console logging."""
+    with caplog.filtering(_TitleGuardRecords()):  # Restore normal capture even when a guard assertion fails.
+        yield
+
 
 OUTPUTS = {
     "types": ("fix", "feat", "chore", "refactor", "test", "docs", "ci", "style", "perf"),
@@ -367,6 +384,8 @@ class TestEventInput:
         """Use a narrow stand-in because host permissions can permit the read."""
 
         def deny_open(path: Path, *, encoding: str) -> str:
+            """Interleave a background message with the simulated file error."""
+            logging.getLogger("operator.expiry").info("Releasing expired operator sessions.")  # Exercise shared logs.
             raise PermissionError("event-secret\n::error::\u2603")
 
         # A frame name with Unicode and a newline must remain data in the diagnostic record.
