@@ -25,7 +25,7 @@ class TestSQLiteUpsertIdempotency:
         """FR-003 / US2 Scenario 1: Same 10 records twice = 10 rows."""
         db_path = str(tmp_path / "data" / "mist_data.db")
         monkeypatch.setattr(MistHelper, "DATABASE_PATH", db_path)
-        monkeypatch.setattr(MistHelper, "OUTPUT_FORMAT", "sqlite")
+        monkeypatch.setattr(MistHelper.MainEntrypoint.context, "output_format", "sqlite")  # Restore the actual field.
         monkeypatch.chdir(tmp_path)
 
         stats = make_device_stats_fixtures(10)
@@ -56,7 +56,7 @@ class TestSQLiteUpsertIdempotency:
         """FR-003 / US2 Scenario 2: Changed cpu_stat value is updated."""
         db_path = str(tmp_path / "data" / "mist_data.db")
         monkeypatch.setattr(MistHelper, "DATABASE_PATH", db_path)
-        monkeypatch.setattr(MistHelper, "OUTPUT_FORMAT", "sqlite")
+        monkeypatch.setattr(MistHelper.MainEntrypoint.context, "output_format", "sqlite")  # Preserve the prior format.
         monkeypatch.chdir(tmp_path)
 
         stats = make_device_stats_fixtures(10)
@@ -96,7 +96,7 @@ class TestSQLiteUpsertIdempotency:
         """FR-003 / US2 Scenario 3: Same device_id + different timestamps = 2 rows."""
         db_path = str(tmp_path / "data" / "mist_data.db")
         monkeypatch.setattr(MistHelper, "DATABASE_PATH", db_path)
-        monkeypatch.setattr(MistHelper, "OUTPUT_FORMAT", "sqlite")
+        monkeypatch.setattr(MistHelper.MainEntrypoint.context, "output_format", "sqlite")  # Isolate the key check.
         monkeypatch.chdir(tmp_path)
 
         record_time_1 = dict(STAT_AP)
@@ -123,7 +123,7 @@ class TestSQLiteUpsertIdempotency:
         """FR-004: Indexes exist on device_id, timestamp, org_id, site_id, type."""
         db_path = str(tmp_path / "data" / "mist_data.db")
         monkeypatch.setattr(MistHelper, "DATABASE_PATH", db_path)
-        monkeypatch.setattr(MistHelper, "OUTPUT_FORMAT", "sqlite")
+        monkeypatch.setattr(MistHelper.MainEntrypoint.context, "output_format", "sqlite")  # Isolate the index check.
         monkeypatch.chdir(tmp_path)
 
         MistHelper.DataExporter.write_with_format_selection(
@@ -149,7 +149,7 @@ class TestCSVSchemaStability:
 
     def test_csv_schema_contains_expected_columns(self, monkeypatch, tmp_path):
         """US3 Scenario 1: CSV headers match expected API response fields."""
-        monkeypatch.setattr(MistHelper, "OUTPUT_FORMAT", "csv")
+        monkeypatch.setattr(MistHelper.MainEntrypoint.context, "output_format", "csv")  # Restore the prior format.
         monkeypatch.chdir(tmp_path)
 
         MistHelper.DataExporter.write_with_format_selection(
@@ -178,7 +178,7 @@ class TestCSVSchemaStability:
 
     def test_csv_roundtrip_matches_source_data(self, monkeypatch, tmp_path):
         """US3 Scenario 2: CSV data matches source fixture values."""
-        monkeypatch.setattr(MistHelper, "OUTPUT_FORMAT", "csv")
+        monkeypatch.setattr(MistHelper.MainEntrypoint.context, "output_format", "csv")  # Keep CSV local to this case.
         monkeypatch.chdir(tmp_path)
 
         MistHelper.DataExporter.write_with_format_selection(
