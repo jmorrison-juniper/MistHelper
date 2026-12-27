@@ -233,9 +233,9 @@ def _operator_cookie_name(cookie_name: str) -> str:
 
 def _opaque_token(value: str | None) -> str | None:
     """Return a value only when it has the opaque token shape. Any other value is treated as absent."""
-    if value is None or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value) is None:  # Same shape as BrowserIdentity
-        return None  # Absent, so no retry runs and no cookie is set from it
-    return value  # Shaped like the tokens the portal issues
+    if value is not None and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value):  # Same shape as BrowserIdentity
+        return value  # Only a value of the token shape reaches the caller
+    return None  # Absent, so no retry runs and no cookie is set from it
 
 
 def _request_token(cookie_name: str) -> str | None:
