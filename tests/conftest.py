@@ -229,6 +229,23 @@ def isolate_config_utils_state():
         setattr(ConfigUtils, attribute, None)  # Leave no state for the next test to inherit.
 
 
+@pytest.fixture(autouse=True)
+def isolate_root_logger_level() -> Iterator[None]:
+    """Restore the root logger level after each test.
+
+    Why:
+        Issue #5714. Some debug-mode code raises the root logger to DEBUG and never lowers it. A later
+        test then captured DEBUG records from background threads, and one assertion read the first
+        captured record, which came from another logger. This fixture ends each test with the root
+        level that the test started with.
+    """
+    root_logger = logging.getLogger()  # Read the process-wide root logger that debug mode changes.
+    original_level = root_logger.level  # Keep the level that the test inherits.
+    yield  # Run the test with the level that it inherits.
+    if root_logger.level != original_level:  # Skip the reset when the test left the level unchanged.
+        root_logger.setLevel(original_level)  # Undo a DEBUG change that the test made, even after a failure.
+
+
 @pytest.fixture(scope="session", autouse=True)
 def checkout_site_lock_trail_guard(request: pytest.FixtureRequest) -> Iterator[CheckoutTrailGuard | None]:
     """Count the checkout site lock trail before the first test and after the last test.
