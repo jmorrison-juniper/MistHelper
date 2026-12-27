@@ -194,16 +194,29 @@ class DependencyCheckOrchestrator:  # WHY: Public entry-point object called from
         if not self.version_satisfies_fn(installed, spec):  # WHY: Constraint violation
             outdated.append((name, spec, installed))  # WHY: Queue for upgrade path
             return  # WHY: Constraint-triggered upgrades take priority over latest check
-        if auto_upgrade and self._newer_available(name, installed):  # WHY: Optional latest check
+        if auto_upgrade and self._newer_available(name, installed, spec):  # WHY: Optional latest check
             outdated.append((name, spec, installed))  # WHY: Queue newer-available bump
 
-    def _newer_available(self, name: str, installed: str) -> bool:  # WHY: PyPI latest comparator
+    def _newer_available(self, name: str, installed: str, spec: str) -> bool:  # WHY: PyPI latest comparator
         """Return True when PyPI has a newer version than installed.
 
         Why:
-            PyPI or package metadata can carry unexpected text. The dependency
-            check must stay safe and continue startup when parsing fails.
+            Exact pins must not trigger a latest-version upgrade. Package
+            metadata can contain invalid versions, so startup must remain safe.
         """
+        requirement_parser = __import__(  # WHY: Parse pins without adding public module-level names.
+            "packaging.requirements", fromlist=["InvalidRequirement", "Requirement"]
+        )
+
+        try:  # WHY: Parse the requirement so equality syntax is not guessed from text.
+            specifiers = list(requirement_parser.Requirement(spec).specifier)  # WHY: Inspect the full version rule.
+        except requirement_parser.InvalidRequirement:  # WHY: Invalid text keeps the existing version lookup behavior.
+            specifiers = []  # WHY: No valid exact pin exists when parsing fails.
+        if len(specifiers) == 1 and specifiers[0].operator == "==" and "*" not in specifiers[0].version:
+            self.logging_module.info(  # WHY: Tell the operator why startup keeps the installed version.
+                "Leaving %s unchanged because requirements pin it to %s", name, specifiers[0].version
+            )
+            return False  # WHY: Do not query or install a newer version for an exact pin.
         latest = self.get_latest_pypi_version_fn(name)  # WHY: Query PyPI once per package
         if not latest:  # WHY: No latest info means no upgrade signal
             return False  # WHY: Fail closed - no signal, no upgrade

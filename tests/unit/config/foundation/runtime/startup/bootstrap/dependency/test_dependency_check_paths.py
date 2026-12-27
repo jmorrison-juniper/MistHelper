@@ -202,6 +202,57 @@ class TestUpgradePath:
         orchestrator.run()  # Trigger.
         installer.install_with_pip.assert_called_with("pkg-c>=1.0", upgrade=True)  # Upgrade attempted.
 
+    def test_auto_upgrade_skips_matching_exact_pin(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A newer package release must not replace an installed exact pin."""
+        orchestrator, installer, logging_module = _build(  # Preserve all dependencies through the standard builder.
+            monkeypatch=monkeypatch,  # Keep the import probe isolated from the test process.
+            requirements=[("pkg-pinned", "pkg-pinned==3.61.0")],  # Model the exact requirement from the lock file.
+            installed_versions={"pkg-pinned": "3.61.0"},  # The installed release already meets the pin.
+            latest_versions={"pkg-pinned": "99.0"},  # A newer release would trigger the old upgrade path.
+            version_satisfies={("3.61.0", "pkg-pinned==3.61.0"): True},  # Confirm the requirement is satisfied.
+            auto_upgrade=True,  # Reproduce the default startup upgrade setting.
+            importable={"pkg-pinned"},  # Keep the package out of the missing-install path.
+        )
+        latest_version_lookup = MagicMock(return_value="99.0")  # Expose an index lookup spy for this regression.
+        orchestrator.get_latest_pypi_version_fn = latest_version_lookup  # Detect an unnecessary index request.
+        orchestrator.run()  # Exercise the production classification and upgrade flow.
+        latest_version_lookup.assert_not_called()  # Confirm a matching pin bypasses latest-version lookup.
+        installer.install_with_pip.assert_not_called()  # Keep a working pinned package out of installer fallback.
+        logging_module.info.assert_any_call(  # Verify that the operator receives a clear skip record.
+            "Leaving %s unchanged because requirements pin it to %s", "pkg-pinned", "3.61.0"
+        )
+
+    def test_exact_pin_mismatch_keeps_repair_path(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A package outside its exact pin must keep the existing repair path."""
+        orchestrator, installer, _ = _build(  # Keep this edge case independent of installed system packages.
+            monkeypatch=monkeypatch,  # Restore the import probe after this test.
+            requirements=[("pkg-pinned", "pkg-pinned==3.61.0")],  # Require the locked release.
+            installed_versions={"pkg-pinned": "3.60.0"},  # Model an installation that violates the pin.
+            version_satisfies={("3.60.0", "pkg-pinned==3.61.0"): False},  # Route the package to repair.
+            auto_upgrade=True,  # Keep the default upgrade setting active.
+            importable={"pkg-pinned"},  # Avoid the separate missing-package path.
+        )
+        orchestrator.run()  # Exercise the existing corrective flow.
+        installer.install_with_pip.assert_called_with(  # Verify repair still targets the required version.
+            "pkg-pinned==3.61.0", upgrade=True
+        )
+
+    def test_wildcard_equality_keeps_latest_upgrade(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A wildcard equality rule does not act as an exact version pin."""
+        orchestrator, installer, _ = _build(  # Use a controlled package record for the wildcard rule.
+            monkeypatch=monkeypatch,  # Keep import detection local to this test.
+            requirements=[("pkg-wildcard", "pkg-wildcard==3.*")],  # Match a release family, not one version.
+            installed_versions={"pkg-wildcard": "3.0"},  # The installed release meets the wildcard.
+            latest_versions={"pkg-wildcard": "4.0"},  # A newer release remains eligible for the current behavior.
+            version_satisfies={("3.0", "pkg-wildcard==3.*"): True},  # Confirm the requirement is satisfied.
+            auto_upgrade=True,  # Enable the latest-version check.
+            importable={"pkg-wildcard"},  # Keep the package out of the missing-install path.
+        )
+        orchestrator.run()  # Exercise the wildcard classification behavior.
+        installer.install_with_pip.assert_called_with(  # Preserve the existing upgrade for flexible requirements.
+            "pkg-wildcard==3.*", upgrade=True
+        )
+
     def test_auto_upgrade_no_latest_info_no_upgrade(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """_newer_available returns False when latest lookup empty -> no upgrade."""
         # WHY: covers _newer_available `if not latest` branch (line 145-146).
