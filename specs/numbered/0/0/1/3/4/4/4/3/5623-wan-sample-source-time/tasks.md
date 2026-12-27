@@ -18,4 +18,3 @@
 - [x] T014 [FR-008] Classify the port-family rows as exact repeats or conflicting values. One authorized read-only capture gave 209 rows, 205 identities, 0 exact-repeat rows, and 4 conflicting identity groups with 8 rows. It did not measure the VPN peer family or the WAN-usage split. See the issue comment.
 - [ ] T015 [FR-007, FR-008] BLOCKED: Add a port-side fix and its regression test only if a correctable identity or paging defect is shown. T014 shows conflicting values, not exact repeats. The next check needs the page of each conflicting row, the names of fields that differ, and each row's port usage. Keep fail-closed rejection of conflicting values under issue #4681 decision D-2.
 - [ ] T016 [SC-001, SC-002] BLOCKED: Run one bounded live validation after the port fix passes locally and the shared cooldown is absent. Expect HTTP 302 with a published snapshot, or a family-specific 503 that names the remaining conflict.
-
