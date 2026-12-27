@@ -745,6 +745,16 @@ class BatchRunner:
     class TargetSink(Outcomes):
         """Route one target's output and final result through its public parent."""
 
+        _logger = StructuredTransportLogger(logging.getLogger(__name__))  # Log outcomes without target text.
+        _CHILD_OUTCOMES: dict[tuple[SessionState, bool], tuple[str, str | None, str | None]] = {
+            (SessionState.FINISHED, True): ("completed", None, "collected"),  # A utility has no command list.
+            # A shell close does not prove the command list, so only the collector may complete a shell.
+            (SessionState.FINISHED, False): ("failed", "completion_unproven", "unproven"),
+            (SessionState.STOPPED, True): ("stopped", "cancelled", None),  # An operator stop keeps its reason.
+            (SessionState.STOPPED, False): ("stopped", "cancelled", None),  # An operator stop keeps its reason.
+        }  # Key: child end and utility flag. Value: batch state, reason code, and completion proof.
+        _TARGET_FAILURE = ("failed", "target_failed", None)  # Every other child end is a target failure.
+
         def add_message(self, kind: str, content: object, **metadata: str | None) -> None:
             """Add one result with complete target identity."""
             output = self._plan.output
@@ -823,17 +833,12 @@ class BatchRunner:
             pending = "" if is_hardware else self._redactor.feed("", True)
             if pending:  # A trailing line can remain after the final transport chunk.
                 self._write_message("terminal", pending, None)  # Save the checked remainder before the outcome.
-            terminal = (
-                "completed"
-                if state == SessionState.FINISHED
-                else "stopped" if state == SessionState.STOPPED else "failed"
-            )  # Map child lifecycle values to the batch outcome contract.
-            code = (
-                None if terminal == "completed" else "cancelled" if terminal == "stopped" else "target_failed"
-            )  # Use stable reason codes.
-            self._record_outcome(
-                terminal, code, "collected" if terminal == "completed" else None
-            )  # Persist the terminal result after all checked output.
+            key = (state, self.terminal is None)  # A shell and a utility child reach different outcomes.
+            terminal, code, completion = self._CHILD_OUTCOMES.get(key, self._TARGET_FAILURE)  # Map the child end.
+            fields = {"status": terminal}  # Keep the log record to the bounded outcome state.
+            self._logger.emit(logging.INFO, "batch_target_outcome_started", fields)  # Log before the record.
+            self._record_outcome(terminal, code, completion)  # Persist the result after all checked output.
+            self._logger.emit(logging.DEBUG, "batch_target_outcome_recorded", fields)  # Log after the record.
             del reason  # Child text is not safe for the public target outcome.
 
 
