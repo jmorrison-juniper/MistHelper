@@ -1,6 +1,9 @@
 """Unit tests for AddressResolver Tier 1/2 + cache (1003-site-address-audit)."""
 
+import sqlite3
 from unittest.mock import MagicMock
+
+import pytest
 
 from src.mist.resources.site.address_audit import address_resolver as resolver_mod
 from src.mist.resources.site.address_audit.address_resolver import AddressResolver
@@ -32,6 +35,76 @@ class _FakeValidator:
 def _db(tmp_path):
     """Return a temp cache DB path."""
     return str(tmp_path / "mist_data.db")
+
+
+class TestCacheConnectionLifecycle:
+    """Cache handles close after every read and write, and commit or rollback still applies."""
+
+    @staticmethod
+    def _record_connections(monkeypatch) -> list[sqlite3.Connection]:
+        """Route sqlite3.connect through a recorder that keeps each real handle."""
+        opened: list[sqlite3.Connection] = []  # Every handle the resolver opened, in order.
+        real_connect = sqlite3.connect  # Keep the original so the recorder can delegate to it.
+
+        def recording_connect(*args, **kwargs):
+            """Open a real SQLite connection and retain it for later probing."""
+            conn = real_connect(*args, **kwargs)  # Real handle against the temporary DB file.
+            opened.append(conn)  # Keep the handle so the test can prove it is closed.
+            return conn
+
+        monkeypatch.setattr(resolver_mod.sqlite3, "connect", recording_connect)  # Route opens to the recorder.
+        return opened
+
+    @staticmethod
+    def _assert_all_closed(handles: list[sqlite3.Connection]) -> None:
+        """Assert that each retained handle refuses a statement."""
+        for conn in handles:  # Check every handle the resolver opened.
+            with pytest.raises(sqlite3.ProgrammingError):  # A closed handle raises on any statement.
+                conn.execute("SELECT 1")  # Probe with a real statement, not an attribute check.
+
+    def test_handles_closed_after_write_and_cache_hit(self, tmp_path, monkeypatch):
+        """A miss writes to the cache, a rerun reads it back, and both handles close."""
+        _FakeValidator.count = 0  # Reset the validator call counter for this test.
+        _FakeValidator.valid = True  # Make Nominatim accept the candidate.
+        monkeypatch.setattr(resolver_mod, "NominatimValidator", _FakeValidator)  # Replace the live validator.
+        monkeypatch.setattr(resolver_mod.time, "sleep", lambda *_: None)  # Skip rate-limit sleeps.
+        opened = self._record_connections(monkeypatch)  # Retain every handle the resolver opens.
+        resolver = AddressResolver(db_path=_db(tmp_path))  # Resolver backed by a temporary DB.
+        candidates = ResolveCandidates(mist_address=_NO_SUITE, csv_address=_NO_SUITE)  # Shared input.
+        first = resolver.resolve(candidates)  # Cache miss, then a committed write.
+        second = resolver.resolve(candidates)  # Cache read must see the committed row.
+        assert first.source == "nominatim"  # The first run resolved live.
+        assert second.source == "cache"  # The committed row serves the second run.
+        assert len(opened) >= 3  # Miss read, write, and hit read each open a handle.
+        self._assert_all_closed(opened)  # No handle stays open after the operations.
+
+    def test_failed_write_rolls_back_and_closes(self, tmp_path, monkeypatch):
+        """A forced insert failure leaves no row and still closes the handle."""
+        _FakeValidator.count = 0  # Reset the validator call counter for this test.
+        _FakeValidator.valid = True  # Make Nominatim accept the candidate.
+        monkeypatch.setattr(resolver_mod, "NominatimValidator", _FakeValidator)  # Replace the live validator.
+        monkeypatch.setattr(resolver_mod.time, "sleep", lambda *_: None)  # Skip rate-limit sleeps.
+        db_path = _db(tmp_path)  # Temporary cache DB shared by setup and the resolver.
+        setup = sqlite3.connect(db_path)  # Prepare the schema and a trigger that aborts every insert.
+        AddressResolver._ensure_cache_table(setup)  # Create the geocoding_cache table.
+        setup.execute(  # Abort every insert so the upsert must roll back.
+            "CREATE TRIGGER abort_cache_insert BEFORE INSERT ON geocoding_cache "
+            "BEGIN SELECT RAISE(ABORT, 'forced failure'); END"
+        )
+        setup.commit()  # Persist the schema and trigger before the resolver runs.
+        setup.close()  # Release the setup handle so only resolver handles are recorded.
+        opened = self._record_connections(monkeypatch)  # Retain every handle the resolver opens.
+        resolver = AddressResolver(db_path=db_path)  # Resolver backed by the prepared DB.
+        candidates = ResolveCandidates(mist_address=_NO_SUITE, csv_address=_NO_SUITE)  # Shared input.
+        result = resolver.resolve(candidates)  # The failed write must not break the audit.
+        assert result.source == "nominatim"  # The live result still returns.
+        self._assert_all_closed(opened)  # The handle closes even on the failure path.
+        check = sqlite3.connect(db_path)  # Fresh handle to inspect what the failed upsert left behind.
+        try:
+            stored_rows = check.execute("SELECT COUNT(*) FROM geocoding_cache").fetchone()[0]  # Count committed rows.
+        finally:
+            check.close()  # Close the inspection handle before asserting.
+        assert stored_rows == 0  # The rollback left no partial row.
 
 
 class TestCleanSuggestion:
@@ -265,7 +338,7 @@ class TestTier3Gating:
         mist = {"address": "4200 Conroy Rd #204", "city": "Orlando", "state": "FL", "zip": "32839"}
         csv = {"address": "4200 Conroy Rd Suite H200", "city": "Orlando", "state": "FL", "zip": "32839"}
         resolver.resolve(ResolveCandidates(mist_address=mist, csv_address=csv, ui_geocode=True))
-        ui.geocode_via_ui.assert_called_once()  # Conflicting suites must trigger one web lookup.
+        assert ui.geocode_via_ui.call_count == 1  # Conflicting suites must trigger one web lookup.
 
     def test_suite_unit_extracts_identifier(self):
         """The bare unit identifier is extracted for conflict comparison."""

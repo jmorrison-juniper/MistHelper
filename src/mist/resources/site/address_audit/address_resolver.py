@@ -32,6 +32,7 @@ import os  # DB path construction and directory creation.
 import re  # Suite/unit marker detection in Tier-1 comparison.
 import sqlite3  # Local cache store.
 import time  # Enforce the Nominatim rate limit between calls.
+from contextlib import closing  # Close each cache handle on exit, not only at garbage collection.
 from datetime import UTC, datetime  # ISO-8601 UTC cache timestamps.
 from typing import Any  # Loose typing for address dicts and the UI geocoder handle.
 
@@ -502,7 +503,7 @@ class AddressResolver:
         """Return the raw SQLite row for ``key``, or None on miss / error (fail-soft)."""
         try:
             self._ensure_db_dir()  # Make sure the data/ directory exists.
-            with sqlite3.connect(self._db_path) as conn:  # Open (creates the DB file if absent).
+            with closing(sqlite3.connect(self._db_path)) as conn, conn:  # Close on exit; commit or roll back.
                 self._ensure_cache_table(conn)  # Ensure the table exists before querying.
                 return conn.execute(  # WHY: single-row lookup by normalized cache key.
                     "SELECT canonical_addr, source, confidence, raw_json FROM geocoding_cache WHERE query_key = ?",
@@ -528,7 +529,7 @@ class AddressResolver:
         """Upsert a resolved result into the cache (negatives included)."""
         try:
             self._ensure_db_dir()  # Ensure the data/ directory exists.
-            with sqlite3.connect(self._db_path) as conn:  # Open the cache DB.
+            with closing(sqlite3.connect(self._db_path)) as conn, conn:  # Close on exit; commit or roll back.
                 self._ensure_cache_table(conn)  # Ensure the table exists before writing.
                 conn.execute(  # INSERT OR REPLACE avoids duplicate-key errors on rerun.
                     "INSERT OR REPLACE INTO geocoding_cache "
