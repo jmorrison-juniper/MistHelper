@@ -19,22 +19,8 @@ from pathlib import Path  # The guards name the shipped script by path.
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[7]  # Resolve the repository root from this test depth.
 START_SCRIPT = REPOSITORY_ROOT / "container" / "scripts" / "start.sh"  # The startup script under guard.
-BLOCK_BEGIN = "# BEGIN data folder sharing (issue #5473)"  # The marker that opens the sharing block.
-BLOCK_END = "# END data folder sharing"  # The marker that closes the sharing block.
 # The block gives the configured account each of these session paths, and it never walks them.
 SESSION_PATHS = ("per-host-logs",)  # The path that the block names. The startup passes the session folder.
-# The functions that the block defines, so a guard that reads an empty block cannot pass.
-BLOCK_FUNCTIONS = (
-    "share_step",
-    "data_sharing_applies",
-    "ensure_shared_group",
-    "join_shared_group",
-    "share_data_root",
-    "share_top_level_files",
-    "share_session_folders",
-    "share_data_folder",
-    "apply_session_umask",
-)
 
 
 def _script_text() -> str:
@@ -42,16 +28,31 @@ def _script_text() -> str:
     return START_SCRIPT.read_text(encoding="utf-8")  # Read the file that the image ships.
 
 
-def _block_text() -> str:
-    """Return the sharing block with both markers, or fail when a marker is missing."""
-    text = _script_text()  # Read the whole startup script once.
-    begin = text.index(BLOCK_BEGIN)  # Raise ValueError when the opening marker is missing.
-    end = text.index(BLOCK_END) + len(BLOCK_END)  # Include the closing marker in the block.
-    return text[begin:end]  # Return the block, so the block checks read only its own lines.
-
-
 class TestStartupNeverWalksTheDataMount:
     """A recursive ownership change over the mount costs minutes."""
+
+    BLOCK_BEGIN = "# BEGIN data folder sharing (issue #5473)"  # The marker that opens the sharing block.
+    BLOCK_END = "# END data folder sharing"  # The marker that closes the sharing block.
+    # The functions that the block defines, so a guard that reads an empty block cannot pass.
+    BLOCK_FUNCTIONS = (
+        "share_step",
+        "data_sharing_applies",
+        "ensure_shared_group",
+        "join_shared_group",
+        "share_data_root",
+        "share_top_level_files",
+        "share_session_folders",
+        "share_data_folder",
+        "apply_session_umask",
+    )
+
+    @classmethod
+    def _block_text(cls) -> str:
+        """Return the sharing block with both markers, or fail when a marker is missing."""
+        text = _script_text()  # Read the whole startup script once.
+        begin = text.index(cls.BLOCK_BEGIN)  # Raise ValueError when the opening marker is missing.
+        end = text.index(cls.BLOCK_END) + len(cls.BLOCK_END)  # Include the closing marker in the block.
+        return text[begin:end]  # Return the block, so the block checks read only its own lines.
 
     def test_the_script_exists(self):
         """A missing script would make every check below pass for the wrong reason."""
@@ -59,8 +60,8 @@ class TestStartupNeverWalksTheDataMount:
 
     def test_the_sharing_block_is_present_and_defines_each_function(self):
         """The block holds the sharing logic, so a missing function must fail the guard."""
-        block = _block_text()  # Read the block between its markers.
-        missing = [name for name in BLOCK_FUNCTIONS if f"{name}() {{" not in block]  # Find each absent function.
+        block = self._block_text()  # Read the block between its markers.
+        missing = [name for name in self.BLOCK_FUNCTIONS if f"{name}() {{" not in block]  # Find each absent function.
         assert missing == [], f"the sharing block no longer defines these functions: {missing}"
 
     def test_no_recursive_chown_over_the_data_root(self):
@@ -70,12 +71,12 @@ class TestStartupNeverWalksTheDataMount:
 
     def test_the_sharing_block_never_runs_a_recursive_command(self):
         """The block may change named folders only, so no recursive flag may appear in it."""
-        offenders = re.findall(r"chown\s+-R|chgrp\s+-R|chmod\s+-R", _block_text())
+        offenders = re.findall(r"chown\s+-R|chgrp\s+-R|chmod\s+-R", self._block_text())
         assert offenders == [], f"the sharing block runs a recursive command: {offenders}"
 
     def test_the_sharing_block_names_each_session_path(self):
         """The block must name each session path, so the configured account keeps those folders."""
-        block = _block_text()  # Read the block that handles the session folders.
+        block = self._block_text()  # Read the block that handles the session folders.
         missing = [path for path in SESSION_PATHS if path not in block]  # Find each path the block omits.
         assert missing == [], f"the sharing block no longer names these session paths: {missing}"
 
@@ -116,8 +117,8 @@ class TestStartupNeverWalksTheDataMount:
 
     def test_the_guard_reports_the_scope_it_read(self):
         """A guard that reads a short block must not pass, so it reports the size it read."""
-        block = _block_text()  # Read the block between its markers.
+        block = self._block_text()  # Read the block between its markers.
         functions_found = len(re.findall(r"^[a-z_]+\(\) \{", block, re.M))  # Count each function header.
         assert functions_found == len(
-            BLOCK_FUNCTIONS
-        ), f"expected {len(BLOCK_FUNCTIONS)} functions, found {functions_found}"
+            self.BLOCK_FUNCTIONS
+        ), f"expected {len(self.BLOCK_FUNCTIONS)} functions, found {functions_found}"
