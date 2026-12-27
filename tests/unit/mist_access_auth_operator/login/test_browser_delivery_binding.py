@@ -95,6 +95,18 @@ def _finish_with_session(
     table.end(attempt)  # The request ends before its reply is delivered
 
 
+def test_a_sign_out_without_an_identity_cancels_nothing() -> None:
+    """A sign-out with no browser identity takes back no session and no pending token, and cancels no attempt."""
+    table = AttemptTable(clock=MovableClock())  # Table with a fixed clock
+    assert table.cancel(None) == CancelledAttempts()  # Nothing is taken back, so the result is empty
+
+
+def test_a_table_built_without_a_retention_policy_uses_the_standard_bounds() -> None:
+    """A missing retention policy selects the standard bounds, so the table still admits a request."""
+    table = AttemptTable(policy=None, clock=MovableClock())  # None selects the standard retention policy
+    assert isinstance(table.begin(BrowserIdentity.new_token()), SignInAttempt)  # The request is admitted
+
+
 def test_session_of_a_finished_attempt_is_taken_by_sign_out() -> None:
     """A session kept before the reply is delivered is still taken back by a sign-out after the attempt ends."""
     table = AttemptTable(clock=MovableClock())  # Table with a fixed clock

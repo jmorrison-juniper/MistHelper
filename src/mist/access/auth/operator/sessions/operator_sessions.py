@@ -27,6 +27,8 @@ from src.mist.access.auth.operator.login.login_policy import PendingSignInStore
 from src.mist.access.auth.operator.login.sdk_login import (
     REASON_AUTHENTICATED,
     REASON_CODE_NOT_CONFIRMED,
+    REASON_CREDENTIALS_MISSING,
+    REASON_LOGIN_REJECTED,
     REASON_MFA_REQUIRED,
     REASON_RATE_LIMITED,
     REASON_WORKER_UNAVAILABLE,
@@ -64,6 +66,18 @@ KNOWN_CODE_REASONS = frozenset(
     }
 )  # Fixed reasons a second-factor step may return to the browser
 WORKER_FAILURE_REASONS = frozenset({"timeout", "worker_exited", "reply_too_large", "malformed_reply", "start_failed"})
+KNOWN_PASSWORD_REASONS = (
+    frozenset(
+        {
+            REASON_CREDENTIALS_MISSING,
+            REASON_LOGIN_REJECTED,
+            REASON_NOT_VERIFIED,
+            REASON_RATE_LIMITED,
+            REASON_WORKER_UNAVAILABLE,
+        }
+    )
+    | WORKER_FAILURE_REASONS
+)  # Fixed refusal reasons a password step may return to the browser
 
 
 @dataclass(frozen=True)
@@ -104,9 +118,22 @@ def _refused(reason: str) -> dict[str, Any]:
     return {"ok": False, "reason": reason}  # No worker text is included
 
 
-def _code_step_reason(reason: str) -> str:
-    """Return the reason when it is a known fixed reason, otherwise the unconfirmed upstream reason."""
-    return reason if reason in KNOWN_CODE_REASONS else REASON_WORKER_UNAVAILABLE  # Unknown text is never shown
+def _allowed_reason(reason: object, allowed: frozenset[str], fallback: str) -> str:
+    """Return the fixed constant that equals the reason, or the fallback. Worker text is never returned."""
+    for known in allowed:  # Each candidate is a fixed constant from the allowlist
+        if reason == known:  # Exact match only, so no prefix or longer text is accepted
+            return known  # The module constant, never the value the worker sent
+    return fallback  # Any other text becomes the fixed fallback
+
+
+def _password_step_reason(reason: object) -> str:
+    """Return a fixed refusal reason for a password step. Unknown worker text becomes not_verified."""
+    return _allowed_reason(reason, KNOWN_PASSWORD_REASONS, REASON_NOT_VERIFIED)  # Fail closed on unknown text
+
+
+def _code_step_reason(reason: object) -> str:
+    """Return a fixed reason for a second-factor step. Unknown worker text becomes worker_unavailable."""
+    return _allowed_reason(reason, KNOWN_CODE_REASONS, REASON_WORKER_UNAVAILABLE)  # Unknown text is never shown
 
 
 def _file_names(directory: Path | None) -> set[str]:
@@ -217,24 +244,44 @@ class OperatorSessionService:
         """Return the store lifetime in whole seconds, the value the browser cookie must match."""
         return int(self._store.ttl.total_seconds())  # Same absolute lifetime the store enforces
 
-    def open(self, email: str, password: str, cloud_host: str | None = None) -> OpenedSession:
-        """Log in one operator with a password only. A second-factor challenge is released, and the reply says so.
+    def open(
+        self,
+        email: str,
+        password: str,
+        two_factor: str | None = None,
+        cloud_host: str | None = None,
+    ) -> OpenedSession:
+        """Log in one operator in one call. A second factor is answered only when ``two_factor`` is given.
 
-        Use ``begin_sign_in`` and ``complete_sign_in`` for an account that asks for a second factor.
-        A release that still fails returns ``retry_token``. The expiry sweep also retries every kept release.
+        Without a code, a second-factor challenge is released, and the reply says so. With a code, the same
+        challenge is finished by ``complete_sign_in``. An unconfirmed code releases it, because a one-shot call
+        has no browser to retry it. A release that still fails returns ``retry_token``.
         """
         step = self.begin_sign_in(email, password, cloud_host)  # One password step
         if step.retry_token is not None:  # A failed worker release must not escape this one-shot method
             if not self.retry_unbound(step.retry_token):  # One immediate retry, with the token kept if it fails
                 return OpenedSession(False, REASON_CLEANUP_FAILED, retry_token=step.retry_token)
             return OpenedSession(False, REASON_WORKER_UNAVAILABLE)  # Cleanup ended, but the worker request failed
-        if step.challenge is not None:  # Mist asked for a code, which this one-shot call cannot answer
+        if step.challenge is not None and two_factor is not None:  # The caller answers this challenge in this call
+            return self._finish_one_shot(step.challenge, two_factor)  # Same worker, and no password is sent again
+        if step.challenge is not None:  # Mist asked for a code, and this call carries none
             try:  # The open worker is ended and its folder removed
                 self.release_challenge(step.challenge)  # Raises when the release stays open
             except OperatorCleanupError as error:  # The kept release keeps its handle
                 return OpenedSession(False, REASON_CLEANUP_FAILED, retry_token=error.retry_token)  # Never a session
             return OpenedSession(False, REASON_MFA_REQUIRED)  # Fixed reason, no worker is kept
         return step.opened  # Authenticated or refused, already released
+
+    def _finish_one_shot(self, challenge: OperatorChallenge, two_factor: str) -> OpenedSession:
+        """Answer the challenge of a one-shot login, and end it when the code is not confirmed."""
+        opened = self.complete_sign_in(challenge, two_factor)  # The same worker answers the code, with no password
+        if opened.ok or opened.retry_token is not None or opened.reason != REASON_CODE_NOT_CONFIRMED:
+            return opened  # Verified, kept under a handle, or already ended by the service
+        try:  # The open challenge has no browser that could retry it, so this call ends it
+            self.release_challenge(challenge)  # Raises when the release stays open
+        except OperatorCleanupError as error:  # The kept release keeps its handle
+            return OpenedSession(False, REASON_CLEANUP_FAILED, retry_token=error.retry_token)  # Never a session
+        return opened  # The code was not confirmed, and the worker and its slot are released
 
     def begin_sign_in(self, email: str, password: str, cloud_host: str | None = None) -> PasswordStep:
         """Run the password step. Keep the worker open when Mist asks for a second factor.
@@ -296,8 +343,8 @@ class OperatorSessionService:
             if handle is None:  # Nothing is left to release, so the original error keeps its meaning
                 raise  # The caller sees the original error
             return self._cleanup_step(handle)  # Typed failure with a browser-bound handle, slot kept
-        except BaseException:  # Interrupts still release the folder, and the original error is re-raised
-            logger.error("Operator worker creation was interrupted")  # Event only
+        except BaseException as error:  # Interrupts still release the folder, and the original error is re-raised
+            logger.error("Operator worker creation was interrupted by %s", type(error).__name__)  # Type only
             self._remove_after_failure(directory, reservation)  # Kept for a retry if the folder cannot be removed
             raise  # The caller sees the interrupt
 
@@ -319,8 +366,8 @@ class OperatorSessionService:
             if handle is None:  # Nothing is left to release, so the original error keeps its meaning
                 raise  # The caller sees the original error
             return self._cleanup_step(handle)  # Typed failure with a browser-bound handle, slot kept
-        except BaseException:  # Interrupts still stop the unbound worker, and the original error is re-raised
-            logger.error("Operator worker sign-in was interrupted")  # Event only
+        except BaseException as error:  # Interrupts still stop the unbound worker, and the original error is re-raised
+            logger.error("Operator worker sign-in was interrupted by %s", type(error).__name__)  # Type only
             self._discard_after_failure(client, reservation)  # Stop the worker and remove its folder, or keep both
             raise  # The caller sees the interrupt
 
@@ -336,7 +383,7 @@ class OperatorSessionService:
             challenge = OperatorChallenge(client, reservation)  # The worker and the slot now belong to the challenge
             return PasswordStep(OpenedSession(False, REASON_MFA_REQUIRED), challenge), True  # Slot kept
         if reply.get("ok") is not True:  # Mist or the worker refused the login
-            refused = self._refuse_unbound(client, str(reply.get("reason", REASON_NOT_VERIFIED)), reservation)
+            refused = self._refuse_unbound(client, _password_step_reason(reply.get("reason")), reservation)
             return refused, False  # The slot is released by the caller unless a handle keeps it
         return self._store_verified_session(client, reply, reservation), False  # Bind the worker
 
@@ -366,7 +413,7 @@ class OperatorSessionService:
             if step.retry_token is not None:  # The bind failed, and its worker release is kept under a handle
                 return OpenedSession(False, REASON_CLEANUP_FAILED, retry_token=step.retry_token)  # Never a session
             return step.opened  # Session or refusal from the identity check
-        reason = _code_step_reason(str(reply.get("reason", "")))  # Only known fixed reasons reach the browser
+        reason = _code_step_reason(reply.get("reason"))  # Only known fixed reasons reach the browser
         logger.info("Operator second-factor check failed with reason %s", reason)  # Reason only
         if reason == REASON_CODE_NOT_CONFIRMED:  # An unconfirmed code keeps the worker and the slot
             return OpenedSession(False, reason)  # The caller may send another code
@@ -392,7 +439,8 @@ class OperatorSessionService:
         )  # The worker and folder still owned by this challenge
         try:  # An interrupt must still return the slot, as it did before retention
             handle = self._end_unbound(remnant, challenge.reservation)  # Kept when the release fails
-        except BaseException:  # Interrupts and unexpected errors free the slot, and the error is re-raised
+        except BaseException as error:  # Interrupts and unexpected errors free the slot, and the error is re-raised
+            logger.error("Operator challenge release was interrupted by %s", type(error).__name__)  # Type only
             self._store.release_slot(challenge.reservation)  # Idempotent, so a repeated call is harmless
             raise  # The caller sees the original error
         if handle is None:  # Worker stopped and folder removed, so the slot is free again
@@ -604,8 +652,8 @@ class OperatorSessionService:
             if handle is None:  # Nothing is left to release, so the original error keeps its meaning
                 raise  # The caller sees the original error
             return self._cleanup_step(handle)  # Typed failure with a browser-bound handle, no session
-        except BaseException:  # Interrupts still stop the worker, and the original error is re-raised
-            logger.error("Operator session storage was interrupted")  # Event only
+        except BaseException as error:  # Interrupts still stop the worker, and the original error is re-raised
+            logger.error("Operator session storage was interrupted by %s", type(error).__name__)  # Type only
             self._discard_after_failure(client, reservation)  # Stop the worker and remove its folder, or keep both
             raise  # The caller sees the interrupt
         logger.info("Operator session opened.")
@@ -635,7 +683,7 @@ class OperatorSessionService:
             operation = {"op": "read", "name": "org_sites", "args": {"org_id": org_id}}  # Read-only command.
             if needs_msp_check:  # Allow the worker to return its bounded discovery result.
                 reply: dict[str, Any] = client.request(
-                    client.session_id, operation, timeout_seconds=MSP_SITE_READ_TIMEOUT_SECONDS + GRACE_SECONDS
+                    client.session_id, operation, timeout_seconds=MSP_SITE_READ_TIMEOUT_SECONDS + COMMAND_GRACE_SECONDS
                 )
             else:  # A direct grant does not need the longer discovery deadline.
                 reply = client.request(client.session_id, operation)
@@ -701,7 +749,7 @@ class OperatorSessionService:
         if not session.gate.acquire(blocking=False):
             return _refused(REASON_BUSY)
         try:
-            deadline = seconds + GRACE_SECONDS
+            deadline = seconds + COMMAND_GRACE_SECONDS
             if self._store.resolve(token) is not session:
                 return _refused(REASON_SESSION_NOT_FOUND)
             if message["name"] == "apply" and session.expires_at <= datetime.now(UTC) + timedelta(seconds=deadline):

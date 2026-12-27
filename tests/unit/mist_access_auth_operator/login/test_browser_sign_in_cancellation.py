@@ -38,6 +38,7 @@ from tests.unit.mist_access_auth_operator.login.test_operator_web import (
     _login,
     _mist,
     _set_cookie,
+    _test_cookie_name,
 )
 
 HTML_PAGE_PATH = "/page"  # Synthetic HTML page that stands in for the sign-in page
@@ -265,6 +266,44 @@ def test_a_failed_unbound_release_gives_the_browser_a_handle_and_never_a_session
     assert third.status_code == 200  # The kept worker release completed
     assert _reason(third) == "logged_out"  # Reported only after the release succeeded
     assert _deleted(_set_cookie(third, UNBOUND_COOKIE_NAME))  # The handle is cleared
+
+
+class ForeignHandleService(UnboundRetainedService):
+    """A scripted service that records each unbound handle a sign-out forwards and keeps any non-empty handle open."""
+
+    def __init__(self) -> None:
+        """Start with no recorded retries and no scripted failures."""
+        super().__init__(failures=0)  # No scripted failures are needed for this check
+        self.retried: list[str | None] = []  # Every handle that the sign-out forwarded to a retry
+
+    def retry_unbound(self, handle: str | None) -> bool:
+        """Record the forwarded handle, and report open for any handle, so an echoed value would be visible."""
+        self.retried.append(handle)  # Keep the value exactly as the sign-out forwarded it
+        return handle is None  # Only a missing handle has nothing left open
+
+
+@pytest.mark.parametrize("handle", ["handle with spaces", "handle;Path=/", "handle/../other"])
+def test_an_unbound_cookie_outside_the_token_shape_is_never_retried_or_set_back(handle: str) -> None:
+    """A release cookie outside the token shape is treated as absent, so it is never retried or echoed."""
+    service = ForeignHandleService()  # Would keep any forwarded handle open
+    client = _page_app(service, pending=PendingSignInStore()).test_client()  # One browser with its identity
+    client.set_cookie(_test_cookie_name(UNBOUND_COOKIE_NAME), handle)  # Foreign value sent by the browser
+    response = _logout(client)  # Sign-out with the foreign release cookie
+    assert service.retried == [None]  # The foreign value is never forwarded to a retry
+    assert _reason(response) == "logged_out"  # Nothing valid is open, so the sign-out completes
+    assert _deleted(_set_cookie(response, UNBOUND_COOKIE_NAME))  # The cookie is cleared, never echoed
+
+
+def test_a_zero_in_flight_bound_is_refused() -> None:
+    """A zero in-flight bound is refused, so no table starts without room for one attempt."""
+    with pytest.raises(ValueError):  # The checked size rejects the bound before the ledger exists
+        AttemptTable(max_in_flight=0)
+
+
+def test_a_negative_in_flight_bound_is_refused() -> None:
+    """A negative in-flight bound is refused, so no table starts with a count it cannot hold."""
+    with pytest.raises(ValueError):  # The checked size rejects the bound before the ledger exists
+        AttemptTable(max_in_flight=-1)
 
 
 CODE_HANDLE = "handle-code-bind-synthetic-1"  # Browser handle of a worker kept after a failed bind on the code step

@@ -61,6 +61,25 @@ def _store(clock: FakeClock | None = None, max_records: int = 10) -> tuple[Pendi
     return store, release
 
 
+def test_a_zero_record_bound_is_refused() -> None:
+    """A zero record bound is refused, so the store never starts without room for one record."""
+    with pytest.raises(ValueError):  # The range check rejects the bound before any record can be kept
+        PendingSignInStore(clock=FakeClock(), max_records=0, release=RecordingRelease())
+
+
+def test_a_negative_record_bound_is_refused() -> None:
+    """A negative record bound is refused, so the store never starts with a count it cannot hold."""
+    with pytest.raises(ValueError):  # The range check rejects the bound before any record can be kept
+        PendingSignInStore(clock=FakeClock(), max_records=-1, release=RecordingRelease())
+
+
+def test_discarding_no_token_completes_without_a_release() -> None:
+    """A missing token holds no record, so discarding it completes at once and releases no challenge."""
+    store, release = _store()
+    assert store.discard(None) is CleanupStatus.COMPLETE  # Nothing was held, so nothing is left open
+    assert release.released == []  # No challenge was released
+
+
 def test_discard_releases_the_challenge_of_its_record() -> None:
     """Removing a record by its token releases the challenge that it owned."""
     store, release = _store()
@@ -246,7 +265,7 @@ def test_a_code_attempt_in_flight_blocks_a_second_one_without_releasing_anything
 
 def test_a_missing_release_callback_does_not_break_the_store() -> None:
     """Without an owner callback, removal still succeeds and the record is gone."""
-    store = PendingSignInStore(clock=FakeClock())  # No release installed
+    store = PendingSignInStore(clock=FakeClock(), release=None)  # No release installed
     token = store.issue(SYNTHETIC_NAME, SYNTHETIC_CLOUD, "challenge-f")
     store.discard(token)  # Nothing to release, and no error
     assert store.find(token) is None

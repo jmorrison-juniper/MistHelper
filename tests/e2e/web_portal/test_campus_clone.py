@@ -17,7 +17,8 @@ from playwright.sync_api import Page, expect
 from werkzeug.serving import make_server
 
 from src.interfaces.portals.licensing_comparison.export.operator_access.operator_routes import RUNTIME_KEY
-from src.mist.access.auth.operator.sessions.session_store import SESSION_COOKIE_NAME
+from src.mist.access.auth.operator.sessions.browser_attempts.identity import cookie_name_for_port
+from src.mist.access.auth.operator.sessions.session_store import SESSION_COOKIE_NAME as BASE_SESSION_COOKIE_NAME
 from src.mist.access.auth.operator.worker.campus.composition import CampusReads
 from src.mist.access.auth.operator.worker.campus.staging.commands import SwitchCommands
 from tests.integration.campus_clone.resources import test_switch_staging as staging
@@ -32,6 +33,7 @@ from tests.integration.campus_clone.resources.test_dispatch import (
 )
 from tests.integration.web_portal.licensing_comparison.access.test_operator_routes import SyntheticLicensingWorker
 
+SESSION_COOKIE_NAME = cookie_name_for_port(8055, BASE_SESSION_COOKIE_NAME)  # Port-scoped cookie name the portal reads
 PAGE = "/operations/campus-clone"
 
 

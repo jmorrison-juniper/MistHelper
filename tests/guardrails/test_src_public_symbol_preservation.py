@@ -132,6 +132,13 @@ INTENTIONAL_SYMBOL_REMOVALS: dict[str, set[str]] = {
     # The Windows firmware backup reader replaces the PowerShell ACL query with an in-process
     # GetSecurityInfo read, so the query constant and the subprocess import are removed on purpose.
     "src/operations/execution/firmware_policy/recovery/backup.py": {"WINDOWS_ACL_QUERY", "subprocess"},
+    # Issue #5280 maps a 401 second-factor reply to code_not_confirmed, because Mist uses 401 for
+    # a wrong code and for no active login. No code path produces the rejected-code reason now.
+    "src/mist/access/auth/operator/login/sdk_login.py": {"REASON_MFA_REJECTED", "SDK_MFA_REJECTED_MESSAGE"},
+    "src/mist/access/auth/operator/login/web.py": {"REASON_MFA_REJECTED"},
+    # Issue #5280 renames the parent grace constant to COMMAND_GRACE_SECONDS in worker/licensing.py.
+    # The operator session module imports that name, so it keeps no local copy.
+    "src/mist/access/auth/operator/sessions/operator_sessions.py": {"GRACE_SECONDS"},
 }  # Record each reviewed module-level removal, so the guard reports only an unapproved loss.
 
 

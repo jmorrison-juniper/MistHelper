@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from tests.unit.mist_access_auth_operator.login.test_operator_web import (
     IDENTITY_COOKIE,
     SYNTHETIC_IDENTITY,
@@ -53,6 +55,25 @@ def test_invalid_identity_is_refused_without_a_cookie() -> None:
         assert response.status_code == 400  # Refused
         assert _reason(response) == "invalid_input"  # Fixed reason, value never echoed
         assert _set_cookie(response, IDENTITY_COOKIE) == ""  # No identity cookie was set
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "synthetic identity with a space",  # A space is outside the token alphabet
+        "synthetic.identity.with.dots",  # A dot is outside the token alphabet
+        "synthetic/identity/with/slash",  # A slash could start a path in a cookie or a URL
+        "<script>synthetic</script>",  # Markup is refused before it can reach a cookie
+        "synthetic=identity;Path=/",  # A cookie delimiter could add attributes to the Set-Cookie header
+    ],
+)
+def test_identity_outside_the_token_shape_is_refused_without_a_cookie(value: str) -> None:
+    """An identity with a space, a dot, a slash, markup, or a cookie delimiter is refused, and no cookie is set."""
+    client = _client()  # Fresh browser for each value
+    response = _identify(client, identity=value)  # Handshake with the foreign characters
+    assert response.status_code == 400  # Refused before any cookie
+    assert _reason(response) == "invalid_input"  # Fixed reason, value never echoed
+    assert _set_cookie(response, IDENTITY_COOKIE) == ""  # No identity cookie was set
 
 
 def test_handshake_without_a_csrf_token_is_refused() -> None:

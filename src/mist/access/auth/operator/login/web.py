@@ -40,7 +40,11 @@ from src.mist.access.auth.operator.login.login_policy import (
     socket_peer_address,
 )
 from src.mist.access.auth.operator.sessions.browser_attempts.attempt import CancelledAttempts, SignInAttempt
-from src.mist.access.auth.operator.sessions.browser_attempts.identity import BrowserIdentity, cookie_name_for_port
+from src.mist.access.auth.operator.sessions.browser_attempts.identity import (
+    OPAQUE_TOKEN_PATTERN,
+    BrowserIdentity,
+    cookie_name_for_port,
+)
 from src.mist.access.auth.operator.sessions.browser_attempts.table import AttemptTable
 from src.mist.access.auth.operator.sessions.operator_sessions import (
     REASON_BUSY,
@@ -231,6 +235,18 @@ def _operator_cookie_name(cookie_name: str) -> str:
     return cookie_name_for_port(portal.get("web_port"), cookie_name)  # A missing or invalid port fails closed
 
 
+def _opaque_token(value: str | None) -> str | None:
+    """Return a value only when it has the opaque token shape. Any other value is treated as absent."""
+    if value is None or OPAQUE_TOKEN_PATTERN.fullmatch(value) is None:  # Only URL-safe tokens may reach a cookie
+        return None  # Absent, so no retry runs and no cookie is set from it
+    return value  # Shaped like the tokens the portal issues
+
+
+def _request_token(cookie_name: str) -> str | None:
+    """Return this port's operator cookie from the request, or None when it is absent or not a valid token."""
+    return _opaque_token(request.cookies.get(_operator_cookie_name(cookie_name)))  # Validated before any use
+
+
 def _identity_cookie_name() -> str:
     """Return this portal's identity cookie name, from the validated configured port and never from a request header."""
     return _operator_cookie_name(BrowserIdentity.COOKIE_NAME)  # Identity uses the same port namespace as other cookies
@@ -277,16 +293,14 @@ class OperatorSignInHandler:
         if not _has_protected_transport():  # Transport is checked first, before any worker or record
             logger.info("Operator sign-in refused: insecure transport from a non-loopback peer")  # Reason only
             return self._render(_Reply(REASON_TRANSPORT_INSECURE))  # No cookie and no worker
-        if self._has_live_session(
-            request.cookies.get(_operator_cookie_name(SESSION_COOKIE_NAME))
-        ):  # A working session is never replaced
+        if self._has_live_session(_request_token(SESSION_COOKIE_NAME)):  # A working session is never replaced
             logger.info("Operator sign-in refused: this browser already holds a live session")  # Reason only
             return self._render(_Reply(REASON_ALREADY_SIGNED_IN))  # Sign-out is required first, nothing is closed
         email = request.form.get("email") or ""  # Login email from the form
         password = request.form.get("password") or ""  # Password from the form, never logged
         two_factor = request.form.get("two_factor") or None  # Optional code, empty means none
         cloud = request.form.get("cloud") or ""  # Selected cloud, checked against the catalog
-        token = request.cookies.get(_operator_cookie_name(PENDING_COOKIE_NAME))  # This port's pending sign-in token
+        token = _request_token(PENDING_COOKIE_NAME)  # This port's pending sign-in token
         refusal = _form_refusal(email, password, two_factor)  # Shape checks before any state changes
         if refusal is not None:  # A malformed form changes no state
             return self._render(_Reply(refusal))  # Fixed reason only
@@ -588,7 +602,8 @@ class OperatorSignInHandler:
                 return OpenedSession(False, REASON_WORKER_UNAVAILABLE), code_ticket  # Fixed reason only
             try:  # The service ends the challenge itself when the call raises
                 opened = self._service.complete_sign_in(challenge, fields.two_factor or "")  # Code only
-            except BaseException:  # Interrupts too, so the record never keeps a finished worker
+            except BaseException as error:  # Interrupts too, so the record never keeps a finished worker
+                logger.error("Operator second-factor check was interrupted by %s", type(error).__name__)  # Type only
                 # The owner outcome is unknown after an interrupt, so the release stays open for a retry
                 self._pending.forget_ended(code_ticket, released=False)  # Forget the record, and keep the release open
                 raise  # The caller sees the original error
@@ -632,8 +647,8 @@ class OperatorSignInHandler:
         A missing cookie or an equal cookie takes the identity. A different cookie is refused, and nothing changes,
         because that cookie may belong to another origin or port that shares the host.
         """
-        identity = request.form.get("identity") or ""  # Shared identity sent by the page script
-        if not BrowserIdentity.is_valid(identity):  # Missing or malformed identity is refused before any cookie
+        identity = _opaque_token(request.form.get("identity"))  # Shared identity from the page script, or None
+        if identity is None:  # Missing or malformed identity is refused before any cookie
             logger.info("Browser identity handshake refused: the identity field is missing or invalid")  # Event only
             return self._identity_reply("invalid_input", 400, None)  # Fixed reason, no value echoed
         current = request.cookies.get(_identity_cookie_name())  # Identity the browser already holds for this port
@@ -657,21 +672,17 @@ class OperatorSignInHandler:
         """End the session, pending sign-in, and every request in flight for this browser, then clear both cookies."""
         secure = request.is_secure  # Same Secure rule as the cookies that were set
         cancelled = self._attempts.cancel(request.cookies.get(_identity_cookie_name()))  # Stale requests drop state
-        cookie_session = request.cookies.get(_operator_cookie_name(SESSION_COOKIE_NAME))  # This port's session token
-        cookie_cleanup = request.cookies.get(
-            _operator_cookie_name(SESSION_CLEANUP_COOKIE_NAME)
-        )  # Earlier failed release for this port
+        cookie_session = _request_token(SESSION_COOKIE_NAME)  # This port's session token
+        cookie_cleanup = _request_token(SESSION_CLEANUP_COOKIE_NAME)  # Earlier failed release for this port
         handles: list[str | None] = [cookie_cleanup]  # Retry handles for every session that stays open
         cleaned = self._retry_handle(cookie_cleanup)  # The browser's own earlier failure runs again first
-        cookie_unbound = request.cookies.get(
-            _operator_cookie_name(UNBOUND_COOKIE_NAME)
-        )  # Earlier failed worker release for this port
+        cookie_unbound = _request_token(UNBOUND_COOKIE_NAME)  # Earlier failed worker release for this port
         unbound_done = self._service.retry_unbound(cookie_unbound)  # The unbound worker is released again first
         cleaned = unbound_done and cleaned  # An open unbound release is cleanup not yet complete
         cleaned = self._close_session(cookie_session, handles) and cleaned  # Explicit cleanup result
         cleaned = self._close_cancelled_sessions(cancelled, cookie_session, handles) and cleaned  # Every other session
         browser_tokens: list[str | None] = [
-            request.cookies.get(_operator_cookie_name(PENDING_COOKIE_NAME)),
+            _request_token(PENDING_COOKIE_NAME),
             *cancelled.pending_tokens,
         ]  # Pending records from this port and this browser's cancelled requests
         pending_done, kept = self._finish_pending(browser_tokens)  # This browser's records, and the open cleanup token
@@ -784,9 +795,7 @@ class OperatorSignInHandler:
 
     def _release_unreceived_session(self, token: str | None) -> tuple[bool, str | None]:
         """Close a session that the browser will not receive and retain a retry handle if cleanup fails."""
-        handles = [
-            request.cookies.get(_operator_cookie_name(SESSION_CLEANUP_COOKIE_NAME))
-        ]  # Existing failures remain reachable beside the new release
+        handles = [_request_token(SESSION_CLEANUP_COOKIE_NAME)]  # Existing failures stay reachable beside the new one
         released = self._release_session(token, handles)  # Close the session before returning a refusal
         cleanup_token = (  # Preserve old and new handles only while cleanup remains open
             self._service.consolidate_retained(handles) if not released else None
@@ -854,8 +863,8 @@ class OperatorSignInHandler:
             body.set_cookie(value=reply.pending_token, **token_attributes)  # Lifetime matches the pending record
         if reply.clear_pending:  # The pending cookie is no longer valid, unless an open cleanup still needs it
             kept = self._pending.consolidate_cleanup(
-                [request.cookies.get(_operator_cookie_name(PENDING_COOKIE_NAME))]
-            )  # Open cleanup for this port and browser
+                [_request_token(PENDING_COOKIE_NAME)]
+            )  # Open cleanup for this browser
             if kept is None:  # Nothing is open for this browser
                 body.delete_cookie(
                     _operator_cookie_name(PENDING_COOKIE_NAME),

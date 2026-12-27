@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+import requests
 from mistapi import APISession
 
 from src.mist.access.auth.operator.worker.worker import OperatorWorker
@@ -154,6 +155,39 @@ def test_a_401_code_keeps_the_challenge_and_a_retry_on_the_same_session_can_veri
     second = _second_factor(worker, SYNTHETIC_CODE)  # Retry on the same session, with no password
     assert second["ok"] is True and second["reason"] == "authenticated"  # Verified by the identity read
     assert http.calls.count(("POST", LOGIN_PATH)) == 1  # The password was never posted again
+
+
+class FailingCodeTransport(ChallengeHttpSession):
+    """Opens the challenge normally, then fails the code step at the transport layer instead of answering it."""
+
+    def __init__(self, failure: Exception) -> None:
+        """Keep the normal challenge routes, and store the transport failure that the code step raises."""
+        super().__init__(200, _self_body(True, True))  # Password opens a challenge, and the code step fails
+        self._failure = failure  # Raised instead of a Mist answer for the second-factor route
+
+    def _reply(self, method: str, url: str) -> FakeHttpResponse:
+        """Raise the stored transport failure on the code route, and answer every other route as before."""
+        if url.endswith(TWO_FACTOR_PATH):  # The code never reaches Mist, so no answer exists
+            raise self._failure  # Transport failure, raised the way the requests library raises it
+        return super()._reply(method, url)  # Password and identity routes keep their canned answers
+
+
+def test_a_connection_error_on_the_code_step_is_unconfirmed_and_ends_the_challenge() -> None:
+    """A refused connection on the code step is never a wrong code, and it ends the challenge and its worker."""
+    worker = _worker(FailingCodeTransport(requests.exceptions.ConnectionError("synthetic connection refused")))
+    assert _login(worker) == {"ok": False, "reason": "mfa_required"}  # The challenge opened before the failure
+    reply = _second_factor(worker)  # The code step meets the refused connection
+    assert reply == {"ok": False, "reason": "worker_unavailable"}  # Unconfirmed, never blamed on the code
+    assert worker.is_closed is True  # The unconfirmed step ends the challenge and its worker
+
+
+def test_a_connect_timeout_on_the_code_step_is_unconfirmed_and_ends_the_challenge() -> None:
+    """A connect timeout on the code step is never a wrong code, and it ends the challenge and its worker."""
+    worker = _worker(FailingCodeTransport(requests.exceptions.ConnectTimeout("synthetic connect timeout")))
+    assert _login(worker) == {"ok": False, "reason": "mfa_required"}  # The challenge opened before the failure
+    reply = _second_factor(worker)  # The code step meets the connect timeout
+    assert reply == {"ok": False, "reason": "worker_unavailable"}  # Unconfirmed, never blamed on the code
+    assert worker.is_closed is True  # The unconfirmed step ends the challenge and its worker
 
 
 def test_a_code_without_an_open_challenge_ends_the_worker() -> None:

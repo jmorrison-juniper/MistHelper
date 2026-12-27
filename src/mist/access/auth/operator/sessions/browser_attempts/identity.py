@@ -3,24 +3,26 @@
 from __future__ import annotations
 
 import hashlib  # Digest of the identity, so the raw value is never a table key
+import re  # Shape check for every opaque cookie value
 import secrets  # Random identity, unguessable by another browser
+
+OPAQUE_TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,128}")  # Text of secrets.token_urlsafe, up to 128 characters
 
 
 class BrowserIdentity:
     """Creates, checks, and keys the opaque cookie that binds each sign-in request to one browser."""
 
     COOKIE_NAME = "misthelper_operator_browser"  # Opaque browser identity, set before the first sign-in
-    MAX_LENGTH = 128  # Longer cookie values are treated as absent
 
     @staticmethod
     def new_token() -> str:
         """Return a new random identity with 32 random bytes, URL-safe text."""
         return secrets.token_urlsafe(32)  # Unguessable, so one browser cannot take another browser's identity
 
-    @classmethod
-    def is_valid(cls, value: str | None) -> bool:
-        """Return True for a non-empty value within the length limit. Only the shape is checked."""
-        return isinstance(value, str) and 0 < len(value) <= cls.MAX_LENGTH  # Missing, empty, or long values fail
+    @staticmethod
+    def is_valid(value: str | None) -> bool:
+        """Return True only for URL-safe text within the length limit. Missing, empty, or foreign text fails."""
+        return isinstance(value, str) and OPAQUE_TOKEN_PATTERN.fullmatch(value) is not None  # Shape, not secrecy
 
     @staticmethod
     def key_of(token: str) -> str:

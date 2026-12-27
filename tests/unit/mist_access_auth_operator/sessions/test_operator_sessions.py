@@ -57,10 +57,11 @@ def _pin_catalog_cloud(monkeypatch: pytest.MonkeyPatch) -> None:
         self: OperatorSessionService,
         email: str,
         password: str,
+        two_factor: str | None = None,
         cloud_host: str | None = PINNED_CLOUD_HOST,
     ) -> Any:
         """Forward the call with the pinned catalog host when the test names none."""
-        return original_open(self, email, password, cloud_host)  # Same behavior, host supplied
+        return original_open(self, email, password, two_factor, cloud_host)  # Same behavior, host supplied
 
     monkeypatch.setattr(OperatorSessionService, "open", open_with_pinned_cloud)  # Restored after each test
 
@@ -200,7 +201,7 @@ def test_msp_only_operator_reads_only_a_discovered_organization(tmp_path: Path) 
         reply = harness.service.read_org_sites(opened.token, ORG_A)  # The organization is in the MSP list.
         assert reply["ok"] is True  # Complete worker discovery permits the site read.
         assert reply["data"][0]["name"] == f"name-{USER_A[:4]}"  # Return only the selected organization's sites.
-        assert harness.clients[EMAIL_A].deadlines[-1] == MSP_SITE_READ_TIMEOUT_SECONDS + GRACE_SECONDS
+        assert harness.clients[EMAIL_A].deadlines[-1] == MSP_SITE_READ_TIMEOUT_SECONDS + COMMAND_GRACE_SECONDS
         denied = harness.service.read_org_sites(opened.token, ORG_B)  # The other organization is not in the list.
         assert denied == {"ok": False, "reason": REASON_ORG_NOT_PERMITTED}
     finally:
@@ -330,6 +331,33 @@ def test_incomplete_identity_evidence_fails_closed(tmp_path: Path) -> None:
     assert worker.closed is True  # The worker was ended
 
 
+class EchoingRefusalWorker(IncompleteWorker):
+    """A worker that refuses every login and repeats the submitted password as its reason text."""
+
+    def request(
+        self, session_id: str, operation: dict[str, Any], timeout_seconds: float | None = None
+    ) -> dict[str, Any]:
+        """Return a refusal whose reason is the password from the login request, which is never a fixed code."""
+        password = operation["credentials"]["password"]  # The synthetic secret that this request carried
+        return {"ok": False, "reason": password}  # Worker text in the reason field, as an unsafe worker could send
+
+
+def test_a_refusal_that_echoes_the_password_is_reduced_to_a_fixed_reason(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A worker reason that repeats the password is never logged or returned, and the refused worker is ended."""
+    caplog.set_level(logging.DEBUG)  # Capture every parent log line
+    worker = EchoingRefusalWorker()
+    service = OperatorSessionService(
+        OperatorSessionStore(), lambda session_id, email, directory: worker, tmp_path  # type: ignore[arg-type,return-value]
+    )
+    opened = service.open(EMAIL_A, GOOD_PASSWORD)  # The worker repeats this password in its refusal
+    logs = " ".join(record.getMessage() for record in caplog.records)  # Everything the parent logged
+    assert opened.ok is False and opened.reason == REASON_NOT_VERIFIED  # Only the fixed reason is returned
+    assert GOOD_PASSWORD not in logs and GOOD_PASSWORD not in repr(opened)  # The echoed secret stays out of both
+    assert worker.closed is True  # The refused worker is still ended
+
+
 def test_no_secret_reaches_any_reply_or_log(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     """A failed login and a successful read carry no password, no Mist detail, and no nested field."""
     caplog.set_level(logging.DEBUG)  # Capture every parent log line
@@ -396,6 +424,52 @@ def _scripted_service(
         store, factory, tmp_path, on_close=on_close, on_session_closed=on_session_closed
     )
     return service, store, clients
+
+
+class ChallengingClient(ScriptedClient):
+    """A stand-in whose password step opens a second-factor challenge, and whose code step accepts one code."""
+
+    def request(
+        self, session_id: str, operation: dict[str, Any], timeout_seconds: float | None = None
+    ) -> dict[str, Any]:
+        """Open the challenge on login, and accept only the synthetic code on the second-factor step."""
+        self.requests.append((operation, timeout_seconds))  # Keep each request for the assertions
+        if operation["op"] == "login":  # Mist asks for a second factor after the password
+            return {"ok": False, "reason": "mfa_required"}  # The challenge is open on this worker
+        if operation["credentials"]["two_factor"] == "482913":  # The one synthetic code that Mist accepts
+            identity = {"mist_user_id": USER_A, "email": EMAIL_A, "org_roles": {ORG_A: "admin"}, "msp_operator": True}
+            return {"ok": True, "reason": "authenticated", "identity": identity}  # Verified after the code
+        return {"ok": False, "reason": "code_not_confirmed"}  # Any other code is not confirmed
+
+
+def _challenging_service(tmp_path: Path) -> tuple[OperatorSessionService, list[ChallengingClient]]:
+    """Build a service whose every login opens a challenge on its own stand-in worker."""
+    clients: list[ChallengingClient] = []  # Every stand-in the factory created
+
+    def factory(session_id: str, email: str, directory: Path) -> WorkerClient:
+        """Create one challenging stand-in for one login, with its own folder."""
+        client = ChallengingClient(session_id, directory, _no_reply)  # One stand-in per login
+        clients.append(client)  # Keep it for the assertions
+        return client  # type: ignore[return-value]
+
+    return OperatorSessionService(OperatorSessionStore(), factory, tmp_path), clients  # type: ignore[arg-type]
+
+
+def test_a_one_shot_code_finishes_the_challenge_on_the_same_worker(tmp_path: Path) -> None:
+    """A one-shot login with its code answers the challenge on the worker that opened it, and returns a session."""
+    service, clients = _challenging_service(tmp_path)
+    opened = service.open(EMAIL_A, GOOD_PASSWORD, "482913")  # The password and its code in one call
+    assert opened.ok is True and opened.reason == "authenticated"  # The code completed the sign-in
+    assert [operation["op"] for operation, _ in clients[0].requests] == ["login", "second_factor"]  # One password only
+    service.close(opened.token)
+
+
+def test_a_one_shot_unconfirmed_code_releases_its_challenge(tmp_path: Path) -> None:
+    """A one-shot code that Mist does not confirm ends the worker, because no browser is left to retry it."""
+    service, clients = _challenging_service(tmp_path)
+    opened = service.open(EMAIL_A, GOOD_PASSWORD, "000000")  # A code that Mist does not confirm
+    assert opened.ok is False and opened.reason == "code_not_confirmed"  # Refused with the unconfirmed reason
+    assert opened.token is None and clients[0].closed is True  # No session, and the worker is released
 
 
 def _no_reply(operation: dict[str, Any], directory: Path) -> dict[str, Any]:

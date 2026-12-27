@@ -6,13 +6,27 @@ The browser lock is held by the section that yields this object, so no other req
 
 from __future__ import annotations
 
+import threading  # Guards the ledger fields below
 from collections.abc import Callable  # Issue callback for a pending record
-from dataclasses import dataclass  # Attempt and ledger, with no separate constructor
+from dataclasses import dataclass, field  # Attempt and ledger, with no separate constructor
 from datetime import timedelta  # Optional session lifetime, in the server's own units
 
 from src.mist.access.auth.operator.login.login_policy import PendingCapacityError
 from src.mist.access.auth.operator.sessions.browser_attempts.attempt import SignInAttempt
-from src.mist.access.auth.operator.sessions.browser_attempts.ledger import Ledger
+from src.mist.access.auth.operator.sessions.browser_attempts.retained import RetainedTokens
+
+
+@dataclass(eq=False)  # Identity semantics, so each ledger is one table, compared by identity only
+class Ledger:
+    """The table's shared state. Lock order: a browser lock first, then this lock."""
+
+    retained: RetainedTokens  # Reserved session and pending tokens, bounded and never evicted
+    max_in_flight: int  # Attempts held at once across every browser
+    lock: threading.Lock = field(default_factory=threading.Lock)  # Guards every field of this ledger
+    live: dict[str, list[SignInAttempt]] = field(default_factory=dict)  # In-flight attempts per browser digest
+    generations: dict[str, int] = field(
+        default_factory=dict
+    )  # Current generation per browser digest, while attempts run
 
 
 @dataclass(eq=False)  # Identity semantics, so each admission is one section's view

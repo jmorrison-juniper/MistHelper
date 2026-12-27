@@ -408,7 +408,7 @@ class WorkerClient:  # pylint: disable=too-many-instance-attributes  # Each attr
             return _refusal("malformed_reply")  # Fixed reason
         self._answered_once = True  # Later requests use the request deadline
         self._finish_if_worker_closed(operation, reply)  # End the process when the worker closed itself
-        logger.info("Operator worker request returned reason %s", reply.get("reason"))  # Log the reason only
+        logger.info("Operator worker request returned ok=%s", reply.get("ok") is True)  # Outcome only, no worker text
         return reply  # A reply that carries only the worker's fixed fields
 
     def _finish_if_worker_closed(self, operation: dict[str, Any], reply: dict[str, Any]) -> None:
