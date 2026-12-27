@@ -630,6 +630,21 @@ class BatchRunner:
             raise RuntimeError("The batch runner requires a checked batch plan.")
         return plan
 
+    class TerminalClosure:
+        """Close one target's private shell history after its final outcome."""
+
+        def __init__(self) -> None:
+            """Create one content-free logger for close records."""
+            self._logger = StructuredTransportLogger(logging.getLogger(__name__))  # Log content-free close records.
+
+        def close(self, terminal: TerminalState | None) -> None:
+            """Close the history when a shell target owns one."""
+            if terminal is None:  # Utility and screen targets own no private history.
+                return  # Nothing to close for those targets.
+            self._logger.emit(logging.INFO, "batch_terminal_close_started", {})  # Log before closing the history.
+            terminal.close()  # Wake any waiting history read and refuse later output and input.
+            self._logger.emit(logging.DEBUG, "batch_terminal_close_completed", {"status": "closed"})  # Log after it.
+
     class SinkBase:
         """Hold the parent, target, and private shell state for one target sink."""
 
@@ -644,7 +659,7 @@ class BatchRunner:
             self._parent, self._plan, self._target, self.terminal = parent, plan, target, terminal
             self.state = parent.state
             self.finished = threading.Event()
-            self._logger = StructuredTransportLogger(logging.getLogger(__name__))  # Log content-free close records.
+            self._closure = BatchRunner.TerminalClosure()  # Close the private history.
             self._runner: StreamRunner | None = None
             self._redactor = LineSecretRedactor()  # Delay terminal lines until split secrets can be checked.
             self._hardware_capture = bytearray()  # Reassemble shell chunks before strict UTF-8 decoding.
@@ -711,20 +726,10 @@ class BatchRunner:
             }  # Keep every terminal result tied to its frozen target identity.
             self._persist_outcome(outcome)  # Persist under the same artifact quota as result data.
             self._parent.add_message(
-                "error" if state == "failed" else "outcome",
-                outcome,
-                source=self._target.target_key,
+                "error" if state == "failed" else "outcome", outcome, source=self._target.target_key
             )  # Publish one outcome event for this target.
-            self._close_terminal()  # Close the private history after the outcome is published.
+            self._closure.close(self.terminal)  # Close the private history after the outcome is published.
             self.finished.set()  # Release the bounded scheduler wait.
-
-        def _close_terminal(self) -> None:
-            """Close the private shell history so a waiting poller returns at once."""
-            if self.terminal is None:  # Utility and screen targets own no private history.
-                return  # Nothing to close for those targets.
-            self._logger.emit(logging.INFO, "batch_terminal_close_started", {})  # Log before closing the history.
-            self.terminal.close()  # Wake any waiting history read and refuse later output and input.
-            self._logger.emit(logging.DEBUG, "batch_terminal_close_completed", {"status": "closed"})  # Log after it.
 
         def _persist_outcome(self, outcome: Mapping[str, object]) -> None:
             """Write one outcome artifact and report a write failure to the parent."""

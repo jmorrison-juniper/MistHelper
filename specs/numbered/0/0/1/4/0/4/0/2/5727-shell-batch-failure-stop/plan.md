@@ -32,7 +32,7 @@ No poller signature, deadline, outcome value, or output path changes. One regres
 
 **Constraints**: No live Mist request and no production credential in any test. The commit manifest excludes every path that belongs to #5714 or #5705, and a pre-commit check verifies it. Tests stay in focused modules because other sessions run at the same time.
 
-**Scale/Scope**: Two production members of `BatchRunner` (`SinkBase` and `Outcomes`), one test module, one README sentence, one changelog fragment, and this feature record.
+**Scale/Scope**: One nested helper class (`BatchRunner.TerminalClosure`) that `BatchRunner.Outcomes` calls, one test module, one README sentence, one changelog fragment, and this feature record.
 
 ## Constitution Check
 
@@ -75,7 +75,7 @@ specs/numbered/0/0/1/4/0/4/0/2/5727-shell-batch-failure-stop/
 
 ```text
 src/mist/realtime/websocket_streams/live/sessions/manager/
-  factory.py                        # BatchRunner.SinkBase, Outcomes: close the child terminal after its outcome
+  factory.py                        # BatchRunner.TerminalClosure (close helper), SinkBase (owns it), Outcomes (calls it)
 
 tests/unit/websocket_streams/live/sessions/
   test_ws_session_manager.py        # refused shell batch regression test; _real_factory helper

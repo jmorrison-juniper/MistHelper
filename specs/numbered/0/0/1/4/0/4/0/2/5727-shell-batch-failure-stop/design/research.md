@@ -21,7 +21,9 @@ This document records the code evidence and the decisions for issue #5727. All e
 
 ## Decision 1: Close the child terminal when its outcome is recorded
 
-**Decision**: In `BatchRunner.Outcomes._record_outcome`, close the child's private terminal after the outcome is published and before the wait event is set. Log the action before and after it.
+**Decision**: In `BatchRunner.Outcomes._record_outcome`, call `BatchRunner.TerminalClosure.close` after the outcome is published and before the wait event is set. The helper logs before and after the close.
+
+**Why a nested class**: The structural guard in `tests/unit/websocket_streams/live/transport/runtime/test_ws_feature_structure.py` limits a class to five methods and a function to 25 lines. `Outcomes` already has five methods, and `_record_outcome` is at its line limit. A nested class with two methods keeps every existing class and function within its limit.
 
 **Rationale**:
 - The public session path already closes its terminal at the final state (`SessionLifecycle.finish`). The batch child path is the only final-state path that does not.
