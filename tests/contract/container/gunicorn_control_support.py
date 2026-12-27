@@ -88,10 +88,15 @@ class GunicornProbe:
     """Read real HTTP and control responses within a fixed deadline."""
 
     @staticmethod
+    def open_control_socket() -> socket.socket:
+        """Create the Unix stream socket for one control request."""
+        return socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)  # Windows tests replace this factory.
+
+    @staticmethod
     def control(path: Path, command: str) -> dict[str, object]:
         """Read the SDK protocol and close the socket on every outcome."""
         LOGGER.info("Reading %s from control socket %s", command, path)
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+        with GunicornProbe.open_control_socket() as connection:
             connection.settimeout(1.0)
             connection.connect(str(path))
             ControlProtocol.write_message(connection, make_request(1, command))
