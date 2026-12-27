@@ -24,6 +24,9 @@ Operator run guide + developer verification for the `1003-site-address-audit` fe
 7. Enter `1` to save the full values to `data/address_audit_YYYYMMDD_HHMMSS.csv`, or enter `q` to quit.
 8. For a read-only audit, decline the separate correction prompt if it appears.
 
+The summary counts valid rows separately from skipped rows. It shows final classifications after duplicate detection.
+See [menu 195](../../documentation/cli-reference.md#menu-195) for cache and service lookup counts.
+
 ### Optional Tier 3 (Google-quality suite resolution)
 
 Run `python MistHelper.py --menu 195 --ui-geocode` to request browser geocoding.
@@ -66,15 +69,14 @@ python -m pytest tests\unit\site\address_audit tests\integration\site\address_au
 ```
 The tests cover CSV input, matching, SNMP, browser permission, cache reuse, classification, table output, and the saved report.
 
-### Smoke checklist (maps to acceptance criteria)
-- [ ] Drop a multi-row TSV in `data/`; menu prompts for selection; table renders.
-- [ ] A non-existent serial (`9999999999`) shows `UNMATCHED`; no geocoding attempted.
-- [ ] An unknown serial with a matching address uses fuzzy matching. The Source column identifies the address evidence.
-- [ ] SNMP-bearing site shows the SNMP Location column populated.
-- [ ] Second run on the same CSV: DEBUG shows cache hits; zero new Nominatim calls.
-- [ ] `[1]` writes a timestamped CSV with a header + one row per audited site (full values).
-- [ ] No Mist site record is modified (read-only).
-- [ ] `rapidfuzz` uninstalled -> audit still completes (fuzzy rows -> `UNMATCHED`, one WARNING).
+### Repeat the acceptance walkthrough
+
+Run `python -m pytest tests\integration\site\address_audit\test_geocoding_cli.py -k TestAuditWalkthrough -q`.
+The tests use a temporary database, synthetic files, and simulated service replies. They require no live account.
+The cases exercise file selection, SNMP, duplicate detection, an absent fuzzy matcher, invalid input, and a refused correction.
+Each warm run includes a CSV save. Verify 200 rows in less than 30 seconds and 500 sites in less than 15 minutes.
+Expect one cache hit per row, no external lookups, and no Mist updates.
+The matching unit tests also cover an unknown serial with a matching street and the warning for an absent matcher.
 
 ---
 

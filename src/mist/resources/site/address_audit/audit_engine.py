@@ -22,7 +22,7 @@ import re  # Address normalization / suite extraction in classification.
 import sys  # Detect a non-interactive stdout to suppress the progress bar.
 from collections.abc import Callable  # Type of the collaborator factory used by _default.
 from contextlib import contextmanager  # Scope the console-log suppression to one run.
-from dataclasses import dataclass  # Frozen bundle for audit context (STRUCT-PARAMS fix).
+from dataclasses import dataclass, field  # Give each invocation a separate summary.
 from typing import Any, TypeVar  # Loose typing for Mist API records + generic collaborator default.
 
 import mistapi  # Mist API SDK (sole Mist interface. Hard dependency of MistHelper).
@@ -39,6 +39,7 @@ from src.mist.resources.site.address_audit.comparison_display import ComparisonT
 from src.mist.resources.site.address_audit.csv_ingester import CSVAddressIngester  # CSV parser.
 from src.mist.resources.site.address_audit.models import (  # Shared dataclasses.
     AddressRow,
+    AuditCounters,
     AuditResult,
     MatchedSite,
     ResolveCandidates,
@@ -83,18 +84,12 @@ logger = logging.getLogger(__name__)  # WHY: module-scoped logger for #886 print
 
 @dataclass(frozen=True, slots=True)
 class _AuditContext:
-    """Frozen bundle of per-run audit inputs shared across pipeline helpers.
-
-    Groups the three read-only inputs (business-name prefix, Tier-3 enablement,
-    business-authoritative index) that previously travelled as three positional
-    arguments through ``_audit_rows``, ``_resolve_and_classify`` and
-    ``_build_audit_result``. Bundling them keeps every function within the
-    five-parameter limit while preserving intent at each call site.
-    """
+    """Keep the audit inputs and its own counters together, even when the engine runs again."""
 
     business: str  # Optional business-name prefix injected into geocoding queries (empty when skipped).
     ui_geocode: bool  # Whether Tier-3 (browser/Google) geocoding may attach for this run.
     authoritative_index: dict[str, dict[str, list[Any]]]  # Pre-indexed authoritative CSV lookup (empty when unused).
+    counters: AuditCounters = field(default_factory=AuditCounters)  # Never share totals between operators.
 
 
 class _AddressAuditConsoleFilter(logging.Filter):
@@ -163,18 +158,20 @@ class AddressAuditEngine:
         if csv_path is None:  # The selector explains a missing file or cancellation.
             return  # Clean early return.
         rows, failures = self._ingester.load(csv_path)  # Parse the CSV into rows.
+        counters = AuditCounters(total_rows=len(rows), parse_failures=failures)  # Distinguish omissions from misses.
         if not rows:  # Every row was malformed/empty-serial.
             InputUtils.show_operator("No valid rows in the address file (%d skipped).", failures)  # Report omissions.
             return  # Nothing further to do.
         business_csv_path = self._select_business_csv_file(csv_path)  # Optional second prompt for authoritative CSV.
-        ctx = _AuditContext(  # Bundle the three read-only per-run inputs into one frozen record.
+        ctx = _AuditContext(  # Pass the input counts to the same run that classifies the rows.
             business=self._resolve_business_name(),  # Business-name prefix (env or prompt).
             ui_geocode=ui_geocode,  # Whether Tier-3 web geocoding may attach for this run.
             authoritative_index=self._load_business_authority_index(business_csv_path),  # Pre-indexed authority.
+            counters=counters,  # Keep the totals independent of other audits.
         )
         results = self._audit_rows(apisession, org_id, rows, ctx)  # Core pipeline driven by the bundled context.
         self._renderer.render(results)  # Render the comparison table.
-        self._finish(results, apisession)  # Post-table save/quit prompt + optional write-back.
+        self._finish(results, apisession, counters)  # Report the totals before any optional correction.
 
     @contextmanager
     def _console_logs_to_file_only(self) -> Any:
@@ -523,11 +520,24 @@ class AddressAuditEngine:
     ) -> list[AuditResult]:
         """Resolve + classify every row, returning one ``AuditResult`` per CSV row."""
         results: list[AuditResult] = []  # Accumulator (100% row accountability).
-        for row, site in self._progress(list(zip(rows, matched, strict=False)), len(rows)):  # Iterate w/ progress.
+        for row, site in self._progress(list(zip(rows, matched, strict=True)), len(rows)):  # Reject lost rows.
             results.append(self._build_audit_result(row, site, resolver, ctx))  # One classified result per row.
         logger.debug("Classified %d audit rows", len(results))  # Action-log completion.
         self._flag_duplicate_addresses(results)  # Cross-row safety: flag one address shared by 2+ sites.
+        self._count_results(results, resolver, ctx.counters)  # Count only the final classifications.
         return results  # Hand back all results.
+
+    @staticmethod
+    def _count_results(results: list[AuditResult], resolver: AddressResolver | None, counters: AuditCounters) -> None:
+        """Count the final states and service lookups, not individual HTTP attempts."""
+        logger.info("Counting final address audit results.")  # Exclude private row values.
+        for result in results:  # Each input row contributes to one final state.
+            state = result.issue_type  # Duplicate detection can replace an earlier classification.
+            counters.by_state[state] = counters.by_state.get(state, 0) + 1  # Retain only states that occurred.
+        if resolver is not None:  # An unmatched batch needs no resolver.
+            counters.cache_hits = resolver.cache_hits  # Include repeated queries from the same run.
+            counters.external_calls = resolver.external_calls  # Include validation and each browser lookup.
+        logger.debug("Counted %d rows in %d states.", len(results), len(counters.by_state))  # No private data.
 
     @staticmethod
     def _flag_duplicate_addresses(results: list[AuditResult]) -> None:
@@ -875,9 +885,9 @@ class AddressAuditEngine:
             return "Internal+OSM"  # Internal suite, street externally confirmed by OpenStreetMap.
         return base  # Mapped label or placeholder.
 
-    def _finish(self, results: list[AuditResult], apisession: Any) -> None:
+    def _finish(self, results: list[AuditResult], apisession: Any, counters: AuditCounters) -> None:
         """Save the report (operator's choice), then optionally write corrections back to Mist."""
-        action = self._renderer.prompt_post_table(results)  # Ask save vs quit.
+        action = self._renderer.prompt_post_table(counters)  # The public summary needs no private rows.
         if action != "save":  # Operator quit without saving.
             InputUtils.show_operator("No file saved. Exiting address audit.")  # Confirm a read-only exit.
             return  # No write-back when nothing was saved.

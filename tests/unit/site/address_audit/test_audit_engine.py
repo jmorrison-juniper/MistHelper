@@ -10,7 +10,13 @@ from src.mist.resources.site.address_audit import audit_engine as eng_mod
 from src.mist.resources.site.address_audit.audit_engine import AddressAuditEngine
 from src.mist.resources.site.address_audit.business_authority_ingester import BusinessAuthorityRow
 from src.mist.resources.site.address_audit.comparison_display import ComparisonTableRenderer
-from src.mist.resources.site.address_audit.models import AddressRow, AuditResult, MatchedSite, ResolverResult
+from src.mist.resources.site.address_audit.models import (
+    AddressRow,
+    AuditCounters,
+    AuditResult,
+    MatchedSite,
+    ResolverResult,
+)
 
 _MIST_NO_SUITE = {"address": "100 Main St", "city": "Town", "state": "FL", "zip": "33000"}
 _MIST_WITH_SUITE = {"address": "100 Main St Suite 5", "city": "Town", "state": "FL", "zip": "33000"}
@@ -149,7 +155,7 @@ class TestWriteBackWiring:
         """Choosing quit saves nothing and never offers write-back."""
         engine, corrector = self._engine_with_mocks()
         engine._renderer.prompt_post_table.return_value = "quit"
-        engine._finish([], MagicMock())
+        engine._finish([], MagicMock(), AuditCounters())  # No rows can affect the quit choice.
         assert engine._reporter.save.call_count == 0
         assert corrector.correctable.call_count == 0
 
@@ -159,7 +165,7 @@ class TestWriteBackWiring:
         engine._renderer = ComparisonTableRenderer()
         api_session = MagicMock()
         monkeypatch.setattr(eng_mod.InputUtils, "safe_input", staticmethod(lambda *a, **k: ""))
-        engine._finish([], api_session)
+        engine._finish([], api_session, AuditCounters())  # An empty answer cannot authorize a save.
         assert engine._reporter.save.call_count == 0
         assert corrector.correctable.call_count == 0
         assert api_session.mock_calls == []
@@ -170,7 +176,7 @@ class TestWriteBackWiring:
         engine._renderer.prompt_post_table.return_value = "save"
         engine._reporter.save.return_value = "data/x.csv"
         corrector.correctable.return_value = []  # No targets -> offer ends quietly.
-        engine._finish([], MagicMock())
+        engine._finish([], MagicMock(), AuditCounters())  # Exercise the empty report path.
         assert engine._reporter.save.call_count == 1
         assert corrector.correctable.call_count == 1
 
@@ -373,6 +379,14 @@ class TestBusinessAuthorityIntegration:
 
 class TestResolveAndClassify:
     """Row-accountability invariant."""
+
+    def test_missing_match_cannot_drop_a_row(self) -> None:
+        """Stop before a partial report can hide a valid customer row."""
+        row = AddressRow(serial="5", model="M", address="1 Main St", city="Town", state="FL", zip_code="33000")
+        ctx = eng_mod._AuditContext(business="", ui_geocode=False, authoritative_index={})  # No external lookup.
+        with pytest.raises(ValueError, match="shorter"):  # An empty report would imply a successful audit.
+            AddressAuditEngine()._resolve_and_classify([row], [], None, ctx)  # Simulate a lost match record.
+        assert ctx.counters.by_state == {}  # Never publish incomplete totals.
 
     def test_zero_rows_yields_empty(self):
         """An empty input produces an empty result list (no exception)."""

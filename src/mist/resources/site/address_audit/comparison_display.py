@@ -14,7 +14,10 @@ import logging  # Action logging before/after every operation (project NON-NEGOT
 from prettytable import PrettyTable  # Terminal table formatting (project dependency).
 
 from src.foundation.support.utils.input_utils import InputUtils  # EOF-safe operator prompts.
-from src.mist.resources.site.address_audit.models import AuditResult  # Per-row audit record.
+from src.mist.resources.site.address_audit.models import (
+    AuditCounters,
+    AuditResult,
+)  # Separate totals from private rows.
 
 logger = logging.getLogger(__name__)  # Name the logger for this module so a reader can filter by source.
 
@@ -74,10 +77,10 @@ class ComparisonTableRenderer:
             csv_text or "-",  # CSV address or placeholder.
         )
 
-    def prompt_post_table(self, results: list[AuditResult]) -> str:
+    def prompt_post_table(self, counters: AuditCounters) -> str:
         """Print a one-line summary, then loop until the operator picks save/quit."""
         logger.info("Prompting operator for post-table action")  # Action-log start.
-        InputUtils.show_operator(self._summary_line(results))  # Show counts without the private columns.
+        InputUtils.show_operator(self._summary_line(counters))  # The portal can display these totals.
         InputUtils.show_operator("\n[1] Save comparison as CSV to data/ for review")  # Keep the save option visible.
         InputUtils.show_operator("[q] Quit without saving")  # Allow a read-only exit.
         while True:  # Re-prompt until a valid choice is entered.
@@ -93,13 +96,15 @@ class ComparisonTableRenderer:
                 return "quit"  # Engine exits without saving.
             InputUtils.show_operator("Invalid choice. Enter 1 to save or q to quit.")  # Explain the next prompt.
 
-    def _summary_line(self, results: list[AuditResult]) -> str:
-        """Build the 'N sites processed: ...' per-state summary string."""
-        counts: dict[str, int] = {}  # Accumulate counts per classification state.
-        for result in results:  # Tally every row.
-            counts[result.issue_type] = counts.get(result.issue_type, 0) + 1  # Increment that state.
-        breakdown = ", ".join(f"{count} {state}" for state, count in sorted(counts.items()))  # Readable list.
-        return f"\nAudit complete. {len(results)} sites processed: {breakdown}"  # Summary line.
+    @staticmethod
+    def _summary_line(counters: AuditCounters) -> str:
+        """Show the final row counts and resolver activity without exposing addresses."""
+        states = sorted(counters.by_state.items())  # Keep the order stable across input files.
+        breakdown = ", ".join(f"{count} {state}" for state, count in states)  # Show only observed states.
+        return (
+            f"\nAudit complete. Rows: {counters.total_rows}, skipped: {counters.parse_failures}, "
+            f"cache hits: {counters.cache_hits}, external lookups: {counters.external_calls}. {breakdown}"
+        )
 
     @staticmethod
     def _truncate(text: str) -> str:

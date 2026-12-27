@@ -77,17 +77,17 @@ The per-row result that drives BOTH the table and the saved CSV. Composes the ab
 | `address_row` | `AddressRow` | Original CSV input. |
 | `matched_site` | `MatchedSite` | Match outcome (+ SNMP). |
 | `resolver_result` | `ResolverResult \| None` | `None` for `UNMATCHED` rows (no resolution attempted). |
-| `issue_type` | `str` | Exactly one of the eight classification states. |
+| `issue_type` | `str` | One final classification for each valid row. |
 | `suggested_address` | `str` | Best correction to display (full value; truncated only in terminal). |
 | `source` | `str` | Display label for the Source column (`Internal` / `Nominatim` / `Mist UI` / `Cache` / `-`). |
 
 **One per CSV row** -- 100% row accountability (SC-002). No row silently dropped.
 
-**Produced by**: `AddressAuditEngine._classify_and_render()`.
+**Produced by**: `AddressAuditEngine._resolve_and_classify()`.
 
 ---
 
-## Entity: `AuditCounters` (lightweight, inline)
+## AuditCounters
 
 Run summary counters (fresh per run; NOT the existing `AddressComparisonCounters`,
 to avoid coupling the two workflows -- see spec AI-hint 10).
@@ -95,29 +95,19 @@ to avoid coupling the two workflows -- see spec AI-hint 10).
 | Field | Type | Notes |
 |-------|------|-------|
 | `total_rows` | `int` | CSV rows emitted by ingester. |
-| `parse_failures` | `int` | Rows skipped (empty/non-numeric serial). |
-| `by_state` | `dict[str, int]` | Count per classification state (all 8 keys). |
-| `cache_hits` | `int` | Resolver cache hits (DEBUG-visible). |
-| `external_calls` | `int` | Nominatim + UI calls actually made. |
+| `parse_failures` | `int` | Nonblank rows with too few columns or an invalid serial. |
+| `by_state` | `dict[str, int]` | Counts for observed states after duplicate detection. The sum equals `total_rows`. |
+| `cache_hits` | `int` | Queries that used a stored result, including repeats within the run. |
+| `external_calls` | `int` | One per Nominatim validation and one per browser search. Exclude HTTP retries and Mist inventory reads. |
 
 **Used by**: post-table one-line summary; not persisted.
 
 ---
 
-## Classification States (eight, mutually exclusive)
+## Classification States
 
-`issue_type` is exactly one of:
-
-| State | Trigger summary |
-|-------|-----------------|
-| `ADDRESS_MATCH` | Mist address == resolved/validated result (normalized). |
-| `MISSING_SUITE` | Resolved candidate (CSV/SNMP/UI) has suite/unit; Mist lacks it. |
-| `WRONG_STREET` | Mismatch beyond suite (street number/name differs); Nominatim-driven. |
-| `CSV_BETTER` | CSV/SNMP more specific than current Mist address. |
-| `MIST_BETTER` | Mist already the most specific source. |
-| `AMBIGUOUS` | Resolver returned multiple plausible results (mall). |
-| `NO_RESULT` | Internal inconclusive AND Nominatim (and UI if enabled) returned nothing. |
-| `UNMATCHED` | No site paired via serial or fuzzy (or empty address / unassigned device). |
+Use one of the [eleven classifications](quickstart.md#what-each-classification-means) for each valid row.
+An unmatched row contributes to the summary but does not require a resolver.
 
 ---
 

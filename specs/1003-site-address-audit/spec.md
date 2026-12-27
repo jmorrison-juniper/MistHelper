@@ -29,20 +29,20 @@ MistHelper already has an `InventoryCSVComparator` class (`src/mist/resources/in
 
 ### Goal
 
-Deliver a read-only CLI menu option (safe export range 1–59) that:
+Menu 195 provides a read-only audit that:
 
 1. Ingests a tab-delimited customer CSV from `data/` (serial → address)
 2. Resolves each row to a Mist site via device serial number lookup, with an address-fuzzy-match fallback
 3. Enriches each site record with the `snmp_location` variable and SNMP config location field
 4. Detects suite/unit discrepancies primarily from internal signals (customer CSV and SNMP location, which already carry suite/unit data), then validates the base street address against a free external geocoder (Nominatim), with an optional operator-driven Mist dashboard UI tier for Google-quality suite resolution on ambiguous cases
-5. Classifies each site into one of eight address-state categories
+5. Assigns one final classification to each valid input row
 6. Displays a prettytable comparison in the terminal
 7. Offers to save the comparison as a CSV to `data/`
 8. **Makes zero writes to Mist site records** in this release
 
 ### Non-Goals
 
-- Applying geocoded corrections to Mist site records (deferred; `AddressCorrector` stub is wired but inactive)
+- Automatic site changes during an audit or a report save
 - Batch geocoding via a paid external API (no new paid dependencies)
 - Web portal integration
 - Integration with the existing `InventoryCSVComparator` workflow (different CSV schema and scope)
@@ -63,7 +63,7 @@ As a NOC operator, I drop a customer-supplied tab-delimited CSV into `data/` and
 **Acceptance Scenarios**:
 
 1. **Given** a valid CSV at `data/audit_sample.tsv` with four rows matching known device serials, **When** the operator selects the menu option and chooses that file, **Then** the terminal displays a prettytable with columns: Site Name, Current Mist Address, CSV Address, SNMP Location, Suggested Address, Source, Issue Type — one row per CSV entry.
-2. **Given** a CSV row whose serial number matches a device assigned to a Mist site, **When** the engine processes that row, **Then** the row's Issue Type is one of the eight defined classification states (not blank, not "ERROR").
+2. **Given** a valid CSV row, **when** the engine processes the row, **then** the row has one nonblank issue type.
 3. **Given** a geocoding result from the Mist API that agrees with the Mist site address (normalized), **When** the classifier runs, **Then** the row is classified `ADDRESS_MATCH`.
 
 ---
@@ -150,12 +150,12 @@ src/mist/resources/site/address_audit/
   audit_engine.py            # AddressAuditEngine  — orchestrator; menu entry point
   comparison_display.py      # ComparisonTableRenderer — prettytable build and print
   audit_reporter.py          # AddressAuditReporter — CSV save to data/
-  address_corrector.py       # AddressCorrector    — stub; all methods raise NotImplementedError
+  address_corrector.py       # AddressCorrector handles a separate private review after a save.
 ```
 
 Two lines added to `MistHelper.py` only:
 1. Import of `AddressAuditEngine` (with existing import block for `src.mist.resources.site.*`)
-2. Menu entry in the safe export dict (range 1–59, number TBD by developer at implementation time)
+2. Register menu 195 as `interactive_safe`.
 
 No changes to any other existing file except where required by the import.
 
@@ -171,7 +171,7 @@ No changes to any other existing file except where required by the import.
 | `AddressAuditEngine` | Orchestrate full audit pipeline; entry point for menu registration | `run(apisession, org_id)` |
 | `ComparisonTableRenderer` | Build and print prettytable from list of `AuditResult` dataclasses | `render(results)` |
 | `AddressAuditReporter` | Write comparison CSV to `data/` with timestamp filename | `save(results, output_dir)` |
-| `AddressCorrector` | Stub for future write-back feature; raises `NotImplementedError` on all methods | `apply_correction(site_id, address)` |
+| `AddressCorrector` | Review each correction after separate approval. | `review_and_apply(results)` |
 
 ---
 
@@ -209,18 +209,8 @@ No changes to any other existing file except where required by the import.
 
 ## Address Classification States
 
-After geocoding, each audited site is assigned exactly one of eight mutually exclusive states:
-
-| State | Meaning | Action needed |
-|---|---|---|
-| `ADDRESS_MATCH` | Mist address and geocoded result agree (normalized) | None |
-| `MISSING_SUITE` | Resolved candidate (CSV/SNMP/UI) includes suite/unit; Mist address does not | Operator review |
-| `WRONG_STREET` | Mismatch beyond suite level (different street number or name) | Operator review |
-| `CSV_BETTER` | CSV or SNMP address is more specific than the current Mist address | Operator review |
-| `MIST_BETTER` | Mist address is already the most specific source | None |
-| `AMBIGUOUS` | Resolution returned multiple plausible results (e.g. mall scenario) | Manual lookup |
-| `NO_RESULT` | Internal comparison inconclusive and Nominatim (and UI tier, if enabled) returned no usable result | Manual lookup |
-| `UNMATCHED` | No CSV row could be paired to a Mist site via serial or fuzzy match | Manual follow-up |
+Each valid row has one of the [eleven final classifications](quickstart.md#what-each-classification-means).
+Count the states after the duplicate check, not before it.
 
 ---
 
@@ -228,17 +218,8 @@ After geocoding, each audited site is assigned exactly one of eight mutually exc
 
 ### Menu Registration
 
-Two registrations in `MistHelper.py`:
-
-```python
-# Safe export entry (number TBD, must be in range 1-59 and not already occupied):
-"<N>": (AddressAuditEngine.run, "Audit site addresses from CSV -- compare Mist vs. customer data vs. web"),
-
-# Destructive/write-back entry -- DEFERRED, do NOT wire; stub only:
-# "<M>": (AddressAuditEngine.apply_corrections, "Apply geocoded address corrections to Mist sites"),
-```
-
-> **Rule**: The write-back menu entry must NOT appear in this release. The `AddressCorrector` class exists as a stub with `NotImplementedError` methods; it is not registered.
+`MistHelper.py` registers `AddressAuditEngine.run` through the menu 195 handler.
+It does not register a separate correction command. See the [approval rules](contracts/cli-contract.md).
 
 ### Address Resolution Tiers
 
@@ -287,21 +268,22 @@ Implemented in `ComparisonTableRenderer`; input via `safe_input()`. Invalid inpu
 
 ### Functional Requirements
 
-- **FR-001**: The feature MUST be reachable as a numbered menu option in the safe export range (1–59) in `MistHelper.py` via `AddressAuditEngine.run`.
+- **FR-001**: Menu 195 MUST call `AddressAuditEngine.run` from the CLI and portal.
 - **FR-002**: `CSVAddressIngester` MUST accept tab-delimited files with zero header rows; MUST sanitize address fields (strip whitespace, collapse newlines); MUST skip and log rows where `Col 0` (serial) is empty after sanitization.
 - **FR-003**: When multiple CSV files exist in `data/`, the operator MUST be prompted to select one by index using `safe_input()`; when exactly one CSV exists, it MUST be auto-selected.
-- **FR-004**: `SiteMatchingEngine` MUST first attempt a serial number lookup via the Mist device inventory API; on miss, MUST attempt a rapidfuzz address fuzzy-match at threshold ≥ 85 % against all org sites; on miss of both strategies, the row MUST be classified `UNMATCHED`.
+- **FR-004**: Match a nonblank street by serial first. Only an unknown serial can use fuzzy matching. The default threshold is 85 percent.
+  An empty street, an unassigned device, or a failed match produces `UNMATCHED`.
 - **FR-005**: `SNMPLocationEnricher` MUST read both `vars["snmp_location"]` and `snmp_config.location` from the site record; MUST return the more authoritative non-empty value; MUST not raise an exception if either field is absent.
 - **FR-006**: `AddressResolver` MUST resolve addresses in tiers: Tier 1 compares internal candidates (CSV, SNMP, Mist) for suite/unit discrepancies with no network call; Tier 2 validates the base street address via Nominatim (reusing `NominatimValidator`) with a <= 1 request/second rate limit; MUST NOT depend on any Mist geocoding REST endpoint (none exists).
 - **FR-006a**: Without a configured mode, `--menu 195` requires `--ui-geocode` to allow Tier 3.
   An explicit disabled mode always prohibits browser access. Interactive selection retains the automatic default.
   Use Tier 3 only for missing or conflicting suite evidence. Keep results from different resolution modes separate.
-- **FR-007**: Geocoding results MUST be cached in an SQLite table `geocoding_cache` within `mist_data.db`; a cache-hit MUST skip all live API calls for that query string.
-- **FR-008**: `AddressAuditEngine` MUST classify each audited row into exactly one of the eight defined states (see Address Classification States section).
+- **FR-007**: Use `geocoding_cache` in `mist_data.db`. A hit skips external resolution, not the Mist inventory and settings reads.
+- **FR-008**: `AddressAuditEngine` MUST count each valid row once after the duplicate check. Report skipped rows and resolution counts separately.
 - **FR-009**: `ComparisonTableRenderer` MUST render a prettytable with columns: Site Name, Current Mist Address, CSV Address, SNMP Location, Suggested Address, Source, Issue Type.
 - **FR-010**: After rendering, the operator MUST be offered `[1] Save CSV` and `[q] Quit`; selecting `[1]` MUST write a timestamped CSV to `data/` via `AddressAuditReporter`; no other choices exist in this release.
-- **FR-011**: `AddressCorrector` MUST exist as a stub class whose methods raise `NotImplementedError`; it MUST NOT be registered in the menu.
-- **FR-012**: The feature MUST make zero writes to any Mist site record.
+- **FR-011**: Corrections require a saved report, separate batch approval, and a visible private review with approval for each site.
+- **FR-012**: The audit, report, and portal MUST NOT change Mist sites.
 - **FR-013**: All geocoding operations MUST be guarded by a `try/except` block; any single-row geocoding failure MUST be logged and the row classified `NO_RESULT`; the audit MUST continue for remaining rows.
 - **FR-014**: Nominatim requests MUST be rate-limited to ≤ 1 request/second.
 - **FR-015**: Before pagination, `AddressAuditEngine` MUST reject any inventory or site response without an integer 2xx HTTP status; rejected responses MUST yield no records.
@@ -387,7 +369,7 @@ $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD="1"; & ".venv\Scripts\python.exe" -m pytest 
    - `MistUIGeocoder` is NOT invoked unless `ui_geocode=True` is passed (mocked Playwright; assert not called by default)
 
 5. **`test_audit_engine.py`** (integration-style with mocked dependencies)
-   - All 8 classification states reachable via distinct input combinations
+   - Exercise the final classification states, including duplicate and conflicting hints.
    - Zero-row CSV → empty `AuditResult` list; no exception
    - All-unmatched CSV → table rendered with all `UNMATCHED` rows
 
@@ -399,7 +381,7 @@ $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD="1"; & ".venv\Scripts\python.exe" -m pytest 
 7. **`test_audit_reporter.py`**
    - `save()` writes CSV to a temp dir with expected header row
    - Filename contains a timestamp in `YYYYMMDD_HHMMSS` format
-   - All 8 classification states appear in written CSV when present in results
+   - Preserve all eleven classifications in the report.
 
 ### Quality Gates
 
@@ -415,10 +397,10 @@ black --check src/mist/resources/site/address_audit/       # Must pass clean
 
 - **No database schema changes to existing tables**: The new `geocoding_cache` table is additive; `mist_data.db` is created if absent; `CREATE TABLE IF NOT EXISTS` used.
 - **No changes to existing `InventoryCSVComparator`**: The new feature does not touch `src/mist/resources/inventory/csv_comparator.py` or `AddressComparisonCounters`.
-- **No menu number conflicts**: The developer assigns an unoccupied number in range 1–59 at implementation time; the menu framework enforces uniqueness via a dict key collision that would cause an immediate startup error if a conflict existed.
+- **Menu registration**: Retain menu 195 and its existing `interactive_safe` category.
 - **`MistHelper.py` changes are additive only**: One import line; one menu entry; no modifications to existing code paths.
 - **Backward compatibility**: Operators who never use the new menu option are unaffected.
-- **Python 3.13+ required**: Follows the project minimum; no 3.12-or-below workarounds needed.
+- **Python**: Use the project minimum in `pyproject.toml`.
 
 ---
 
@@ -428,9 +410,9 @@ black --check src/mist/resources/site/address_audit/       # Must pass clean
 - [ ] Script looks up each serial number in Mist device inventory; rows with matching serials show `match_strategy = serial` in logs.
 - [ ] Script pulls `snmp_location` and `snmp_config.location` for each matched site; non-empty values appear in the SNMP Location column.
 - [ ] Compare CSV, SNMP, and Mist addresses internally. Validate streets with Nominatim. Use browser autocomplete only when FR-006a permits it.
-- [ ] Script displays comparison table in terminal using prettytable; all seven columns present; every CSV row has an entry with exactly one of the eight Issue Type classifications.
+- [ ] The terminal shows all seven columns and one issue type per valid row.
 - [ ] Operator can save results as CSV to `data/` with a timestamped filename; file contains a header row matching the table columns.
-- [ ] No writes to any Mist site record occur in any code path of this release.
+- [ ] No audit, report save, or refused correction changes a Mist site.
 - [ ] Resolver results are cached in `mist_data.db`; a second run on the same CSV retrieves from cache (zero new Nominatim/UI calls for unchanged addresses, visible in DEBUG logs).
 - [ ] Graceful fallback when SNMP var is missing (row processes normally), resolution fails (row classified `NO_RESULT`), or CSV row is malformed (row skipped with logged parse failure).
 - [ ] `python -m py_compile MistHelper.py`, `ruff check`, and `black --check` all pass after the feature is added.
@@ -472,14 +454,7 @@ black --check src/mist/resources/site/address_audit/       # Must pass clean
 
 7. **prettytable column widths**: Use `table.max_width = 40` per column for SNMP Location and Suggested Address. Full values should still be in the underlying `AuditResult` passed to `AddressAuditReporter`.
 
-8. **`AddressCorrector` stub pattern** — follow the same pattern as other deferred features in the codebase:
-   ```python
-   class AddressCorrector:
-       """Future: apply geocoded address corrections to Mist site records. Not wired in v1."""
-       def apply_correction(self, site_id: str, address: dict) -> None:
-           """Stub — raises NotImplementedError until feature flag is enabled."""
-           raise NotImplementedError("Address write-back is not enabled in this release.")
-   ```
+8. **Correction boundary**: Keep the approval flow separate from the audit and the CSV save. See FR-011.
 
 9. **5-Item Rule split points** to watch for:
    - `AddressAuditEngine.run()` will naturally want > 25 lines — split into `_load_csv()`, `_match_sites()`, `_enrich_and_resolve()`, `_classify_and_render()` private methods, each called from `run()`.
@@ -538,7 +513,7 @@ Enter business name for geocoding queries (e.g. "Starbucks"), or press Enter to 
 ### Post-Table Prompt
 
 ```
-Audit complete. 4 sites processed: 0 ADDRESS_MATCH, 2 MISSING_SUITE, 1 CSV_BETTER, 1 ADDRESS_MATCH, 0 UNMATCHED.
+Audit complete. Rows: 4, skipped: 1, cache hits: 2, external lookups: 1. 1 ADDRESS_MATCH, 2 MISSING_SUITE, 1 UNMATCHED
 
 [1] Save comparison as CSV to data/ for review
 [q] Quit without saving
@@ -557,9 +532,9 @@ Choice: _
 ### Measurable Outcomes
 
 - **SC-001**: Operators complete an address audit of up to 500 sites in under 15 minutes on a warm geocoding cache (from running the audit once to producing a saved CSV).
-- **SC-002**: 100 % of CSV rows appear in the output table — no rows silently dropped; every row has exactly one non-blank Issue Type.
+- **SC-002**: Each valid row appears once with a nonblank issue type. The summary reports invalid rows separately.
 - **SC-003**: On a second identical run, external resolution calls (Nominatim/UI) are zero (all cache hits); rerun completes in under 30 seconds for a 200-row CSV.
-- **SC-004**: Zero Mist site records are modified during any run of this feature.
+- **SC-004**: The audit and report save change zero Mist site records. A refused correction changes zero records.
 - **SC-005**: All quality gates (`py_compile`, `ruff`, `black`) pass after the feature is merged.
 - **SC-006**: Graceful degradation confirmed: if `rapidfuzz` is absent, the tool completes the audit (with unmatched fuzzy rows) rather than crashing.
 
@@ -581,4 +556,4 @@ Choice: _
 
 - **OQ-001 (Tier 3 dashboard auth)**: How does the optional `--ui-geocode` tier obtain an authenticated Mist dashboard session? Options: (a) operator logs in interactively in a Playwright-launched browser at run start; (b) dashboard credentials stored in `.env` and used to script login; (c) reuse of an existing browser profile/cookie. Recommendation: start with (a) interactive login (no new secrets, lowest risk), make (b) a later opt-in. To be decided in `speckit.plan`.
 - **OQ-002 (UI selector stability)**: The Mist dashboard site-edit address field selectors are not contract-stable and may change. Plan should capture current selectors plus a documented re-capture procedure, and the tier must fail soft (log + skip to `NO_RESULT`/`AMBIGUOUS`) rather than crash the audit.
-- **OQ-003 (future write-back)**: When the deferred `AddressCorrector` is enabled, confirm the real Mist site-update endpoint and required payload shape (from the OpenAPI spec) and the destructive-confirmation UX (`safe_input` "UPGRADE"-style gate). Out of scope for v1.
+- **OQ-003**: The separate approval workflow in #561 uses `getSiteInfo` and `updateSiteInfo`. See FR-011.

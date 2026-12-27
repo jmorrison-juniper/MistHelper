@@ -64,7 +64,7 @@ description: "Task list for Site Address Audit from CSV"
 
 ## Phase 3: User Story 1 — Full Address Audit: CSV to Comparison Table (Priority: P1) 🎯 MVP
 
-**Goal**: Operator drops a tab-delimited CSV into `data/`, runs the menu option, and sees a 7-column prettytable classifying every row into one of the 8 states — end-to-end, read-only, no network beyond Tier 1/Tier 2.
+**Goal**: Show seven columns and one final classification for each valid row. Keep the audit read-only.
 
 **Independent Test**: Place the 4-row sample CSV in `data/`; run the menu option; confirm the table renders with all four rows classified and no unhandled exceptions.
 
@@ -83,7 +83,7 @@ description: "Task list for Site Address Audit from CSV"
 - [ ] T013 [US1] Implement `SiteMatchingEngine.match_serial` in `src/mist/resources/site/address_audit/site_matcher.py`: serial -> Mist device inventory (via `mistapi`) -> `device.site_id` -> site; hit -> `MatchedSite(match_strategy="serial", confidence=1.0)`; device found but `site_id` null -> `unmatched` (reason "device unassigned"); 429/rate-limit back-off, retry up to 3, WARNING per retry. (Fuzzy fallback deferred to US3 T024.)
 - [X] T014 [US1] Compare hints internally, limit Nominatim to one request per second, and restrict selective browser calls. T008 and T029 exercise the resolution paths. Evidence: `src/mist/resources/site/address_audit/address_resolver.py`
 - [X] T015 [US1] Show the seven-column table on the operator terminal. Keep private values out of logs and portal output. Show the summary and both choices. Evidence: `src/mist/resources/site/address_audit/comparison_display.py`
-- [ ] T016 [US1] Implement `AddressAuditEngine` orchestrator in `src/mist/resources/site/address_audit/audit_engine.py`: `run(apisession, org_id)` menu entry point; split into `_load_csv` / `_match_sites` / `_enrich_and_resolve` / `_classify_and_render` (each <=25 lines, 5-Item Rule); `tqdm` progress around resolve loop (suppressed when stdout non-interactive); zero Mist writes. `apply_corrections(*args, **kwargs)` present but raises `NotImplementedError`, NOT menu-registered.
+- [X] T016 [US1] Run input selection, matching, SNMP, resolution, classification, display, and report save without Mist writes. The separate review in #561 replaces the proposed stub. Evidence: `tests/integration/site/address_audit/test_geocoding_cli.py`
 - [X] T017 [US1] Assign one classification per parsed row. Changes #560 and #567 extend the original eight states with three review states. Evidence: `tests/unit/site/address_audit/test_audit_engine.py`
 - [X] T018 [US1] Export `AddressAuditEngine` for menu registration. Evidence: `src/mist/resources/site/address_audit/__init__.py`
 - [X] T019 [US1] Register the audit. Change #552 used menu 195 because the proposed range had no free key. T029 exercises this entry. Evidence: `MistHelper.py`
@@ -142,7 +142,7 @@ description: "Task list for Site Address Audit from CSV"
 
 ### Implementation for User Story 4
 
-- [ ] T027 [US4] Implement cache I/O in `src/mist/resources/site/address_audit/address_resolver.py` per geocoding-cache-contract.md: `_ensure_cache_table(conn)` (`CREATE TABLE IF NOT EXISTS geocoding_cache(query_key PRIMARY KEY, canonical_addr, source, confidence, raw_json, cached_at)`); `_from_cache(key)` SELECT (hit -> `source="cache"`, return, zero external calls); `_to_cache(key, result)` `INSERT OR REPLACE` after successful resolve. DB path resolves to `data/mist_data.db` via `os.path.join`. Insert read-before / upsert-after into `resolve()` (replacing the T014 no-op pass-through). Update `AuditCounters.cache_hits` / `external_calls`.
+- [X] T027 [US4] Preserve SQLite results across runs. Report cache hits, external lookups, skipped rows, and final states for each audit (#5702). Evidence: `src/mist/resources/site/address_audit/audit_engine.py`
 
 **Checkpoint**: All four user stories independently functional; cache verified; gates green.
 
@@ -150,14 +150,14 @@ description: "Task list for Site Address Audit from CSV"
 
 ## Phase 7: Polish & Cross-Cutting Concerns
 
-**Purpose**: Optional Tier 3 flag plumbing, inert write-back stub, env/docs, coverage, gates.
+**Purpose**: Confirm the browser policy, separate correction review, operator instructions, and quality gates.
 
 - [X] T028 [P] Superseded: #561 replaced the deferred correction stub with a separate review. The refusal test verifies that the audit cannot approve a correction. Evidence: `tests/unit/site/address_audit/test_address_corrector.py`
 - [X] T029 Route `--menu 195 --ui-geocode` through `AddressAuditEngine.run` and `ResolveCandidates`. Preserve the business name prompt and limits. Verify disabled modes, interactive use, and cache separation. Evidence: `tests/integration/site/address_audit/test_geocoding_cli.py`
 - [X] T030 [P] Document `BUSINESS_NAME`, `UI_GEOCODE_TIMEOUT_SECONDS`, `UI_GEOCODE_MAX_LOOKUPS`, and `FUZZY_MATCH_THRESHOLD`. Change #555 selected automatic mode for configured deployments. Evidence: `deploy/.env.example`
 - [X] T031 Verify browser connection modes, unavailable browser support, and the lookup cap with simulated responses. Evidence: `tests/unit/site/address_audit/test_ui_geocoder.py`
 - [X] T032 Compile `MistHelper.py` and check Ruff and Black. The #5696 unit run passed 251 tests with 88.22% package coverage against the original 70% target. Evidence: `tests/unit/site/address_audit`
-- [ ] T033 [P] Execute `specs/1003-site-address-audit/quickstart.md` operator + dev verification walkthrough; confirm acceptance criteria and Success Criteria (SC-001..SC-004) hold.
+- [X] T033 [P] Run the synthetic operator walkthrough for SC-001 through SC-004 (#5702). Warm audits with CSV saves took 1.2885 seconds for 200 rows and 2.1249 seconds for 500 sites. Each valid row had one issue type. Both runs made zero external resolution calls and zero Mist writes. Evidence: `tests/integration/site/address_audit/test_geocoding_cli.py`
 
 ---
 
@@ -219,7 +219,7 @@ Task: "snmp_enricher.py"  # T012
 
 ### Incremental Delivery
 
-US1 (MVP) -> US2 (save CSV) -> US3 (fuzzy/unmatched) -> US4 (cache) -> Polish (Tier 3 flag, stub, env, gates). Each story is independently testable and adds value without breaking the prior ones.
+US1 (audit) -> US2 (save CSV) -> US3 (matching) -> US4 (cache) -> Polish (browser policy, correction review, environment, gates).
 
 ---
 

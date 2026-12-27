@@ -102,21 +102,15 @@ def _capture_autocomplete(self, page) -> list[str]: ...
 
 ```python
 def run(self, apisession, org_id: str, *, ui_geocode: bool | None = None) -> None: ...  # None selects interactive mode.
-def _load_csv(self) -> tuple[list[AddressRow], int]: ...
-def _match_sites(self, rows) -> list[MatchedSite]: ...
-def _enrich_and_resolve(self, matched) -> list[ResolverResult | None]: ...
-def _classify_and_render(self, ...) -> list[AuditResult]: ...
-def _classify(self, mist_addr, csv_addr, snmp_loc, resolver_result) -> str: ...
-def _addresses_agree(self, a, b) -> bool: ...
-def _has_suite_discrepancy(self, base, candidate) -> bool: ...
-def apply_corrections(self, *args, **kwargs) -> None: ...   # DEFERRED -> NotImplementedError, NOT registered
+def _audit_rows(self, apisession, org_id, rows, ctx) -> list[AuditResult]: ...
+def _resolve_and_classify(self, rows, matched, resolver, ctx) -> list[AuditResult]: ...
+def _finish(self, results, apisession, counters: AuditCounters) -> None: ...
 ```
 
-- `run`: the only method registered in the menu (`AddressAuditEngine.run`). Splits
-  work across the private helpers to keep each <=25 lines. `tqdm` progress around
-  the resolve loop (suppressed when stdout non-interactive). Zero Mist writes.
-- `_classify`: returns exactly one of the 8 states; delegates to helpers to stay <=25 lines.
-- `apply_corrections`: present but raises `NotImplementedError`; NOT wired to any menu key.
+- `run` selects the input and creates one audit context. The audit and report do not change Mist.
+- `_audit_rows` loads inventory, matches rows, and reads site settings. Only an interactive terminal shows progress.
+- `_resolve_and_classify` counts final states after duplicate detection. An unmatched batch needs no external lookups.
+- `_finish` sends only `AuditCounters` to the public prompt. A save does not approve a correction.
 
 ---
 
@@ -124,12 +118,11 @@ def apply_corrections(self, *args, **kwargs) -> None: ...   # DEFERRED -> NotImp
 
 ```python
 def render(self, results: list[AuditResult]) -> str: ...
-def prompt_post_table(self, results: list[AuditResult]) -> str: ...
+def prompt_post_table(self, counters: AuditCounters) -> str: ...
 ```
 
-- `render`: build prettytable, 7 columns (Site Name, Current Mist Address, CSV
-  Address, SNMP Location, Suggested Address, Source, Issue Type); `max_width=40` on
-  SNMP Location + Suggested Address; return the string (also printed).
+- `render` returns the seven-column table. Only a private terminal receives the printed table.
+  The terminal limits SNMP Location and Suggested Address to 40 characters each.
 - `prompt_post_table`: print one-line summary, then loop `safe_input()` offering
   `[1] Save CSV` / `[q] Quit`; invalid input re-prompts with a one-line error;
   returns the chosen action.
@@ -149,15 +142,15 @@ def save(self, results: list[AuditResult], output_dir: str) -> str: ...
 
 ---
 
-## `AddressCorrector` (`address_corrector.py`) -- STUB
+## `AddressCorrector` (`address_corrector.py`)
 
 ```python
-class AddressCorrector:
-    def apply_correction(self, site_id: str, address: dict) -> None:
-        raise NotImplementedError("Address write-back is not enabled in this release.")
+def correctable(self, results: list[AuditResult]) -> list[AuditResult]: ...
+def review_and_apply(self, results: list[AuditResult]) -> list[CorrectionOutcome]: ...
 ```
 
-- Inert. Not imported into the menu. Documents the deferred write-back surface (OQ-003).
+- Only a separate batch approval permits the private site review. The portal does not allow corrections.
+- Each site requires a visible before and after comparison and a separate approval. Refusal skips that site.
 
 ---
 

@@ -52,7 +52,7 @@ Site Name | Current Mist Address | CSV Address | SNMP Location | Suggested Addre
 
 ### 5. Post-table prompt
 ```
-Audit complete. 4 sites processed: 0 ADDRESS_MATCH, 2 MISSING_SUITE, 1 CSV_BETTER, ...
+Audit complete. Rows: 4, skipped: 1, cache hits: 2, external lookups: 1. 1 ADDRESS_MATCH, 2 MISSING_SUITE, 1 UNMATCHED
 
 [1] Save comparison as CSV to data/ for review
 [q] Quit without saving
@@ -61,6 +61,7 @@ Choice: _
 - `[1]` -> `Saved to data/address_audit_YYYYMMDD_HHMMSS.csv`.
 - `[q]` -> `No file saved. Exiting address audit.`
 - An invalid response repeats the prompt. After a save, a separate review controls any corrections.
+- Each run starts with zero counts. See the [counter definitions](../data-model.md#auditcounters).
 
 ---
 
@@ -68,12 +69,12 @@ Choice: _
 
 | Invariant | Spec ref |
 |-----------|----------|
-| 100% of CSV rows appear in output; none silently dropped | SC-002, FR-008 |
+| Report each valid row once. Count invalid rows separately. | SC-002, FR-008 |
 | One issue type for each valid row | FR-008 |
 | The audit and the report do not change Mist sites. Corrections require separate approval. | FR-012, SC-004 |
 | No dependency on a Mist geocoding endpoint (none exists) | FR-006 |
 | Nominatim <= 1 req/sec; identifies User-Agent | FR-014 |
 | A direct CLI audit requires the flag or an active mode for selective, bounded browser lookups. | FR-006a |
-| Cache hit -> zero external calls (DEBUG-visible) | FR-007, SC-003 |
+| A cache hit needs no external resolution calls. | FR-007, SC-003 |
 | All prompts via `safe_input()`; no bare `input()` | CR-003 |
 | Output CSV in `data/`, timestamped, full values, header row | FR-010 |

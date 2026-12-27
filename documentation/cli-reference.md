@@ -62,7 +62,10 @@ The flag does not authorize a site correction.
 
 The terminal shows the comparison table before the save prompt.
 Enter `1` to save all columns in `data/`, or enter `q` to quit without a file.
-The portal shows counts. To review full addresses in the portal, select the CSV report before the run.
+The terminal and portal show valid rows, skipped rows, cache hits, external lookups, and final classifications.
+Each Nominatim validation counts once, even if it makes several HTTP requests.
+Each browser search counts separately. A cache hit skips these lookups, not the Mist inventory and settings reads.
+To review full addresses in the portal, select the CSV report before the run.
 The audit does not send the table or correction values to diagnostic logs or redirected output.
 
 **Warning:** An approved correction changes the address of a Mist site.

@@ -13,7 +13,7 @@ from src.mist.resources.site.address_audit import address_corrector  # Replace t
 from src.mist.resources.site.address_audit import comparison_display as display_mod
 from src.mist.resources.site.address_audit.audit_engine import AddressAuditEngine  # Use the real output boundary.
 from src.mist.resources.site.address_audit.comparison_display import ComparisonTableRenderer
-from src.mist.resources.site.address_audit.models import AddressRow, AuditResult, MatchedSite
+from src.mist.resources.site.address_audit.models import AddressRow, AuditCounters, AuditResult, MatchedSite
 from web_portal.services.input_hook import InputInterceptor, web_input_context
 
 _ROW = AddressRow(
@@ -91,7 +91,7 @@ class TestOperatorReview:
         results = [_result()]  # Include the private columns and a possible correction.
         with engine._console_logs_to_file_only():  # Reproduce the real suppression boundary.
             table = ComparisonTableRenderer().render(results)  # Build the full operator review.
-            engine._finish(results, None)  # Decline after the invalid entry.
+            engine._finish(results, None, AuditCounters(total_rows=1, by_state={"MISSING_SUITE": 1}))  # Quit.
         text = capsys.readouterr().out  # Check visibility rather than just the return value.
         assert table in text and "100 Main St" in text  # The terminal must include the actual comparison.
         assert "Audit complete" in text and "[1]" in text and "[q]" in text  # Explain the available actions.
@@ -112,8 +112,10 @@ class TestOperatorReview:
         with caplog.at_level(logging.DEBUG), web_input_context([], answers):  # Simulate a shared worker with a TTY.
             table = ComparisonTableRenderer().render([_result()])  # Keep the table available to its direct caller.
             if answers is not None:  # Check what the portal receives instead of the table.
-                assert ComparisonTableRenderer().prompt_post_table([_result()]) == "quit"  # Use the named answer.
+                counts = AuditCounters(total_rows=1, by_state={"MISSING_SUITE": 1}, cache_hits=1)  # No private data.
+                assert ComparisonTableRenderer().prompt_post_table(counts) == "quit"  # Use the named answer.
                 assert "1 MISSING_SUITE" in caplog.text  # The operator still sees the classification count.
+                assert "cache hits: 1, external lookups: 0" in caplog.text  # The portal gets the same totals.
         assert "100 Main St" in table  # A missing row must not make the privacy test pass.
         assert "100 Main St" not in caplog.text + capsys.readouterr().out  # No diagnostic or terminal copy.
         ComparisonTableRenderer().render([_result()])  # Restore the operator terminal after portal execution.
@@ -141,7 +143,7 @@ class TestOperatorReview:
         with engine._console_logs_to_file_only():  # Keep diagnostic noise out of the operator output.
             assert engine._prompt_csv_choice(files) == "second.csv"  # Choose the primary file.
             assert engine._prompt_business_csv_choice(files, files[1]) is None  # Skip the optional authority.
-            engine._finish([_result()], None)  # Save, then decline the write.
+            engine._finish([_result()], None, AuditCounters(total_rows=1, by_state={"MISSING_SUITE": 1}))  # Save.
         text = capsys.readouterr().out  # Verify the operator saw each decision.
         assert "[1] first.tsv" in text and "[2] second.csv (primary file)" in text  # Identify both options.
         assert text.count("Invalid selection") == 2  # Both prompts explain an invalid response.
@@ -211,22 +213,22 @@ class TestPrompt:
 
         monkeypatch.setattr(builtins, "input", counted_input)
         with web_input_context([]):
-            action = ComparisonTableRenderer().prompt_post_table([_result()])
+            action = ComparisonTableRenderer().prompt_post_table(AuditCounters())  # Do not infer a choice.
         assert action == "quit"
         assert prompt_count == 1
 
     def test_save_choice(self, monkeypatch):
         """Entering 1 returns 'save'."""
         monkeypatch.setattr(display_mod.InputUtils, "safe_input", staticmethod(lambda *a, **k: "1"))
-        assert ComparisonTableRenderer().prompt_post_table([_result()]) == "save"
+        assert ComparisonTableRenderer().prompt_post_table(AuditCounters()) == "save"  # Explicit save.
 
     def test_quit_choice(self, monkeypatch):
         """Entering q returns 'quit'."""
         monkeypatch.setattr(display_mod.InputUtils, "safe_input", staticmethod(lambda *a, **k: "q"))
-        assert ComparisonTableRenderer().prompt_post_table([_result()]) == "quit"
+        assert ComparisonTableRenderer().prompt_post_table(AuditCounters()) == "quit"  # Explicit refusal.
 
     def test_invalid_then_valid(self, monkeypatch):
         """An invalid entry re-prompts until a valid choice is given."""
         answers = iter(["x", "1"])
         monkeypatch.setattr(display_mod.InputUtils, "safe_input", staticmethod(lambda *a, **k: next(answers)))
-        assert ComparisonTableRenderer().prompt_post_table([_result()]) == "save"
+        assert ComparisonTableRenderer().prompt_post_table(AuditCounters()) == "save"  # Retry the invalid choice.

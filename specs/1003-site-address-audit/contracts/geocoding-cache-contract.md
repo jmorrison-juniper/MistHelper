@@ -29,8 +29,9 @@ CREATE TABLE IF NOT EXISTS geocoding_cache (
 - **Key**: Convert the query to lowercase and replace repeated whitespace with one space.
   Prefix it with `ui:` only when the connected browser can check this row. Otherwise, use `base:`.
   Old entries have no prefix. The first lookup for each mode creates a new entry without deleting old data.
-- **Cache hit** -> return `ResolverResult(source="cache")`; make ZERO external
-  calls (FR-007, SC-003); log `debug "cache hit for %s"`.
+- **Cache hit**: Return `ResolverResult(source="cache")` and increment `cache_hits`.
+  Skip Nominatim and browser lookups for the query. Refresh Mist inventory and site settings on each run.
+  Use a digest instead of the address in the diagnostic log.
 - **Upsert** (`INSERT OR REPLACE`) -> no duplicate-key errors on rerun.
 - **Negative caching**: a `NULL canonical_addr` row MAY be stored to skip re-querying
   dead addresses; treated as a hit that yields `NO_RESULT`.

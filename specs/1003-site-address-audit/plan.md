@@ -11,18 +11,13 @@ Use the same decision for browser connection and row resolution. Never change th
 Keep browser and non-browser [cache keys](contracts/geocoding-cache-contract.md) separate without a schema change.
 Exercise real dispatch and a temporary database with synthetic addresses. Replace Mist, browser, and Nominatim calls in the tests.
 
-## Original summary
+## Audit and operator review
 
-Deliver a **read-only** CLI menu option (safe export range 1-59) that reconciles a
-customer-provided tab-delimited CSV (serial -> address) against Mist Cloud site
-records. The pipeline: ingest & sanitize CSV -> match each row to a Mist site by
-device **serial number** (golden key) with a rapidfuzz >=85% address fallback ->
-enrich with SNMP location -> resolve/validate the address through three **free**
-tiers (Tier 1 internal CSV/SNMP/Mist comparison, Tier 2 Nominatim street
-validation, optional Tier 3 Playwright "hijack" of the live Mist dashboard
-autocomplete) -> classify into one of eight states -> render a prettytable
-(old vs. suggested) -> offer to save a timestamped CSV. **Zero writes** to Mist
-in this release; write-back lives in an inert `AddressCorrector` stub.
+Menu 195 matches CSV rows to Mist inventory by serial. Only an unknown serial can use fuzzy matching.
+Read SNMP settings for matched sites. Compare internal hints before street validation and optional browser resolution.
+Count final classifications after the duplicate check. Keep [counters](data-model.md#auditcounters) local to the run.
+Display private columns only on the operator terminal. Send the totals to the portal.
+Neither the audit nor the CSV save changes Mist. The separate correction review in #561 requires batch and site approval.
 
 Technical approach is constrained by a verified fact: **Mist exposes no geocoding
 REST endpoint** (`/api/v1/utils/geocoding` is absent from the `mistapi` SDK and
@@ -31,8 +26,8 @@ external validators, never a paid or non-existent API.
 
 ## Technical Context
 
-**Language/Version**: Python 3.13+ (constitution-mandated minimum)
-**Primary Dependencies**: `mistapi` 0.59+ (sole Mist API interface), `requests`,
+**Language/Version**: Use the Python version and SDK constraints in `pyproject.toml`.
+**Primary Dependencies**: `mistapi` (sole Mist API interface), `requests`,
 `prettytable`, `python-dotenv`, `tqdm` (all already in `requirements.txt`);
 `playwright` (already a repo dev/e2e dependency) for the optional Tier 3.
 **Optional Dependencies (graceful fallback via `GlobalImportManager`)**:
@@ -73,7 +68,7 @@ subpackage (`src/mist/resources/site/address_audit/`, 10 classes) + 2 additive l
 | VI | Inline Comments (NON-NEGOTIABLE) | PASS | Every executable line carries a why-comment; enforced as an acceptance gate (CR-001). |
 | VII | Action Logging (NON-NEGOTIABLE) | PASS | info before + debug after every API/file/DB/transform/prompt; enforced (CR-002). |
 
-**Technology constraints check**: Python 3.13+ OK; `mistapi`-only for Mist reads
+**Technology constraints check**: Use the project Python version and `mistapi` for Mist reads
 OK (inventory + site reads; no direct Mist HTTP); paths via `os.path.join` OK;
 data outputs to `data/` OK; no new required deps OK.
 
@@ -113,9 +108,9 @@ src/mist/resources/site/address_audit/          # NEW subpackage (all new produc
 |-- audit_engine.py              # AddressAuditEngine  -- orchestrator + menu entry point
 |-- comparison_display.py        # ComparisonTableRenderer -- prettytable build/print + post-table prompt
 |-- audit_reporter.py            # AddressAuditReporter -- timestamped CSV save to data/
-`-- address_corrector.py         # AddressCorrector    -- STUB (NotImplementedError), NOT registered
+`-- address_corrector.py         # AddressCorrector handles the private review.
 
-MistHelper.py                    # +2 additive lines only: import AddressAuditEngine; one menu dict entry (1-59)
+MistHelper.py                    # Register menu 195 and the browser option.
 
 tests/unit/site/address_audit/   # NEW unit tests
 |-- test_csv_ingester.py
@@ -138,15 +133,14 @@ tests/e2e/                       # REUSE existing infra for optional Tier 3 UI t
 - `data/mist_data.db` (additive table only).
 
 **Structure Decision**: Single-project CLI. All new production code is isolated in
-the `src/mist/resources/site/address_audit/` subpackage with one class per module. The only edits
-outside the subpackage are two additive lines in `MistHelper.py` (an import and a
-menu dict entry in range 1-59). No existing file logic is modified.
+the `src/mist/resources/site/address_audit/` subpackage with one class per module.
+The CLI and portal share the registered handler and the operator output controls in `InputUtils`.
 
 ## Complexity Tracking
 
 | Violation | Why Needed | Simpler Alternative Rejected Because |
 |-----------|------------|--------------------------------------|
-| Subpackage holds 10 module files (> 5, breaks Five-Item Rule at the directory level) | Spec mandates strict one-class-per-module isolation for 10 cohesive single-responsibility classes (ingest, match, enrich, resolve, UI-geocode, orchestrate, render, report, models, corrector-stub) | Collapsing classes into fewer modules would breach the stronger "one class per module" convention and produce 25+ line god-modules that violate the method-level Five-Item Rule. Adding an extra nesting layer (e.g. `ingest/`, `resolve/`) to get <=5 per directory adds import indirection and ceremony without reducing cognitive load for the junior-NOC audience. The flat, well-named, read-only subpackage is the lowest-complexity option that satisfies the method-level rules and the explicit architecture in the spec. |
+| The existing package exceeds five modules. | Separate modules isolate resolution, presentation, and correction. | Reuse the existing data model for counters instead of adding a module. |
 | Three-tier resolver (internal + Nominatim + optional Playwright UI) inside one `AddressResolver` + one `MistUIGeocoder` | Mist has no geocoding endpoint; free Google-quality suite data only reachable by driving the live dashboard | A single-tier design cannot recover retail suite numbers (Nominatim lacks them) and a paid API is prohibited. Tiering is the minimum design that meets the requirement with zero new paid dependencies. Complexity is bounded: Tier 3 is OFF by default, gated, selective, and fail-soft. |
 
 ## Open Questions Carried Into Tasks (non-blocking)
@@ -156,9 +150,5 @@ menu dict entry in range 1-59). No existing file logic is modified.
   secrets. Scripted login (option b) is a documented later opt-in.
 - **OQ-002 (UI selector stability)** -> Captured in `contracts/ui-geocoder-contract.md`
   with a documented re-capture procedure; tier MUST fail soft to `NO_RESULT`/`AMBIGUOUS`.
-- **OQ-003 (write-back endpoint)** -> Out of scope for v1; `AddressCorrector` stub only.
-- **PLAN-001 (menu number)**: The developer MUST assign an unoccupied key in range
-  1-59 at implementation time and confirm no dict-key collision at startup. A flat
-  scan of all quoted-integer keys in `MistHelper.py` shows dense usage; the impl
-  task MUST verify the *safe-export* menu dict specifically and pick a free slot
-  (or coordinate per the hot-file rule). Recorded as a tasks-phase checkpoint.
+- **OQ-003**: #561 introduced a separate correction review. See [the class contract](contracts/class-contracts.md).
+- **PLAN-001**: #552 registered menu 195. Keep the `interactive_safe` category.
