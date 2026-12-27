@@ -1,18 +1,29 @@
 """Check the menu 195 browser policy with real dispatch, row resolution, and a private SQLite cache."""
 
+import json  # Decode synthetic response bodies through the normal JSON error path.
 from pathlib import Path  # Keep all audit input and output in the temporary directory.
 from unittest.mock import MagicMock  # Replace only external services and operator answers.
 
 import pytest  # Exercise each supported invocation with isolated settings.
 
 import MistHelper  # Use the public parser and registered menu handler.
+from src.foundation.support.utils.address_utils import NominatimValidator  # Replace only the HTTP transport.
 from src.mist.resources.site.address_audit import audit_engine  # Substitute the Mist reads for this run.
-from src.mist.resources.site.address_audit.address_resolver import AddressResolver  # Block external validation.
 from src.mist.resources.site.address_audit.models import ResolverResult  # Return a real browser result.
 
 
 @pytest.fixture
-def browser_factory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+def street_response(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    """Keep real street validation and response parsing without making a network request."""
+    response = MagicMock(status_code=200, url="https://example.invalid/search")  # Simulate a successful transport.
+    response.json.return_value = []  # No matching street unless the test supplies another body.
+    monkeypatch.setattr(NominatimValidator, "_make_api_request", MagicMock(return_value=response))  # No network.
+    monkeypatch.setattr(NominatimValidator, "RATE_LIMIT_DELAY", 0)  # Simulated responses need no delay.
+    return response  # Let the test verify both address lookups.
+
+
+@pytest.fixture
+def browser_factory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, street_response: MagicMock) -> MagicMock:
     """Provide one assigned device without a suite so the resolver needs browser evidence when permitted."""
     monkeypatch.chdir(tmp_path)  # Never read the operator cache or CSV files.
     data = tmp_path / "data"  # Exercise the normal single-file selection.
@@ -28,7 +39,6 @@ def browser_factory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MagicMoc
     records = MagicMock(return_value=(inventory, {"site": site}, [site]))  # Replace both inventory reads.
     monkeypatch.setattr(audit_engine.AddressAuditEngine, "_load_mist_data", records)  # Keep the real matcher.
     monkeypatch.setattr(audit_engine.AddressAuditEngine, "_site_settings", MagicMock(return_value={}))  # No SNMP hint.
-    monkeypatch.setattr(AddressResolver, "_validate_nominatim", MagicMock(return_value=None))  # No network.
     gateway = MagicMock()  # Substitute a browser without a logged-in session.
     gateway.geocode_via_ui.return_value = ResolverResult(query="sample", canonical_address="100 Main St Suite 1")
     factory = MagicMock(return_value=gateway)  # Detect browser startup as well as address lookups.
@@ -84,6 +94,26 @@ def test_unavailable_browser_does_not_poison_next_lookup(browser_factory: MagicM
     gateway.geocode_via_ui.assert_not_called()  # A disconnected session cannot receive a query.
     dispatch("--ui-geocode")  # Retry with a connected browser and the same cache.
     gateway.geocode_via_ui.assert_called_once()  # The prior miss cannot block the user request.
+
+
+def test_empty_body_cannot_enable_browser(street_response: MagicMock, browser_factory: MagicMock) -> None:
+    """An empty HTTP body must not grant browser permission or prevent a later opt-in."""
+    street_response.json.side_effect = lambda: json.loads("")  # Decode a zero-byte HTTP response.
+    dispatch()  # Unconfigured runs cannot use the dashboard to compensate for an empty response.
+    assert street_response.json.call_count == 2  # The validator checks the Mist street and the CSV street.
+    browser_factory.assert_not_called()  # Refuse the browser without explicit permission.
+    dispatch("--ui-geocode")  # A later request must not reuse the base miss.
+    browser_factory.return_value.geocode_via_ui.assert_called_once()  # Continue after the empty response.
+
+
+def test_malformed_json_preserves_browser_result(street_response: MagicMock, browser_factory: MagicMock) -> None:
+    """A malformed street response must not discard or falsely validate a browser result."""
+    street_response.json.side_effect = lambda: json.loads('{"lat":')  # Decode a truncated object.
+    dispatch("--ui-geocode")  # Continue with the independently authorized lookup.
+    assert street_response.json.call_count == 2  # Both malformed responses must reach the parser.
+    lookup = browser_factory.return_value.geocode_via_ui  # Inspect the result that the resolver combines.
+    lookup.assert_called_once()  # Browser evidence remains available.
+    assert lookup.return_value.street_validated is False  # Invalid JSON cannot validate a street.
 
 
 def test_other_menu_receives_no_geocoding_option() -> None:
