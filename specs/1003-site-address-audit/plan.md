@@ -14,12 +14,16 @@ Exercise real dispatch and a temporary database with synthetic addresses. Replac
 ## Audit and operator review
 
 Menu 195 matches CSV rows to Mist inventory by serial. Only an unknown serial can use fuzzy matching.
+For business evidence, try the keys in FR-005a order. Stop at the first unique row.
+Use the same uniqueness check for each key. Log the outcome but never the key.
 Read SNMP settings for matched sites. Compare internal hints before street validation and optional browser resolution.
 Count final classifications after the duplicate check. Keep [counters](data-model.md#auditcounters) local to the run.
 Display private columns only on the operator terminal. Send the totals to the portal.
 Neither the audit nor the CSV save changes Mist. The separate correction review in #561 requires batch and site approval.
 Distinguish an empty list from a failed read. Use neither list if one fails. Keep every valid input row in the report.
 After approval, read the current site. Check the status, ID, and reviewed address before creating a copy for the update.
+Use one safe failure description for the diagnostic log, operator notice, and correction report.
+Test refusal and failure with synthetic identifiers and simulated responses. Preserve the private report columns.
 Refuse a stale review without an update. Preserve all other fields from the fresh read.
 During matching, log the strategy and reason without serials, streets, or site IDs.
 Validate each site settings response before SNMP enrichment. Cache an unavailable result only for this run.
@@ -45,50 +49,32 @@ external validators, never a paid or non-existent API.
 **Primary Dependencies**: `mistapi` (sole Mist API interface), `requests`,
 `prettytable`, `python-dotenv`, `tqdm` (all already in `requirements.txt`);
 `playwright` (already a repo dev/e2e dependency) for the optional Tier 3.
-**Optional Dependencies (graceful fallback via `GlobalImportManager`)**:
+**Optional dependencies with local import checks**:
 `rapidfuzz` (fuzzy site match), `usaddress-scourgify` (address normalization).
 **Storage**: SQLite `geocoding_cache` table inside the existing
 `data/mist_data.db` (additive, `CREATE TABLE IF NOT EXISTS` + `INSERT OR REPLACE`).
 Output CSV written to `data/`.
-**Testing**: pytest unit tests under `tests/unit/site/address_audit/`; reuse the
-existing Playwright e2e infra (`tests/e2e/`, `gunicorn_server` fixture) only where
-a Tier 3 UI test is warranted. Local run workaround (corrupted venv):
-`$env:PYTEST_DISABLE_PLUGIN_AUTOLOAD="1"; & ".venv\Scripts\python.exe" -m pytest <files> -o addopts="" -q`
-**Target Platform**: Windows 11 local dev + Linux container (Podman). ASCII-only
-logs for cross-platform safety.
-**Project Type**: Single-project CLI (MistHelper monolith + `src/` subpackages).
-**Performance Goals**: 500-site audit < 15 min cold cache; < 30 s for 200 rows on
-a warm cache (SC-001, SC-003). Tier 1 in-memory (instant); Tier 2 Nominatim
-<= 1 req/sec; Tier 3 selective only (per-lookup timeout 20 s, max 50 lookups/run).
-**Constraints**: Read-only (zero Mist writes); no new required dependencies; no
-paid APIs; no Mist geocoding endpoint; ASCII-only logging; 5-Item Rule on every
-method; inline comment on every executable line; `logging.info`/`debug`
-before/after every meaningful action; all input via `InputUtils.safe_input()`;
-class-based only; paths via `os.path.join`/`pathlib`.
-**Scale/Scope**: Typical < 2000 CSV rows; peak memory negligible. New code is one
-subpackage (`src/mist/resources/site/address_audit/`, 10 classes) + 2 additive lines in
-`MistHelper.py`.
+**Testing**: Run the [synthetic walkthrough](quickstart.md) and the menu 195 portal worker and Chromium tests.
+**Target platforms**: Windows, macOS, and Linux, including the Podman deployment.
+**Interfaces**: The direct CLI, interactive menu, and Operations portal use the same engine.
+**Performance goals**: With a warm cache, save 500 sites in under 15 minutes and 200 rows in under 30 seconds.
+Compare cold and warm times for the fivefold speed target. Preserve the Nominatim limit of one request per second.
+**Constraints**: No paid services. Do not write to Mist during the audit or from the portal.
+Apply FR-011 and FR-017 to the separate terminal correction review.
 
 ## Constitution Check
 
-*GATE: evaluated against MistHelper Constitution v1.4.0. Re-checked after Phase 1.*
+The initial design used constitution v1.4.0. These checks distinguish the design from measured implementation results.
 
 | # | Principle | Status | Evidence in this plan |
 |---|-----------|--------|-----------------------|
-| I | Five-Item Rule (structure + method limits) | PARTIAL | Method limits (<=5 params / 25 lines / 5 blocks) enforced in every contract; explicit split points captured in research.md. **Directory-level violation**: the subpackage holds 10 module files (> 5). Justified in Complexity Tracking; the flat one-class-per-module layout is a settled spec decision. |
-| II | Class-Based Architecture (no wrappers) | PASS | Every module defines exactly one semantically named class; no standalone functions; full-word identifiers; no AI marker text. |
-| III | Safety-First | PASS | Read-only feature; all prompts via `safe_input(..., context=...)`; no destructive ops; `apisession` token never logged. |
-| IV | Full Deployment Pipeline | DEFERRED | Applies at implementation/commit time (tasks phase), not at planning. `py_compile` / `ruff` / `black` are wired as quality gates. |
-| V | Observability & Logging | PASS | ASCII-only `%s`-style logs; info-before / debug-after pattern mandated per method in contracts. |
-| VI | Inline Comments (NON-NEGOTIABLE) | PASS | Every executable line carries a why-comment; enforced as an acceptance gate (CR-001). |
-| VII | Action Logging (NON-NEGOTIABLE) | PASS | info before + debug after every API/file/DB/transform/prompt; enforced (CR-002). |
-
-**Technology constraints check**: Use the project Python version and `mistapi` for Mist reads
-OK (inventory + site reads; no direct Mist HTTP); paths via `os.path.join` OK;
-data outputs to `data/` OK; no new required deps OK.
-
-**Gate result**: PASS with one justified structural violation (see Complexity
-Tracking). No blocking violations.
+| I | Structure | Partial | The existing package exceeds five modules. See Complexity Tracking. |
+| II | Classes | Design | The engine passes records from `models.py` to the matching, review, and reporting classes. |
+| III | Safety | Tested | T022, T035, T037, and T038 exercise refusal paths with simulated requests. |
+| IV | Deployment | Check each revision | T032 records local checks. The pull request records remote checks. |
+| V | Diagnostics | Tested | T036 and T039 check public worker messages and logs. |
+| VI | Inline comments | Review | Apply CR-001 when editing code. Unit tests do not check comment intent. |
+| VII | Action logs | Review | Apply CR-002 without private values. Keep the comparison separate from diagnostics. |
 
 ## Project Structure
 
@@ -112,20 +98,24 @@ specs/1003-site-address-audit/
 ### Source Code (repository root)
 
 ```text
-src/mist/resources/site/address_audit/          # NEW subpackage (all new production code here)
+src/mist/resources/site/address_audit/
 |-- __init__.py                  # Exports AddressAuditEngine for menu registration
 |-- models.py                    # AddressRow, MatchedSite, ResolverResult, AuditResult, AuditCounters
 |-- csv_ingester.py              # CSVAddressIngester  -- parse & sanitize tab-delimited input
+|-- business_authority_ingester.py # Read the optional business address file.
+|-- perf.py                      # Measure each audit phase.
+|-- suite_patterns.py            # Share the suite expressions.
 |-- site_matcher.py              # SiteMatchingEngine  -- serial -> site_id; rapidfuzz fallback
 |-- snmp_enricher.py             # SNMPLocationEnricher -- snmp_location + snmp_config.location
 |-- address_resolver.py          # AddressResolver     -- Tier 1 internal + Tier 2 Nominatim + cache
-|-- ui_geocoder.py               # MistUIGeocoder      -- optional Tier 3 Playwright dashboard hijack
+|-- ui_geocoder.py               # MistUIGeocoder reads optional dashboard suggestions.
 |-- audit_engine.py              # AddressAuditEngine  -- orchestrator + menu entry point
 |-- comparison_display.py        # ComparisonTableRenderer -- prettytable build/print + post-table prompt
 |-- audit_reporter.py            # AddressAuditReporter -- timestamped CSV save to data/
 `-- address_corrector.py         # AddressCorrector handles the private review.
 
 MistHelper.py                    # Register menu 195 and the browser option.
+web_portal/services/operation.py # Validate and bind the submitted file choices.
 
 tests/unit/site/address_audit/   # NEW unit tests
 |-- test_csv_ingester.py
@@ -136,19 +126,18 @@ tests/unit/site/address_audit/   # NEW unit tests
 |-- test_comparison_display.py
 `-- test_audit_reporter.py
 
-tests/e2e/                       # REUSE existing infra for optional Tier 3 UI test only
+tests/integration/site/address_audit/test_geocoding_cli.py
+tests/e2e/web_portal/test_issue_4053_runtime_controls.py
 ```
 
 **Reused existing assets (do NOT reinvent)**:
 - `src/foundation/support/utils/address_utils.py` -> `NominatimValidator` (Tier 2 street validation),
   `AddressUtils` (normalization/parse), `AddressValidationConfig`.
 - `src/foundation/support/utils/input_utils.py` -> `InputUtils.safe_input()`.
-- `MistHelper.py` -> `GlobalImportManager` optional-import pattern for `rapidfuzz`
-  and `scourgify`.
+- `site_matcher.py` and `address_utils.py` check optional imports locally.
 - `data/mist_data.db` (additive table only).
 
-**Structure Decision**: Single-project CLI. All new production code is isolated in
-the `src/mist/resources/site/address_audit/` subpackage with one class per module.
+**Structure decision**: Keep the audit logic and its data records in `src/mist/resources/site/address_audit/`.
 The CLI and portal share the registered handler and the operator output controls in `InputUtils`.
 
 ## Complexity Tracking
@@ -156,7 +145,7 @@ The CLI and portal share the registered handler and the operator output controls
 | Violation | Why Needed | Simpler Alternative Rejected Because |
 |-----------|------------|--------------------------------------|
 | The existing package exceeds five modules. | Separate modules isolate resolution, presentation, and correction. | Reuse the existing data model for counters instead of adding a module. |
-| Three-tier resolver (internal + Nominatim + optional Playwright UI) inside one `AddressResolver` + one `MistUIGeocoder` | Mist has no geocoding endpoint; free Google-quality suite data only reachable by driving the live dashboard | A single-tier design cannot recover retail suite numbers (Nominatim lacks them) and a paid API is prohibited. Tiering is the minimum design that meets the requirement with zero new paid dependencies. Complexity is bounded: Tier 3 is OFF by default, gated, selective, and fail-soft. |
+| Three resolution sources | Nominatim checks streets but cannot reliably supply suites. | Compare local evidence first. Apply the browser policy in FR-006a only to eligible rows. |
 
 ## Open Questions Carried Into Tasks (non-blocking)
 

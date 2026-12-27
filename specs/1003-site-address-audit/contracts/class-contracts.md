@@ -1,6 +1,6 @@
 # Contract: Class Interfaces (`src/mist/resources/site/address_audit/`)
 
-Internal contracts for the 10 classes. Each method lists signature, behavior, and
+Internal contracts for the audit classes. Each method lists signature, behavior, and
 the mandated logging/error envelope. Every method MUST obey the Five-Item Rule
 (<=5 params, <=25 lines, <=5 nested blocks), carry inline why-comments on every
 executable line, and log `info` before / `debug` after the meaningful action.
@@ -11,7 +11,7 @@ executable line, and log `info` before / `debug` after the meaningful action.
 
 ```python
 def load(self, path: str) -> tuple[list[AddressRow], int]: ...
-def sanitize_address(self, raw: str) -> str: ...
+def sanitize_address(raw: str) -> str: ...
 ```
 
 - `load(path)`: open tab-delimited UTF-8 file (no header); yield one `AddressRow`
@@ -23,11 +23,16 @@ def sanitize_address(self, raw: str) -> str: ...
 
 ---
 
+## `BusinessAuthorityIngester` (`business_authority_ingester.py`)
+
+`match(row, site, index)` returns the first unique address in the order from FR-005a.
+If no key identifies one row, return an empty dictionary. Do not record the key in logs.
+
 ## `SiteMatchingEngine` (`site_matcher.py`)
 
 ```python
 def match_serial(self, serial: str) -> MatchedSite: ...
-def match_fuzzy(self, address: str, sites: list[dict]) -> MatchedSite: ...
+def match_fuzzy(self, address: str, sites: list[dict[str, Any]]) -> MatchedSite: ...
 ```
 
 - `match_serial`: look up serial in Mist device inventory (via `mistapi`); resolve
@@ -38,7 +43,7 @@ def match_fuzzy(self, address: str, sites: list[dict]) -> MatchedSite: ...
 - `match_fuzzy`: `rapidfuzz.process.extractOne(query, choices, score_cutoff=THRESHOLD)`
   (default 85, `.env FUZZY_MATCH_THRESHOLD`). >=cutoff -> `match_strategy="fuzzy"`,
   `confidence=score/100`. Below -> `unmatched`. `rapidfuzz` absent -> `unmatched` +
-  one startup WARNING (no per-call spam). Logs never contain the raw address.
+  one warning for the matcher. Matching logs omit addresses, serials, and site identifiers.
 - Rate-limit/429 handling on inventory/site reads: back-off, retry up to 3, WARNING per retry.
 
 ---
@@ -46,10 +51,12 @@ def match_fuzzy(self, address: str, sites: list[dict]) -> MatchedSite: ...
 ## `SNMPLocationEnricher` (`snmp_enricher.py`)
 
 ```python
-def enrich(self, site_id: str) -> str | None: ...
+def enrich(self, site_record: dict[str, Any]) -> str | None: ...
 ```
 
-- Read `site["vars"]["snmp_location"]` and `snmp_config.location` (site settings).
+- The engine passes the settings record from HTTP 200 or an empty dictionary for an unavailable record.
+  Ignore nontext locations and malformed sections. Log the source field only.
+- Read `vars.snmp_location` and `snmp_config.location` from the site settings.
   Both present -> return `snmp_config.location` (authoritative). One present ->
   return it. Neither -> `None`. MUST NOT raise on absence. `info` before fetch,
   `debug` after with which source won.
@@ -60,16 +67,16 @@ def enrich(self, site_id: str) -> str | None: ...
 
 ```python
 def resolve(self, candidates: ResolveCandidates) -> ResolverResult: ...
-def _compare_internal(self, candidates) -> ResolverResult | None: ...
-def _validate_nominatim(self, query_dict: dict) -> ResolverResult | None: ...
-def _build_query_key(self, query: str) -> str: ...
+def _compare_internal(self, candidates: ResolveCandidates) -> ResolverResult | None: ...
+def _validate_nominatim(self, candidates: ResolveCandidates, query: str) -> ResolverResult | None: ...
+def _build_query_key(query: str) -> str: ...
 def _from_cache(self, key: str) -> ResolverResult | None: ...
 def _to_cache(self, key: str, result: ResolverResult) -> None: ...
-def _ensure_cache_table(self, conn) -> None: ...
+def _ensure_cache_table(conn: sqlite3.Connection) -> None: ...
 ```
 
 - `resolve(candidates)`: single config object (`ResolveCandidates` dataclass:
-  `mist_address`, `csv_address`, `snmp_location`, `business_name`, `ui_geocode`) to
+  `mist_address`, `csv_address`, `authoritative_address`, `snmp_location`, `business_name`, `ui_geocode`) to
   honor the <=5-param rule. Order: build query key -> `_from_cache` (hit ->
   `source="cache"`, return) -> `_compare_internal` (Tier 1) -> `_validate_nominatim`
   (Tier 2) -> optional Tier 3 (delegated to `MistUIGeocoder` when `ui_geocode` and
@@ -88,14 +95,14 @@ def _ensure_cache_table(self, conn) -> None: ...
 
 ```python
 def geocode_via_ui(self, query: str) -> ResolverResult | None: ...
-def _capture_autocomplete(self, page) -> list[str]: ...
+def _perform_lookup(self, page: Any, query: str) -> list[str]: ...
 ```
 
-- OFF unless `--ui-geocode`. Drives the live dashboard site-edit address field via
+- Apply the [browser policy](cli-contract.md#entry). Read the dashboard address field through
   Playwright, types `query`, reads top suggestion(s). Multiple suggestions ->
   `ambiguous=True`. Bounded by per-lookup timeout (default 20 s) and max lookups/run
   (default 50). Fail-soft: any selector/timeout/exception -> WARNING + return `None`
-  (row -> `NO_RESULT`/`AMBIGUOUS`), never crash. See `ui-geocoder-contract.md`.
+  and preserve usable evidence from the other sources. See [the browser contract](ui-geocoder-contract.md).
 
 ---
 
@@ -135,7 +142,7 @@ def prompt_post_table(self, counters: AuditCounters) -> str: ...
 ## `AddressAuditReporter` (`audit_reporter.py`)
 
 ```python
-def save(self, results: list[AuditResult], output_dir: str) -> str: ...
+def save(self, results: list[AuditResult], output_dir: str = "data") -> str: ...
 ```
 
 - Write CSV to `output_dir` (default `data/`) with `os.makedirs(exist_ok=True)`;
@@ -154,6 +161,7 @@ def review_and_apply(self, results: list[AuditResult]) -> list[CorrectionOutcome
 
 - Only a separate batch approval permits the private site review. The portal does not allow corrections.
 - Each site requires a visible before and after comparison and a separate approval. Refusal skips that site.
+- Log the decision without the identifier. On an exception, report an HTTP error code or the exception type, never the message.
 - `_update_site_address` requires HTTP 200, the reviewed site ID, and the same address after the display trims outer spaces.
   If verification fails, return `None` without a request to change the site. Otherwise, send a copy and return the update result.
 

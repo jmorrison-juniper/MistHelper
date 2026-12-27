@@ -39,10 +39,12 @@ Select file number: _
 ```
 Enter business name for geocoding queries (e.g. "Starbucks"), or press Enter to skip: _
 ```
-- Shown once/run; runtime-only; not logged at INFO. Enter -> raw-address query.
+- Press Enter to omit the business name. A supplied name can persist in the local cache as part of the query.
 
 ### 3. Processing
-- Per row: serial match -> fuzzy fallback -> SNMP enrich -> tiered resolve -> classify.
+- If either Mist list is incomplete, report the failure and keep all valid rows `UNMATCHED`.
+- Only a complete inventory can establish an unknown serial. Only an unknown serial with a street can use fuzzy matching.
+- If no row matches, skip resolver and browser setup. If site settings fail, omit that SNMP location.
 - `tqdm` bar (suppressed when stdout is piped/non-interactive):
   `Geocoding sites: 45/200 [00:22, 2.1 site/s]`.
 - Per-row failures log + classify `NO_RESULT`; audit continues (FR-013).
@@ -67,6 +69,8 @@ Choice: _
 - `[1]` -> `Saved to data/address_audit_YYYYMMDD_HHMMSS.csv`.
 - `[q]` -> `No file saved. Exiting address audit.`
 - An invalid response repeats the prompt. After a save, a separate review controls any corrections.
+- The portal never permits corrections. After terminal approval, read the site again before the update.
+  If the read fails or the ID or address differs, refuse the update. Repeat the audit to review the current value.
 - Each run starts with zero counts. See the [counter definitions](../data-model.md#auditcounters).
 
 ---

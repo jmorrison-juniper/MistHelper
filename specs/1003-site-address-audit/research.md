@@ -1,5 +1,7 @@
 # Phase 0 Research: Site Address Audit from CSV
 
+This document records the initial proposals. The [current specification](spec.md) and [CLI contract](contracts/cli-contract.md) describe the released behavior.
+
 All NEEDS CLARIFICATION items and spec Open Questions resolved here. Each entry:
 **Decision / Rationale / Alternatives considered**.
 

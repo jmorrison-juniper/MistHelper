@@ -8,10 +8,10 @@ description: "Task list for Site Address Audit from CSV"
 **Prerequisites**: plan.md, spec.md, research.md, data-model.md, contracts/ (class-contracts.md, cli-contract.md, geocoding-cache-contract.md, ui-geocoder-contract.md)
 **Branch**: `1003-site-address-audit`
 
-> **Status: Verification in progress.** The original implementation shipped in #552.
+> **Status: Implementation complete.** The original implementation shipped in #552.
 > The earlier 58-test report did not prove all acceptance criteria.
 > The review in #5696 distinguishes the original tasks from later requirements.
-> Keep a task open when the implementation or verification remains incomplete.
+> The acceptance review in `spec.md` is separate from the implementation tasks.
 
 **Tests**: Unit tests ARE requested (spec Test Plan, mandatory). Each user story carries its own test tasks under `tests/unit/site/address_audit/`. Maintain >=70% coverage.
 
@@ -29,10 +29,10 @@ description: "Task list for Site Address Audit from CSV"
 - `logging.info` before / `logging.debug` after every meaningful action (CR-002).
 - ASCII-only log strings; `%`-style lazy args in logging calls — f-strings in `logging.*` are BANNED (ruff rule G).
 - All input via `InputUtils.safe_input(...)`; no bare `input()` (CR-003).
-- Class-based only; one class per module; full-word identifiers; no AI marker text.
+- Keep behavior in named classes. Share typed records through `models.py`.
 - 5-Item Rule: <=5 params, <=25 lines, <=5 nested blocks per method.
-- Paths via `os.path.join` / `pathlib`; line length 120; Python 3.13+.
-- Read-only: zero Mist writes anywhere in this release.
+- Use `os.path.join` or `pathlib`. Follow the Python version and line limit in `pyproject.toml`.
+- Keep the audit and portal read-only. Apply FR-011 and FR-017 to separate terminal corrections.
 - Quality gates per task group: `python -m py_compile`, `ruff check`, `black --check` must pass clean.
 
 ---
@@ -41,8 +41,8 @@ description: "Task list for Site Address Audit from CSV"
 
 **Purpose**: Subpackage skeleton and test scaffolding.
 
-- [X] T001 Create subpackage `src/mist/resources/site/address_audit/__init__.py` exporting `MistUIGeocoder`, `ResolverResult`, `UIGeocoderConfig` — DONE (commit 3ef899f; will be extended in Phase 2 to also export `AddressAuditEngine` for menu registration).
-- [X] T002 [P] Create test packages `tests/unit/site/__init__.py` and `tests/unit/site/address_audit/__init__.py` — DONE (commit 3ef899f).
+- [X] T001 Export `MistUIGeocoder`, `ResolverResult`, and `UIGeocoderConfig` (3ef899f). T018 adds the engine. Evidence: `src/mist/resources/site/address_audit/__init__.py`
+- [X] T002 [P] Create the unit test package (3ef899f). Revision 2a6a58446 removed its redundant nested package marker. Evidence: `tests/unit/site/address_audit/test_ui_geocoder.py`
 
 **Checkpoint**: Package and test directories exist; gates green.
 
@@ -54,7 +54,7 @@ description: "Task list for Site Address Audit from CSV"
 
 **⚠️ CRITICAL**: Blocks all user stories.
 
-- [X] T003 [P] Add `ResolverResult` and `UIGeocoderConfig` dataclasses in `src/mist/resources/site/address_audit/models.py` per data-model.md — DONE (commit 3ef899f).
+- [X] T003 [P] Define `ResolverResult` and `UIGeocoderConfig` (3ef899f). Evidence: `src/mist/resources/site/address_audit/models.py`
 - [X] T004 Define the typed `AddressRow`, `MatchedSite`, `AuditResult`, `AuditCounters`, and `ResolveCandidates` records. Evidence: `src/mist/resources/site/address_audit/models.py`
 - [X] T005 [P] Verify `ResolverResult.ambiguous` and the `AMBIGUOUS` classification in `TestClassify.test_ambiguous`. Evidence: `tests/unit/site/address_audit/test_audit_engine.py`
 
@@ -113,9 +113,10 @@ description: "Task list for Site Address Audit from CSV"
 
 ## Phase 5: User Story 3 — Unmatched and Fallback Rows (Priority: P3)
 
-**Goal**: Every CSV row accounted for — non-existent serials surface as `UNMATCHED`; serial misses fall back to rapidfuzz >=85% address match.
+**Goal**: Keep every valid row. Use fuzzy matching only for an unknown serial with a street and complete inventory evidence.
 
-**Independent Test**: Add a non-existent serial `9999999999` (expect `UNMATCHED`, no geocoding) and a row matching an existing site by address (expect `Source: Fuzzy`); confirm both behave as specified.
+**Independent test**: Compare an unassigned device with an unknown serial at the same address.
+Only the second row can have `match_strategy="fuzzy"`. The Source column identifies resolution evidence.
 
 ### Tests for User Story 3
 
@@ -123,7 +124,7 @@ description: "Task list for Site Address Audit from CSV"
 
 ### Implementation for User Story 3
 
-- [X] T024 [US3] Implement `SiteMatchingEngine.match_fuzzy(address, sites)` in `src/mist/resources/site/address_audit/site_matcher.py`: `rapidfuzz.process.extractOne` with `score_cutoff=THRESHOLD` (default 85, `.env FUZZY_MATCH_THRESHOLD`); >=cutoff -> `match_strategy="fuzzy"`, `confidence=score/100`; below -> `unmatched`. Optional-import `rapidfuzz` via `GlobalImportManager` pattern; absent -> graceful `unmatched` + one-time startup WARNING (no per-call spam). Wire `match_serial` miss to delegate here. Logs carry counts and outcomes, never the raw address (issue #5697). Only `serial_not_found` rows reach fuzzy (`AddressAuditEngine._match_row`).
+- [X] T024 [US3] Use `rapidfuzz.process.extractOne` only after `serial_not_found`. Use `FUZZY_MATCH_THRESHOLD` (default 85) and divide the score by 100. If the local import fails, warn once and return `unmatched`. Omit addresses from logs (#5697). Evidence: `src/mist/resources/site/address_audit/site_matcher.py`
 - [X] T025 [US3] Confirm `UNMATCHED` handling in `AddressAuditEngine`/`csv_ingester` (`src/mist/resources/site/address_audit/`): empty-address rows -> `UNMATCHED` (reason "empty address"), no serial lookup, no fuzzy, no geocoding; unassigned-device rows -> `UNMATCHED` with no fuzzy; no browser or resolver is built when every row is unmatched; all report rows kept. Address-field newlines/whitespace sanitized before comparison. Ensure `resolver_result is None` for `UNMATCHED` rows (no resolution attempted). Evidence (issue #5697): `test_audit_engine.py::TestMatchSitesIssue5697`. (Mostly validation/glue over T011/T013/T017.)
 
 **Checkpoint**: 100% row accountability proven; fuzzy fallback and `UNMATCHED` paths covered; gates green.
@@ -172,6 +173,14 @@ These measurements include the warm report save. They do not predict live Mist p
 - [X] T038 Refuse a correction if the reviewed address or identity changes or the final site read fails. Seven synthetic cases sent no update (#5717). Evidence: `tests/unit/site/address_audit/test_address_corrector.py`
 - [X] T039 Verify successful portal reports without private matching or SNMP diagnostics (#5718). Evidence: `tests/e2e/web_portal/test_issue_4053_runtime_controls.py::test_saved_audit_keeps_matches_private`.
 - [X] T040 Ignore refused or malformed settings without changing SDK records or dropping the matched row (#5719). Evidence: `tests/unit/site/address_audit/test_audit_engine.py::TestSiteSettings`.
+
+## Optional business addresses (#5721)
+
+- [X] T041 [US1] Verify FR-005a priority, ambiguous matches, and private diagnostics. Share one uniqueness check. Evidence: `tests/unit/site/address_audit/test_business_authority_ingester.py::TestBusinessAuthorityIngester::test_unique_priority`.
+
+## Private correction results (#5722)
+
+- [X] T042 [US2] Verify FR-020 for refusal, HTTP 403 and 503, and a transport failure. Check the saved CSV and logs. Evidence: `tests/unit/site/address_audit/test_address_corrector.py::TestReviewAndApply`.
 
 ## Dependencies & Execution Order
 
@@ -227,7 +236,7 @@ Task: "snmp_enricher.py"  # T012
 
 1. Phase 2 Foundational (T004, T005) — complete `models.py`.
 2. Phase 3 US1 (T006-T019) — full pipeline to a rendered, classified table + menu registration.
-3. **STOP and VALIDATE**: run the 4-row sample CSV; confirm table + 8-state classification, no exceptions.
+3. Run the four-row sample. Check the table and one of the eleven classifications for each valid row.
 
 ### Incremental Delivery
 
@@ -237,8 +246,8 @@ US1 (audit) -> US2 (save CSV) -> US3 (matching) -> US4 (cache) -> Polish (browse
 
 ## Notes
 
-- Already-complete tasks are checked `[X]` with a "DONE (commit 3ef899f)" note — do NOT redo; extend only where called out (T001 -> T018 export, T014/T027 resolver, T020 renderer save wiring).
+- The original setup used commit 3ef899f. Current paths and test results take precedence over that historical layout.
 - `[P]` = different files, no incomplete dependencies.
 - `[Story]` label maps each task to a spec.md user story for traceability.
-- Tier 3 (`ui_geocoder.py`) and its 14 tests are already implemented and proven; remaining Tier 3 work is only flag/env plumbing (T029/T030) and the resolver delegation guard (T014).
+- T014, T029, T030, and T031 cover browser configuration, permission, and selective resolution.
 - Commit after each task or logical group; gates (`py_compile`/`ruff`/`black`) must pass before each commit.

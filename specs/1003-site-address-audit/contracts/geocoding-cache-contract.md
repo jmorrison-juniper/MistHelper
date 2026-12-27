@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS geocoding_cache (
   dead addresses; treated as a hit that yields `NO_RESULT`.
 - **DB path**: resolve to `data/mist_data.db` (constitution-fixed location), built
   with `os.path.join`. Single path constant in `AddressResolver`.
-- **Security**: stores only public addresses + query strings; no credentials/PII
-  beyond what `mist_data.db` already holds; local-only, never transmitted.
+- **Privacy**: Treat local query text, addresses, and `raw_json` as private data.
+  A query can include a business name. Do not include the query in diagnostics.
 - **Migration**: purely additive; `mist_data.db` created if absent. No
   `ENDPOINT_PRIMARY_KEY_STRATEGIES` entry needed (local cache, not a multi-backend export).
