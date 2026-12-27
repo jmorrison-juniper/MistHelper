@@ -495,7 +495,18 @@ jobs:
         # Before you add a new --ignore-vuln entry, record three facts in a comment:
         # the date of the review, a link to the upstream tracker, and the condition
         # that triggers the next review.
-        run: pip-audit -r requirements.txt
+        #   CVE-2026-137940 -- also tracked as GHSA-rr9w-vmjp-9cg9. Reviewed 2026-12-27
+        #                      under issue #5408. Pillow 13.0.0 can stop with SIGFPE in
+        #                      ImageMath integer division or modulo on a crafted image.
+        #                      No MistHelper file and no installed package that requires
+        #                      Pillow names ImageMath. The advisory lists no patched
+        #                      release. Upstream tracker:
+        #                      https://github.com/python-pillow/Pillow/pull/10641
+        #                      Review again when Pillow publishes a patched release, when
+        #                      the Pillow pin changes, or when any code names ImageMath.
+        #                      tests/guardrails/test_pip_audit_exceptions.py fails when
+        #                      the pin changes or when a scanned file names ImageMath.
+        run: pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940
 
   # ──────────────────────────────────────────────────────────────
   # CODE QUALITY
