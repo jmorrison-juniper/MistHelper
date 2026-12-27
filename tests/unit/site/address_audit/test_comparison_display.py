@@ -9,6 +9,7 @@ from unittest.mock import Mock  # Detect any unapproved correction.
 
 import pytest  # Restore the streams and portal context after each case.
 
+from src.mist.resources.site.address_audit import address_corrector  # Replace the SDK rather than the review.
 from src.mist.resources.site.address_audit import comparison_display as display_mod
 from src.mist.resources.site.address_audit.audit_engine import AddressAuditEngine  # Use the real output boundary.
 from src.mist.resources.site.address_audit.comparison_display import ComparisonTableRenderer
@@ -41,6 +42,15 @@ def _result(suggested="100 Main St Suite 5, Town, FL", issue="MISSING_SUITE"):
 
 class TestRender:
     """ComparisonTableRenderer.render output."""
+
+    def test_missing_site_and_location(self) -> None:
+        """Show placeholders for an unmatched row instead of losing the CSV address."""
+        result = _result(suggested="", issue="UNMATCHED")  # Do not suggest a correction without a site.
+        result.matched_site = MatchedSite(site_name=None, snmp_location=None)  # No site supplied either label.
+        table = ComparisonTableRenderer().render([result])  # Exercise the normal seven columns.
+        cells = [cell.strip() for cell in table.splitlines()[3].split("|")[1:-1]]  # Read the data row.
+        assert cells[:5] == ["-", "-", "100 Main St Suite 5 Town FL 33000", "(none)", "-"]  # Keep the input.
+        assert cells[-1] == "UNMATCHED"  # Never imply that a missing site matched.
 
     def test_render_contains_headers_and_data(self):
         """The rendered table includes all column headers and the site name."""
@@ -151,6 +161,39 @@ class TestOperatorReview:
         (data / "empty.csv").write_text("", encoding="utf-8")  # The file contains no usable rows.
         engine.run(None, "org", ui_geocode=False)  # Stop before any external read.
         assert "No valid rows" in capsys.readouterr().out  # Do not report a missing file.
+
+
+class TestCorrectionReview:
+    """Keep rejected and unavailable corrections distinct from successful changes."""
+
+    @pytest.mark.parametrize("status_code", [403, 503])
+    def test_rejected_update(
+        self, status_code: int, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Report a failed correction on the terminal without a false success."""
+        _attach_terminal(monkeypatch)  # Approve only after the test can see the private values.
+        monkeypatch.setattr(builtins, "input", Mock(side_effect=["y", "y", "n"]))  # Decline the second report.
+        sites = Mock()  # Isolate the full read and update sequence.
+        sites.getSiteInfo.return_value = Mock(data={"id": "s1", "address": "100 Main St"}, status_code=200)
+        sites.updateSiteInfo.return_value = Mock(status_code=status_code)  # The service rejects the correction.
+        monkeypatch.setattr(address_corrector.mistapi.api.v1.sites, "sites", sites)  # Never contact Mist.
+        AddressAuditEngine()._offer_write_back([_result()], None)  # Exercise both approvals and the summary.
+        sites.updateSiteInfo.assert_called_once()  # A failure must not trigger a second update.
+        text = capsys.readouterr().out  # Inspect the operator channel, not a diagnostic.
+        assert "FAILED: Mist rejected" in text and "0 pushed, 0 skipped, 1 failed" in text
+        assert "PUSHED." not in text  # Make an incorrect success notice fail the test.
+
+    def test_unavailable_terminal(self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+        """Return to the menu before accepting a blind site decision."""
+        answers = Mock(side_effect=["yes"])  # Allow the batch but no more questions.
+        monkeypatch.setattr(builtins, "input", answers)  # Extra prompts must fail the case.
+        monkeypatch.setattr(sys.stdin, "isatty", lambda: False)  # No operator owns this stream.
+        sites = Mock()  # Detect even a read before the site decision.
+        monkeypatch.setattr(address_corrector.mistapi.api.v1.sites, "sites", sites)  # Block network access.
+        AddressAuditEngine()._offer_write_back([_result()], None)  # Require a visible private review.
+        assert "Address corrections stopped" in capsys.readouterr().out  # Explain why the action stopped.
+        assert not sites.mock_calls  # No review means no read or update.
+        answers.assert_called_once()  # Only the batch question reached the operator.
 
 
 class TestPrompt:
