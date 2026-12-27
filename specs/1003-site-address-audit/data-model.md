@@ -8,7 +8,7 @@ dataclasses beyond trivial defaults (logic lives in the owning classes).
 
 ---
 
-## Entity: `AddressRow`
+## Entity: AddressRow
 
 One parsed, sanitized CSV row.
 
@@ -28,7 +28,7 @@ Malformed rows (empty/non-numeric serial) are skipped and counted, not emitted.
 
 ---
 
-## Entity: `MatchedSite`
+## Entity: MatchedSite
 
 A CSV row resolved (or not) to a Mist site.
 
@@ -50,7 +50,7 @@ The default threshold is 85 percent. The comparison replaces that intermediate r
 
 ---
 
-## Entity: `ResolverResult`
+## Entity: ResolverResult
 
 Output of the tiered resolver for one site's best-candidate query.
 
@@ -69,7 +69,7 @@ Output of the tiered resolver for one site's best-candidate query.
 
 ---
 
-## Entity: `AuditResult`
+## Entity: AuditResult
 
 The per-row result that drives BOTH the table and the saved CSV. Composes the above.
 
@@ -111,10 +111,10 @@ An unmatched row contributes to the summary but does not require a resolver.
 
 ---
 
-## SQLite Table: `geocoding_cache`
+## SQLite geocoding cache
 
 The [cache contract](contracts/geocoding-cache-contract.md) defines the columns, mode prefixes, and migration rules.
-The cache permits a null `canonical_addr`. A hit restores the original query without its mode prefix.
+The cache permits a null `geocoding_cache.canonical_addr`. A hit restores the original query without its mode prefix.
 
 ---
 

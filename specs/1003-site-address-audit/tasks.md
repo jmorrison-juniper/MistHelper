@@ -55,6 +55,7 @@ description: "Task list for Site Address Audit from CSV"
 **⚠️ CRITICAL**: Blocks all user stories.
 
 - [X] T003 [P] Define `ResolverResult` and `UIGeocoderConfig` (3ef899f). Evidence: `src/mist/resources/site/address_audit/models.py`
+  Use [data-model.md](data-model.md#entity-resolverresult) for `ResolverResult.query`, `ResolverResult.canonical_address`, `ResolverResult.source`, `ResolverResult.confidence`, `ResolverResult.raw_response`, `ResolverResult.ambiguous`, and `ResolverResult.street_validated`.
 - [X] T004 Define the typed `AddressRow`, `MatchedSite`, `AuditResult`, `AuditCounters`, and `ResolveCandidates` records. Evidence: `src/mist/resources/site/address_audit/models.py`
 - [X] T005 [P] Verify `ResolverResult.ambiguous` and the `AMBIGUOUS` classification in `TestClassify.test_ambiguous`. Evidence: `tests/unit/site/address_audit/test_audit_engine.py`
 
@@ -79,12 +80,16 @@ description: "Task list for Site Address Audit from CSV"
 ### Implementation for User Story 1
 
 - [X] T011 [P] [US1] Parse UTF-8 rows, normalize whitespace, and count rejected serials. The engine selects the input file. T006 verifies the parser. Evidence: `src/mist/resources/site/address_audit/csv_ingester.py`
+  Use [data-model.md](data-model.md#entity-addressrow) for `AddressRow.serial`, `AddressRow.model`, `AddressRow.address`, `AddressRow.city`, `AddressRow.state`, and `AddressRow.zip_code`.
 - [X] T012 [P] [US1] Prefer `snmp_config.location` to `vars.snmp_location` on the site settings record. T007 verifies both sources. Evidence: `src/mist/resources/site/address_audit/snmp_enricher.py`
+  Use [data-model.md](data-model.md#entity-matchedsite) for `MatchedSite.snmp_location`.
 - [X] T013 [US1] Match assigned devices by serial. Distinguish `device_unassigned` from `serial_not_found` (#5697). Only the latter permits fuzzy matching. The SDK handles HTTP 429 with up to three retries. Evidence: `tests/unit/site/address_audit/test_site_matcher.py::TestUnmatchedReason`, `tests/unit/site/address_audit/test_audit_engine.py::TestMatchSitesIssue5697`.
+  Use [data-model.md](data-model.md#entity-matchedsite) for `MatchedSite.site_id`, `MatchedSite.site_name`, `MatchedSite.mist_address`, `MatchedSite.match_strategy`, `MatchedSite.match_confidence`, and `MatchedSite.unmatched_reason`.
 - [X] T014 [US1] Compare hints internally, limit Nominatim to one request per second, and restrict selective browser calls. T008 and T029 exercise the resolution paths. Evidence: `src/mist/resources/site/address_audit/address_resolver.py`
 - [X] T015 [US1] Show the seven-column table on the operator terminal. Keep private values out of logs and portal output. Show the summary and both choices. Evidence: `src/mist/resources/site/address_audit/comparison_display.py`
 - [X] T016 [US1] Run input selection, matching, SNMP, resolution, classification, display, and report save without Mist writes. The separate review in #561 replaces the proposed stub. Evidence: `tests/integration/site/address_audit/test_geocoding_cli.py`
 - [X] T017 [US1] Assign one classification per parsed row. Changes #560 and #567 extend the original eight states with three review states. Evidence: `tests/unit/site/address_audit/test_audit_engine.py`
+  Use [data-model.md](data-model.md#entity-auditresult) for `AuditResult.address_row`, `AuditResult.matched_site`, `AuditResult.resolver_result`, `AuditResult.issue_type`, `AuditResult.suggested_address`, and `AuditResult.source`.
 - [X] T018 [US1] Export `AddressAuditEngine` for menu registration. Evidence: `src/mist/resources/site/address_audit/__init__.py`
 - [X] T019 [US1] Register the audit. Change #552 used menu 195 because the proposed range had no free key. T029 exercises this entry. Evidence: `MistHelper.py`
 
@@ -146,6 +151,8 @@ These measurements include the warm report save. They do not predict live Mist p
 ### Implementation for User Story 4
 
 - [X] T027 [US4] Preserve SQLite results across runs. Report cache hits, external lookups, skipped rows, and final states for each audit (#5702). Evidence: `src/mist/resources/site/address_audit/audit_engine.py`
+  Use [data-model.md](data-model.md#auditcounters) for `AuditCounters.total_rows`, `AuditCounters.parse_failures`, `AuditCounters.by_state`, `AuditCounters.cache_hits`, and `AuditCounters.external_calls`.
+  Use [data-model.md](data-model.md#sqlite-geocoding-cache) for `geocoding_cache.canonical_addr`.
 
 **Checkpoint**: All four user stories independently functional; cache verified; gates green.
 

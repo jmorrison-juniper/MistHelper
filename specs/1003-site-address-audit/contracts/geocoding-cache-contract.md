@@ -8,7 +8,7 @@ external call; upserted after a resolve. No existing tables touched.
 ```sql
 CREATE TABLE IF NOT EXISTS geocoding_cache (
     query_key      TEXT PRIMARY KEY,   -- Prefix the normalized query with the available resolution path.
-    canonical_addr TEXT,               -- resolved address; NULL allowed (negative cache => NO_RESULT)
+    canonical_addr TEXT,               -- NULL means that the resolver supplied no address.
     source         TEXT,               -- internal | nominatim | mist_ui
     confidence     REAL,               -- 0.0 .. 1.0
     raw_json       TEXT,               -- raw tier payload (JSON string) for debug/audit
@@ -33,8 +33,8 @@ CREATE TABLE IF NOT EXISTS geocoding_cache (
   Skip Nominatim and browser lookups for the query. Refresh Mist inventory and site settings on each run.
   Use a digest instead of the address in the diagnostic log.
 - **Upsert** (`INSERT OR REPLACE`) -> no duplicate-key errors on rerun.
-- **Negative caching**: a `NULL canonical_addr` row MAY be stored to skip re-querying
-  dead addresses; treated as a hit that yields `NO_RESULT`.
+- **Negative caching**: A hit with a null `canonical_addr` skips external resolution.
+  The engine still checks internal evidence before it assigns the issue type (FR-013).
 - **DB path**: resolve to `data/mist_data.db` (constitution-fixed location), built
   with `os.path.join`. Single path constant in `AddressResolver`.
 - **Privacy**: Treat local query text, addresses, and `raw_json` as private data.

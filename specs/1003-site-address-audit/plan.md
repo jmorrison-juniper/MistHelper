@@ -146,8 +146,26 @@ The CLI and portal share the registered handler and the operator output controls
 
 | Violation | Why Needed | Simpler Alternative Rejected Because |
 |-----------|------------|--------------------------------------|
-| The existing package exceeds five modules. | Separate modules isolate resolution, presentation, and correction. | Reuse the existing data model for counters instead of adding a module. |
+| The audit package has 13 modules plus `__init__.py`. | Separate modules isolate resolution, presentation, and correction. | Reuse the existing data model for counters instead of adding a module. |
+| The existing `specs/` and `changelog.d/` folders exceed five children. | The historical record predates managed routes. Each release note needs a unique name. | Edit the existing record. Add only the seven required release notes to `changelog.d/`. |
 | Three resolution sources | Nominatim checks streets but cannot reliably supply suites. | Compare local evidence first. Apply the browser policy in FR-006a only to eligible rows. |
+
+### Separate structural work
+
+Keep the existing specification path until the managed route migration updates its references.
+At release, consolidate the seven fragments into the released history and remove only the published fragments.
+Do not add a new audit package to the existing site directory.
+
+The method counts increased for `AddressAuditEngine` (75 to 81), `InputUtils` (8 to 10),
+`AddressCorrector` (10 to 11), and `BusinessAuthorityIngester` (10 to 12).
+`MatchedSite` now has seven fields instead of six. The extra field distinguishes an unknown serial from an unassigned device.
+These changes do not resolve the existing class size violations.
+
+For the next structural change, group the input and matching code in place of existing direct modules.
+Separate file selection, list verification, and result counting from the engine.
+Move the terminal review, correction failure, and unique match decisions into small classes with explicit records.
+Group the match strategy, confidence, and reason in a single decision record.
+Compare the member counts and run the menu and portal tests before each move.
 
 ## Open Questions Carried Into Tasks (non-blocking)
 
