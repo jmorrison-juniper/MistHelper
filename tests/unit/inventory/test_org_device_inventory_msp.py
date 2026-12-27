@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from typing import Any  # WHY: type mixed-value dicts for mypy strict.
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 
@@ -120,16 +120,16 @@ def test_dispatch_mode_1_calls_single() -> None:
     batch_mock.assert_not_called()
 
 
-def test_dispatch_without_privileges_calls_single_directly() -> None:
-    """Dispatcher without any MSP privileges should skip the menu and call single_org_fn."""
-    _configure_msp(privileges=[])
-    single_mock, select_mock, batch_mock = MagicMock(), MagicMock(), MagicMock()
-    OrgDeviceInventoryMSPOrchestrator.dispatch(
-        single_org_fn=single_mock, select_org_fn=select_mock, batch_fn=batch_mock
-    )
-    single_mock.assert_called_once()
-    select_mock.assert_not_called()
-    batch_mock.assert_not_called()
+def test_dispatch_without_privileges_calls_single_directly(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run the current organization only after a successful profile read."""
+    from src.mist.resources.inventory import org_device_inventory_msp as inventory
+
+    monkeypatch.setattr(inventory, "msp_privileges", [])  # Require a fresh decision.
+    lookup = MagicMock(return_value=SimpleNamespace(succeeded=True, grants=[]))  # Confirm absence.
+    monkeypatch.setattr(inventory, "lookup_msp_privileges", lookup)  # Block live access.
+    calls = MagicMock()  # Observe all three inventory paths.
+    OrgDeviceInventoryMSPOrchestrator.dispatch(calls.single, calls.select, calls.batch)  # Use the real dispatcher.
+    assert lookup.call_args_list == [call(inventory.apisession)] and calls.method_calls == [call.single()]
 
 
 def test_execute_msp_builds_combined_reports_for_multiple_orgs(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -528,6 +528,76 @@ def test_run_single_msp_org_rejects_org_without_id(monkeypatch: pytest.MonkeyPat
     run_mock = MagicMock()
     OrgDeviceInventoryMSPOrchestrator.run_single_msp_org(run_mock)
     run_mock.assert_not_called()
+
+
+@pytest.mark.parametrize("status", [403, 503])
+def test_dispatch_stops_when_lookup_fails(
+    status: int, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Exercise the full decision with an SDK refusal and no cached grants."""
+    import mistapi.api.v1.self.self as profile
+
+    _configure_msp(privileges=[])  # The startup cache does not confirm absence.
+    request = MagicMock(return_value=SimpleNamespace(status_code=status, data={"detail": "private"}))  # No live I/O.
+    monkeypatch.setattr(profile, "getSelf", request)  # Keep the detector and dispatcher connected.
+    calls = MagicMock()  # Capture any incorrect callback.
+    OrgDeviceInventoryMSPOrchestrator.dispatch(calls.single, calls.select, calls.batch)  # Read the profile once.
+    assert calls.method_calls == []  # A refusal cannot select any inventory.
+    request.assert_called_once()  # Never retry a refusal.
+    assert len(caplog.messages) == 1 and f"HTTP {status}" in caplog.text  # Distinguish both refusal codes.
+    assert capsys.readouterr().out == (
+        "X Cannot confirm MSP access because the profile lookup failed. Inventory did not run.\n"
+    )
+
+
+def test_dispatch_stops_when_lookup_finds_grants(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Require a restart rather than using grants absent from the session."""
+    from src.mist.resources.inventory import org_device_inventory_msp as inventory
+
+    _configure_msp(privileges=[])  # Model a failed startup read.
+    lookup = MagicMock(return_value=SimpleNamespace(succeeded=True, grants=[{"msp_id": "one"}]))  # Access recovered.
+    monkeypatch.setattr(inventory, "lookup_msp_privileges", lookup)  # Avoid live access.
+    calls = MagicMock()  # Observe every inventory path.
+    OrgDeviceInventoryMSPOrchestrator.dispatch(calls.single, calls.select, calls.batch)  # Confirm the mismatch.
+    lookup.assert_called_once_with(inventory.apisession)  # Do not retry with stale state.
+    assert calls.method_calls == [] and inventory.msp_privileges == []  # Do not replace the session.
+    assert capsys.readouterr().out == (
+        "X MSP access was found, but this session did not load it. Restart MistHelper, then run this operation again.\n"
+    )
+
+
+def test_dispatch_with_cached_grants_makes_no_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the existing mode selection without another API call."""
+    import mistapi.api.v1.self.self as profile
+
+    _configure_msp(privileges=[{"msp_id": "one"}], safe_input_return="3")  # Request all organizations.
+    request = MagicMock()  # Detect unexpected access to the SDK.
+    monkeypatch.setattr(profile, "getSelf", request)  # No live access.
+    calls = MagicMock()  # Observe the chosen mode.
+    OrgDeviceInventoryMSPOrchestrator.dispatch(calls.single, calls.select, calls.batch)  # Use cached grants.
+    request.assert_not_called()  # Keep the existing request budget.
+    assert calls.method_calls == [call.batch()]  # Only the selected mode may run.
+
+
+def test_dispatch_without_session_makes_no_lookup(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Stop without contacting Mist when the session is absent."""
+    import mistapi.api.v1.self.self as profile
+
+    from src.mist.resources.inventory import org_device_inventory_msp as inventory
+
+    _configure_msp(privileges=[])  # Clear any previous grant.
+    monkeypatch.setattr(inventory, "apisession", None)  # Simulate a disconnected session.
+    request = MagicMock()  # Prove the refusal precedes the SDK request.
+    monkeypatch.setattr(profile, "getSelf", request)  # No live access.
+    calls = MagicMock()  # Detect any inventory request.
+    OrgDeviceInventoryMSPOrchestrator.dispatch(calls.single, calls.select, calls.batch)  # Use the real lookup.
+    request.assert_not_called()  # A missing session cannot authorize a request.
+    assert calls.method_calls == []  # No callback receives unverified access.
+    assert "Cannot confirm MSP access" in capsys.readouterr().out  # Explain the refusal.
 
 
 def test_fetch_org_list_returns_empty_without_apisession() -> None:

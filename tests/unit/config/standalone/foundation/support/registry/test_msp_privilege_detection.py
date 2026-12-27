@@ -403,7 +403,7 @@ def test_msp_fetch_user_data_returns_none_when_no_data_attr() -> None:
 
 def test_msp_fetch_user_data_returns_none_when_data_not_dict() -> None:
     """Non-dict payload is rejected."""
-    fake = SimpleNamespace(data=["list", "not", "dict"])
+    fake = SimpleNamespace(status_code=200, data=["list", "not", "dict"])  # Isolate the body check.
     ctx, _ = _stub_get_self(fake)
     with ctx:
         assert _msp_fetch_user_data(session=MagicMock()) is None
@@ -412,7 +412,7 @@ def test_msp_fetch_user_data_returns_none_when_data_not_dict() -> None:
 def test_msp_fetch_user_data_returns_dict_on_happy_path() -> None:
     """A valid dict payload is returned unchanged."""
     payload = {"privileges": [{"msp_id": "msp-1234abcd"}]}
-    fake = SimpleNamespace(data=payload)
+    fake = SimpleNamespace(status_code=200, data=payload)  # Model a successful SDK read.
     ctx, _ = _stub_get_self(fake)
     with ctx:
         assert _msp_fetch_user_data(session=MagicMock()) == payload
@@ -443,29 +443,22 @@ def test_detect_msp_privileges_returns_empty_when_fetch_returns_none() -> None:
 
 def test_detect_msp_privileges_returns_empty_when_no_msp_grants() -> None:
     """Payload with only non-MSP privileges yields empty list."""
-    fake = SimpleNamespace(data={"privileges": [{"scope": "org", "role": "admin", "org_id": "org-1"}]})
+    grant = {"scope": "org", "role": "admin", "org_id": "org-1"}  # A valid account without MSP access.
+    fake = SimpleNamespace(status_code=200, data={"privileges": [grant]})  # Exclude a failed read.
     ctx, _ = _stub_get_self(fake)
     with ctx:
         assert detect_msp_privileges(session=MagicMock()) == []
 
 
-def test_detect_msp_privileges_returns_list_on_happy_path() -> None:
-    """End-to-end: getSelf returns a valid MSP grant, list is returned."""
-    fake = SimpleNamespace(
-        data={
-            "privileges": [
-                {
-                    "msp_id": "msp-1234abcd",
-                    "msp_name": "Acme MSP",
-                    "role": "admin",
-                    "scope": "msp",
-                }
-            ]
-        }
-    )
-    ctx, _ = _stub_get_self(fake)
+def test_detect_msp_privileges_returns_list_on_happy_path(caplog: pytest.LogCaptureFixture) -> None:
+    """Return a verified grant without writing its fields to the diagnostic log."""
+    caplog.set_level("DEBUG")  # Check the most detailed output.
+    grant = {"msp_id": "msp-1234abcd", "msp_name": "Acme MSP", "role": "admin", "scope": "msp"}
+    fake = SimpleNamespace(status_code=200, data={"privileges": [grant]})  # Model a valid account.
+    ctx, _ = _stub_get_self(fake)  # No live profile access.
     with ctx:
-        result = detect_msp_privileges(session=MagicMock())
+        result = detect_msp_privileges(session=MagicMock())  # Use the list interface.
+    assert "Acme MSP" not in caplog.text and "msp-1234" not in caplog.text  # Keep account data private.
     assert result == [
         {
             "msp_id": "msp-1234abcd",
@@ -488,26 +481,151 @@ def test_detect_msp_privileges_returns_empty_on_exception() -> None:
 
 def test_detect_msp_privileges_returns_multiple_grants() -> None:
     """Multiple MSP grants in the payload are all returned."""
-    fake = SimpleNamespace(
-        data={
-            "privileges": [
-                {
-                    "msp_id": "msp-aaaa0000",
-                    "msp_name": "MSP A",
-                    "role": "admin",
-                    "scope": "msp",
-                },
-                {
-                    "msp_id": "msp-bbbb1111",
-                    "msp_name": "MSP B",
-                    "role": "read",
-                    "scope": "msp",
-                },
-            ]
-        }
-    )
-    ctx, _ = _stub_get_self(fake)
+    grants = [  # Verify both roles from the same response.
+        {"msp_id": "msp-aaaa0000", "msp_name": "MSP A", "role": "admin", "scope": "msp"},
+        {"msp_id": "msp-bbbb1111", "msp_name": "MSP B", "role": "read", "scope": "msp"},
+    ]
+    fake = SimpleNamespace(status_code=200, data={"privileges": grants})  # Require a successful profile.
+    ctx, _ = _stub_get_self(fake)  # No live profile access.
     with ctx:
-        result = detect_msp_privileges(session=MagicMock())
-    assert len(result) == 2
-    assert {r["msp_id"] for r in result} == {"msp-aaaa0000", "msp-bbbb1111"}
+        result = detect_msp_privileges(session=MagicMock())  # Keep the list contract.
+    assert len(result) == 2  # No duplicates.
+    assert {entry["msp_id"] for entry in result} == {"msp-aaaa0000", "msp-bbbb1111"}  # No lost grants.
+
+
+@pytest.mark.parametrize("status", [401, 403, 429, 503])
+def test_lookup_fails_on_refused_status(status: int, caplog: pytest.LogCaptureFixture) -> None:
+    """Reject even a plausible profile if the server refused the read."""
+    from src.foundation.support.refactors.msp_privilege_detection import lookup_msp_privileges
+
+    body = {"privileges": [], "detail": "private diagnostic"}  # Detect a body leak or a false success.
+    context, request = _stub_get_self(SimpleNamespace(status_code=status, data=body))  # No live access.
+    session = object()  # Check that the lookup uses the supplied session.
+    with context:
+        result = lookup_msp_privileges(session)  # Exercise the SDK boundary once.
+    request.assert_called_once_with(session)  # A refusal must not cause a retry.
+    assert (result.succeeded, result.grants) == (False, [])  # No evidence of absence.
+    assert caplog.messages == [
+        f"MSP profile lookup failed: getSelf returned HTTP {status}. MSP access is not confirmed."
+    ]
+    assert "private diagnostic" not in caplog.text  # Do not log the response body.
+
+
+def test_lookup_fails_when_status_missing(caplog: pytest.LogCaptureFixture) -> None:
+    """A body alone cannot confirm absence."""
+    from src.foundation.support.refactors.msp_privilege_detection import lookup_msp_privileges
+
+    context, _ = _stub_get_self(SimpleNamespace(data={"privileges": []}))  # No HTTP evidence.
+    with context:
+        result = lookup_msp_privileges(object())  # Use the real response checks.
+    assert (result.succeeded, result.grants) == (False, [])  # Reject the incomplete result.
+    assert caplog.messages == ["MSP profile lookup failed: getSelf returned no HTTP status."]
+
+
+@pytest.mark.parametrize("status", [True, False, "200", 200.0, "private status"])
+def test_lookup_rejects_invalid_status_types(status: object, caplog: pytest.LogCaptureFixture) -> None:
+    """Only an integer status can confirm access. Do not log invalid values."""
+    from src.foundation.support.refactors.msp_privilege_detection import lookup_msp_privileges
+
+    context, _ = _stub_get_self(SimpleNamespace(status_code=status, data={"privileges": []}))
+    with context:
+        result = lookup_msp_privileges(object())  # A plausible body cannot replace the status.
+    assert (result.succeeded, result.grants) == (False, [])
+    assert caplog.messages == ["MSP profile lookup failed: getSelf returned no HTTP status."]
+
+
+@pytest.mark.parametrize("status", [200, 403, 503])
+def test_lookup_records_status_without_body(status: int, caplog: pytest.LogCaptureFixture) -> None:
+    """Retain the HTTP evidence if the SDK omits the response body."""
+    from src.foundation.support.refactors.msp_privilege_detection import lookup_msp_privileges
+
+    context, _ = _stub_get_self(SimpleNamespace(status_code=status))  # No data attribute.
+    with context:
+        result = lookup_msp_privileges(object())
+    assert (result.succeeded, result.grants) == (False, [])
+    assert len(caplog.messages) == 1 and f"HTTP {status}." in caplog.messages[0]
+
+
+def test_missing_name_failure_keeps_grant_private(caplog: pytest.LogCaptureFixture) -> None:
+    """A failed name read must not disclose the grant or invalidate the successful profile."""
+    from src.foundation.support.refactors.msp_privilege_detection import lookup_msp_privileges
+
+    caplog.set_level("DEBUG")  # Include detailed messages from the nested lookup.
+    grant = {"msp_id": "sensitive-id", "scope": "private-scope", "role": "private-role"}
+    profile, _ = _stub_get_self(SimpleNamespace(status_code=200, data={"privileges": [grant]}))
+    details, request = _stub_get_msp_details(side_effect=ConnectionError("private details"))
+    session = object()
+    with profile, details:
+        result = lookup_msp_privileges(session)
+    request.assert_called_once_with(session, "sensitive-id")
+    assert result.succeeded and result.grants == [dict(grant, msp_name="MSP-sensitiv")]
+    assert "MSP name lookup failed: ConnectionError." in caplog.messages
+    assert not any(value in caplog.text for value in ("sensitiv", "private-scope", "private-role", "private details"))
+
+
+@pytest.mark.parametrize("body", [{}, {"privileges": None}, {"privileges": "private value"}])
+def test_lookup_fails_when_privileges_not_a_list(body: dict[str, Any], caplog: pytest.LogCaptureFixture) -> None:
+    """Never substitute an empty list for an invalid privilege field."""
+    from src.foundation.support.refactors.msp_privilege_detection import lookup_msp_privileges
+
+    context, _ = _stub_get_self(SimpleNamespace(status_code=200, data=body))  # Isolate the field shape.
+    with context:
+        result = lookup_msp_privileges(object())  # No network request.
+    assert (result.succeeded, result.grants) == (False, [])  # Do not start inventory.
+    assert len(caplog.messages) == 1 and "no privileges list" in caplog.text  # Name the missing evidence.
+    assert "private value" not in caplog.text  # Do not disclose malformed field data.
+
+
+def test_lookup_fails_when_body_is_not_object(caplog: pytest.LogCaptureFixture) -> None:
+    """Reject a proxy response with a successful HTTP status."""
+    from src.foundation.support.refactors.msp_privilege_detection import lookup_msp_privileges
+
+    context, _ = _stub_get_self(SimpleNamespace(status_code=200, data="private page"))  # Simulate a proxy.
+    with context:
+        result = lookup_msp_privileges(object())  # Exercise the body check.
+    assert (result.succeeded, result.grants) == (False, [])  # A page is not a profile.
+    assert len(caplog.messages) == 1 and "not a JSON object" in caplog.text  # Identify the bad shape.
+    assert "private page" not in caplog.text  # The operator does not need the page contents.
+
+
+def test_lookup_succeeds_with_zero_grants() -> None:
+    """A confirmed empty list permits single-organization inventory."""
+    from src.foundation.support.refactors.msp_privilege_detection import lookup_msp_privileges
+
+    context, _ = _stub_get_self(SimpleNamespace(status_code=200, data={"privileges": []}))  # Valid absence.
+    with context:
+        result = lookup_msp_privileges(object())  # Keep success distinct from failure.
+    assert (result.succeeded, result.grants) == (True, [])  # Preserve the empty account result.
+
+
+def test_lookup_fails_on_exception_and_logs_class_only(caplog: pytest.LogCaptureFixture) -> None:
+    """Do not include transport diagnostics in the warning or traceback."""
+    from src.foundation.support.refactors.msp_privilege_detection import lookup_msp_privileges
+
+    caplog.set_level("DEBUG")  # Include diagnostic messages in the privacy check.
+    request = MagicMock(side_effect=RuntimeError("private diagnostic"))  # Simulate an SDK failure.
+    with _stub_callable(_MISTAPI_SELF, "getSelf", request):
+        result = lookup_msp_privileges(object())  # Do not propagate the exception.
+    assert (result.succeeded, result.grants) == (False, [])  # Reject the failed read.
+    assert "getSelf raised RuntimeError." in caplog.text  # Retain the useful failure class.
+    assert "private diagnostic" not in caplog.text  # Never record the exception message.
+
+
+def test_lookup_fails_without_session_and_makes_no_call(caplog: pytest.LogCaptureFixture) -> None:
+    """Do not contact Mist without an active account."""
+    from src.foundation.support.refactors.msp_privilege_detection import lookup_msp_privileges
+
+    context, request = _stub_get_self(None)  # Detect an unexpected call.
+    with context:
+        result = lookup_msp_privileges(None)  # No session exists.
+    request.assert_not_called()  # Reject before transport.
+    assert (result.succeeded, result.grants) == (False, [])  # The account scope is unknown.
+    assert caplog.messages == ["MSP profile lookup failed: no active session."]
+
+
+def test_detect_returns_empty_list_on_refused_status(caplog: pytest.LogCaptureFixture) -> None:
+    """Preserve the list interface without treating refusal as valid absence."""
+    context, _ = _stub_get_self(SimpleNamespace(status_code=403, data={"detail": "private"}))  # Deny the read.
+    with context:
+        assert detect_msp_privileges(object()) == []  # Existing callers still receive a list.
+    assert caplog.messages == ["MSP profile lookup failed: getSelf returned HTTP 403. MSP access is not confirmed."]

@@ -99,7 +99,7 @@ pie showData
 | [10](Menu-API-Endpoints-Safe#menu-10) | Export a list of all devices with associated site and address info | `safe` | 2 |
 | [11](Menu-API-Endpoints-Safe#menu-11) | Export a list of gateways with associated site and address info | `safe` | 2 |
 | [12](Menu-API-Endpoints-Safe#menu-12) | Export combined inventory with site and address info by calendar week | `safe` | 3 |
-| [13](Menu-API-Endpoints-Safe#menu-13) | Export org device model counts, firmware version distribution, and versions per model (MSP-aware) | `safe` | 4 |
+| [13](Menu-API-Endpoints-Safe#menu-13) | Export org device model counts, firmware version distribution, and versions per model (MSP-aware) | `safe` | 6 |
 | [14](Menu-API-Endpoints-Resource-Intensive#menu-14) | Check virtual chassis to virtual MAC conversion status for all switches | `resource_intensive` | 2 |
 | [15](Menu-API-Endpoints-Safe#menu-15) | Export statistics for all devices in the organization | `safe` | 1 |
 | [16](Menu-API-Endpoints-Safe#menu-16) | Export VPN peer path statistics for the organization | `safe` | 1 |
@@ -439,11 +439,11 @@ The map finds no Mist API request for 19 menu options.
 | 10 | GET | `/api/v1/sites/{site_id}` | [`sites.sites.getSiteInfo`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/sites/get-site-info) |
 | 9 | GET | `/api/v1/orgs/{org_id}` | [`orgs.orgs.getOrg`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/orgs/get-org) |
 | 9 | GET | `/api/v1/orgs/{org_id}/setting` | [`orgs.setting.getOrgSettings`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/orgs/setting/get-org-settings) |
+| 9 | GET | `/api/v1/self` | [`self.self.getSelf`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/self/account/get-self) |
 | 9 | GET | `/api/v1/sites/{site_id}/stats/devices` | [`sites.stats.listSiteDevicesStats`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/sites/stats/devices/list-site-devices-stats) |
 | 8 | GET | `/api/v1/const/device_models` | [`const.device_models.listDeviceModels`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/constants/models/list-device-models) |
 | 8 | GET | `/api/v1/orgs/{org_id}/devices/events/search` | [`orgs.devices.searchOrgDeviceEvents`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/orgs/devices/search-org-device-events) |
 | 8 | GET | `/api/v1/orgs/{org_id}/wlans` | [`orgs.wlans.listOrgWlans`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/orgs/wlans/list-org-wlans) |
-| 8 | GET | `/api/v1/self` | [`self.self.getSelf`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/self/account/get-self) |
 | 7 | GET | `/api/v1/orgs/{org_id}/alarms/search` | [`orgs.alarms.searchOrgAlarms`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/orgs/alarms/search-org-alarms) |
 | 7 | PUT | `/api/v1/sites/{site_id}/setting` | [`sites.setting.updateSiteSettings`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/sites/setting/update-site-settings) |
 | 6 | GET | `/api/v1/const/countries` | [`const.countries.listCountryCodes`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/constants/definitions/list-country-codes) |
