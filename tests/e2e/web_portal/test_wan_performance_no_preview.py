@@ -146,6 +146,31 @@ def test_live_overview_without_a_cached_snapshot_renders_an_empty_page(client: F
     logger.debug("The empty live overview rendered no rows and no synthetic text")  # Record the verified state.
 
 
+def test_live_overview_without_a_history_store_keeps_cached_rows(client: FlaskClient) -> None:
+    """Keep cached rows visible without a history store, with no refresh call and no synthetic text."""
+    logger.info("Requesting the live WAN overview without a history store")  # Trace before the request.
+    store = MagicMock()  # Stand in for the shared Redis store without any network connection.
+    store.cached.return_value = LIVE_SNAPSHOT  # Serve the seeded snapshot as the current cache.
+    app = client.application  # Reach the portal configuration that the live routes read.
+    previous_org = app.config.get("ORG_ID")  # Keep the previous organization for restoration.
+    app.config["WAN_LIVE_SERVICE"] = LiveService(
+        MagicMock(), "org-one", store, None
+    )  # Inject the service without history.
+    app.config["ORG_ID"] = "org-one"  # Scope the overview to the seeded organization.
+    try:  # Restore the configuration even when the request fails.
+        response = client.get("/wan-performance/live/")  # Read the cached overview through the portal client.
+    finally:
+        app.config.pop("WAN_LIVE_SERVICE", None)  # Remove the injected service after the request.
+        app.config["ORG_ID"] = previous_org  # Restore the previous organization value.
+    page = response.get_data(as_text=True)  # Decode the rendered overview for each assertion.
+    assert response.status_code == 200, f"The live WAN overview returned {response.status_code}."
+    assert "ge-0/0/0" in page, "The overview hides cached rows when no history store is configured."
+    assert "offline example" not in page.lower(), "The overview renders the offline example without history."
+    assert "synthetic data" not in page.lower(), "The overview renders synthetic data text without history."
+    store.acquire.assert_not_called()  # A missing history store must not start a Mist refresh.
+    logger.debug("The live overview kept cached rows without a history store")  # Record the verified state.
+
+
 def test_replacement_page_offers_no_synthetic_archive_controls(client: FlaskClient) -> None:
     """Keep the operator replacement page limited to live archive import and declaration export."""
     logger.info("Requesting the WAN replacement page")  # Trace before the replacement page request.
