@@ -1,9 +1,12 @@
 """Verify that the WAN Performance portal no longer serves the removed synthetic preview."""
 
 import logging
+from unittest.mock import MagicMock
 
 import pytest
 from flask.testing import FlaskClient
+
+from src.interfaces.wan_performance.collection.live_service import LiveService
 
 logger = logging.getLogger(__name__)  # Keep route and navigation records on the test logger.
 SITE_ID = "11111111-1111-1111-1111-111111111111"  # Use a site shape that the removed preview once served.
@@ -65,6 +68,55 @@ def test_live_overview_renders_without_a_preview_link(client: FlaskClient) -> No
     assert 'data-testid="wan-offline-link"' not in page, "The live page still links to the removed preview."
     assert "isolated synthetic preview" not in page, "The live page still names the removed preview."
     logger.debug("The cached live overview exposed no preview link")  # Record the verified live state.
+
+
+LIVE_SNAPSHOT = {  # Seed one cached organization snapshot with one real port row for the overview smoke test.
+    "org_id": "org-one",
+    "provenance": "live",
+    "collected_at_utc": "2024-01-01T12:34:00+00:00",
+    "ports": [
+        {
+            "org_id": "org-one",
+            "site_id": "site-one",
+            "mac": "aabbccddeeff",
+            "port_id": "ge-0/0/0",
+            "rx_bps": 40,
+            "tx_bps": 80,
+        }
+    ],
+    "peers": [],
+    "partial": False,
+}
+
+
+def test_live_overview_smoke_shows_cached_rows_and_refresh_state_without_synthetic_section(
+    client: FlaskClient,
+) -> None:
+    """Render seeded cached rows and refresh state on the live overview, with no synthetic section."""
+    logger.info("Seeding one cached organization snapshot for the live overview smoke test")  # Trace before seeding.
+    store = MagicMock()  # Stand in for the shared Redis store without any network connection.
+    store.cached.return_value = LIVE_SNAPSHOT  # Serve the seeded snapshot as the current cache.
+    history = MagicMock()  # Stand in for the durable history store without writes.
+    history.read.return_value = ()  # Report no history rows for the overview read.
+    app = client.application  # Reach the portal configuration that the live routes read.
+    previous_org = app.config.get("ORG_ID")  # Keep the previous organization for restoration.
+    app.config["WAN_LIVE_SERVICE"] = LiveService(MagicMock(), "org-one", store, history)  # Inject the seeded service.
+    app.config["ORG_ID"] = "org-one"  # Scope the overview to the seeded organization.
+    try:  # Restore the configuration even when the request fails.
+        response = client.get("/wan-performance/live/")  # Read the cached overview through the portal client.
+    finally:
+        app.config.pop("WAN_LIVE_SERVICE", None)  # Remove the injected service after the request.
+        app.config["ORG_ID"] = previous_org  # Restore the previous organization value.
+    page = response.get_data(as_text=True)  # Decode the rendered overview once for each assertion.
+    assert response.status_code == 200, f"The live WAN overview returned {response.status_code}."
+    assert 'data-testid="wan-live-overview"' in page, "The live overview did not render its page body."
+    assert "Live snapshot" in page, "The overview does not state the cached snapshot state."
+    assert 'data-testid="wan-live-refresh"' in page, "The overview does not render its refresh control."
+    assert "ge-0/0/0" in page, "The overview does not render the cached port row."
+    assert "offline example" not in page.lower(), "The overview still renders the offline example section."
+    assert "synthetic data" not in page.lower(), "The overview still renders synthetic data text."
+    store.acquire.assert_not_called()  # A read must not start a Mist refresh or take the cooldown.
+    logger.debug("The live overview rendered cached rows and refresh state without synthetic text")
 
 
 def test_replacement_page_offers_no_synthetic_archive_controls(client: FlaskClient) -> None:
