@@ -119,6 +119,33 @@ def test_live_overview_smoke_shows_cached_rows_and_refresh_state_without_synthet
     logger.debug("The live overview rendered cached rows and refresh state without synthetic text")
 
 
+def test_live_overview_without_a_cached_snapshot_renders_an_empty_page(client: FlaskClient) -> None:
+    """Render an empty overview when no snapshot is cached, with no rows, no refresh call, and no synthetic text."""
+    logger.info("Requesting the live WAN overview with an empty cache")  # Trace before the request.
+    store = MagicMock()  # Stand in for the shared Redis store without any network connection.
+    store.cached.return_value = None  # Model an empty cache, which must render an empty page.
+    history = MagicMock()  # Stand in for the durable history store without writes.
+    history.read.return_value = ()  # Report no history rows for the overview read.
+    app = client.application  # Reach the portal configuration that the live routes read.
+    previous_org = app.config.get("ORG_ID")  # Keep the previous organization for restoration.
+    app.config["WAN_LIVE_SERVICE"] = LiveService(
+        MagicMock(), "org-one", store, history
+    )  # Inject the empty-cache service.
+    app.config["ORG_ID"] = "org-one"  # Scope the overview to the seeded organization.
+    try:  # Restore the configuration even when the request fails.
+        response = client.get("/wan-performance/live/")  # Read the empty cache through the portal client.
+    finally:
+        app.config.pop("WAN_LIVE_SERVICE", None)  # Remove the injected service after the request.
+        app.config["ORG_ID"] = previous_org  # Restore the previous organization value.
+    page = response.get_data(as_text=True)  # Decode the rendered page for each assertion.
+    assert response.status_code == 200, f"The empty live WAN overview returned {response.status_code}."
+    assert "ge-0/0/0" not in page, "An empty cache must not render a port row."
+    assert "offline example" not in page.lower(), "The empty overview still renders the offline example section."
+    assert "synthetic data" not in page.lower(), "The empty overview still renders synthetic data text."
+    store.acquire.assert_not_called()  # An empty cache must not start a Mist refresh.
+    logger.debug("The empty live overview rendered no rows and no synthetic text")  # Record the verified state.
+
+
 def test_replacement_page_offers_no_synthetic_archive_controls(client: FlaskClient) -> None:
     """Keep the operator replacement page limited to live archive import and declaration export."""
     logger.info("Requesting the WAN replacement page")  # Trace before the replacement page request.
