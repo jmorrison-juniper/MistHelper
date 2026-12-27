@@ -54,7 +54,7 @@ The analyzer writes `report.json` and `summary.md` into
 | `pytest` | `coverage report` | Direct events use `COVERAGE_THRESHOLD=80`. A `workflow_call` input can override it. |
 | `codeql_register_check` | `codeql-verdict-register check` | The CodeQL dismissed-alert register must match GitHub. |
 | `bandit` | `bandit-exclude-check`, then `bandit -c pyproject.toml -r .` | Zero findings at any severity. |
-| `pip_audit` | `pip-audit -r requirements.txt` | Zero known vulnerabilities. |
+| `pip_audit` | `pip-audit -r requirements.txt` with each reviewed `--ignore-vuln` entry | Zero known vulnerabilities that are not reviewed. |
 | `pylint` | `pylint $SRC_PATH --fail-under=$PYLINT_THRESHOLD` | Score at least 9.5. |
 | `radon` | `radon cc -j` into `complexity-gate --max 10` | No block above cyclomatic complexity 10. |
 | `vulture` | `vulture $VULTURE_PATHS --min-confidence $VULTURE_CONFIDENCE` | Zero findings at confidence 70. |
@@ -273,6 +273,31 @@ Caution: a stale environment can omit a current dependency from the result.
 
 GitHub Actions uses `actions/setup-python`, so CI does not have this loader
 error. Keep `pip-audit -r requirements.txt` in `.github/workflows/ci.yml`.
+
+### Reviewed audit exceptions
+
+The `pip_audit` job ignores one advisory. Issue #5408 holds the review.
+
+| Advisory | Package | Reason | Next review |
+| - | - | - | - |
+| `CVE-2026-137940` | Pillow 13.0.0 | The fault is in `ImageMath` integer division and modulo. No MistHelper file and no installed package that requires Pillow names `ImageMath`. | Pillow publishes a patched release, the Pillow pin changes, or a file names `ImageMath`. |
+
+Run the same command as CI on your machine.
+
+```powershell
+pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940
+```
+
+The expected result is `No known vulnerabilities found, 1 ignored`.
+
+The guard `tests/guardrails/test_pip_audit_exceptions.py` keeps the exception
+narrow. It fails when the workflow ignores an advisory that the guard does not
+list. It also fails when the Pillow pin changes, or when a scanned file names
+`ImageMath`.
+
+Warning: do not add an `--ignore-vuln` entry for a reachable fault. The
+vulnerable code then ships with no report. Record the review date, the upstream
+tracker, and the next review condition in `ci.yml` and in the guard.
 
 ## The writing gate
 
