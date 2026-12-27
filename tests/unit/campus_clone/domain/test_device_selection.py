@@ -2,6 +2,7 @@
 
 import json
 import sys
+from collections.abc import Iterator
 from dataclasses import replace
 from unittest.mock import Mock
 from uuid import UUID
@@ -203,24 +204,29 @@ def test_gateway_map_refreshes_both_lists_without_fabric_reads(survey: DeviceSur
     service.run_campus.assert_not_called()
 
 
-@pytest.mark.parametrize("body", [b"", b'{"ok":true,"targets":'])
-def test_empty_body_and_malformed_json_stop_device_map(survey: DeviceSurvey, body: bytes) -> None:
+@pytest.fixture
+def reply_client(request: pytest.FixtureRequest) -> Iterator[WorkerClient]:
+    """Run a real client against a stand-in worker that prints one fixed reply, then close it."""
+    body: bytes = request.param  # The raw reply that the stand-in worker prints
+    command = [sys.executable, "-c", "import sys; sys.stdin.readline(); print(sys.argv[1])", body.decode("ascii")]
+    client = WorkerClient("session", command=command)  # The client owns the stand-in process
+    yield client  # The test drives the client through the switch flow
+    client.close()  # End the stand-in process even when the test fails
+
+
+@pytest.mark.parametrize("reply_client", [b"", b'{"ok":true,"targets":'], indirect=True)
+def test_empty_body_and_malformed_json_stop_device_map(survey: DeviceSurvey, reply_client: WorkerClient) -> None:
     """A broken reply cannot prove that a lab switch has no EVPN membership."""
     source = replace(survey.source[0], identifier=str(UUID(int=10)))
     target = replace(survey.lab[0], identifier=str(UUID(int=11)))
     current = DeviceSurvey(survey.scope, (source,), (target,))
-    command = [sys.executable, "-c", "import sys; sys.stdin.readline(); print(sys.argv[1])", body.decode("ascii")]
-    client = WorkerClient("session", command=command)
     service = Mock()
     service.status.return_value = {"signed_in": True, "msp_operator": True}
-    service.run_campus.side_effect = client.request
-    try:
-        with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(SwitchFlow, "_fabric", Mock())  # Isolate the lab reply from the preceding source read.
-            with pytest.raises(PreviewError, match="Check lab switch identities") as failure:
-                SwitchFlow(service, "session").device_map(current, "1:1")
-        assert not isinstance(failure.value.__context__, json.JSONDecodeError)  # The parser retains the private body.
-        service.run_campus.assert_called_once()
-        assert service.run_campus.call_args.args[1]["name"] == "fabric_targets"
-    finally:
-        client.close()
+    service.run_campus.side_effect = reply_client.request
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(SwitchFlow, "_fabric", Mock())  # Isolate the lab reply from the preceding source read.
+        with pytest.raises(PreviewError, match="Check lab switch identities") as failure:
+            SwitchFlow(service, "session").device_map(current, "1:1")
+    assert not isinstance(failure.value.__context__, json.JSONDecodeError)  # The parser retains the private body.
+    service.run_campus.assert_called_once()
+    assert service.run_campus.call_args.args[1]["name"] == "fabric_targets"
