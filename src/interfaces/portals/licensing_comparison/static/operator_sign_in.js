@@ -258,7 +258,8 @@
   const IDENTITY_DB_NAME = "misthelper-operator-identity";  // Origin-scoped IndexedDB database
   const IDENTITY_STORE = "identity";  // One object store in that database
   const IDENTITY_KEY = "browser-identity";  // The single record that all tabs of this origin share
-  const IDENTITY_PATH = "/operator/identity";  // Handshake route that sets the HttpOnly identity cookie
+  const IDENTITY_PATH = "/operator/identity";  // Handshake route that issues the HttpOnly identity cookie
+  const IDENTITY_LOCK_NAME = "misthelper-operator-identity-handshake";  // Web Lock that runs one handshake at a time
 
   // Build a random identity from 32 bytes of the platform random source, as URL-safe text.
   function newIdentity() {
@@ -269,33 +270,50 @@
     return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");  // URL-safe base64, no padding
   }
 
-  // Read the shared identity, or create it, inside one read-write transaction. Concurrent tabs serialize here.
-  function readOrCreateIdentity() {
+  // Open the origin-scoped identity database. The first open creates the single store that holds the identity.
+  function openIdentityDatabase() {
     return new Promise((resolve, reject) => {
       const request = indexedDB.open(IDENTITY_DB_NAME, 1);  // Open or create the origin database
       request.onupgradeneeded = () => request.result.createObjectStore(IDENTITY_STORE);  // First use creates the store
       request.onerror = () => reject(new Error("identity store unavailable"));  // Storage failure, no fallback
       request.onblocked = () => reject(new Error("identity store blocked"));  // Another version holds the database
-      request.onsuccess = () => {
-        const database = request.result;  // Open connection to the origin database
-        const transaction = database.transaction(IDENTITY_STORE, "readwrite");  // One transaction for get and put
-        const store = transaction.objectStore(IDENTITY_STORE);  // The single object store
-        let value = null;  // Identity read or written by this transaction
-        const read = store.get(IDENTITY_KEY);  // Read inside the transaction, so no other tab can interleave
-        read.onsuccess = () => {
-          value = typeof read.result === "string" ? read.result : newIdentity();  // Keep the shared value, or make one
-          if (value !== read.result) {
-            store.put(value, IDENTITY_KEY);  // Write the new value in the same transaction
-          }
-        };
-        transaction.oncomplete = () => { database.close(); resolve(value); };  // Commit done, the value is shared
-        transaction.onerror = () => { database.close(); reject(new Error("identity transaction failed")); };
-        transaction.onabort = () => { database.close(); reject(new Error("identity transaction aborted")); };
-      };
+      request.onsuccess = () => resolve(request.result);  // Open connection to the origin database
     });
   }
 
-  // Send the identity to the server, so the HttpOnly identity cookie holds the same value. Returns the reason.
+  // Read the shared identity, or create it, inside one read-write transaction, so the get and the put stay together.
+  async function readOrCreateIdentity() {
+    const database = await openIdentityDatabase();  // Open the origin database before the transaction
+    return new Promise((resolve, reject) => {
+      const transaction = database.transaction(IDENTITY_STORE, "readwrite");  // One transaction for get and put
+      const store = transaction.objectStore(IDENTITY_STORE);  // The single object store
+      let value = null;  // Identity read or written by this transaction
+      const read = store.get(IDENTITY_KEY);  // Read inside the transaction, so no other write interleaves
+      read.onsuccess = () => {
+        value = typeof read.result === "string" ? read.result : newIdentity();  // Keep the shared value, or make one
+        if (value !== read.result) {
+          store.put(value, IDENTITY_KEY);  // Write the new value in the same transaction
+        }
+      };
+      transaction.oncomplete = () => { database.close(); resolve(value); };  // Commit done, the value is shared
+      transaction.onerror = () => { database.close(); reject(new Error("identity transaction failed")); };
+      transaction.onabort = () => { database.close(); reject(new Error("identity transaction aborted")); };
+    });
+  }
+
+  // Store the identity that the server issued, so the shared record matches the identity cookie.
+  async function writeSharedIdentity(value) {
+    const database = await openIdentityDatabase();  // Open the same origin database
+    return new Promise((resolve, reject) => {
+      const transaction = database.transaction(IDENTITY_STORE, "readwrite");  // One write transaction
+      transaction.objectStore(IDENTITY_STORE).put(value, IDENTITY_KEY);  // Replace the shared record
+      transaction.oncomplete = () => { database.close(); resolve(); };  // Commit done, the record is shared
+      transaction.onerror = () => { database.close(); reject(new Error("identity write failed")); };
+      transaction.onabort = () => { database.close(); reject(new Error("identity write aborted")); };
+    });
+  }
+
+  // Send this tab's identity to the server. Returns the fixed reason and the identity that the server issued, if any.
   async function postIdentity(identity) {
     try {
       const response = await fetch(IDENTITY_PATH, {
@@ -310,10 +328,39 @@
         body: new URLSearchParams({ identity }),  // The identity is form data, never a URL
       });
       const payload = await readJson(response);  // Parse the reply without rendering it
-      return classifyReply(response.status, payload);  // Same fixed-reason rules as the other routes
+      const issued = typeof payload?.identity === "string" ? payload.identity : null;  // Present only when the server issued one
+      return { reason: classifyReply(response.status, payload), identity: issued };  // Same fixed-reason rules as the other routes
     } catch (error) {
-      return GENERIC_REASON;  // A network failure leaves sign-in disabled
+      return { reason: GENERIC_REASON, identity: null };  // A network failure leaves sign-in disabled
     }
+  }
+
+  // Serialize the handshake across the tabs of this origin. Without Web Locks, this tab runs the task alone.
+  function withIdentityLock(task) {
+    if (!navigator.locks) {  // Insecure contexts have no Web Locks API
+      return task();  // Run the handshake without cross-tab serialization
+    }
+    return navigator.locks.request(IDENTITY_LOCK_NAME, task);  // Waits for the previous tab, then runs the task
+  }
+
+  // Read the shared identity, bind it on the server, and store any identity that the server issues. Returns a reason.
+  async function runIdentityHandshake() {
+    let identity = null;  // The shared value, or null when storage failed
+    try {
+      identity = await readOrCreateIdentity();  // One transaction for every tab of this origin
+    } catch (error) {
+      return "identity_unavailable";  // Storage failure, sign-in stays disabled and sign-out does not use this value
+    }
+    const { reason, identity: issued } = await postIdentity(identity);  // The server answers with the identity it holds
+    if (reason !== "ok" || issued === null) {  // Nothing new to store, so the reason decides the outcome
+      return reason;  // The browser already held the identity that the server accepted
+    }
+    try {
+      await writeSharedIdentity(issued);  // Store the issued value before sign-in is enabled
+    } catch (error) {
+      return "identity_unavailable";  // Cookie and storage now differ, so sign-in stays disabled
+    }
+    return reason;  // The server issued the identity, and the shared record now holds it
   }
 
   // Enable sign-in only after the handshake succeeds. Any other outcome keeps the form disabled.
@@ -322,14 +369,7 @@
     if (submit) {
       submit.disabled = true;  // Disabled until the server accepts the identity
     }
-    let identity = null;  // The shared value, or null when storage failed
-    try {
-      identity = await readOrCreateIdentity();  // One transaction for every tab of this origin
-    } catch (error) {
-      showSentence("identity_unavailable", "error", false);  // Storage failure, sign-in stays disabled
-      return;  // Sign-out is still available, because it does not use this value
-    }
-    const outcome = await postIdentity(identity);  // Bind the cookie to the shared value
+    const outcome = await withIdentityLock(runIdentityHandshake);  // One handshake at a time for every tab
     if (outcome === "ok") {  // The server accepted the identity, and classifyReply reports a 200 with ok true as "ok"
       identityReady = true;  // The form may post now
       if (submit) {

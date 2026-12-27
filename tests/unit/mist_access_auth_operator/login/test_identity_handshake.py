@@ -1,7 +1,8 @@
 """Synthetic tests for the browser identity handshake route: POST /operator/identity.
 
-The route binds a browser to the identity that its shared storage holds. It never replaces a different cookie, and it
-never mints an identity on a page load. No test sends a Mist request.
+The route binds a browser to one identity. The server issues the identity cookie value when the browser holds no
+cookie, and it never writes a posted value into a cookie. It never replaces a different cookie, and it never mints an
+identity on a page load. No test sends a Mist request.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from src.mist.access.auth.operator.sessions.browser_attempts.identity import BrowserIdentity
 from tests.unit.mist_access_auth_operator.login.test_operator_web import (
     IDENTITY_COOKIE,
     SYNTHETIC_IDENTITY,
@@ -35,6 +37,11 @@ def _client() -> Any:
 def _reason(response: Any) -> str:
     """Return the fixed reason of one JSON reply."""
     return response.get_json()["reason"]  # Fixed reason only
+
+
+def _issued(response: Any) -> str:
+    """Return the identity that the server issued in one JSON reply."""
+    return response.get_json()["identity"]  # Present only when the server issued one
 
 
 def test_missing_identity_field_is_refused_without_a_cookie() -> None:
@@ -84,34 +91,55 @@ def test_handshake_without_a_csrf_token_is_refused() -> None:
     assert _set_cookie(response, IDENTITY_COOKIE) == ""  # No identity cookie was set
 
 
-def test_matching_identity_sets_the_cookie_and_repeats_idempotently() -> None:
-    """A first handshake sets the identity, and a repeat with the same value keeps it and succeeds."""
+def test_first_handshake_issues_the_cookie_value_and_a_repeat_keeps_it() -> None:
+    """A browser with no cookie gets a server-issued identity, and a repeat with that value writes no cookie."""
     client = _client()  # Fresh browser
-    first = _identify(client)  # The first handshake from this browser
+    first = _identify(client)  # The first handshake posts the value from the page storage
     assert first.status_code == 200  # Accepted
     assert _reason(first) == "identity_ready"  # Fixed reason
-    assert _cookie_value(_set_cookie(first, IDENTITY_COOKIE)) == SYNTHETIC_IDENTITY  # The shared value
-    repeat = _identify(client)  # The page reloads, so the handshake runs again with the same value
+    issued = _issued(first)  # The identity that the server issued for this browser
+    assert _cookie_value(_set_cookie(first, IDENTITY_COOKIE)) == issued  # The cookie holds the issued value
+    repeat = _identify(client, identity=issued)  # The page reloads and posts the stored issued value
     assert repeat.status_code == 200  # Still accepted
     assert _reason(repeat) == "identity_ready"  # Same reason on the repeat
+    assert _set_cookie(repeat, IDENTITY_COOKIE) == ""  # The cookie already holds it, so none is written
+    assert "identity" not in repeat.get_json()  # Only an issued identity is returned
+
+
+def test_a_posted_value_never_reaches_a_cookie_or_the_reply() -> None:
+    """The posted value is only compared. The cookie and the reply carry a value that the server issued."""
+    client = _client()  # Fresh browser
+    response = _identify(client, identity=SYNTHETIC_IDENTITY)  # A first handshake with a posted value
+    header = _set_cookie(response, IDENTITY_COOKIE)  # The identity cookie that the server set
+    assert SYNTHETIC_IDENTITY not in header  # The posted value is never written into the cookie
+    assert _issued(response) != SYNTHETIC_IDENTITY  # The reply carries the issued value, not the posted one
+    assert BrowserIdentity.is_valid(_issued(response))  # The issued value has the accepted shape
+
+
+def test_each_browser_without_a_cookie_is_issued_its_own_identity() -> None:
+    """Two browsers that hold no cookie get different identities, so one issued value never serves both."""
+    first = _issued(_identify(_client()))  # The first browser, with its own cookie jar
+    second = _issued(_identify(_client()))  # The second browser, with its own cookie jar
+    assert first != second  # Each browser gets a distinct identity
 
 
 def test_conflicting_identity_is_refused_and_the_cookie_is_unchanged() -> None:
     """A different identity while another is set is a 409 conflict, and no identity cookie is replaced."""
     client = _client()  # Fresh browser
-    _identify(client, identity=SYNTHETIC_IDENTITY)  # The browser holds the first identity
+    _identify(client, identity=SYNTHETIC_IDENTITY)  # The browser receives its issued identity
     conflict = _identify(client, identity=OTHER_IDENTITY)  # A second identity from the same browser
     assert conflict.status_code == 409  # Refused as a conflict
     assert _reason(conflict) == "browser_identity_conflict"  # Fixed reason
     assert _set_cookie(conflict, IDENTITY_COOKIE) == ""  # The held identity is not replaced
+    assert "identity" not in conflict.get_json()  # A refused reply never returns an identity
 
 
-def test_conflict_with_no_cookie_change_keeps_the_original_identity_for_a_repeat() -> None:
-    """After a conflict, the original identity still matches, so its own handshake keeps succeeding."""
+def test_conflict_with_no_cookie_change_keeps_the_issued_identity_for_a_repeat() -> None:
+    """After a conflict, the issued identity still matches, so its own handshake keeps succeeding."""
     client = _client()  # Fresh browser
-    _identify(client, identity=SYNTHETIC_IDENTITY)  # The original identity
+    issued = _issued(_identify(client))  # The server issues this browser its identity
     _identify(client, identity=OTHER_IDENTITY)  # Refused conflict, nothing changed
-    again = _identify(client, identity=SYNTHETIC_IDENTITY)  # The original identity still matches
+    again = _identify(client, identity=issued)  # The issued identity still matches
     assert again.status_code == 200  # Still accepted
     assert _reason(again) == "identity_ready"  # Fixed reason
 

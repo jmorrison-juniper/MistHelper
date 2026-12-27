@@ -17,7 +17,6 @@ from contextlib import AbstractContextManager  # Type of the throttle attempt co
 from dataclasses import dataclass
 from datetime import timedelta  # Session lifetime bound for the retained session entries
 from typing import Any, Protocol
-from urllib.parse import quote  # Percent-encodes a cookie value, so no delimiter can reach the header
 
 from flask import Blueprint, Response, current_app, jsonify, request
 
@@ -639,31 +638,39 @@ class OperatorSignInHandler:
         return OpenedSession(False, REASON_SESSION_NOT_FOUND)  # Fixed reason, no token
 
     def identity(self) -> tuple[Response, int]:
-        """Bind this browser to the identity that its shared storage holds. Never retires another identity.
+        """Bind this browser to one identity. The server issues the cookie value, and it never writes a posted value.
 
-        A missing cookie or an equal cookie takes the identity. A different cookie is refused, and nothing changes,
-        because that cookie may belong to another origin or port that shares the host.
+        A browser that holds no identity cookie receives an identity that the server issues, and the page stores it.
+        A posted value that equals the cookie is accepted without a cookie write. A different cookie is refused, and
+        nothing changes, because that cookie may belong to another origin or port that shares the host.
         """
-        identity = _opaque_token(request.form.get("identity"))  # Shared identity from the page script, or None
-        if identity is None:  # Missing or malformed identity is refused before any cookie
+        posted = _opaque_token(request.form.get("identity"))  # Shape check only, the posted value is never written
+        if posted is None:  # Missing or malformed identity is refused before any cookie
             logger.info("Browser identity handshake refused: the identity field is missing or invalid")  # Event only
-            return self._identity_reply("invalid_input", 400, None)  # Fixed reason, no value echoed
-        current = request.cookies.get(_identity_cookie_name())  # Identity the browser already holds for this port
-        if current is not None and current != identity:  # Another identity is set, so nothing is replaced
+            return self._identity_reply("invalid_input", 400)  # Fixed reason, no value echoed
+        held = request.cookies.get(_identity_cookie_name())  # Identity the browser already holds for this port
+        if held is None:  # No cookie, so the server issues the identity
+            logger.info("Browser identity issued: the browser held no identity cookie")  # Event only, no value logged
+            return self._issued_identity_reply(BrowserIdentity.new_token())  # Server-owned, never the posted value
+        if held != posted:  # Another identity is set, so nothing is replaced
             logger.info("Browser identity handshake refused: this browser holds a different identity")  # Event only
-            return self._identity_reply("browser_identity_conflict", 409, None)  # Fail closed, cookie unchanged
+            return self._identity_reply("browser_identity_conflict", 409)  # Fail closed, cookie unchanged
         logger.info("Browser identity handshake accepted")  # Event only, no identity logged
-        return self._identity_reply("identity_ready", 200, identity)  # Set the same identity, idempotently
+        return self._identity_reply("identity_ready", 200)  # The cookie already holds this identity, so none is written
 
-    def _identity_reply(self, reason: str, status: int, identity: str | None) -> tuple[Response, int]:
-        """Build the handshake reply. The identity cookie is set only when a value is given."""
+    def _identity_reply(self, reason: str, status: int) -> tuple[Response, int]:
+        """Build a handshake reply with fixed fields only. This reply never writes an identity cookie."""
         body = jsonify({"ok": reason == "identity_ready", "reason": reason})  # Fixed fields only
-        if identity is not None:  # Accepted handshake, so the browser stores the shared identity
-            body.set_cookie(  # Same flags as the other operator cookies, from one helper
-                value=quote(identity, safe=""),  # URL-safe tokens pass through unchanged, delimiters never do
-                **_identity_cookie_attributes(request.is_secure),
-            )
         return body, status  # The status describes the reason only
+
+    def _issued_identity_reply(self, issued: str) -> tuple[Response, int]:
+        """Build the reply for a new identity. The cookie and the page receive the same server-issued value."""
+        body = jsonify({"ok": True, "reason": "identity_ready", "identity": issued})  # The page stores this value
+        body.set_cookie(  # Same flags as the other operator cookies, from one helper
+            value=issued,  # Issued by the server, so no request value reaches the cookie
+            **_identity_cookie_attributes(request.is_secure),  # Secure only when this request is HTTPS
+        )
+        return body, 200  # Accepted, with the issued identity
 
     def sign_out(self) -> tuple[Response, int]:
         """End the session, pending sign-in, and every request in flight for this browser, then clear both cookies."""
@@ -690,7 +697,7 @@ class OperatorSignInHandler:
         response = jsonify({"ok": cleaned, "reason": reason})  # No detail from the cleanup error
         self._set_session_cookies(response, secure, session_handle)  # The session is always cleared
         self._set_pending_cookie(response, secure, kept)  # Kept only while its cleanup is open
-        self._set_unbound_cookie(response, secure, cookie_unbound, unbound_done)  # Kept only while its release is open
+        self._clear_unbound_cookie(response, secure, cookie_unbound, unbound_done)  # Cleared unless its release is open
         return response, (200 if cleaned else LOGIN_STATUS_BY_REASON[REASON_CLEANUP_FAILED])  # Status per outcome
 
     def _close_cancelled_sessions(
@@ -751,24 +758,24 @@ class OperatorSignInHandler:
         )  # Never a session token
 
     @staticmethod
-    def _set_unbound_cookie(
+    def _clear_unbound_cookie(
         response: Response,
         secure: bool,
         cookie_unbound: str | None,
         unbound_done: bool,
     ) -> None:
-        """Clear the unbound cookie, or keep the same handle while its worker release is still open."""
+        """Clear the unbound cookie once its release is done. While the release stays open, no cookie is written.
+
+        The browser already holds an open handle with the same attributes, so the server does not send it again.
+        """
         if cookie_unbound is None or unbound_done:  # Nothing is open under the unbound handle, so its cookie is cleared
-            response.delete_cookie(
-                _operator_cookie_name(UNBOUND_COOKIE_NAME),
-                path="/",
-                secure=secure,
-                httponly=True,
-                samesite="Strict",
-            )  # Remove only this port's unbound handle
-            return  # Nothing else to set for the unbound handle
-        unbound_attributes = _kept_cookie_attributes(secure, UNBOUND_COOKIE_NAME)  # No fixed retry expiry
-        response.set_cookie(value=quote(cookie_unbound, safe=""), **unbound_attributes)  # Same handle, percent-encoded
+            response.delete_cookie(  # Removes this port's unbound handle with the flags that set it
+                _operator_cookie_name(UNBOUND_COOKIE_NAME),  # Name scoped to this port
+                path="/",  # Same path as the cookie that was set
+                secure=secure,  # Same Secure rule as the cookie that was set
+                httponly=True,  # Same HttpOnly rule as the cookie that was set
+                samesite="Strict",  # Same SameSite rule as the cookie that was set
+            )  # The browser drops the handle
 
     def _end_pending(self, token: str | None) -> bool:
         """End one pending record and retry its open release. Return False while that token's cleanup is open."""
@@ -912,7 +919,7 @@ def create_operator_blueprint(
 
     @blueprint.post(BROWSER_IDENTITY_PATH)
     def identity() -> tuple[Response, int]:
-        """Bind this browser to its shared identity, without ever replacing another identity."""
+        """Bind this browser to one identity, issued by the server when the browser holds none."""
         return handler.identity()  # The handshake rules are in the handler
 
     @blueprint.post("/logout")

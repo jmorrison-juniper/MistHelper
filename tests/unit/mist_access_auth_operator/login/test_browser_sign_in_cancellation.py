@@ -129,11 +129,11 @@ def _logout(client: Any, extra_headers: dict[str, str] | None = None) -> Any:
 
 
 def _page_load(client: Any) -> str:
-    """Load the synthetic page, run the identity handshake with a fresh identity, and return that identity."""
+    """Load the synthetic page, run the page script's handshake, and return the identity that the server issued."""
     client.get(HTML_PAGE_PATH)  # The page load itself sets no identity
-    identity = BrowserIdentity.new_token()  # A fresh identity, so one test browser never shares another's
-    _identify(client, identity=identity)  # The page script's handshake sets this browser's identity
-    return identity  # The value the browser holds, used by cross-tab tests
+    probe = BrowserIdentity.new_token()  # The value the page script stores and posts for a new browser
+    handshake = _identify(client, identity=probe)  # The server issues the cookie value and never keeps the probe
+    return handshake.get_json()["identity"]  # The value the browser now holds, used by cross-tab tests
 
 
 def _reason(response: Any) -> str:
@@ -261,7 +261,7 @@ def test_a_failed_unbound_release_gives_the_browser_a_handle_and_never_a_session
     assert UNBOUND_HANDLE != SESSION_TOKEN  # The handle is never a session token
     second = _logout(client)  # Repeated sign-out, and the retry still fails
     assert _reason(second) == "cleanup_failed"  # The open release is still reported
-    assert _cookie_value(_set_cookie(second, UNBOUND_COOKIE_NAME)) == UNBOUND_HANDLE  # The same handle is kept
+    assert _set_cookie(second, UNBOUND_COOKIE_NAME) == ""  # The browser already holds this handle, so none is sent
     third = _logout(client)  # Repeated sign-out, and the retry succeeds now
     assert third.status_code == 200  # The kept worker release completed
     assert _reason(third) == "logged_out"  # Reported only after the release succeeded
@@ -505,7 +505,8 @@ def test_page_load_no_longer_sets_an_identity_and_the_handshake_does() -> None:
     assert header != ""  # The handshake carries the identity
     assert "HttpOnly" in header  # Scripts cannot read it
     assert "SameSite=Strict" in header  # Sent on same-site navigation only
-    assert _cookie_value(header) == SYNTHETIC_IDENTITY  # The browser holds exactly the shared value
+    assert _cookie_value(header) == handshake.get_json()["identity"]  # The browser holds exactly the issued value
+    assert SYNTHETIC_IDENTITY not in header  # The posted value never becomes the cookie
 
 
 def test_non_html_reply_does_not_set_the_identity() -> None:
@@ -581,7 +582,8 @@ def test_sign_out_from_another_tab_cancels_the_in_flight_request() -> None:
     first_tab = app.test_client()  # The tab that starts the sign-in
     token = _page_load(first_tab)  # Shared browser identity
     second_tab = app.test_client()  # A second tab with its own cookie jar
-    _identify(second_tab, identity=token)  # The second tab shares the identity through its own handshake
+    second_tab.set_cookie(IDENTITY_COOKIE, token)  # One browser shares its identity cookie across tabs
+    _identify(second_tab, identity=token)  # The second tab's handshake matches the shared identity
     service._on_begin = lambda: _logout(second_tab)  # Sign-out from the second tab while the first password call runs
     response = _login(first_tab)  # Late reply in the first tab
     assert _reason(response) == "session_not_found"  # Refused after the other tab's sign-out
