@@ -128,6 +128,14 @@ class TestCheckRuntimeUser:
         monkeypatch.delattr(env_mod.os, "getuid", raising=False)  # Simulate a nonstandard runtime without getuid.
         assert EnvironmentUtils._check_runtime_user() is False
 
+    def test_false_when_getuid_is_not_callable(self, monkeypatch):
+        fake_pwd = MagicMock()
+        monkeypatch.setattr(env_mod.os, "name", "posix")  # Force the Unix-only image-user detector path.
+        monkeypatch.setitem(__import__("sys").modules, "pwd", fake_pwd)
+        monkeypatch.setattr(env_mod.os, "getuid", "not-a-function", raising=False)  # Simulate a non-callable lookup.
+        assert EnvironmentUtils._check_runtime_user() is False
+        fake_pwd.getpwuid.assert_not_called()  # A non-callable lookup must never reach the account database.
+
 
 class TestCheckAppPathWithSshd:
     def test_true_when_app_layout_matches(self, monkeypatch):

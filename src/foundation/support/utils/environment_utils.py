@@ -76,6 +76,34 @@ class EnvironmentUtils:
         return False  # No cgroup markers: not a container.
 
     @staticmethod
+    def _resolve_current_account_name(pwd_module: object) -> str | None:  # Map the process UID to an account name.
+        """Return the account name for the current UID, or None when it cannot be resolved."""
+        try:
+            uid_name, account_name = "getuid", "getpwuid"  # WHY: runtime names keep pylint from flagging Windows.
+            getuid = getattr(os, uid_name)  # WHY: fetch the Unix-only UID lookup; raises AttributeError when absent.
+            getpwuid = getattr(pwd_module, account_name)  # WHY: fetch the account lookup without a None default.
+        except AttributeError:  # WHY: nonstandard runtimes can omit either required lookup.
+            logger.debug(
+                "Container detection: UID account lookup unavailable"
+            )  # WHY: trace why the optional detector was skipped.
+            return None  # WHY: without both lookups, account resolution is not possible.
+        if not callable(getuid) or not callable(getpwuid):  # WHY: reject a non-callable attribute on an odd runtime.
+            logger.debug(
+                "Container detection: UID account lookup is not callable"
+            )  # WHY: trace the rejected non-callable lookup.
+            return None  # WHY: a non-callable lookup cannot resolve the account.
+        try:
+            current_account_name: str = getpwuid(
+                getuid()
+            ).pw_name  # WHY: resolve the effective Unix account for this process.
+            return current_account_name  # WHY: return the typed account name to the caller.
+        except KeyError:  # WHY: account databases can omit an otherwise valid numeric UID.
+            logging.debug(
+                "Container detection: no account found for current UID"
+            )  # WHY: record the benign lookup miss.
+            return None  # WHY: no matching account means this detector cannot confirm the image user.
+
+    @staticmethod
     def _check_runtime_user() -> bool:  # Detect the container's dedicated service user.
         """Check if running as the 'misthelper' user."""
         if os.name != "posix":  # WHY: the image-specific account check only applies to Unix containers.
@@ -92,22 +120,9 @@ class EnvironmentUtils:
                 "Container detection: pwd module unavailable"
             )  # WHY: record why this optional detector was skipped.
             return False  # WHY: without pwd, this detector cannot confirm the image user.
-        getuid = getattr(os, "getuid", None)  # WHY: protect Windows type stubs from a Unix-only attribute access.
-        getpwuid = getattr(pwd_module, "getpwuid", None)  # WHY: avoid static access to a Windows-incomplete pwd stub.
-        if not callable(getuid) or not callable(getpwuid):  # WHY: nonstandard runtimes can omit either required lookup.
-            logger.debug(
-                "Container detection: UID account lookup unavailable"
-            )  # WHY: trace why the optional detector was skipped.
-            return False  # WHY: without both lookups, account resolution is not possible.
-        try:
-            current_user_name = getpwuid(
-                getuid()
-            ).pw_name  # WHY: resolve the effective Unix account used by this process.
-        except KeyError:  # WHY: account databases can omit an otherwise valid numeric UID.
-            logging.debug(
-                "Container detection: no account found for current UID"
-            )  # WHY: record the benign lookup miss.
-            return False  # WHY: no matching account means this detector cannot confirm the image user.
+        current_user_name = EnvironmentUtils._resolve_current_account_name(pwd_module)  # Account name, or None.
+        if current_user_name is None:  # Lookup was unavailable or found no account.
+            return False  # Without an account name, this detector cannot confirm the image user.
         if current_user_name == "misthelper":  # Image runs as the misthelper user.
             logger.debug("Container detection: running as user 'misthelper'")  # Trace the user-based signal.
             return True  # Running as misthelper means containerized.
