@@ -19,6 +19,12 @@ Count final classifications after the duplicate check. Keep [counters](data-mode
 Display private columns only on the operator terminal. Send the totals to the portal.
 Neither the audit nor the CSV save changes Mist. The separate correction review in #561 requires batch and site approval.
 
+## Queued portal inputs (#5707)
+
+Use the same file list for validation and the automatic primary choice. Do not add a form control for a single file.
+The worker must match each named answer to a current file. A fixed answer cannot change on a retry.
+Stop on a missing file before Mist access. Keep numeric retries and automatic selection in the terminal.
+
 Technical approach is constrained by a verified fact: **Mist exposes no geocoding
 REST endpoint** (`/api/v1/utils/geocoding` is absent from the `mistapi` SDK and
 both OpenAPI specs). All resolution is therefore internal-first, then free

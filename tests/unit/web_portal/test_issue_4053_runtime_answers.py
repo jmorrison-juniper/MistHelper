@@ -10,6 +10,7 @@ from unittest.mock import Mock
 import pytest
 
 from src.foundation.support.utils.input_utils import InputUtils
+from src.mist.resources.site.address_audit.audit_engine import AddressAuditEngine
 from web_portal.menu_registry import build_static_menu_actions
 from web_portal.services.input_hook import InputInterceptor, web_input_context
 from web_portal.services.operation import OperationExecutor
@@ -64,6 +65,74 @@ def test_menu_195_single_file_omits_primary_prompt_and_honors_environment(monkey
 
     controls = {parameter["name"] for parameter in parameters["parameters"]}
     assert controls == {"authority_csv", "post_table_action", "write_back"}
+
+
+@pytest.mark.parametrize("remaining", [0, 1, 2])
+@pytest.mark.parametrize("selected", ["primary.csv", "authority.tsv"])
+def test_menu_195_rejects_a_removed_queued_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, remaining: int, selected: str
+) -> None:
+    """Never substitute another input or retry an immutable browser answer."""
+    monkeypatch.chdir(tmp_path)  # Keep the removal inside the private test directory.
+    data = tmp_path / "data"
+    data.mkdir()
+    for name in ("primary.csv", "authority.tsv"):
+        (data / name).touch()  # Both choices exist when the portal accepts the run.
+    answers = {"address_audit_csv_pick": "file:primary.csv", "address_audit_business_csv_pick": "file:authority.tsv"}
+    executor = _build_executor()
+    try:
+        normalized, error = executor._prepare_context_answers("195", {"input_context_answers": answers})
+    finally:
+        executor.shutdown(0)
+    assert error is None and normalized is not None
+    (data / selected).unlink()  # Change the candidates after validation but before the worker starts.
+    if remaining == 0:
+        next(data.iterdir()).unlink()
+    if remaining == 2:
+        (data / "replacement.csv").touch()
+    _check_removed_choice(monkeypatch, normalized, selected)
+
+
+def _check_removed_choice(monkeypatch: pytest.MonkeyPatch, answers: dict[str, str], selected: str) -> None:
+    """Bound the read count so a regression cannot hang the test worker."""
+    engine = AddressAuditEngine()
+    read = InputUtils.safe_input  # Keep the real named-answer mechanism.
+    prompts: list[str] = []  # Fail immediately if the worker retries an immutable answer.
+
+    def bounded(prompt: str, *, context: str) -> str:
+        """Read the real portal value at most once."""
+        prompts.append(context)
+        assert len(prompts) == 1
+        return read(prompt, context=context)
+
+    with web_input_context([], answers):
+        monkeypatch.setattr(InputUtils, "safe_input", bounded)
+        with pytest.raises(ValueError, match="no longer available") as error:
+            if selected == "primary.csv":
+                engine._select_csv_file()
+            else:
+                engine._select_business_csv_file(str(Path("data", "primary.csv")))
+    assert selected not in str(error.value)  # Keep private file names out of the portal error.
+
+
+def test_menu_195_preserves_an_automatic_choice_and_skip(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A new first file cannot shift a queued selection or the optional skip."""
+    monkeypatch.chdir(tmp_path)
+    data = tmp_path / "data"
+    data.mkdir()
+    primary = data / "primary.csv"
+    primary.touch()
+    executor = _build_executor()
+    try:
+        normalized, error = executor._prepare_context_answers("195", {})
+    finally:
+        executor.shutdown(0)
+    assert error is None and normalized is not None
+    (data / "another.csv").touch()  # This candidate sorts before the accepted primary file.
+    engine = AddressAuditEngine()
+    with web_input_context([], normalized):
+        assert engine._select_csv_file() == str(Path("data", primary.name))
+        assert engine._select_business_csv_file(str(primary)) is None
 
 
 def test_menu_195_has_no_controls_when_no_file_exists(monkeypatch, tmp_path: Path) -> None:

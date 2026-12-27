@@ -89,6 +89,11 @@ class InputUtils:
         return user_input  # Normal path: return the trimmed user response.
 
     @staticmethod
+    def has_named_answers() -> bool:
+        """Distinguish fixed browser answers from a terminal that can retry a prompt."""
+        return _CONTEXT_ANSWERS.get() is not None  # An empty map also prohibits interactive input.
+
+    @staticmethod
     def show_operator(message: str, *values: object, private: bool = False) -> bool:
         """Show public notices to the current run and private reviews only to an attached terminal."""
         from contextvars import copy_context  # A positional portal queue sets the answer context to None.

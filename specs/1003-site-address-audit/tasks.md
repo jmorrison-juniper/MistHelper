@@ -161,6 +161,11 @@ description: "Task list for Site Address Audit from CSV"
 
 ---
 
+## Queued portal input (#5707)
+
+- [X] T034 Reproduce a stale primary or business file after submission. Include a single automatic choice and an empty directory. Evidence: `tests/unit/web_portal/test_issue_4053_runtime_answers.py`
+- [X] T035 Bind each portal input to the validated name. Stop before Mist access if the selected file disappears. Preserve terminal retries. Evidence: `tests/e2e/web_portal/test_issue_4053_runtime_controls.py`
+
 ## Dependencies & Execution Order
 
 ### Phase Dependencies

@@ -232,17 +232,40 @@ class AddressAuditEngine:
 
     def _select_csv_file(self) -> str | None:
         """Find CSV/TSV files in data/. Auto-pick one, prompt when several, else None."""
-        candidates = sorted(glob.glob(os.path.join(_DATA_DIR, "*.csv")) + glob.glob(os.path.join(_DATA_DIR, "*.tsv")))
+        candidates = self._address_files()  # Recheck the files when the worker starts.
+        if InputUtils.has_named_answers() or len(candidates) > 1:  # A sole remaining file can be a replacement.
+            return self._prompt_csv_choice(candidates)
         if not candidates:  # No files at all.
             InputUtils.show_operator("No CSV/TSV files found in data/. Add an address file and retry.")  # Explain exit.
             return None  # Signal "nothing to audit".
-        if len(candidates) == 1:  # Exactly one -> auto-select.
-            InputUtils.show_operator("Selected address file: %s", os.path.basename(candidates[0]), private=True)
-            return candidates[0]  # Use it without prompting.
-        return self._prompt_csv_choice(candidates)  # Multiple -> ask the operator.
+        InputUtils.show_operator("Selected address file: %s", os.path.basename(candidates[0]), private=True)
+        return candidates[0]  # Only a terminal can choose the sole current file automatically.
+
+    @staticmethod
+    def _address_files() -> list[str]:
+        """Use regular files only, as the portal does when it accepts the run."""
+        logger.info("Checking address files.")  # Do not record private names.
+        paths = (path for pattern in ("*.csv", "*.tsv") for path in glob.glob(os.path.join(_DATA_DIR, pattern)))
+        files = sorted(path for path in paths if os.path.isfile(path))  # Keep CLI numbering stable.
+        logger.debug("Found %d address files.", len(files))
+        return files
+
+    @staticmethod
+    def _queued_file(context: str, candidates: list[str]) -> str | None:
+        """Read a fixed answer once and reject stale names before the audit contacts Mist."""
+        raw = InputUtils.safe_input("", context=context)  # The portal already collected this decision.
+        if not raw and context == "address_audit_business_csv_pick":
+            return None  # Only the optional authority selection permits a blank answer.
+        selected = AddressAuditEngine._csv_file_from_name(raw, candidates)  # Never use a position in a new list.
+        if selected is None:
+            logger.error("The selected address file is unavailable for %s.", context)  # Do not expose the name.
+            raise ValueError("The selected file is no longer available. Refresh the file list and retry.")
+        return selected
 
     def _prompt_csv_choice(self, candidates: list[str]) -> str | None:
         """Prompt the operator to choose one CSV from a numbered list. Empty input aborts."""
+        if InputUtils.has_named_answers():  # A fixed browser answer cannot change on a retry.
+            return self._queued_file("address_audit_csv_pick", candidates)
         InputUtils.show_operator("Available CSV files in data/:")  # Explain the numbered list.
         for index, path in enumerate(candidates, start=1):  # Enumerate options 1..N.
             InputUtils.show_operator("  [%s] %s", index, os.path.basename(path), private=True)  # Limit file visibility.
@@ -277,8 +300,8 @@ class AddressAuditEngine:
 
     def _select_business_csv_file(self, primary_csv_path: str) -> str | None:
         """Prompt for an optional business-authoritative CSV from data/ (second selector)."""
-        candidates = sorted(glob.glob(os.path.join(_DATA_DIR, "*.csv")) + glob.glob(os.path.join(_DATA_DIR, "*.tsv")))
-        if not candidates:  # No second-file candidates available.
+        candidates = self._address_files()  # Detect removal during primary input processing.
+        if not candidates and not InputUtils.has_named_answers():  # A queued choice still needs verification.
             logger.debug("No candidate business-authoritative CSV files found in %s", _DATA_DIR)  # Trace skip.
             return None  # Continue without authority data.
         return self._prompt_business_csv_choice(candidates, primary_csv_path)  # Prompt operator from indexed list.
@@ -298,6 +321,8 @@ class AddressAuditEngine:
 
     def _read_business_csv_selection(self, candidates: list[str]) -> str | None:
         """Loop reading operator input until a valid index or explicit 'q' skip is entered."""
+        if InputUtils.has_named_answers():  # A missing authority file is not permission to skip it.
+            return self._queued_file("address_audit_business_csv_pick", candidates)
         while True:  # Re-prompt until valid selection or explicit skip.
             raw = InputUtils.safe_input(
                 "Select business file number (or q to skip): ", context="address_audit_business_csv_pick"

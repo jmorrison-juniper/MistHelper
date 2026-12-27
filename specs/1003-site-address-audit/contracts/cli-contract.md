@@ -28,6 +28,9 @@ Select file number: _
 ```
 - An invalid number repeats the prompt with the available range.
 - The second file list marks the primary file. Enter `q` to skip the optional business address file.
+- The portal binds a single primary file at submission without an extra prompt.
+  Check each selected name at execution. If a selected file disappears, fail the run without a retry or a substitute.
+  A blank business file answer still means skip. The terminal still accepts a corrected choice.
 
 ### 2. Business name (only if `.env BUSINESS_NAME` blank)
 ```

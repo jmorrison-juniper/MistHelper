@@ -1132,19 +1132,20 @@ class OperationExecutor:
             options.insert(0, {"value": "", "label": "Skip"})
         return options
 
-    def _address_audit_parameters(self) -> list[dict]:
-        """Build menu 195 controls from the current file and prompt state."""
-        files = self._address_audit_files()
-        if not files:
+    def _address_audit_parameters(self, *, bind_primary: bool = False) -> list[dict]:
+        """Bind a sole file at submission without adding a choice to the operator form."""
+        files = self._address_audit_files()  # Use one listing for both choices and the automatic default.
+        if not files:  # No form answer can identify a file that arrives later.
             return []
-        options = self._address_audit_file_options(files)
+        options = self._address_audit_file_options(files)  # Keep paths out of the submitted values.
         parameters = []
-        if len(files) > 1:
+        if bind_primary or len(files) > 1:  # A queued run always needs the original basename.
             parameters.append(
                 _choice_param(
                     "primary_csv",
                     "Primary CSV",
                     options,
+                    default=options[0]["value"] if len(files) == 1 else "",  # Never guess between candidates.
                     answer_context="address_audit_csv_pick",
                 )
             )
@@ -1214,12 +1215,12 @@ class OperationExecutor:
 
     def _context_answer_controls(self, menu_number: str) -> dict[str, dict]:
         """Index live portal controls by the prompt context they answer."""
-        details = self.get_operation_parameters(menu_number) or {}
-        return {
-            parameter["answer_context"]: parameter
-            for parameter in details.get("parameters", [])
-            if parameter.get("answer_context")
-        }
+        if menu_number == "195":  # A worker cannot safely repeat the automatic choice after a queue delay.
+            parameters = self._address_audit_parameters(bind_primary=True)
+        else:
+            details = self.get_operation_parameters(menu_number) or {}  # Keep other menu controls unchanged.
+            parameters = details.get("parameters", [])
+        return {parameter["answer_context"]: parameter for parameter in parameters if parameter.get("answer_context")}
 
     @staticmethod
     def _normalize_context_answers(
@@ -1741,7 +1742,7 @@ class _RunLogHandler(logging.Handler):
     """
 
     _active_lock = threading.RLock()  # Guard the ownerless helper-thread fallback registry.
-    _active_handlers: set["_RunLogHandler"] = set()  # Track run-bound handlers during operation execution.
+    _active_handlers: set[_RunLogHandler] = set()  # Track run-bound handlers during operation execution.
 
     # Logger name prefixes whose output always goes to debug panel
     _DEBUG_LOGGERS = frozenset(

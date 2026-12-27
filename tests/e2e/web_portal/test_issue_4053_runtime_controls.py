@@ -58,6 +58,45 @@ def test_menu_195_real_routes_refuse_affirmative_writeback(client: Any, monkeypa
     handler.assert_not_called()
 
 
+def _queued_audit(monkeypatch: pytest.MonkeyPatch, primary: Path) -> dict[str, Any]:
+    """Run the real portal worker after a file change at the scheduling boundary."""
+    from src.mist.resources.site.address_audit.audit_engine import AddressAuditEngine
+    from web_portal.menu_registry import build_static_menu_actions
+    from web_portal.services.operation import OperationExecutor
+
+    actions = build_static_menu_actions()
+    engine = AddressAuditEngine()
+    actions["195"] = replace(actions["195"], handler=lambda: engine.run(None, "org", ui_geocode=False))
+    executor = OperationExecutor(actions, None, None, None)
+    submit = Mock(return_value=None)  # Hold the submitted work until the file changes.
+    monkeypatch.setattr(executor._pool, "submit", submit)
+    try:
+        pending = executor.start_operation("195", {"input_context_answers": {}})
+        assert pending["status"] == "pending"
+        worker, run, parameters = submit.call_args.args
+        primary.rename(primary.with_name("replacement.tsv"))  # The only candidate now has a different name.
+        worker(run, parameters)  # Include real logger capture and the terminal run state.
+        status = executor.get_run_status(pending["run_id"])
+        assert status is not None
+        return status
+    finally:
+        executor.shutdown(0)
+
+
+def test_single_portal_input_stays_bound_after_submission(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A single automatic choice must not change while a portal run waits."""
+    monkeypatch.chdir(tmp_path)  # Keep file discovery independent of operator data.
+    data = tmp_path / "data"
+    data.mkdir()
+    primary = data / "original.tsv"
+    primary.touch()
+    status = _queued_audit(monkeypatch, primary)
+    assert status["status"] == "failed"
+    assert "no longer available" in status["error_message"]
+    assert "original.tsv" not in str(status) and "replacement.tsv" not in str(status)
+    assert status["output_files"] == []  # A rejected input must not produce a comparison.
+
+
 @pytest.fixture(scope="module")
 def issue_4053_portal_url(flask_app: Any) -> Iterator[str]:
     """Serve the portal application for one browser test module."""
