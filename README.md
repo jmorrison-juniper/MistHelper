@@ -9,7 +9,7 @@ Network operations and data export for the Juniper Mist Cloud.
 
 MistHelper is a menu-driven tool for the Juniper Mist Cloud. It reads your organizations, sites, devices, and clients. It writes each result to a CSV file or to a database.
 
-It runs change operations, such as a firmware upgrade. A change operation changes the Mist Cloud or a device. It also serves a web portal, an upgrade capture portal, and a metrics gateway. In the web portal, a shell batch target that its device refuses stops at once and reports failed.
+It runs change operations, such as a firmware upgrade. A change operation changes the Mist Cloud or a device. It also serves a web portal, an upgrade capture portal, and a metrics gateway. In the web portal, a shell batch target that its device refuses stops at once and reports failed. A shell batch target reports completed only after every command finishes. If its device closes the shell first, the target reports failed.
 
 ## Why
 

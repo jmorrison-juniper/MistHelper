@@ -78,6 +78,7 @@ from tests.unit.websocket_streams.live.transport.fake_mist_cloud.api import (
     FakeApiSession,
 )  # Factory tests need SDK-shaped session data.
 from tests.unit.websocket_streams.live.transport.fake_mist_cloud.server import (
+    FakeConnection,  # Fake devices send frames through the accepted connection.
     FakeMistCloud,  # Real runner tests use a loopback cloud.
     HandshakeFault,  # Fake cloud handshake failure control.
 )
@@ -186,6 +187,31 @@ class FakeSink:
             data: Terminal output bytes from a runner.
         """
         return None  # Factory tests do not start runners.
+
+
+class EarlyCloseShellDevice:
+    """A fake shell that sends a normal close frame before its command list finishes."""
+
+    def __init__(self, close_point: str) -> None:
+        """Choose whether the close comes before the prompt or after the command."""
+        self.close_point = close_point  # "banner" closes before any prompt, and "command" closes after dispatch.
+        self.command_frames: list[bytes] = []  # Keep each binary input frame for the dispatch assertion.
+
+    def on_connect(self, connection: FakeConnection) -> None:
+        """Send one banner line, then close or send a prompt."""
+        connection.send_binary(b"\x00Welcome to the fake device\r\n")  # Mist adds one marker byte to output.
+        if self.close_point == "banner":  # Close before any prompt can prove the shell is ready.
+            connection.send_close(1000)  # A normal close frame follows the output, as the reported device does.
+        else:  # Send a prompt so the collector dispatches the command.
+            connection.send_binary(b"\x00device> ")  # The prompt is the readiness proof for the collector.
+
+    def receive(self, connection: FakeConnection, opcode: int, payload: bytes) -> None:
+        """Record each binary input frame and close after a command arrives."""
+        if opcode != 0x2:  # Resize messages are text frames and carry no command.
+            return  # Ignore them after the opening handshake.
+        self.command_frames.append(payload)  # Keep the exact command frame for the dispatch assertion.
+        if self.close_point == "command":  # Close before the device returns any output for the command.
+            connection.send_close(1000)  # A normal close frame ends the shell after dispatch.
 
 
 class TestStreamSessionManager:
@@ -735,6 +761,49 @@ class TestStreamSessionManager:
                 assert session.payload()["batch"]["counts"]["completed"] == 0  # Report no completed target.
             finally:
                 manager.shutdown()  # Stop live sessions and the reaper after each case.
+
+    @pytest.mark.parametrize(("close_point", "dispatched"), [("banner", 0), ("command", 1)])
+    def test_shell_batch_close_never_completes_an_unproven_command_list(
+        self, monkeypatch: pytest.MonkeyPatch, close_point: str, dispatched: int
+    ) -> None:
+        """A normal device close before the command list finishes records a failed target, not a completed one."""
+        monkeypatch.setattr(BatchRunner, "QUIET_SECONDS", 0)  # Prove the prompt at once, so the test stays short.
+        device = EarlyCloseShellDevice(close_point)  # Choose whether the close precedes or follows the command.
+        with FakeMistCloud() as cloud:  # The loopback cloud routes one shell path to the fake device.
+            cloud.register("/shell/close", device)  # Route the shell URL to the fake device.
+            api = FakeApiSession(cloud)  # Keep the trigger on the fake Mist API session.
+            api.add_override("/shell", status_code=200, data={"url": f"{cloud.base_ws_url}/shell/close"})  # Route it.
+            manager = self._real_manager(api, cloud)  # Use the real batch, factory, and shell runner path.
+            target = BatchTargetRequest(
+                "target-1",
+                {"site_id": "site-a", "device_id": "dev-a", "target_id": "dev-a", "label": "EX-1"},
+                self._shell_request(),
+            )  # Freeze one shell target.
+            plan = BatchExecutionPlan((target,), 1, commands=("show version",))  # One command and no hardware preset.
+            parent_request = replace(self._shell_request(), title="shell batch", batch_plan=plan)  # Bind the plan.
+            try:  # Stop the batch even when an assertion fails.
+                payload = manager.start(parent_request)  # Start the real batch.
+                session = self._wait_for_state(
+                    manager, str(payload["session_id"]), {SessionState.FAILED, SessionState.FINISHED}, timeout=10.0
+                )  # Wait for the parent to reach its final state after the target outcome.
+                row = plan.progress.summary.target_page(0, 1)["targets"][0]  # Read the one frozen target outcome.
+                assert row["state"] == "failed"  # A device close must not complete a target without proof.
+                assert row["reason_code"] == "completion_unproven"  # The command list never proved completion.
+                assert row["completion"] == "unproven"  # The outcome carries no completion proof.
+                assert session.payload()["batch"]["counts"]["completed"] == 0  # The parent counts no completed target.
+            finally:
+                manager.shutdown()  # Stop live sessions and the reaper after each case.
+        assert len(device.command_frames) == dispatched  # The device received only the commands the collector sent.
+
+    def test_utility_batch_child_finish_still_completes(self) -> None:
+        """A utility child has no command list, so its finished stream still completes its target."""
+        target = BatchTargetRequest("target", {"site_id": "site"}, self._channel_request("target"))  # Freeze identity.
+        plan = BatchExecutionPlan((target,), 1)  # One utility target with no terminal state.
+        sink = BatchRunner.TargetSink(FakeSink(), plan, target, None)  # Route the utility child through one sink.
+        sink.finish(SessionState.FINISHED, "The utility ended.")  # Report the normal utility end.
+        row = plan.progress.summary.target_page(0, 1)["targets"][0]  # Read the frozen target outcome.
+        assert row["state"] == "completed"  # Utility output completes without a shell command list.
+        assert row["completion"] == "collected"  # Keep the existing completion proof for utilities.
 
     @pytest.mark.parametrize("outcome", ["fail", "completed", "stopped"])
     def test_child_outcome_closes_its_terminal_history(self, outcome: str) -> None:
