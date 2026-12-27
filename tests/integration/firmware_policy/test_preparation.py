@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from src.operations.execution.firmware_policy.recovery.backup import BackupAccess
 from src.operations.execution.firmware_policy.sdk import PolicyError
 from tests.integration.firmware_policy.test_workflow import prepared
 from tests.unit.prod_readiness.operations.execution.firmware.policy.fakes import ORG_ID, SITE_ID
@@ -120,6 +121,84 @@ def test_restore_source_change_after_org_write_stops_sites(tmp_path: Path, monke
     assert result.completed == [f"org:{ORG_ID}"]
     assert result.failed == [f"site:{SITE_ID}"]
     assert len(session.writes) == 1
+
+
+def test_each_restored_write_makes_four_verifications_and_two_identity_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each restored target verifies the source, then the recovery proof, and reads two identities."""
+    session = RestoreSession(tmp_path)
+    workflow = session.workflow()
+    plan = session.prepare()
+    proof = workflow.back_up(plan)
+    verify_count = 0  # Running total of backup verifications
+    identity_count = 0  # Running total of handle identity reads
+    original_verify = BackupAccess.verify  # Keep the production verifier for the wrapper to call
+    original_identity = BackupAccess.handle_identity  # Keep the production identity read for the wrapper to call
+    original_write = workflow._write  # Keep the production write for the wrapper to call
+    per_target: list[tuple[int, int]] = []  # Verification and identity counts that each target adds
+
+    def counting_verify(path: Path, directory: bool = False, status: Any = None) -> None:
+        """Count one backup verification, then run the production check."""
+        nonlocal verify_count
+        verify_count += 1  # Record the verification before it runs
+        original_verify(path, directory=directory, status=status)
+
+    def counting_identity(path: Path) -> tuple[int, ...]:
+        """Count one handle identity read, then return the production value."""
+        nonlocal identity_count
+        identity_count += 1  # Record the identity read before it runs
+        return original_identity(path)
+
+    def counting_write(write_plan: Any, target: Any, write_proof: Any) -> None:
+        """Record the counts that one target adds, then run the production write."""
+        before = (verify_count, identity_count)  # Counts before this target starts
+        original_write(write_plan, target, write_proof)
+        per_target.append((verify_count - before[0], identity_count - before[1]))
+
+    monkeypatch.setattr(BackupAccess, "verify", counting_verify)
+    monkeypatch.setattr(BackupAccess, "handle_identity", counting_identity)
+    monkeypatch.setattr(workflow, "_write", counting_write)
+    result = workflow.apply(plan, "RESTORE", proof=proof)
+    assert result.failed == result.remaining == []
+    # Four verifications cover the source directory and file, then the recovery directory and file.
+    assert per_target == [(4, 2)] * len(plan.targets)
+
+
+def test_source_change_during_settings_read_stops_before_that_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A source change during a settings read stops the restore before the target writes."""
+    session = RestoreSession(tmp_path)
+    workflow = session.workflow()
+    plan = session.prepare()
+    proof = workflow.back_up(plan)
+    original_write = workflow._write  # Keep the production write for the wrapper to call
+    original_read = session.mist_get  # Keep the fixture read for the wrapper to call
+    writing = False  # True only while a restore target runs its write sequence
+
+    def armed_write(write_plan: Any, target: Any, write_proof: Any) -> None:
+        """Mark the write sequence as active while the production write runs."""
+        nonlocal writing
+        writing = True  # Arm the source change for the settings read of this target
+        try:
+            original_write(write_plan, target, write_proof)
+        finally:
+            writing = False  # Disarm after the target finishes
+
+    def changed_during_read(uri: str, query: dict[str, str] | None = None) -> Any:
+        """Append one byte to the source bundle during a settings read of an active write."""
+        response = original_read(uri, query)  # Complete the read with the fixture value
+        if writing:
+            session.path.write_bytes(session.path.read_bytes() + b" ")  # Change the size so the identity differs
+        return response
+
+    monkeypatch.setattr(workflow, "_write", armed_write)
+    monkeypatch.setattr(session, "mist_get", changed_during_read)
+    result = workflow.apply(plan, "RESTORE", proof=proof)
+    assert result.completed == []  # No target completes after the source changes
+    assert result.failed == [f"org:{ORG_ID}"]  # The first target stops in its own read
+    assert session.writes == []  # No settings write runs for any target
 
 
 @pytest.mark.parametrize("kind", ["policy", "restore"])

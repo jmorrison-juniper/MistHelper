@@ -140,7 +140,7 @@ Only definite preparation failure or a deliberate selection change permits anoth
 Original bundles remain unchanged in `data/.firmware-policy-backups/`.
 On POSIX systems, the directory requires mode `0700` and each file requires mode `0600`.
 The files must belong to the current account.
-On Windows, a fixed Windows PowerShell query reads the owner and access rules through the supported Windows security interface.
+On Windows, the tool reads the owner and access rules from the open file handle through the supported Windows security interface.
 It compares SID values, not translated account names.
 The current account must own the directory and file.
 Only that account, SYSTEM, and the local Administrators group can have access grants.
