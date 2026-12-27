@@ -141,16 +141,15 @@ The portal shows a plain-language message for each reason. Use this table to ide
 |---|---|
 | `login_rejected` | Mist refused the credentials. Check the email and password before another attempt. |
 | `mfa_required` | Mist requires a second-factor code. Enter the current code. |
-| `mfa_rejected` | Mist refused the code. Enter the current code. |
-| `second_factor_limited` | Repeated codes failed. Wait for the displayed limit before another attempt. |
-| `rate_limited` | Repeated sign-in attempts failed. Wait before another attempt. |
+| `code_not_confirmed` | Mist did not confirm the code. The page does not say the code was wrong. Enter the code again, or start sign-in again. |
+| `second_factor_limited` | Too many wrong codes. Wait 15 minutes, then start the sign-in again. |
+| `rate_limited` | Too many sign-in attempts. Wait 15 minutes, then try again. |
 | `already_signed_in` | This browser already has a live account session. Select **Sign out** before you change accounts. |
 | `cloud_rejected` | Mist did not accept the selected cloud. Select the cloud that holds your account. |
 | `csrf_expired` | The form token expired. Reload the page before another sign-in. |
 | `transport_insecure` | The remote connection does not use HTTPS. Use HTTPS. |
 | `session_expired`, `session_not_found` | The browser has no usable account session. Sign in again. |
-| `worker_unavailable`, `busy`, `timeout` | The isolated account worker cannot complete the request. Wait, then retry. |
-| `mist_unavailable` | Mist cannot complete sign-in. Wait before another attempt. |
+| `worker_unavailable`, `busy`, `timeout` | Sign-in is not available right now. Wait one minute, then try again. |
 | `not_verified` | Mist could not verify the account. Check the credentials and cloud. |
 | `grant_list_refused` | Mist refused an MSP grant list. Ask your administrator to confirm the MSP grant. |
 | `profile_refused` | Mist refused the profile. Sign in again. |
