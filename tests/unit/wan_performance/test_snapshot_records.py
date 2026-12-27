@@ -228,6 +228,8 @@ def test_wan_port_conflicts_block_the_batch():
         SampleReplayPolicy.unique(SnapshotRecords.build_samples(data))
 
     assert conflict.value.family == "port"  # Name the affected family without any identifier.
+    assert "current refresh batch" in str(conflict.value)  # Name the batch path, because no store was read.
+    assert "stored" not in str(conflict.value)  # Keep stored-data wording out of a batch conflict.
 
 
 def test_identical_wan_port_duplicates_collapse_to_one_sample():

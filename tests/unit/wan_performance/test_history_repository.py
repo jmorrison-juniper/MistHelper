@@ -728,7 +728,7 @@ def test_sqlite_rejects_two_different_copies_in_one_batch_before_any_table_write
     changed = replace(first, raw_fields={"loss": 1.0})  # Change source data at the same sample key.
 
     with pytest.raises(  # Require the batch to stop before any write.
-        SampleMeasurement.ConflictError, match="conflicts with stored source data"
+        SampleMeasurement.ConflictError, match="conflicts with another sample in the current refresh batch"
     ):
         history.upsert((), (first, changed))  # Submit both copies in one batch.
 

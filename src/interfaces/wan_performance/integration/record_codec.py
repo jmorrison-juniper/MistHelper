@@ -400,6 +400,14 @@ class SampleRecordCodec:
 class SampleReplayPolicy:
     """Keep immutable source samples idempotent without masking changed data."""
 
+    BATCH_CONFLICT_TEXT = (  # Name the batch path, because no stored row is read before this check.
+        "WAN sample conflicts with another sample in the current refresh batch "
+        "for the same natural key at {sampled_at}."
+    )
+    STORED_CONFLICT_TEXT = (  # Name the store path, because the stored payload is the other copy.
+        "WAN sample replay conflicts with stored source data for the same natural key at {sampled_at}."
+    )
+
     @classmethod
     def unique(cls, samples: tuple[SampleMeasurement, ...]) -> tuple[SampleMeasurement, ...]:
         """Remove identical natural-key replays from one pending batch."""
@@ -409,7 +417,7 @@ class SampleReplayPolicy:
             if previous is None:
                 selected[sample.natural_key] = sample
             else:
-                cls._require_same_source_data(previous, sample)
+                cls._require_same_source_data(previous, sample, cls.BATCH_CONFLICT_TEXT)
         return tuple(selected.values())
 
     @classmethod
@@ -417,17 +425,20 @@ class SampleReplayPolicy:
         """Validate the stored payload type before comparing immutable source data."""
         if not isinstance(payload, str):  # Reject stored values outside the codec's validated input type.
             raise ValueError("Stored WAN sample payload must be a string.")  # Reject invalid stored evidence.
-        cls._require_same_source_data(SampleRecordCodec.decode(payload), sample)  # Compare persisted source fields.
+        cls._require_same_source_data(  # Compare persisted source fields against the stored copy.
+            SampleRecordCodec.decode(payload), sample, cls.STORED_CONFLICT_TEXT
+        )
 
     @classmethod
-    def _require_same_source_data(cls, previous: SampleMeasurement, current: SampleMeasurement) -> None:
+    def _require_same_source_data(
+        cls, previous: SampleMeasurement, current: SampleMeasurement, conflict_text: str
+    ) -> None:
         """Ignore only collection time because an API sample may recur on later polls."""
         if (  # Reject changes under an immutable source key.
             cls._source_payload(previous) != cls._source_payload(current)
         ):
             raise SampleMeasurement.ConflictError.for_identity(  # Name the source time without identity or values.
-                f"WAN sample replay conflicts with stored source data for the "
-                f"same natural key at {current.sampled_at_utc.isoformat()}.",
+                conflict_text.format(sampled_at=current.sampled_at_utc.isoformat()),
                 current.identity,
             )
 
