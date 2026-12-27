@@ -1992,6 +1992,7 @@ def test_portal_startup_with_hidden_transport_refuses_refresh(monkeypatch, caplo
     from web_portal.app import WebPortalApp
 
     monkeypatch.setenv("WAN_SHARED_ADMISSION", "true")
+    monkeypatch.setenv("MISTHELPER_STANDALONE", "false")  # Pin non-standalone mode for the host environment.
     session = SimpleNamespace()
     if unavailable == "configuration":
         session._session = Session()
@@ -1999,6 +2000,18 @@ def test_portal_startup_with_hidden_transport_refuses_refresh(monkeypatch, caplo
             DatabaseConfig,
             "from_env",
             MagicMock(side_effect=ValueError("Missing required environment variable: ARANGO_USERNAME")),
+        )
+    else:
+        monkeypatch.setattr(  # Supply a non-standalone configuration without reading host credentials.
+            DatabaseConfig,
+            "from_env",
+            MagicMock(
+                return_value=DatabaseConfig(
+                    arango_host="http://portal-test.invalid:9529",
+                    redis_host="portal-test.invalid",
+                    webhook_enabled=False,
+                )
+            ),
         )
     app = WebPortalApp.create_app(session, {}, "org-one")
     try:
