@@ -82,6 +82,8 @@ After a save, the CLI requires separate approval for the batch and each site.
 Use an interactive terminal to review the old and new values. The portal does not permit corrections.
 After approval, the terminal reads the site again. If the ID or address differs, it sends no update.
 If the read fails or the address changes, repeat the audit before you approve a new correction.
+Keep the correction report private. It contains site identifiers and the old and new addresses.
+For a request exception, the report shows the HTTP error code or the exception type without the request details.
 
 ## Campus fabric address preview
 

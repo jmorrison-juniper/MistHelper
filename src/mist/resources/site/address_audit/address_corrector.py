@@ -78,9 +78,12 @@ class AddressCorrector:
         before = (site.mist_address.get("address") or "").strip()  # Current Mist address string.
         after = result.suggested_address.strip()  # Corrected address to write.
         self._show(site.site_name or "-", before, after)  # Side-by-side display.
-        choice = InputUtils.safe_input("Push this corrected address to Mist? [y/N]: ", context="address_writeback")
-        if choice.strip().lower() not in _YES:  # Operator declined this site.
-            logger.info("Operator skipped write-back for site %s", site.site_id)  # Action-log the skip.
+        logger.info("Requesting a decision for the displayed correction.")  # Never repeat the private review.
+        prompt = "Push this corrected address to Mist? [y/N]: "  # The default must leave the site unchanged.
+        choice = InputUtils.safe_input(prompt, context="address_writeback")  # Ask after the visible review.
+        approved = choice.strip().lower() in _YES  # Reject a blank or unrecognized answer.
+        logger.debug("Operator approved the correction: %s.", approved)  # Omit the answer and site identifier.
+        if not approved:  # Retain the private fields only in the operator report.
             return CorrectionOutcome(site.site_name or "-", site.site_id or "", before, after, "skipped")
         return self._push(site.site_name or "-", site.site_id or "", before, after)  # Accepted -> push.
 
@@ -90,9 +93,10 @@ class AddressCorrector:
         try:
             ok = self._update_site_address(site_id, before, after)  # Bind the update to the private review.
         except Exception as exc:  # one failed write must not abort the batch.
-            logger.error("Address correction failed with %s.", type(exc).__name__)  # The error can echo an address.
-            InputUtils.show_operator("  FAILED: %s", type(exc).__name__)  # Show the failure without request data.
-            return CorrectionOutcome(name, site_id, before, after, "failed", str(exc))
+            reason = self._failure_reason(exc)  # An SDK exception can contain private request data.
+            logger.error("Address correction failed with %s.", reason)  # Record only the safe description.
+            InputUtils.show_operator("  FAILED: %s", reason)  # Use the same description on the terminal.
+            return CorrectionOutcome(name, site_id, before, after, "failed", reason)  # Protect the CSV error field.
         if ok is None:  # Distinguish a failed precondition from a rejected update.
             InputUtils.show_operator("  FAILED: Cannot verify the reviewed site and address. Repeat the audit.")
             return CorrectionOutcome(name, site_id, before, after, "failed", "site review not verified")
@@ -104,24 +108,34 @@ class AddressCorrector:
         InputUtils.show_operator(notice, private=True)  # Show the rejection on the review terminal.
         return CorrectionOutcome(name, site_id, before, after, "failed", "update rejected")
 
+    @staticmethod
+    def _failure_reason(exc: Exception) -> str:
+        """Identify an HTTP error without parsing or storing the exception message."""
+        response = getattr(exc, "response", None)  # A transport error can have no response.
+        status = getattr(response, "status_code", None)  # Error responses may evaluate to false.
+        if isinstance(status, int) and 400 <= status <= 599:  # Accept only structured error codes.
+            return f"HTTP {int(status)}"  # Keep client and server failures distinct.
+        return type(exc).__name__  # Never use the request URL or body as a failure reason.
+
     def _update_site_address(self, site_id: str, before: str, address: str) -> bool | None:
         """Return None without submission if the fresh site does not match the approved review."""
-        logger.info("Reading the current site before the address update.")
+        logger.info("Reading the current site before the address update.")  # Approval applies to one snapshot.
         current = mistapi.api.v1.sites.sites.getSiteInfo(self._api, site_id)  # Full current site record.
-        status = getattr(current, "status_code", None)
-        logger.debug("Site read returned HTTP 200: %s.", status == 200)
-        site = getattr(current, "data", None)
-        if status != 200 or not isinstance(site, dict) or not site_id or site.get("id") != site_id:
-            logger.warning("The site read did not verify the reviewed site. No update sent.")
-            return None
-        actual = site.get("address")
-        if not isinstance(actual, str) or actual.strip() != before:
-            logger.warning("The current address does not match the review. No update sent.")
-            return None
-        logger.info("Sending the verified address correction.")
-        updated = mistapi.api.v1.sites.sites.updateSiteInfo(self._api, site_id, site | {"address": address})
+        status = getattr(current, "status_code", None)  # A missing status cannot verify a site.
+        logger.debug("Site read returned HTTP 200: %s.", status == 200)  # Do not log the site record.
+        site = getattr(current, "data", None)  # A refused read can still contain plausible data.
+        if status != 200 or not isinstance(site, dict) or not site_id or site.get("id") != site_id:  # Check scope.
+            logger.warning("The site read did not verify the reviewed site. No update sent.")  # Explain refusal.
+            return None  # Distinguish no attempt from an update rejection.
+        actual = site.get("address")  # Review values omit surrounding spaces.
+        if not isinstance(actual, str) or actual.strip() != before:  # Reject stale approvals.
+            logger.warning("The current address does not match the review. No update sent.")  # Omit both values.
+            return None  # The operator must review the new address.
+        logger.info("Sending the verified address correction.")  # Only a current approval permits this request.
+        payload = site | {"address": address}  # Preserve unrelated fields without changing the SDK record.
+        updated = mistapi.api.v1.sites.sites.updateSiteInfo(self._api, site_id, payload)  # Use the verified site.
         success = updated.status_code in (200, 201)  # 2xx => Mist accepted the change.
-        logger.debug("Mist accepted the address update: %s.", success)
+        logger.debug("Mist accepted the address update: %s.", success)  # Never log the response body.
         return success  # True only on a 2xx response.
 
     @staticmethod

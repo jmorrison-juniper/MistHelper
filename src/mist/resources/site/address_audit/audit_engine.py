@@ -208,11 +208,7 @@ class AddressAuditEngine:
         return not isinstance(handler, logging.FileHandler)  # StreamHandler AND not-a-FileHandler == console.
 
     def _audit_rows(
-        self,
-        apisession: Any,
-        org_id: str,
-        rows: list[AddressRow],
-        ctx: _AuditContext,
+        self, apisession: Any, org_id: str, rows: list[AddressRow], ctx: _AuditContext
     ) -> list[AuditResult]:
         """Load Mist data, match/enrich/resolve every row, and classify the outcomes."""
         inventory_by_serial, sites_by_id, sites_list = self._load_mist_data(apisession, org_id)  # One read.
@@ -220,7 +216,7 @@ class AddressAuditEngine:
         matched = self._match_sites(rows, matcher, sites_list)  # Serial -> fuzzy fallback per row.
         self._enrich_sites(apisession, matched)  # Fill SNMP location on matched sites.
         if not self._has_matched_rows(matched):  # Every row unmatched: no resolver, no browser.
-            logger.info("No row matched a site; skipping resolver and browser setup")  # Action-log the skip.
+            logger.info("No row matched a site. The audit needs no resolver or browser.")  # Explain the early exit.
             return self._resolve_and_classify(rows, matched, None, ctx)  # Classify every row as UNMATCHED.
         perf = PhaseTimer()  # One timer shared by the resolver + geocoder for this run.
         browser = self._make_ui_geocoder(perf) if ctx.ui_geocode else None  # Acquire only with permission.
@@ -1053,10 +1049,3 @@ class AddressAuditEngine:
             str(address.get("zip", "")),  # ZIP.
         ]
         return " ".join(part for part in parts if part).strip()  # Skip blanks. Trim.
-
-    def apply_corrections(self, *args: Any, **kwargs: Any) -> None:
-        """Deferred write-back surface (OQ-003). Intentionally not menu-registered."""
-        logger.info(  # Action-log the attempt (and reference args/kwargs for the deferred signature).
-            "apply_corrections invoked with %d args / %d kwargs (feature disabled)", len(args), len(kwargs)
-        )
-        raise NotImplementedError("Address write-back is not enabled in this release.")  # Deferred.
