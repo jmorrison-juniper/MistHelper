@@ -239,16 +239,15 @@ class BundleFiles:
             path = self.backup.root / f"{token}.json"
             before = path.lstat()
             BackupAccess.verify(path, status=before)
-            with path.open("r", encoding="utf-8") as stream:
-                BackupAccess.verify(path, status=os.fstat(stream.fileno()))
-                if (before.st_dev, before.st_ino) != (
-                    os.fstat(stream.fileno()).st_dev,
-                    os.fstat(stream.fileno()).st_ino,
-                ):
-                    raise PolicyError("The backup file changed while it was opened.")
+            descriptor = BackupAccess.open_bound(path, before)  # Bind the handle to the validated file
+            with os.fdopen(descriptor, "r", encoding="utf-8") as stream:
+                opened = os.fstat(stream.fileno())  # Handle status taken at open
+                BackupAccess.verify(path, status=opened)
                 document = LegacyStream(stream).document()  # Bound parsing to each legacy record.
                 after = os.fstat(stream.fileno())  # Detect replacement or modification during the read.
-                if self.identity(before) != self.identity(after) or self.identity(after) != self.identity(path.lstat()):
+                if BackupAccess.identity(opened) != BackupAccess.identity(after):
+                    raise PolicyError("The backup file changed while it was read.")
+                if BackupAccess.handle_identity(path) != BackupAccess.identity(after):
                     raise PolicyError("The backup file changed while it was read.")
             records = BundleValidation.records(document)  # Preserve complete integrity and identity checks.
             logger.debug("Validated %s private restoration records", len(records))
@@ -257,17 +256,12 @@ class BundleFiles:
                 document["sha256"],
                 records,
                 document["created_at"],
-                self.identity(after),
+                BackupAccess.identity(after),
                 {record["id"] for record in records if record["scope"] == "org"},
             )
         except (OSError, ValueError, TypeError, RecursionError):
             logger.error("Private restoration backup could not be read or parsed")
             raise PolicyError("The private backup could not be read or parsed.") from None
-
-    @staticmethod
-    def identity(status: os.stat_result) -> tuple[int, ...]:
-        """Include change time so timestamp restoration cannot conceal a source edit."""
-        return (status.st_dev, status.st_ino, status.st_size, status.st_mtime_ns, status.st_ctime_ns)
 
     def unchanged(self, bundle: RestoreBundle) -> None:
         """Check private source identity at every write without parsing all records again."""
@@ -276,7 +270,7 @@ class BundleFiles:
         try:
             status = path.lstat()
             BackupAccess.verify(path, status=status)
-            if self.identity(status) != bundle.fingerprint:
+            if BackupAccess.handle_identity(path) != bundle.fingerprint:  # Compare change time from a handle
                 raise PolicyError("The source backup changed during restoration. Changes can remain.")
         except OSError:
             raise PolicyError("The source backup is unavailable. Changes can remain.") from None
