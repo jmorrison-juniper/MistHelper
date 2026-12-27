@@ -106,32 +106,6 @@ INTENTIONAL_SYMBOL_REMOVALS: dict[str, set[str]] = {
     # organization path. The site fallback import and its status constant are
     # removed on purpose, and the matching unit tests are removed in the same change.
     "src/mist/intelligence/reports/client_fingerprint_census/client.py": {"_HTTP_NOT_FOUND", "insights"},
-    # Issue #4920 builds the portal batch target service as ScopeAwareTargets, a subclass of
-    # BatchTargetPickerService, so the service factory no longer imports the base class.
-    # No other module imports the name from the factory.
-    "src/mist/realtime/websocket_streams/web/services/assembly/factory.py": {"BatchTargetPickerService"},
-    # Issue #5219 moves licensing page rendering to OperatorPortalRuntime.page.
-    # The route modules no longer use or expose Flask's rendering helper.
-    # Issue #5576 moves registration to routes and account construction to history.routes.
-    # No caller uses these internal imports. The package still exports licensing_comparison_bp.
-    "src/interfaces/portals/licensing_comparison/__init__.py": {
-        "Blueprint",
-        "LicenseHistoryError",
-        "_history_routes",
-        "_operator_routes",
-        "_routes",
-    },
-    "src/interfaces/portals/licensing_comparison/routes.py": {"render_template", "ServiceContext", "api_usage_cache"},
-    "src/interfaces/portals/licensing_comparison/export/history/routes.py": {
-        "render_template",
-        "licensing_comparison_bp",
-    },
-    # Issue #5240 removes unused JSON envelope serialization from the visible-table CSV writer.
-    # No caller imports this standard-library name from the export package.
-    "src/interfaces/portals/licensing_comparison/export/__init__.py": {"json"},
-    # The Windows firmware backup reader replaces the PowerShell ACL query with an in-process
-    # GetSecurityInfo read, so the query constant and the subprocess import are removed on purpose.
-    "src/operations/execution/firmware_policy/recovery/backup.py": {"WINDOWS_ACL_QUERY", "subprocess"},
     # Issue #4200 removes package aliases. All callers use the concrete canonical modules.
     "src/interfaces/wan_performance/__init__.py": {
         "CircuitIdentity",
@@ -193,6 +167,32 @@ INTENTIONAL_SYMBOL_REMOVALS: dict[str, set[str]] = {
     "src/interfaces/wan_performance/domain/metric_validation.py": {"MetricValueValidator"},
     # Issue #4200 types the Redis boundary directly instead of retaining the Any import.
     "src/interfaces/wan_performance/integration/refresh_store.py": {"Any"},
+    # Issue #4920 builds the portal batch target service as ScopeAwareTargets, a subclass of
+    # BatchTargetPickerService, so the service factory no longer imports the base class.
+    # No other module imports the name from the factory.
+    "src/mist/realtime/websocket_streams/web/services/assembly/factory.py": {"BatchTargetPickerService"},
+    # Issue #5219 moves licensing page rendering to OperatorPortalRuntime.page.
+    # The route modules no longer use or expose Flask's rendering helper.
+    # Issue #5576 moves registration to routes and account construction to history.routes.
+    # No caller uses these internal imports. The package still exports licensing_comparison_bp.
+    "src/interfaces/portals/licensing_comparison/__init__.py": {
+        "Blueprint",
+        "LicenseHistoryError",
+        "_history_routes",
+        "_operator_routes",
+        "_routes",
+    },
+    "src/interfaces/portals/licensing_comparison/routes.py": {"render_template", "ServiceContext", "api_usage_cache"},
+    "src/interfaces/portals/licensing_comparison/export/history/routes.py": {
+        "render_template",
+        "licensing_comparison_bp",
+    },
+    # Issue #5240 removes unused JSON envelope serialization from the visible-table CSV writer.
+    # No caller imports this standard-library name from the export package.
+    "src/interfaces/portals/licensing_comparison/export/__init__.py": {"json"},
+    # The Windows firmware backup reader replaces the PowerShell ACL query with an in-process
+    # GetSecurityInfo read, so the query constant and the subprocess import are removed on purpose.
+    "src/operations/execution/firmware_policy/recovery/backup.py": {"WINDOWS_ACL_QUERY", "subprocess"},
 }  # Record each reviewed module-level removal, so the guard reports only an unapproved loss.
 
 
