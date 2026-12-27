@@ -110,7 +110,7 @@ MENU_DESCRIPTIONS = {
     "96": "View configuration details for a selected device",
     "188": "Export all organization support tickets to CSV",
     "193": "Export all tickets with full details and comments",
-    "195": "Audit site addresses from CSV (data/) - fuse Mist + SNMP + CSV hints, verify vs. web; READ-ONLY, saves report. Tier-3 browser geocoding auto-engages when available (ADDRESS_AUDIT_GEOCODE=off to skip)",
+    "195": "Audit site addresses from CSV (data/) with Mist and SNMP. Browser geocoding is automatic in the menu and optional on the CLI (--ui-geocode). Corrections require separate approval.",
     "196": "Export async organization license-claim status summary (and optional per-device details)",
     "197": "Download client packet captures grouped by VLAN (site -> client -> VLAN -> data/packet_captures/)",
     "198": "Search Site WAN Usages (searchSiteWanUsage) - Export per-site WAN usage records to SiteWanUsages.csv",

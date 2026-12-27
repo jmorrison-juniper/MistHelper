@@ -17,19 +17,19 @@ Operator run guide + developer verification for the `1003-site-address-audit` fe
    BUSINESS_NAME=Starbucks
    ```
    If blank, the tool prompts once at run start (Enter to skip).
-3. **Launch MistHelper** and choose the menu entry:
-   `Audit site addresses from CSV -- compare Mist vs. customer data vs. web`
+3. Start MistHelper and select menu 195. For direct use, run `python MistHelper.py --menu 195`.
 4. **Select the CSV** (auto-selected if only one in `data/`).
-5. **Review the table**: 7 columns; each row classified into one of 8 states.
-6. **Save or quit**: `[1]` writes `data/address_audit_YYYYMMDD_HHMMSS.csv` (full
-   values); `[q]` exits without writing.
+5. Select the optional business address file, or enter `q` to skip it.
+6. Review the seven columns and the issue type for each valid row.
+7. Enter `1` to save the full values to `data/address_audit_YYYYMMDD_HHMMSS.csv`, or enter `q` to quit.
+8. For a read-only audit, decline the separate correction prompt if it appears.
 
 ### Optional Tier 3 (Google-quality suite resolution)
 
-Run with `--ui-geocode` to enable the dashboard-autocomplete tier. A browser opens;
-log in to the Mist dashboard interactively, then press Enter to continue. Tier 3 is
-selective (e.g. `AMBIGUOUS` rows), bounded (20 s/lookup, 50 lookups/run), and never
-crashes the audit if the UI changes.
+Run `python MistHelper.py --menu 195 --ui-geocode` to request browser geocoding.
+See [Menu 195](../../documentation/cli-reference.md#menu-195) for the environment settings and interactive defaults.
+If a browser opens, sign in to the Mist dashboard.
+The default limits are 20 seconds per lookup and 50 lookups per run.
 
 ---
 
@@ -45,6 +45,9 @@ crashes the audit if the UI changes.
 | `AMBIGUOUS` | Multiple plausible results (mall) | manual |
 | `NO_RESULT` | Nothing resolved | manual |
 | `UNMATCHED` | No site paired by serial/fuzzy | follow-up |
+| `MISSING_NUMBER` | The Mist address lacks a house number. | Review the street. |
+| `CONFLICTING_HINTS` | The sources disagree about the building. | Verify the building. |
+| `DUPLICATE_ADDRESS` | Multiple sites share the same final address. | Verify each site. |
 
 ---
 
@@ -58,17 +61,15 @@ black --check src/mist/resources/site/address_audit/
 ```
 
 ### Unit tests
-Local venv workaround (plugin autoload only):
 ```powershell
-$env:PYTEST_DISABLE_PLUGIN_AUTOLOAD="1"; & ".venv\Scripts\python.exe" -m pytest tests/unit/site/address_audit/ -o addopts="" -q
+python -m pytest tests\unit\site\address_audit tests\integration\site\address_audit -q
 ```
-Covers: CSV ingest/sanitize, serial+fuzzy matching, SNMP enrichment, tiered
-resolver + cache, 8-state classification, table rendering/truncation, CSV save.
+The tests cover CSV input, matching, SNMP, browser permission, cache reuse, classification, table output, and the saved report.
 
 ### Smoke checklist (maps to acceptance criteria)
 - [ ] Drop a multi-row TSV in `data/`; menu prompts for selection; table renders.
 - [ ] A non-existent serial (`9999999999`) shows `UNMATCHED`; no geocoding attempted.
-- [ ] A typo'd-serial row with a good address fuzzy-matches (`Source: Fuzzy`).
+- [ ] An unknown serial with a matching address uses fuzzy matching. The Source column identifies the address evidence.
 - [ ] SNMP-bearing site shows the SNMP Location column populated.
 - [ ] Second run on the same CSV: DEBUG shows cache hits; zero new Nominatim calls.
 - [ ] `[1]` writes a timestamped CSV with a header + one row per audited site (full values).
@@ -80,8 +81,7 @@ resolver + cache, 8-state classification, table rendering/truncation, CSV save.
 ## Boundaries (do NOT cross)
 
 - No Mist geocoding REST call (the endpoint does not exist).
-- No writes to Mist site records (`AddressCorrector` is an inert stub).
+- Do not approve site corrections during this procedure. The separate correction review can change Mist sites.
 - No new required dependencies; `rapidfuzz`/`scourgify` are optional with fallbacks.
-- New code only under `src/mist/resources/site/address_audit/`; only 2 additive lines in `MistHelper.py`.
 - ASCII-only logs; `safe_input()` everywhere; every executable line commented;
   info-before/debug-after every action.

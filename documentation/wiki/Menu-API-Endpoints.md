@@ -280,7 +280,7 @@ pie showData
 | [192](Menu-API-Endpoints-Interactive#menu-192) | View a support ticket with full comments and history | `interactive` | 2 |
 | [193](Menu-API-Endpoints-Safe#menu-193) | Export all tickets with full details and comments | `safe` | 2 |
 | [194](Menu-API-Endpoints-Destructive#menu-194) | DESTRUCTIVE: Clone Device Config to Gateway Template - Select a gateway, extract its local config, and create a new org gateway template (Requires typing 'CREATE' to confirm) | `destructive` | 5 |
-| [195](Menu-API-Endpoints-Interactive-Safe#menu-195) | Audit site addresses from CSV (data/) - fuse Mist + SNMP + CSV hints, verify vs. web; READ-ONLY, saves report. Tier-3 browser geocoding auto-engages when available (ADDRESS_AUDIT_GEOCODE=off to skip) | `interactive_safe` | 5 |
+| [195](Menu-API-Endpoints-Interactive-Safe#menu-195) | Audit site addresses from CSV (data/) with Mist and SNMP. Browser geocoding is automatic in the menu and optional on the CLI (--ui-geocode). Corrections require separate approval. | `interactive_safe` | 5 |
 | [196](Menu-API-Endpoints-Interactive-Safe#menu-196) | Export async organization license-claim status summary (and optional per-device details) | `interactive_safe` | 1 |
 | [197](Menu-API-Endpoints-Interactive-Safe#menu-197) | Download client packet captures grouped by VLAN (site -> client -> VLAN -> data/packet_captures/) | `interactive_safe` | 2 |
 | [198](Menu-API-Endpoints-Interactive-Safe#menu-198) | Search Site WAN Usages (searchSiteWanUsage) - Export per-site WAN usage records to SiteWanUsages.csv | `interactive_safe` | 2 |

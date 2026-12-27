@@ -1,0 +1,93 @@
+"""Check the menu 195 browser policy with real dispatch, row resolution, and a private SQLite cache."""
+
+from pathlib import Path  # Keep all audit input and output in the temporary directory.
+from unittest.mock import MagicMock  # Replace only external services and operator answers.
+
+import pytest  # Exercise each supported invocation with isolated settings.
+
+import MistHelper  # Use the public parser and registered menu handler.
+from src.mist.resources.site.address_audit import audit_engine  # Substitute the Mist reads for this run.
+from src.mist.resources.site.address_audit.address_resolver import AddressResolver  # Block external validation.
+from src.mist.resources.site.address_audit.models import ResolverResult  # Return a real browser result.
+
+
+@pytest.fixture
+def browser_factory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    """Provide one assigned device without a suite so the resolver needs browser evidence when permitted."""
+    monkeypatch.chdir(tmp_path)  # Never read the operator cache or CSV files.
+    data = tmp_path / "data"  # Exercise the normal single-file selection.
+    data.mkdir()  # Prepare an isolated destination for the cache.
+    row = "123\tSSR130\t100 Main St\tTown\tFL\t33000\n"  # Omit the suite to request external evidence.
+    (data / "sample.tsv").write_text(row, encoding="utf-8")  # Exercise the production TSV parser.
+    monkeypatch.delenv("ADDRESS_AUDIT_GEOCODE", raising=False)  # Test the unconfigured policy first.
+    monkeypatch.setenv("BUSINESS_NAME", "Example")  # Avoid a prompt unrelated to the browser policy.
+    monkeypatch.setattr(MistHelper.ConfigUtils, "get_cached_or_prompted_org_id", lambda: "org")  # No live account.
+    monkeypatch.setattr(audit_engine.InputUtils, "safe_input", MagicMock(return_value="q"))  # Skip files and writes.
+    site = {"id": "site", "name": "Store", "address": "100 Main St", "city": "Town", "state": "FL"}
+    inventory = {"123": {"site_id": "site"}}  # Match by serial even without the optional fuzzy library.
+    records = MagicMock(return_value=(inventory, {"site": site}, [site]))  # Replace both inventory reads.
+    monkeypatch.setattr(audit_engine.AddressAuditEngine, "_load_mist_data", records)  # Keep the real matcher.
+    monkeypatch.setattr(audit_engine.AddressAuditEngine, "_site_settings", MagicMock(return_value={}))  # No SNMP hint.
+    monkeypatch.setattr(AddressResolver, "_validate_nominatim", MagicMock(return_value=None))  # No network.
+    gateway = MagicMock()  # Substitute a browser without a logged-in session.
+    gateway.geocode_via_ui.return_value = ResolverResult(query="sample", canonical_address="100 Main St Suite 1")
+    factory = MagicMock(return_value=gateway)  # Detect browser startup as well as address lookups.
+    monkeypatch.setattr(audit_engine.AddressAuditEngine, "_make_ui_geocoder", factory)  # Never launch a real browser.
+    return factory  # Let each case inspect the two separate boundaries.
+
+
+def dispatch(*options: str) -> None:
+    """Run the parser and dispatcher rather than passing a test-only argument to the engine."""
+    args = MistHelper.build_argument_parser().parse_args(["--menu", "195", *options])  # Parse the operator command.
+    with pytest.raises(SystemExit) as stopped:  # The CLI exits after a single menu action.
+        MistHelper._dispatch_cli_menu_action(args, None, None)  # Pass only the registered keywords.
+    assert stopped.value.code == 0  # Parser errors must not count as successful dispatch.
+
+
+@pytest.mark.parametrize("mode", ["off", "0", "no", "false", "none", " Disabled "])
+def test_configured_prohibition_overrides_flag(
+    browser_factory: MagicMock, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """Never open a browser when an operator explicitly disables the service."""
+    monkeypatch.setenv("ADDRESS_AUDIT_GEOCODE", mode)  # Include every supported disable value.
+    dispatch("--ui-geocode")  # Try to enable the browser for this run only.
+    browser_factory.assert_not_called()  # Even a connection attempt violates the prohibition.
+
+
+@pytest.mark.parametrize("mode", ["auto", "attach", "launch"])
+def test_configured_mode_needs_no_flag(browser_factory: MagicMock, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+    """Preserve the operator's explicit connection mode on the direct CLI."""
+    monkeypatch.setenv("ADDRESS_AUDIT_GEOCODE", mode)  # Use the same setting as an installed deployment.
+    dispatch()  # Do not require the optional flag for configured runs.
+    browser_factory.return_value.geocode_via_ui.assert_called_once()  # Check the real resolver decision.
+    assert audit_engine.AddressAuditEngine._ui_config().connect_mode == mode  # Never replace an explicit mode.
+
+
+def test_browser_opt_in_is_per_run(browser_factory: MagicMock) -> None:
+    """A cached miss without a browser must not prevent a later lookup with explicit permission."""
+    dispatch()  # An unconfigured CLI must not launch a browser.
+    browser_factory.assert_not_called()  # Check before any explicit request.
+    dispatch("--ui-geocode")  # The same row must now reach the browser.
+    browser_factory.return_value.geocode_via_ui.assert_called_once()  # Check candidate permission, not just startup.
+    dispatch()  # A prior flag must not affect later CLI calls.
+    browser_factory.assert_called_once()  # No second browser connection.
+    MistHelper.menu_actions["195"].handler()  # Keep automatic interactive selection.
+    assert browser_factory.call_count == 2  # Only the opted-in and interactive runs connect.
+    browser_factory.return_value.geocode_via_ui.assert_called_once()  # Reuse the browser-specific cache.
+
+
+def test_unavailable_browser_does_not_poison_next_lookup(browser_factory: MagicMock) -> None:
+    """When the browser returns, a previous base-only result must not hide its evidence."""
+    gateway = browser_factory.return_value  # Keep a handle to the working browser.
+    browser_factory.side_effect = [None, gateway]  # Simulate a failed connection on the first run.
+    dispatch("--ui-geocode")  # Finish the audit without a browser.
+    gateway.geocode_via_ui.assert_not_called()  # A disconnected session cannot receive a query.
+    dispatch("--ui-geocode")  # Retry with a connected browser and the same cache.
+    gateway.geocode_via_ui.assert_called_once()  # The prior miss cannot block the user request.
+
+
+def test_other_menu_receives_no_geocoding_option() -> None:
+    """A browser request for an unrelated menu must not enter the dispatch keyword selection."""
+    args = MistHelper.build_argument_parser().parse_args(["--menu", "1", "--ui-geocode"])  # Use an unrelated export.
+    keywords = MistHelper._build_cli_func_kwargs(args, None, None)  # The dispatcher removes None values.
+    assert keywords.get("ui_geocode") is None  # Do not pass any browser permission.

@@ -19,6 +19,7 @@ With `-M` it runs one operation and exits, which suits a scheduled job.
 | `--debug` | Enable debug output (includes detailed table data in logs) |
 | `--delay <seconds>` | Fixed delay between loop iterations (in seconds) |
 | `--address-check` | Enable external address validation using Nominatim API |
+| `--ui-geocode` | Request browser geocoding for `--menu 195` only. See [Menu 195](#menu-195). |
 | `--skip-ssl-verify` | Skip SSL certificate verification for external API calls |
 | `--no-env` | Disable .env file loading for SSH operations |
 | `--dry-run` | Preview destructive operations without making changes |
@@ -40,6 +41,22 @@ With `-M` it runs one operation and exits, which suits a scheduled job.
 Warning: `--skip-ssl-verify` turns off certificate checking. An attacker on the
 network path can then read your Mist API token. Use the flag on a laboratory
 network alone, and never with a production token.
+
+## Menu 195
+
+Run `python MistHelper.py --menu 195` to audit addresses without browser geocoding on an unconfigured system.
+To request browser geocoding for this audit, add `--ui-geocode`.
+The interactive menu and the portal still select automatic mode when no mode is configured.
+
+`ADDRESS_AUDIT_GEOCODE` takes precedence over the flag.
+Use `off` to prohibit browser access. The values `0`, `no`, `false`, `none`, and `disabled` also prohibit access.
+Use `auto`, `attach`, or `launch` to request that connection mode even without the flag.
+An empty or unrecognized setting uses the default for that invocation.
+
+If the browser cannot connect, the audit still uses internal data and Nominatim.
+The audit stores browser results separately so a previous lookup without a browser cannot prevent a later browser lookup.
+The first run after this change refreshes old cache entries as needed.
+The flag does not authorize a site correction.
 
 ## Campus fabric address preview
 

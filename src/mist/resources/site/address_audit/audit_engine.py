@@ -141,7 +141,7 @@ class AddressAuditEngine:
             return injected  # Preserve the injected collaborator without reconstructing it.
         return factory()  # No override -> build the production default lazily so tests never touch it.
 
-    def run(self, apisession: Any, org_id: str) -> None:
+    def run(self, apisession: Any, org_id: str, *, ui_geocode: bool | None = None) -> None:
         """Menu entry point: drive the full audit pipeline end-to-end.
 
         The Mist site address, the SNMP location variable, and the customer CSV
@@ -153,11 +153,11 @@ class AddressAuditEngine:
         only, never the terminal (keeps the progress bar clean).
         """
         with self._console_logs_to_file_only():  # Address-audit logs -> file only. Console stays clean.
-            self._run_pipeline(apisession, org_id)  # Drive the actual audit pipeline.
+            enabled = self._ui_geocode_enabled(ui_geocode)  # Resolve permission once for the entire audit.
+            self._run_pipeline(apisession, org_id, enabled)  # Share the decision with every row.
 
-    def _run_pipeline(self, apisession: Any, org_id: str) -> None:
+    def _run_pipeline(self, apisession: Any, org_id: str, ui_geocode: bool) -> None:
         """Run the audit pipeline: select CSV, audit, render, and offer write-back."""
-        ui_geocode = self._ui_geocode_enabled()  # Tier-3 web geocoding: env-gated, default auto, no CLI flag.
         logger.info("Starting site address audit (tier3_geocode=%s)", ui_geocode)  # Action-log start.
         csv_path = self._select_csv_file()  # Pick the customer CSV from data/.
         if csv_path is None:  # No CSV present -> nothing to audit.
@@ -453,31 +453,20 @@ class AddressAuditEngine:
         return AddressResolver(skip_ssl_verify=skip_ssl, ui_geocoder=ui_geocoder, perf=perf)  # Resolver + Tier 3.
 
     @staticmethod
-    def _geocode_mode() -> str:
-        """Return the Tier-3 connection mode from a single env knob (no CLI flag).
-
-        ``ADDRESS_AUDIT_GEOCODE`` accepts: ``off`` (disable Tier 3), ``auto``
-        (default -- take over a debuggable browser if present, else spawn one and
-        guide login), ``attach`` (take over only. Operator pre-started Edge), or
-        ``launch`` (Playwright launches a fresh Edge). Unknown values fall back to
-        ``auto`` so a typo never disables suite discovery.
-        """
-        raw = os.environ.get("ADDRESS_AUDIT_GEOCODE", "auto").strip().lower()  # Single env knob. Default auto.
+    def _geocode_mode(default: str = "auto") -> str:
+        """Honor an explicit mode before the default for this invocation."""
+        raw = os.environ.get("ADDRESS_AUDIT_GEOCODE", "").strip().lower()  # Normalize the deployment setting.
         if raw in ("off", "0", "no", "false", "none", "disabled"):  # Any disable token.
             return "off"  # Tier 3 turned off.
         if raw in ("attach", "launch", "auto"):  # Explicit, recognized mode.
             return raw  # Honor the operator's choice.
-        return "auto"  # Unknown value -> safe default keeps suite discovery on.
+        return default  # A blank or unknown value does not grant permission to an unconfigured CLI.
 
     @staticmethod
-    def _ui_geocode_enabled() -> bool:
-        """Return whether Tier-3 web geocoding may run (env-gated, default on, no CLI flag).
-
-        Tier 3 engages automatically when a browser is reachable (taking one over
-        or spawning one) and degrades silently to Tier 1/2 otherwise, so routine
-        runs are never disrupted. Set ``ADDRESS_AUDIT_GEOCODE=off`` to skip it.
-        """
-        return AddressAuditEngine._geocode_mode() != "off"  # Enabled for every non-off mode.
+    def _ui_geocode_enabled(ui_geocode: bool | None = None) -> bool:
+        """Use automatic selection for interactive calls and explicit CLI requests only, unless configured."""
+        default = "off" if ui_geocode is False else "auto"  # Only direct CLI dispatch supplies False.
+        return AddressAuditEngine._geocode_mode(default) != "off"  # An explicit prohibition always wins.
 
     @staticmethod
     def _skip_ssl_verify() -> bool:
