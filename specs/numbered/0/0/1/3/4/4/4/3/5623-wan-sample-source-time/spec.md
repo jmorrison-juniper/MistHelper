@@ -50,7 +50,7 @@ Two rows for one path have different `last_seen` values. The rows stay separate 
 - **FR-005**: A conflict MUST write no history row and publish no snapshot. The batch stays atomic.
 - **FR-006**: The operator message MUST name the sample family (port, VPN peer, or gateway). It MUST NOT name identifiers, peer details, or values.
 - **FR-007**: The targeted VPN peer refresh in `PeerQualityStats` MUST keep its duplicate rejection rule and its tests in this change.
-- **FR-008**: Port rows MUST keep their current handling in this change. The schema gives them no shared observation time.
+- **FR-008**: The WAN sample and duplicate checks MUST include only port rows whose `port_usage` is exactly `wan`. Non-WAN port rows MUST be excluded before duplicate detection. Identical WAN port rows for one natural key MUST collapse to one sample. Differing WAN payloads for one natural key MUST stop the batch under issue #4681 decision D-2. The hourly port projection and the port detail display keep every port row.
 
 ## Success Criteria
 
@@ -65,3 +65,4 @@ Two rows for one path have different `last_seen` values. The rows stay separate 
 - **OQ-3**: Whether the port search default window repeats port rows. The pinned SDK cannot pass `duration`. A dependency change needs owner approval.
 - **OQ-4**: Whether the targeted VPN peer refresh should also merge complementary rows. This change leaves it unchanged (FR-007).
 - **OQ-5**: The OpenAPI example shows `mos` as 436. `PeerSnapshotMetrics` rejects MOS above 5. The lab conflict message appeared after all peer samples were built, so the lab batch held no such value. Keep watching this field.
+- **OQ-6**: How many conflicting identities remain among WAN port rows. T014 counted all port rows. A read-only WAN-only capture answers this after the shared cooldown ends. The fix does not depend on this count.

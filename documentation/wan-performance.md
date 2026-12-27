@@ -424,6 +424,7 @@ Changed source data at the same identity and sample time aborts the transaction 
 An Arango history write reports success only after `commit_transaction()` returns `True`.
 A rollback failure does not replace the original write error.
 One API response with different values for one metric and source time fails before storage. Equal duplicates produce one sample.
+Port sampling and duplicate checks include only rows whose `port_usage` is exactly `wan`. Non-WAN port rows are excluded before duplicate detection. The hourly port projection still includes every port row.
 Poll samples with distinct collection times remain distinct.
 The application sets no sample expiry and makes no retention or backfill guarantee.
 Natural-key upserts replace an existing row for the same port and UTC hour.

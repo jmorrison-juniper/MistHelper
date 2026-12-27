@@ -24,14 +24,16 @@
 - No new module. The nested source package guard counts direct modules per directory.
 - Every new executable line gets an inline comment. The merge logs before and after its work.
 - Operator text is ASCII, uses short sentences, and avoids semicolons and contractions (STE).
-- The targeted peer refresh (`PeerQualityStats`) and port rows keep their current behavior (FR-007, FR-008).
+- The targeted peer refresh (`PeerQualityStats`) keeps its current behavior (FR-007).
+- Port sampling and duplicate checks use only port rows whose `port_usage` is exactly `wan` (FR-008). The hourly port projection keeps every row.
 
 ## Test Plan
 
 - Unit, `tests/unit/wan_performance/test_peer_insights.py`: complementary rows merge; identical rows merge; a disagreeing field raises with family `VPN peer`; rows with different `last_seen` stay separate; rows without `last_seen` stay separate.
 - Unit, `tests/unit/wan_performance/test_snapshot_client.py`: OpenAPI-shaped peer rows collapse to one row, and `build_samples` yields one peer sample.
 - Unit, `tests/unit/wan_performance/test_history_repository.py`: the port batch conflict has family `port`.
-- Unit, `tests/unit/wan_performance/test_snapshot_records.py`: the rate-sample conflict has family `port`.
+- Unit, `tests/unit/wan_performance/test_snapshot_records.py`: the rate-sample conflict has family `port`. A conflict between non-WAN port rows is excluded before duplicate detection. A conflict between WAN port rows blocks the batch with family `port`. Identical WAN port rows collapse to one sample. Only exact `wan` classification is sampled.
+- E2E, `tests/e2e/web_portal/test_wan_performance_live.py::test_operator_sample_conflict_stops_refresh_without_publication`: two conflicting WAN port rows stop the refresh and publish nothing.
 - E2E, `tests/e2e/web_portal/test_wan_performance_live.py`: complementary peer rows publish one snapshot through SQLite history; a disagreeing peer field returns HTTP 503 with the VPN peer sentence and writes no table; the port batch conflict includes the port sentence.
 
 ## Verification Commands

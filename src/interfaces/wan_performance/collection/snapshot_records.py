@@ -124,7 +124,7 @@ class SnapshotRecords:
         logger.info("Build timestamped raw samples from the WAN poll.")
         ports = tuple(
             PortSnapshotMetrics.sample(row, org_id, instant, instant, snapshot.get("ports_partial", False))
-            for row in snapshot["ports"]
+            for row in cls.partition_wan_ports(snapshot)[0]  # Sample only WAN-classified ports before duplicate checks.
         )
         complete_peers = cls.partition_peers(snapshot)[0]  # Sample only peers with a complete path identity.
         peers = tuple(
@@ -135,6 +135,15 @@ class SnapshotRecords:
         samples = ports + peers + insights
         logger.debug("Built %d timestamped raw WAN samples.", len(samples))
         return samples
+
+    @classmethod
+    def partition_wan_ports(cls, snapshot: dict[str, Any]) -> tuple[tuple[dict[str, Any], ...], int]:
+        """Keep gateway port rows classified as WAN and count each row that is not classified as WAN."""
+        logger.info("Check gateway port rows for the WAN classification.")  # Log before the classification check.
+        wan = tuple(row for row in snapshot["ports"] if row.get("port_usage") == "wan")  # Keep only WAN ports.
+        excluded = len(snapshot["ports"]) - len(wan)  # Count rows that are not classified as WAN.
+        logger.debug("Kept %d WAN port rows and excluded %d others.", len(wan), excluded)  # Report both counts.
+        return wan, excluded
 
     @classmethod
     def partition_peers(cls, snapshot: dict[str, Any]) -> tuple[tuple[dict[str, Any], ...], int]:

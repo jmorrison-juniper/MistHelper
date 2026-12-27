@@ -2050,7 +2050,13 @@ def test_operator_sample_conflict_stops_refresh_without_publication(client, live
     path = tmp_path / "application.db"  # Use an isolated application database for the refused write.
     sqlite3.connect(path).close()  # Create the existing file that the history writer expects.
     live_service.history = SQLiteHistory(path)  # Route the real history writer to the isolated file.
-    port = {"org_id": "org-one", "site_id": "site-conflict", "mac": "aabbccddeeff", "port_id": "ge-0/0/9"}
+    port = {  # Two copies of one WAN port sample, classified as WAN so the sample check applies.
+        "org_id": "org-one",
+        "site_id": "site-conflict",
+        "mac": "aabbccddeeff",
+        "port_id": "ge-0/0/9",
+        "port_usage": "wan",
+    }
     conflicting = {
         "org_id": "org-one",
         "provenance": "live",

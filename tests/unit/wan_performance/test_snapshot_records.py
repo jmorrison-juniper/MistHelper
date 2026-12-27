@@ -18,7 +18,14 @@ def snapshot():
         "collected_at_utc": "2024-01-01T12:34:00+00:00",
         "provenance": "live",
         "ports": [
-            {"org_id": "org-one", "site_id": "site-one", "mac": "aabbccddeeff", "port_id": "ge-0/0/0", "rx_bps": 40}
+            {
+                "org_id": "org-one",
+                "site_id": "site-one",
+                "mac": "aabbccddeeff",
+                "port_id": "ge-0/0/0",
+                "rx_bps": 40,
+                "port_usage": "wan",
+            }
         ],
         "peers": [
             {
@@ -169,6 +176,80 @@ def test_live_shaped_peer_rows_with_one_key_and_conflicting_metrics_still_fail_c
         SampleReplayPolicy.unique(SnapshotRecords.build_samples(snapshot))
 
     assert conflict.value.family == "VPN peer"  # Name the affected family without any identifier.
+
+
+def port_row(**changes):
+    """Return one gateway port row classified as WAN, with the documented identity fields."""
+    row = {  # One WAN port row with the documented identity fields.
+        "org_id": "org-one",
+        "site_id": "site-one",
+        "mac": "aabbccddeeff",
+        "port_id": "ge-0/0/0",
+        "rx_bps": 40,
+        "port_usage": "wan",
+    }
+    row.update(changes)  # Apply the case-specific fields to the copy.
+    return row
+
+
+def port_snapshot(*ports):
+    """Wrap gateway port rows in one live snapshot with no VPN peer rows."""
+    return {  # Keep the live provenance and the poll time that the sample builder requires.
+        "org_id": "org-one",
+        "collected_at_utc": "2024-01-01T12:34:00+00:00",
+        "provenance": "live",
+        "ports": list(ports),
+        "peers": [],
+    }
+
+
+def test_non_wan_port_conflicts_are_excluded_before_duplicate_detection():
+    """Exclude non-WAN duplicate rows with conflicting values before the batch duplicate check."""
+    data = port_snapshot(
+        port_row(port_usage="lan", rx_bps=10),
+        port_row(port_usage="lan", rx_bps=99),  # The same key with a different value, on a non-WAN port.
+    )
+
+    assert SnapshotRecords.partition_wan_ports(data)[1] == 2  # Count both non-WAN rows as excluded.
+    samples = SnapshotRecords.build_samples(data)
+
+    assert samples == ()  # No non-WAN port becomes a sample.
+    assert SampleReplayPolicy.unique(samples) == ()  # The duplicate check has nothing to reject.
+
+
+def test_wan_port_conflicts_block_the_batch():
+    """Keep a conflict when two WAN port rows share one key and disagree on a value."""
+    data = port_snapshot(
+        port_row(rx_bps=10),
+        port_row(rx_bps=99),  # The same WAN port key with a different value.
+    )
+
+    with pytest.raises(SampleMeasurement.ConflictError) as conflict:  # Stop before any sample is published.
+        SampleReplayPolicy.unique(SnapshotRecords.build_samples(data))
+
+    assert conflict.value.family == "port"  # Name the affected family without any identifier.
+
+
+def test_identical_wan_port_duplicates_collapse_to_one_sample():
+    """Collapse exact WAN port duplicates into one source observation for the batch."""
+    data = port_snapshot(port_row(rx_bps=10), port_row(rx_bps=10))
+
+    unique = SampleReplayPolicy.unique(SnapshotRecords.build_samples(data))
+
+    assert len(unique) == 1  # One source observation remains.
+
+
+@pytest.mark.parametrize("usage", [None, "", "lan", "WAN"])
+def test_only_exact_wan_port_classification_is_sampled(usage):
+    """Sample only the exact WAN classification, so unknown or differently cased usage stays out of samples."""
+    row = port_row()
+    if usage is None:
+        del row["port_usage"]  # A row without the field has no WAN classification.
+    else:
+        row["port_usage"] = usage
+
+    assert SnapshotRecords.partition_wan_ports(port_snapshot(row))[1] == 1  # Count the row as excluded.
+    assert SnapshotRecords.build_samples(port_snapshot(row)) == ()  # No port sample is built from it.
 
 
 def test_quality_sample_survives_when_no_rate_samples_exist():
