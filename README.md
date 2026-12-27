@@ -90,8 +90,6 @@ podman compose up -d
 
 This command starts three containers: `misthelper-app`, `misthelper-arangodb`, and `misthelper-redis`.
 
-When automatic dependency upgrades are enabled, startup keeps an installed package unchanged if it meets one fixed version rule in `requirements.txt`. Startup still repairs a package that does not meet its required version.
-
 On Windows, use `podman-compose` as the compose provider. The default provider sends the bind mount as a Windows path, and the `misthelper` service then refuses to start.
 
 ```powershell

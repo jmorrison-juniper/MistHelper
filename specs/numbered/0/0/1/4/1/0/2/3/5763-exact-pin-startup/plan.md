@@ -53,13 +53,12 @@ specs/numbered/0/0/1/4/1/0/2/3/5763-exact-pin-startup/
     `-- research.md
 ```
 
-### Source, tests, and user documentation
+### Source and tests
 
 ```text
 src/foundation/runtime/bootstrap/dependency_check.py
 tests/unit/config/foundation/runtime/startup/bootstrap/dependency/test_dependency_check_paths.py
 changelog.d/issue-5763-exact-pin-startup.md
-README.md
 ```
 
 **Structure Decision**: Keep the behavior in the existing dependency orchestrator and add focused tests to its existing path tests. Add one required release-note fragment.

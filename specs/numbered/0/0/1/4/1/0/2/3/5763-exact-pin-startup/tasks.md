@@ -42,7 +42,6 @@ No blocking infrastructure changes are required.
 
 - [x] T004 [P] Add the required issue release note in `changelog.d/issue-5763-exact-pin-startup.md`. (delivered: changelog.d/issue-5763-exact-pin-startup.md)
 - [x] T005 Run the focused pytest, compile, Ruff, and Black commands in `specs/numbered/0/0/1/4/1/0/2/3/5763-exact-pin-startup/design/quickstart.md`. (delivered: specs/numbered/0/0/1/4/1/0/2/3/5763-exact-pin-startup/design/quickstart.md)
-- [x] T006 Document the startup dependency pin behavior in `README.md`. (delivered: README.md)
 
 ## Dependencies and Execution Order
 
