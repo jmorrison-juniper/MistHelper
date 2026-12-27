@@ -170,6 +170,8 @@ These measurements include the warm report save. They do not predict live Mist p
 - [X] T036 Verify the portal log and error fields when the authority file disappears or a selected file becomes unreadable (#5715). All four cases stop before Mist access. Evidence: `tests/e2e/web_portal/test_issue_4053_runtime_controls.py`
 - [X] T037 Distinguish failed inventory and site reads from successful empty lists. Verify partial replies, lost pages, and repeated links (#5716). Evidence: `tests/unit/site/address_audit/test_audit_engine.py`
 - [X] T038 Refuse a correction if the reviewed address or identity changes or the final site read fails. Seven synthetic cases sent no update (#5717). Evidence: `tests/unit/site/address_audit/test_address_corrector.py`
+- [X] T039 Verify successful portal reports without private matching or SNMP diagnostics (#5718). Evidence: `tests/e2e/web_portal/test_issue_4053_runtime_controls.py::test_saved_audit_keeps_matches_private`.
+- [X] T040 Ignore refused or malformed settings without changing SDK records or dropping the matched row (#5719). Evidence: `tests/unit/site/address_audit/test_audit_engine.py::TestSiteSettings`.
 
 ## Dependencies & Execution Order
 

@@ -72,6 +72,9 @@ If a selected file disappears, refresh the file list and submit the audit again.
 If the portal cannot read either file, check the file permissions and UTF-8 encoding before you retry.
 If Mist cannot return the full inventory and site list, all rows remain `UNMATCHED`.
 Check your access and repeat the audit before you use those results.
+An empty inventory can still permit an address match. A known device without a site cannot use an address match.
+If Mist cannot return valid site settings, the audit continues without that SNMP location.
+The matching messages omit serials, site IDs, and addresses. The CSV contains the full comparison.
 The audit does not send the table or correction values to diagnostic logs or redirected output.
 
 **Warning:** An approved correction changes the address of a Mist site.

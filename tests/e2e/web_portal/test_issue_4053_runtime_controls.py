@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import logging
 import re
@@ -59,7 +60,7 @@ def test_menu_195_real_routes_refuse_affirmative_writeback(client: Any, monkeypa
 
 
 def _queued_audit(monkeypatch: pytest.MonkeyPatch, primary: Path, change: str) -> dict[str, Any]:
-    """Run the real portal worker after a file change at the scheduling boundary."""
+    """Run the real portal worker with a controlled scheduling boundary."""
     from src.mist.resources.site.address_audit.audit_engine import AddressAuditEngine
     from web_portal.menu_registry import build_static_menu_actions
     from web_portal.services.operation import OperationExecutor
@@ -67,7 +68,8 @@ def _queued_audit(monkeypatch: pytest.MonkeyPatch, primary: Path, change: str) -
     actions = build_static_menu_actions()
     engine = AddressAuditEngine()
     reads = Mock(side_effect=AssertionError("Rejected files must not reach Mist."))
-    monkeypatch.setattr(engine, "_load_mist_data", reads)
+    if change != "save":  # Successful runs use the simulated SDK, not a replacement inventory loader.
+        monkeypatch.setattr(engine, "_load_mist_data", reads)
     actions["195"] = replace(actions["195"], handler=lambda: engine.run(None, "org", ui_geocode=False))
     executor = OperationExecutor(actions, None, None, None)
     submit = Mock(return_value=None)  # Hold the submitted work until the file changes.
@@ -76,7 +78,8 @@ def _queued_audit(monkeypatch: pytest.MonkeyPatch, primary: Path, change: str) -
         pending = executor.start_operation("195", {"input_context_answers": _file_answers(primary, change)})
         assert pending["status"] == "pending"
         worker, run, parameters = submit.call_args.args
-        _change_input(monkeypatch, primary, change)
+        if change != "save":  # Leave both submitted files intact for a successful run.
+            _change_input(monkeypatch, primary, change)
         worker(run, parameters)  # Include real logger capture and the terminal run state.
         reads.assert_not_called()
         status = executor.get_run_status(pending["run_id"])
@@ -95,6 +98,7 @@ def _file_answers(primary: Path, change: str) -> dict[str, str]:
     return {
         "address_audit_csv_pick": f"file:{primary.name}",
         "address_audit_business_csv_pick": f"file:{authority.name}",
+        "address_audit_post_table": "1",
     }
 
 
@@ -129,6 +133,65 @@ def test_portal_inputs_stay_private_after_submission(
     for private in ("original.tsv", "replacement.tsv", "reference.csv", "private-row"):
         assert private not in str(status) and private not in caplog.text
     assert status["output_files"] == []  # A rejected input must not produce a comparison.
+
+
+@pytest.mark.parametrize("assigned", [False, True])
+def test_saved_audit_keeps_matches_private(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, assigned: bool
+) -> None:
+    """The CSV retains private evidence that the worker must not send to the log panel."""
+    caplog.set_level(logging.DEBUG)  # Include diagnostic messages outside the portal filter.
+    monkeypatch.chdir(tmp_path)
+    primary = tmp_path / "data" / "private.tsv"
+    primary.parent.mkdir()
+    rows = "4200123\tSSR130\t100 Main St\tTown\tFL\t33000\n4200124\tSSR130\t\tTown\tFL\t33000\n"
+    primary.write_text(rows + "private-row\n", encoding="utf-8")
+    authority = "Name,Address,Space #,City,State,Zip\nPrivate store,100 Main St,Suite 101,Town,FL,33000\n"
+    primary.with_name("reference.csv").write_text(authority, encoding="utf-8")
+    lookup = _private_audit_services(monkeypatch, assigned)
+    status = _queued_audit(monkeypatch, primary, "save")
+    assert status["status"] == "completed"
+    (report,) = primary.parent.glob("address_audit_*.csv")  # Require exactly one saved comparison.
+    with report.open(encoding="utf-8", newline="") as stream:
+        first, blank = csv.DictReader(stream)
+    assert "100 Main St" in first["CSV Address"] and blank["Issue Type"] == "UNMATCHED"
+    assert first["Issue Type"] == ("MISSING_SUITE" if assigned else "UNMATCHED")
+    assert lookup.call_count == (2 if assigned else 0)  # Only a matched row can invoke street validation.
+    for private in (
+        "private.tsv",
+        "reference.csv",
+        "private-row",
+        "4200123",
+        "4200124",
+        "100 Main St",
+        "Private store",
+        "site-private",
+    ):
+        assert private not in str(status) and private not in caplog.text
+
+
+def _private_audit_services(monkeypatch: pytest.MonkeyPatch, assigned: bool) -> Mock:
+    """Use synthetic data at both network boundaries while retaining the real matcher and resolver."""
+    from src.foundation.support.utils.address_utils import NominatimValidator
+    from src.mist.resources.site.address_audit import audit_engine
+
+    sdk = Mock()
+    api = sdk.api.v1
+    devices = [{"serial": "4200123", "site_id": "site-private"}] if assigned else []
+    sites = [{"id": "site-private", "name": "Private store", "address": "100 Main St"}] if assigned else []
+    api.orgs.inventory.getOrgInventory.return_value = Mock(status_code=200, data=devices, next=None)
+    api.orgs.sites.listOrgSites.return_value = Mock(status_code=200, data=sites, next=None)
+    api.sites.setting.getSiteSetting.return_value = Mock(
+        status_code=200, data={"vars": {"snmp_location": "100 Main St"}}
+    )
+    monkeypatch.setattr(audit_engine, "mistapi", sdk)
+    monkeypatch.setenv("ADDRESS_AUDIT_GEOCODE", "off")
+    monkeypatch.setattr(NominatimValidator, "RATE_LIMIT_DELAY", 0)
+    response = Mock(status_code=200, content=b"[]")
+    response.json.return_value = []
+    lookup = Mock(return_value=response)
+    monkeypatch.setattr("requests.get", lookup)
+    return lookup
 
 
 @pytest.fixture(scope="module")

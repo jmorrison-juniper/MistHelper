@@ -1,5 +1,7 @@
 """Unit tests for SiteMatchingEngine (1003-site-address-audit)."""
 
+import pytest
+
 from src.mist.resources.site.address_audit import site_matcher as matcher_mod
 from src.mist.resources.site.address_audit.site_matcher import SiteMatchingEngine
 
@@ -97,11 +99,13 @@ class TestUnmatchedReason:
         result = engine.match_serial("0000000000")
         assert result.unmatched_reason == "serial_not_found"
 
-    def test_unassigned_device_reason(self):
+    def test_unassigned_device_reason(self, caplog: pytest.LogCaptureFixture) -> None:
         """A known device with no site reports device_unassigned (fuzzy must not run)."""
         engine = SiteMatchingEngine(_INVENTORY, _SITES_BY_ID)
-        result = engine.match_serial("2012234081")
+        with caplog.at_level("DEBUG", logger=matcher_mod.logger.name):
+            result = engine.match_serial("2012234081")
         assert result.unmatched_reason == "device_unassigned"
+        assert "no assigned site" in caplog.text and "2012234081" not in caplog.text
 
     def test_serial_hit_has_no_reason(self):
         """A matched serial carries no unmatched reason."""

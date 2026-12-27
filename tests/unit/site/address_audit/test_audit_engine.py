@@ -460,6 +460,49 @@ class TestGetAll:
         assert actual_records == expected_records  # Preserve only valid results.
 
 
+class TestSiteSettings:
+    """Require successful SNMP evidence without leaking SDK values or losing other rows."""
+
+    @pytest.mark.parametrize(
+        ("code", "body", "expected"),
+        [
+            (200, {"snmp_config": {"location": "Example"}}, "Example"),
+            (403, {"snmp_config": {"location": "Example"}}, None),
+            (503, ["invalid"], None),
+            (200, ["invalid"], None),
+            (200, {"snmp_config": {"location": 123}, "vars": {"snmp_location": "Valid"}}, "Valid"),
+            (200, {"vars": ["invalid"]}, None),
+        ],
+    )
+    def test_repeated_site_uses_only_valid_evidence(
+        self, monkeypatch: pytest.MonkeyPatch, code: int, body: object, expected: str | None
+    ) -> None:
+        """Repeated sites share the same outcome, including an unavailable setting."""
+        sdk = MagicMock()
+        monkeypatch.setattr(eng_mod, "mistapi", sdk)
+        read = sdk.api.v1.sites.setting.getSiteSetting
+        read.return_value = MagicMock(status_code=code, data=body)
+        matches = [MatchedSite(site_id="demo"), MatchedSite(site_id="demo")]
+        AddressAuditEngine()._enrich_sites(None, matches)
+        assert [match.snmp_location for match in matches] == [expected, expected]
+        read.assert_called_once_with(None, "demo")
+        if isinstance(body, dict):
+            assert "id" not in body  # The worker does not own the SDK reply.
+
+    def test_failed_settings_keep_identifiers_private(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A transport exception can contain the requested URL and the site ID."""
+        sdk = MagicMock()
+        monkeypatch.setattr(eng_mod, "mistapi", sdk)
+        sdk.api.v1.sites.setting.getSiteSetting.side_effect = ConnectionError("private-url")
+        with caplog.at_level("DEBUG"):
+            result = AddressAuditEngine()._site_settings(None, "private-id", {})
+        assert result == {}
+        assert "ConnectionError" in caplog.text
+        assert "private-id" not in caplog.text and "private-url" not in caplog.text
+
+
 class TestEnvConfig:
     """Environment-driven configuration helpers."""
 

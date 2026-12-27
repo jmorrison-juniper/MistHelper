@@ -21,6 +21,9 @@ Neither the audit nor the CSV save changes Mist. The separate correction review 
 Distinguish an empty list from a failed read. Use neither list if one fails. Keep every valid input row in the report.
 After approval, read the current site. Check the status, ID, and reviewed address before creating a copy for the update.
 Refuse a stale review without an update. Preserve all other fields from the fresh read.
+During matching, log the strategy and reason without serials, streets, or site IDs.
+Validate each site settings response before SNMP enrichment. Cache an unavailable result only for this run.
+Use a simulated SDK and the real portal worker to compare the saved report with the public and debug messages.
 
 ## Queued portal inputs (#5707)
 

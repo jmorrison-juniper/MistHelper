@@ -296,6 +296,9 @@ Implemented in `ComparisonTableRenderer`; input via `safe_input()`. Invalid inpu
   A successful empty inventory still permits fuzzy matching against the site list.
 - **FR-017**: Before an approved correction, require a successful site read with the reviewed ID and address.
   If the read fails or either value differs, refuse the correction. Do not alter the returned record.
+- **FR-018**: Keep serials, site identifiers and address text out of matching and SNMP messages. Preserve the full comparison in the report.
+- **FR-019**: Only use a successful site settings record. Ignore invalid location values and continue without unavailable evidence.
+  Never add a log identifier to the SDK record. Read settings once per matched site per audit.
 
 ### Coding-Standard Requirements (NON-NEGOTIABLE — from `agents.md` / `copilot-instructions.md`)
 

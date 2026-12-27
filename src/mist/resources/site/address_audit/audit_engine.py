@@ -379,7 +379,7 @@ class AddressAuditEngine:
         self,
         business_csv_path: str | None,
     ) -> dict[str, dict[str, list[Any]]]:
-        """Load + index the optional business-authoritative CSV (fail-soft to empty index)."""
+        """Allow a terminal to omit an unreadable reference, but respect a fixed portal selection."""
         if not business_csv_path:  # No authority file selected this run.
             return {"by_name": {}, "by_full": {}, "by_no_suite": {}}  # Empty index keeps flow unchanged.
         try:
@@ -472,7 +472,7 @@ class AddressAuditEngine:
     def _match_row(self, row: AddressRow, matcher: SiteMatchingEngine, sites_list: list[dict[str, Any]]) -> MatchedSite:
         """Resolve one row. An empty street or a known unassigned device never reaches fuzzy matching."""
         if not row.address.strip():  # Empty street gives no address evidence to audit.
-            logger.debug("Serial %s has an empty address; marking unmatched", row.serial)  # Trace the skip.
+            logger.debug("No match: empty street.")  # The reason is public, but the serial is private.
             return MatchedSite(match_strategy="unmatched", unmatched_reason="empty_address")  # No lookup, no fuzzy.
         result = matcher.match_serial(row.serial)  # Golden-key serial lookup first.
         if result.unmatched_reason != "serial_not_found":  # A serial hit, or a known device with no site.
@@ -497,13 +497,18 @@ class AddressAuditEngine:
         """Fetch a site's settings (vars + snmp_config), memoized per site_id."""
         if site_id in cache:  # Already fetched this run.
             return cache[site_id]  # Reuse the cached record.
+        logger.info("Reading site settings for SNMP location.")  # Do not expose the requested site.
+        record: dict[str, Any] = {}  # Missing settings must not discard the matched row.
         try:
-            response = mistapi.api.v1.sites.setting.getSiteSetting(apisession, site_id)  # Site settings call.
-            record = getattr(response, "data", {}) or {}  # Settings payload (vars, snmp_config).
-        except Exception as exc:  # enrichment is best-effort.
-            logger.debug("Site settings fetch failed for %s: %s", site_id, exc)  # Trace and degrade.
-            record = {}  # Empty record -> enricher yields None.
-        record.setdefault("id", site_id)  # Carry the id for log context.
+            response = mistapi.api.v1.sites.setting.getSiteSetting(apisession, site_id)
+            data = getattr(response, "data", None)
+            if getattr(response, "status_code", None) == 200 and isinstance(data, dict):
+                record = data  # The enricher reads this record without adding an identifier.
+            else:
+                logger.warning("Mist did not return valid site settings. No SNMP location is available.")
+        except (OSError, RuntimeError, ValueError) as exc:
+            logger.error("Cannot read site settings (%s). No SNMP location is available.", type(exc).__name__)
+        logger.debug("Read %d site settings fields.", len(record))  # Exclude private names and values.
         cache[site_id] = record  # Memoize for any repeat site_id.
         return record  # Hand back the settings record.
 

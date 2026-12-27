@@ -49,14 +49,14 @@ class SiteMatchingEngine:
 
     def match_serial(self, serial: str) -> MatchedSite:
         """Resolve a device serial to its Mist site (high-confidence golden key)."""
-        logger.info("Matching serial %s against device inventory", serial)  # Action-log start.
+        logger.info("Matching a serial against the device inventory.")  # Never send a serial to portal logs.
         device = self._inventory_by_serial.get(serial)  # Exact serial lookup in inventory.
         if device is None:  # Serial not present in inventory at all.
-            logger.debug("Serial %s not found in inventory", serial)  # Trace the miss.
+            logger.debug("No match: the inventory has no such serial.")  # An address match remains possible.
             return MatchedSite(match_strategy="unmatched", unmatched_reason="serial_not_found")  # Caller may try fuzzy.
         site_id = device.get("site_id")  # Device's assigned site (may be null/unassigned).
         if not site_id:  # Device exists but is not assigned to a site.
-            logger.debug("Serial %s found but device is unassigned", serial)  # Trace unassigned device.
+            logger.debug("No match: the device has no assigned site.")  # Distinguish this from a missing serial.
             return MatchedSite(match_strategy="unmatched", unmatched_reason="device_unassigned")  # Never fuzzy.
         return self._build_matched_site(site_id, strategy="serial", confidence=1.0)  # Exact match.
 
@@ -93,7 +93,7 @@ class SiteMatchingEngine:
     def _build_matched_site(self, site_id: str, strategy: str, confidence: float) -> MatchedSite:
         """Assemble a ``MatchedSite`` from a resolved site_id and match metadata."""
         site = self._sites_by_id.get(site_id, {})  # Look up the full site record.
-        logger.debug("Matched site %s via %s (confidence=%.2f)", site_id, strategy, confidence)  # Trace.
+        logger.debug("Matched a site via %s (confidence=%.2f).", strategy, confidence)  # Omit the site ID.
         return MatchedSite(  # Build the populated match result.
             site_id=site_id,  # Resolved Mist site UUID.
             site_name=site.get("name"),  # Human-readable site name.
