@@ -227,22 +227,12 @@ def _choice_param(name: str, label: str, options: list, **kwargs) -> dict:
     return param
 
 
-def _indexed_options(operation_names: list) -> list:
-    """Number a list of operation names the way the chooser prompt numbers them.
-
-    Why:
-        ``CountExporter._choose`` and ``SimpleEndpointExporter._choose`` print a
-        numbered table and then read one digit. The recorded answer must be that
-        digit, so the control stores the position and shows the operation name.
-
-    Args:
-        operation_names: The operation names, in the order the chooser prints them.
-
-    Returns:
-        One option for each name, whose value is the 1-based position.
-    """
-    # The chooser numbers its rows from one, so the value must match that origin.
-    return [{"value": str(position), "label": name} for position, name in enumerate(operation_names, start=1)]
+def _indexed_options(operations: tuple) -> list[dict[str, str]]:
+    """Preserve the count and endpoint table order so each answer selects the same CLI operation."""
+    return [
+        {"value": str(position), "label": entry.operation}  # Show the name but submit the CLI position.
+        for position, entry in enumerate(operations, start=1)  # Both choosers number their first row one.
+    ]
 
 
 def _identifier_label(identifier: str) -> str:
@@ -314,8 +304,8 @@ def _site_scoped_chooser_options() -> tuple:
     from src.operations.exporting.export.count_exporter import _SITE_OPS as site_count_ops
     from src.operations.exporting.export.simple_endpoint_exporter import _SITE_OPS as site_endpoint_ops
 
-    count_options = _indexed_options([entry.operation for entry in site_count_ops])  # Menu 236 offers these.
-    endpoint_options = _indexed_options([entry.operation for entry in site_endpoint_ops])  # Menu 261 offers these.
+    count_options = _indexed_options(site_count_ops)  # Menu 236 offers these.
+    endpoint_options = _indexed_options(site_endpoint_ops)  # Menu 261 offers these.
     return count_options, endpoint_options
 
 
@@ -812,13 +802,11 @@ def _build_registry() -> dict:
         _ORG_OPS as org_endpoint_ops,
     )  # Read the org endpoint table.
 
-    org_count_options = _indexed_options([entry.operation for entry in org_count_ops])  # Match menu 235 chooser order.
-    msp_count_options = _indexed_options([entry.operation for entry in msp_count_ops])  # Match menu 237 chooser order.
-    global_endpoint_options = _indexed_options(  # Build menu 259 choices from the exporter table.
-        [entry.operation for entry in global_endpoint_ops]
-    )
-    org_endpoint_options = _indexed_options([entry.operation for entry in org_endpoint_ops])  # Match menu 260 order.
-    msp_endpoint_options = _indexed_options([entry.operation for entry in msp_endpoint_ops])  # Match menu 262 order.
+    org_count_options = _indexed_options(org_count_ops)  # Match menu 235 chooser order.
+    msp_count_options = _indexed_options(msp_count_ops)  # Match menu 237 chooser order.
+    global_endpoint_options = _indexed_options(global_endpoint_ops)  # Match menu 259 chooser order.
+    org_endpoint_options = _indexed_options(org_endpoint_ops)  # Match menu 260 chooser order.
+    msp_endpoint_options = _indexed_options(msp_endpoint_ops)  # Match menu 262 chooser order.
     endpoint_family_tables = {  # Map each endpoint family menu to its source table.
         "263": site_sle_ops,  # Site SLE endpoints ask for SLE scope identifiers after choice.
         "264": site_map_ops,  # Site map endpoints ask for map and site identifiers after choice.
