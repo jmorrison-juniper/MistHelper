@@ -13,7 +13,7 @@ Each decision lists the alternatives, the chosen option, the reason, and the ris
   - (c) New pull request that moves the WAN history stack to `main` first. This needs the whole unfinished #4200 feature, which the owner keeps unpublished.
   - (d) Commits on the candidate branch. Chosen.
 - **Reason**: The only copy of the repair is on the candidate branch (RC-29, RC-30, RC-33, RC-61). Option (d) keeps one carrier and matches the candidate commit message, which names #4793.
-- **Risk**: The carrier is large, and GitHub reports `CONFLICTING` (analysis A9). The fix waits for the owner decision in D-8.
+- **Risk**: The carrier is large. The owner approved merge after all required checks pass. GitHub currently reports `MERGEABLE`, but pip-audit fails on Pillow 13.0.0.
 - **Recommended option**: (d).
 - **Human decision required**: no.
 
@@ -96,15 +96,15 @@ Each decision lists the alternatives, the chosen option, the reason, and the ris
 
 ### D-8. Publication of the candidate branch to `main`
 
-- **Decision**: Hold the merge of PR #4208 until the owner approves the feature scope. Then merge the candidate with the fix.
+- **Decision**: The owner approved merging and deploying PR #4208 after local and required remote checks pass. The approval does not waive a failed required check or authorize a security-finding suppression.
 - **Alternatives considered**:
-  - (a) Merge PR #4208 now.
-  - (b) Hold the merge until the owner approves the feature scope. Recommended.
+  - (a) Merge PR #4208 before required checks pass.
+  - (b) Merge after required checks pass. Chosen.
   - (c) Close PR #4208 and rebuild a narrower stack from `main`.
-- **Reason**: The issue body states that the candidate remains unpublished. Publication of an unfinished feature is a product priority decision for the owner. Option (c) costs much more than the repair. Option (a) overrides the stated hold.
-- **Risk**: The repair waits for the owner. Task T-MERGE stays blocked until the decision.
+- **Reason**: The owner gave conditional approval. Option (a) bypasses the stated condition. Option (c) costs much more than the repair.
+- **Risk**: The current required pip-audit check fails on Pillow 13.0.0. Task T-MERGE stays blocked until required checks pass.
 - **Recommended option**: (b).
-- **Human decision marker**: `HUMAN-DECISION-REQUIRED`. The owner decides this item.
+- **Human decision required**: no. The owner approved the condition in a direct request.
 
 ### D-9. Location of this record
 

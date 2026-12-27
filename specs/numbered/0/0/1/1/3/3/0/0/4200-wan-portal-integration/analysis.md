@@ -46,8 +46,8 @@ This review checks the spec, plan, tasks, research, and remote code against each
 |---|---|---|---|
 | FR-001 | T029 | `tests/guardrails` (T033) | Inventory check is manual (R25). |
 | FR-002 | T004, T017 | `tests/e2e/web_portal/test_wan_performance_live.py` | None. |
-| FR-003 | T017, T018, T019, T023 | `test_wan_performance_live.py`, `test_wan_performance_offline.py` | None. |
-| FR-004 | T016, T018, T024 | `tests/unit/wan_performance/domain/test_offline_fixtures.py`, `test_wan_performance_offline.py` | None. |
+| FR-003 | T017, T018, T019, T023 | `test_wan_performance_live.py`, `test_wan_performance_no_preview.py` | None. |
+| FR-004 | T016, T018, T024 | `tests/unit/wan_performance/test_offline_fixtures.py`, `test_wan_performance_no_preview.py` | None. |
 | FR-005 | T014 | `tests/unit/wan_performance/domain/test_domain.py` | None. |
 | FR-006 | T013 | `tests/unit/wan_performance/domain/test_calendar_summaries.py` | None. |
 | FR-007 | T015 | `tests/unit/wan_performance/domain/test_domain.py` | None. |
@@ -60,7 +60,7 @@ This review checks the spec, plan, tasks, research, and remote code against each
 | FR-014 | T006, T021 | `collection/test_live_service.py` | None. |
 | FR-015 | T022, T025 | `collection/test_live_service.py`, `integration/test_background_refresh.py` | None. |
 | FR-016 | T019, T031 | `test_wan_performance_live.py` | None. |
-| FR-017 | T023, T024 | `test_wan_performance_live.py`, `test_wan_performance_offline.py` | None. |
+| FR-017 | T023, T024 | `test_wan_performance_live.py`, `test_wan_performance_no_preview.py` | None. |
 | FR-018 | T001, T002, T003, T032 | `test_wan_dashboard_cache_only.py`, `test_src_public_symbol_preservation.py` | None. |
 | FR-019 | T030 | `test_wan_performance_live.py` | None. |
 | FR-020 | T026 | `tests/guardrails/test_wan_portal_attribution.py` (planned) | Guard not yet written (U-1). |

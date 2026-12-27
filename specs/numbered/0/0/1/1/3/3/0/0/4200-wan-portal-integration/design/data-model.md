@@ -9,7 +9,7 @@ Each entity lists its natural key. The feature uses no artificial identifier as 
 | Site | `org_id` and `site_id` (`SiteIdentity`, `identity.py` L44) | organization and site identifiers | R63 |
 | Gateway | `org_id`, `site_id`, and `device_id` (`GatewayIdentity`, `identity.py` L66) | device identifier and site | R63 |
 | WAN port | site, gateway, and port name (`CircuitIdentity`, `identity.py` L87) | port name, validated by `IdentityValidator.port_name` | R63 |
-| VPN peer path | organization, peer MAC, and site scope (`PeerPathIdentity`, `identity.py` L108) | peer MAC validated by `IdentityValidator.peer_mac` | R63 |
+| VPN peer path | organization, gateway site and MAC, local port, peer MAC, peer port, and tunnel type (`PeerPathIdentity`). The optional remote site is not part of the key. | peer MAC validated by `IdentityValidator.peer_mac` | R63 |
 | Hourly observation | entity key plus UTC hour | metric name, metric unit, value, and capture time | FR-006 |
 | Summary | scope, period type, and period start in UTC | daily, weekly, or monthly value with equal weights | FR-006 |
 | Snapshot | organization and scope | current values and capture time | R66 |

@@ -196,15 +196,6 @@ def test_a_failed_backup_prevents_the_mirror_rewrite(tmp_path: Path) -> None:
     assert backup.read_bytes() == b"earlier recovery content"
 
 
-def test_wan_performance_evidence_upload_keeps_its_shard_and_path() -> None:
-    """Keep the pending browser evidence artifact scoped to its owning shard."""
-    steps = BrowserInstallation.workflow()["jobs"]["playwright_shards"]["steps"]
-    upload = next(step for step in steps if step.get("name") == "Upload WAN Performance browser evidence")
-    assert upload["if"] == "${{ !cancelled() && matrix.shard == 'web-portal' }}"
-    assert upload["with"]["path"] == "test-artifacts/wan-performance/*.png"
-    assert upload["with"]["if-no-files-found"] == "warn"
-
-
 @pytest.mark.parametrize("mutation", ["installer", "conditional", "ignored-error", "order", "budget", "strict"])
 def test_a_weaker_browser_installation_contract_fails(mutation: str) -> None:
     """Prove that the guard rejects installer, ordering, timeout, and failure-policy changes."""

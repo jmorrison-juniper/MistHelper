@@ -42,15 +42,29 @@ class WorkerSettings:
     @classmethod
     def from_sources(cls, config: Mapping[str, Any], environment: Mapping[str, str]) -> WorkerSettings | None:
         """Return settings only after approval, enablement, and valid timing values."""
-        approved = config.get(cls.LOAD_TEST_APPROVED_KEY, environment.get(cls.LOAD_TEST_APPROVED_KEY, "false"))
-        enabled = config.get(cls.ENABLED_KEY, environment.get(cls.ENABLED_KEY, "false"))
-        if not cls._is_true(approved) or not cls._is_true(enabled):
-            return None  # Missing or false configuration keeps all collection disabled.
-        interval = cls._positive_integer(config.get(cls.INTERVAL_KEY, environment.get(cls.INTERVAL_KEY)))
-        lease = cls._positive_integer(config.get(cls.LEASE_KEY, environment.get(cls.LEASE_KEY)))
-        if interval is None or lease is None:
-            return None  # Incomplete or invalid timing values fail closed.
-        return cls(interval, lease)  # Keep validated values immutable for this process.
+        settings, _reason = cls.evaluate(config, environment)  # Share one decision with the disabled-status reason.
+        return settings  # Return None whenever any setting keeps collection disabled.
+
+    @classmethod
+    def evaluate(cls, config: Mapping[str, Any], environment: Mapping[str, str]) -> tuple[WorkerSettings | None, str]:
+        """Return settings, or the first disabled setting by name without its value."""
+        approved = config.get(
+            cls.LOAD_TEST_APPROVED_KEY, environment.get(cls.LOAD_TEST_APPROVED_KEY, "false")
+        )  # Approval first.
+        if not cls._is_true(approved):
+            return None, f"{cls.LOAD_TEST_APPROVED_KEY} is not true."  # Name the setting only, never its value.
+        enabled = config.get(cls.ENABLED_KEY, environment.get(cls.ENABLED_KEY, "false"))  # Then the enable switch.
+        if not cls._is_true(enabled):
+            return None, f"{cls.ENABLED_KEY} is not true."  # Missing or false keeps all collection disabled.
+        interval = cls._positive_integer(
+            config.get(cls.INTERVAL_KEY, environment.get(cls.INTERVAL_KEY))
+        )  # Parse the interval.
+        if interval is None:
+            return None, f"{cls.INTERVAL_KEY} must be a positive integer."  # Invalid timing fails closed.
+        lease = cls._positive_integer(config.get(cls.LEASE_KEY, environment.get(cls.LEASE_KEY)))  # Parse the lease.
+        if lease is None:
+            return None, f"{cls.LEASE_KEY} must be a positive integer."  # Invalid timing fails closed.
+        return cls(interval, lease), ""  # Keep validated values immutable for this process.
 
     @staticmethod
     def _is_true(value: object) -> bool:
@@ -233,22 +247,26 @@ class WanDashboardWorker:
     def on_blueprint_registered(cls, state: BlueprintSetupState) -> None:
         """Start a configured worker when Flask registers the existing dashboard blueprint."""
         app = state.app  # The app receives the blueprint and owns the worker lifecycle.
-        settings = WorkerSettings.from_sources(app.config, os.environ)
+        settings, reason = WorkerSettings.evaluate(
+            app.config, os.environ
+        )  # Keep the first disabled setting for status.
         if settings is None:  # No timing value or enable flag is supplied before load approval.
-            app.extensions[cls.DISABLED_STATUS_KEY] = cls._initial_state("disabled")
+            app.extensions[cls.DISABLED_STATUS_KEY] = cls._disabled_state(reason)
             logger.info("wan dashboard refresh worker remains disabled")
             return
         session = app.config.get("APISESSION")  # Reuse the MistHelper session already in app.config.
         org_id = app.config.get("ORG_ID")  # Keep collection scoped to the active organization.
         if session is None or not isinstance(org_id, str) or not WanDataNormalizer.identifier(org_id):
-            app.extensions[cls.DISABLED_STATUS_KEY] = cls._initial_state("disabled")
+            app.extensions[cls.DISABLED_STATUS_KEY] = cls._disabled_state(
+                "The Mist session or organization is not configured."
+            )
             logger.warning("wan dashboard refresh worker lacks its Mist session or organization")
             return
         from src.interfaces.portals.upgrade_portal.runtime.lock import connect_lock_store
 
         client = connect_lock_store()  # Reuse the Redis service already used by the upgrade portal.
         if client is None:  # A worker without Redis cannot elect one collector or publish safely.
-            app.extensions[cls.DISABLED_STATUS_KEY] = cls._initial_state("unavailable")
+            app.extensions[cls.DISABLED_STATUS_KEY] = cls._disabled_state("Redis is unavailable.", "unavailable")
             logger.warning("wan dashboard refresh worker remains stopped because Redis is unavailable")
             return
         cache = RedisDashboardCache(client)  # Keep dashboard reads and worker writes on the same cache.
@@ -280,6 +298,11 @@ class WanDashboardWorker:
             "stale": status != "complete",
             "queued_follow_up": False,
         }  # Never place credentials, API responses, or operator text in status.
+
+    @classmethod
+    def _disabled_state(cls, reason: str, status: str = "disabled") -> dict[str, Any]:
+        """Return the safe status envelope with the first configuration reason."""
+        return {**cls._initial_state(status), "disabled_reason": reason}  # The reason names settings, never values.
 
     def start(self) -> None:
         """Start one daemon thread in this Gunicorn process."""

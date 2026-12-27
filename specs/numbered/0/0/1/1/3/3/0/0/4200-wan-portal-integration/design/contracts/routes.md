@@ -15,16 +15,16 @@ Base prefix: the WAN performance blueprint uses `/wan-performance` (`routes.py` 
 | POST | `/wan-performance/live/refresh-port` | port refresh | WAN port page | R135 (line 326) |
 | POST | `/wan-performance/live/refresh-peer` | peer refresh | VPN peer page | R135 (line 354) |
 
-## Synthetic preview routes (`/wan-performance/preview/`)
+## Removed synthetic preview routes (`/wan-performance/preview/`)
 
-The synthetic preview paths replace the PR 4208 root paths (D-6). The PR 4208 root paths appear in R136.
+The synthetic preview paths were removed, and D-6 is superseded for them. PR 4208 root paths now return 404. R136 records those root paths.
 
 | Method | Path | Page | Source |
 |---|---|---|---|
-| GET | `/wan-performance/preview/` | synthetic overview | R136 (line 77) |
-| GET | `/wan-performance/preview/gateway/<gateway_id>` | synthetic gateway | R136 (line 94) |
-| GET | `/wan-performance/preview/port/<site_id>/<path:port_name>` | synthetic WAN port | R136 (line 115) |
-| GET | `/wan-performance/preview/vpn/<site_id>/<peer_mac>` | synthetic VPN peer | R136 (line 142) |
+| GET | `/wan-performance/preview/` | removed; returns 404 | R136 (line 77) |
+| GET | `/wan-performance/preview/gateway/<gateway_id>` | removed; returns 404 | R136 (line 94) |
+| GET | `/wan-performance/preview/port/<site_id>/<path:port_name>` | removed; returns 404 | R136 (line 115) |
+| GET | `/wan-performance/preview/vpn/<site_id>/<peer_mac>` | removed; returns 404 | R136 (line 142) |
 
 ## Out-of-scope routes
 
