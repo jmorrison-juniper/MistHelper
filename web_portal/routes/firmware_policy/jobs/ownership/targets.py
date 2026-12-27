@@ -23,20 +23,22 @@ class TargetWrites:
     def hold(directory: Path, cloud: str, organizations: set[str]) -> Iterator[None]:
         """Refuse another live writer before freshness, mutation, or readback starts."""
         root = directory / ".writer-locks"  # Keep lock ownership under the existing private backup guard.
-        root.mkdir(mode=0o700, exist_ok=True)
-        BackupAccess.verify(root, directory=True)
-        with ExitStack() as stack:
-            for identifier in sorted(organizations):
-                digest = hashlib.sha256(f"{cloud}:{identifier}".encode()).hexdigest()
+        root.mkdir(mode=0o700, exist_ok=True)  # Create the private writer-lock folder when absent.
+        BackupAccess.verify(root, directory=True)  # Refuse a shared or substituted lock folder.
+        with ExitStack() as stack:  # Release each acquired lock on any exit path.
+            for identifier in sorted(organizations):  # Sorted order makes the refusal order stable.
+                digest = hashlib.sha256(f"{cloud}:{identifier}".encode()).hexdigest()  # Hash the scope.
                 path = root / f"{digest}.lock"  # Scope locks never expose cloud or organization identifiers.
-                descriptor = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
-                stream: Any = stack.enter_context(os.fdopen(descriptor, "r+b"))
+                descriptor = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)  # Owner only.
+                stream: Any = stack.enter_context(os.fdopen(descriptor, "r+b"))  # Close the descriptor on exit.
                 BackupAccess.verify(path)  # Reject shared permissions and alternate links.
-                if not stream.read(1):
-                    stream.write(b"1")
-                    stream.flush()
-                if not WorkerLock.acquire(stream):
-                    raise PolicyError(
-                        "The selected organization has another active settings writer. Prepare again after it finishes."
+                WorkerLock.log.info("Request the organization writer lock %s", path.name)  # Trace the request first
+                if not WorkerLock.acquire(stream):  # Refuse at once when another writer owns the lock.
+                    WorkerLock.log.info("Writer lock %s belongs to another writer", path.name)  # Report the refusal
+                    raise PolicyError(  # Refuse with the documented operator text
+                        "The selected organization has another active settings writer. "  # First part of the text
+                        "Prepare again after it finishes."  # Second part of the text
                     )
+                WorkerLock.mark(stream)  # Create the marker only while this writer owns the lock.
+                WorkerLock.log.debug("Holding the organization writer lock %s", path.name)  # Confirm the lock is held
             yield  # Domain backup freshness, settings writes, and saved-state checks run while all locks remain held.

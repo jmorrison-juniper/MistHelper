@@ -23,6 +23,8 @@ logger = logging.getLogger(__name__)  # Relay failures need diagnostics without 
 class WorkerLock:
     """Use native process locks so a dead worker releases ownership automatically."""
 
+    log = logger  # Lock helpers in other modules reuse this logger instead of creating a module-level name.
+
     @staticmethod
     def acquire(stream: Any) -> bool:
         """Return false when another live worker holds the ownership file."""
@@ -41,6 +43,17 @@ class WorkerLock:
             return False  # A competing worker owns the executable plans.
         return True  # Closing the descriptor releases native ownership.
 
+    @staticmethod
+    def mark(stream: Any) -> None:
+        """Create the one-byte marker only while the caller holds the native lock."""
+        size = os.fstat(stream.fileno()).st_size  # Read the size from the descriptor, never a locked byte
+        logger.info("Check the lock record marker with size %d", size)  # Trace the marker check before any write
+        if size == 0:  # An empty record has no marker byte yet
+            stream.seek(0)  # The marker belongs at byte zero, which the caller already holds
+            stream.write(b"1")  # Write the one-byte marker that existing lock records carry
+            stream.flush()  # Persist the marker before the caller relies on the record
+        logger.debug("Lock record marker check finished. Size before the check was %d.", size)  # Confirm the check
+
 
 class FileAccess:
     """Serialize cross-process status reads and replacements through a stable native lock."""
@@ -50,22 +63,22 @@ class FileAccess:
     def hold(path: Path) -> Iterator[None]:
         """Protect the file descriptor from replacement during private-access verification."""
         lock = path.with_suffix(path.suffix + ".access")  # Stable lock files never become selectable bundles.
-        descriptor = os.open(lock, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
-        with os.fdopen(descriptor, "r+b") as stream:
+        logger.info("Wait for the transaction lock on %s", lock.name)  # Trace the lock request before it can block
+        descriptor = os.open(lock, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)  # Owner only.
+        with os.fdopen(descriptor, "r+b") as stream:  # Lock released on exit.
             BackupAccess.verify(lock)  # Another account cannot substitute a coordination file.
-            if os.name == "nt":
-                import msvcrt
+            if os.name == "nt":  # Native lock on Windows.
+                import msvcrt  # Windows only.
 
                 native: Any = msvcrt  # Use native Windows locks without requiring Windows-only imports on POSIX.
-                if not stream.read(1):
-                    stream.write(b"1")  # Windows requires an existing byte for the native lock.
-                    stream.flush()
-                stream.seek(0)
-                native.locking(stream.fileno(), native.LK_LOCK, 1)  # Hold a native transaction lock.
-            else:
-                import fcntl
+                stream.seek(0)  # Native Windows byte locks start at the first byte.
+                native.locking(stream.fileno(), native.LK_LOCK, 1)  # Wait for the holder before any byte is read.
+                WorkerLock.mark(stream)  # Create the marker only while this handle owns the lock.
+            else:  # POSIX advisory lock.
+                import fcntl  # POSIX only.
 
                 fcntl.flock(stream.fileno(), fcntl.LOCK_EX)  # Every reader and writer uses the same stable lock.
+            logger.debug("Holding the transaction lock on %s", lock.name)  # Confirm the lock state after acquisition
             yield  # Closing the descriptor releases ownership even after a failed transaction.
 
 
