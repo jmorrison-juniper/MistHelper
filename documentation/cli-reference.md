@@ -70,11 +70,15 @@ If `data/` has no CSV or TSV file, the portal refuses the run. Add an address fi
 The portal retains the selected file names while the audit waits, even if it selects a single file automatically.
 If a selected file disappears, refresh the file list and submit the audit again.
 If the portal cannot read either file, check the file permissions and UTF-8 encoding before you retry.
+If Mist cannot return the full inventory and site list, all rows remain `UNMATCHED`.
+Check your access and repeat the audit before you use those results.
 The audit does not send the table or correction values to diagnostic logs or redirected output.
 
 **Warning:** An approved correction changes the address of a Mist site.
 After a save, the CLI requires separate approval for the batch and each site.
 Use an interactive terminal to review the old and new values. The portal does not permit corrections.
+After approval, the terminal reads the site again. If the ID or address differs, it sends no update.
+If the read fails or the address changes, repeat the audit before you approve a new correction.
 
 ## Campus fabric address preview
 

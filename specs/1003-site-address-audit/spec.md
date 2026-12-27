@@ -292,6 +292,10 @@ Implemented in `ComparisonTableRenderer`; input via `safe_input()`. Invalid inpu
 - **FR-013**: All geocoding operations MUST be guarded by a `try/except` block; any single-row geocoding failure MUST be logged and the row classified `NO_RESULT`; the audit MUST continue for remaining rows.
 - **FR-014**: Nominatim requests MUST be rate-limited to ≤ 1 request/second.
 - **FR-015**: Before pagination, `AddressAuditEngine` MUST reject any inventory or site response without an integer 2xx HTTP status; rejected responses MUST yield no records.
+- **FR-016**: If either list request or pagination fails, keep all rows unmatched. A failed inventory does not prove that a serial is unknown.
+  A successful empty inventory still permits fuzzy matching against the site list.
+- **FR-017**: Before an approved correction, require a successful site read with the reviewed ID and address.
+  If the read fails or either value differs, refuse the correction. Do not alter the returned record.
 
 ### Coding-Standard Requirements (NON-NEGOTIABLE — from `agents.md` / `copilot-instructions.md`)
 

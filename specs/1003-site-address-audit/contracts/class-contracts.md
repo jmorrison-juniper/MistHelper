@@ -109,6 +109,8 @@ def _finish(self, results, apisession, counters: AuditCounters) -> None: ...
 
 - `run` selects the input and creates one audit context. The audit and report do not change Mist.
 - `_audit_rows` loads inventory, matches rows, and reads site settings. Only an interactive terminal shows progress.
+- `_get_all` checks each SDK page before it accepts any records. An incomplete list returns `None`, not an empty list.
+  If either list fails, `_load_mist_data` withholds both lists. The report retains every valid row as `UNMATCHED`.
 - `_resolve_and_classify` counts final states after duplicate detection. An unmatched batch needs no external lookups.
 - `_finish` sends only `AuditCounters` to the public prompt. A save does not approve a correction.
 
@@ -151,6 +153,8 @@ def review_and_apply(self, results: list[AuditResult]) -> list[CorrectionOutcome
 
 - Only a separate batch approval permits the private site review. The portal does not allow corrections.
 - Each site requires a visible before and after comparison and a separate approval. Refusal skips that site.
+- `_update_site_address` requires HTTP 200, the reviewed site ID, and the same address after the display trims outer spaces.
+  If verification fails, return `None` without a request to change the site. Otherwise, send a copy and return the update result.
 
 ---
 

@@ -18,6 +18,9 @@ Read SNMP settings for matched sites. Compare internal hints before street valid
 Count final classifications after the duplicate check. Keep [counters](data-model.md#auditcounters) local to the run.
 Display private columns only on the operator terminal. Send the totals to the portal.
 Neither the audit nor the CSV save changes Mist. The separate correction review in #561 requires batch and site approval.
+Distinguish an empty list from a failed read. Use neither list if one fails. Keep every valid input row in the report.
+After approval, read the current site. Check the status, ID, and reviewed address before creating a copy for the update.
+Refuse a stale review without an update. Preserve all other fields from the fresh read.
 
 ## Queued portal inputs (#5707)
 

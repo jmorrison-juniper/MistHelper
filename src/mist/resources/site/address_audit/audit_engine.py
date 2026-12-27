@@ -404,30 +404,56 @@ class AddressAuditEngine:
         self, apisession: Any, org_id: str
     ) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]], list[dict[str, Any]]]:
         """Read org inventory + sites once and build serial/site lookup maps."""
-        logger.info("Loading Mist inventory and sites for org %s", org_id)  # Action-log start.
-        devices = self._get_all(mistapi.api.v1.orgs.inventory.getOrgInventory(apisession, org_id), apisession)
-        sites = self._get_all(mistapi.api.v1.orgs.sites.listOrgSites(apisession, org_id, limit=1000), apisession)
+        logger.info("Reading the Mist device inventory and site list.")  # Do not disclose the organization ID.
+        try:
+            devices = self._get_all(mistapi.api.v1.orgs.inventory.getOrgInventory(apisession, org_id), apisession)
+            sites = self._get_all(mistapi.api.v1.orgs.sites.listOrgSites(apisession, org_id, limit=1000), apisession)
+        except (OSError, RuntimeError, ValueError) as exc:
+            logger.error("Mist list request failed (%s).", type(exc).__name__)  # Omit request details.
+            devices = sites = None
+        if devices is None or sites is None:
+            InputUtils.show_operator("Mist could not return both lists. All rows remain unmatched. Retry the audit.")
+            return {}, {}, []  # A failed read cannot prove that a serial is absent.
         inventory_by_serial = {d.get("serial", ""): d for d in devices if d.get("serial")}  # serial -> device.
         sites_by_id = {s.get("id", ""): s for s in sites if s.get("id")}  # site_id -> site.
         logger.debug("Loaded %d devices, %d sites", len(inventory_by_serial), len(sites_by_id))  # Action-log.
         return inventory_by_serial, sites_by_id, sites  # Hand back maps + raw site list (fuzzy needs it).
 
     @staticmethod
-    def _get_all(response: Any, apisession: Any) -> list[dict[str, Any]]:
-        """Fully paginate a Mist API response into a list (empty on failure)."""
-        status_code = getattr(response, "status_code", None)  # Require an explicit status from the SDK response.
-        if not isinstance(status_code, int) or not 200 <= status_code < 300:  # Reject refused or malformed responses.
-            logger.warning("Mist API response status %s is not successful; skipping pagination", status_code)
-            logger.debug("Skipped Mist pagination and returned 0 records")  # Report the fail-closed result.
-            return []  # Refused response data must not become inventory or site records.
-        logger.info("Paginating Mist API response with HTTP status %s", status_code)  # Action-log start.
-        try:
-            records = mistapi.get_all(response=response, mist_session=apisession) or []  # Exhaust pagination.
-            logger.debug("Mist pagination returned %d records", len(records))  # Summarize the result.
-            return records  # Hand back only records from successful responses.
-        except Exception as exc:  # a read failure must not crash the audit.
-            logger.warning("Mist pagination failed: %s", exc)  # Log and degrade to empty.
-            return []  # Return nothing so the audit continues.
+    def _get_all(response: Any, apisession: Any) -> list[dict[str, Any]] | None:
+        """Return complete lists only. An empty inventory and an unavailable inventory have different meanings."""
+        records: list[dict[str, Any]] = []
+        seen: set[str] = set()  # Refuse a repeated cursor instead of processing a partial list.
+        while True:
+            page = AddressAuditEngine._page_records(response)
+            if page is None:
+                return None  # Discard earlier pages as well.
+            records.extend(page)
+            cursor = getattr(response, "next", None)
+            if cursor is None:
+                logger.debug("Mist returned %d records.", len(records))
+                return records
+            if not isinstance(cursor, str) or not cursor.strip() or cursor in seen:
+                logger.warning("Mist returned an invalid or repeated page link.")
+                return None
+            seen.add(cursor)
+            logger.info("Reading the next Mist page.")  # The SDK owns the page link.
+            response = mistapi.get_next(mist_session=apisession, response=response)
+            logger.debug("Mist page request complete. Page count: %d.", len(seen) + 1)
+
+    @staticmethod
+    def _page_records(response: Any) -> list[dict[str, Any]] | None:
+        """Accept a list or a results envelope only after checking the status of this page."""
+        status = getattr(response, "status_code", None)
+        if not isinstance(status, int) or not 200 <= status < 300:
+            logger.warning("Mist refused a list page or returned no successful status.")
+            return None
+        data = getattr(response, "data", None)
+        rows = data.get("results") if isinstance(data, dict) else data
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            logger.warning("Mist returned an invalid record list.")
+            return None
+        return rows
 
     def _match_sites(
         self, rows: list[AddressRow], matcher: SiteMatchingEngine, sites_list: list[dict[str, Any]]

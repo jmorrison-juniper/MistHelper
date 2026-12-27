@@ -86,9 +86,33 @@ def test_unconfirmed_site_write_fails_even_if_portal_validation_is_bypassed(monk
 class TestUpdateSiteAddress:
     """The fetch-modify-PUT mechanics."""
 
+    @pytest.mark.parametrize(
+        ("status", "record"),
+        [
+            (403, {"id": "s1", "address": "OLD"}),
+            (503, {"id": "s1", "address": "OLD"}),
+            (None, {"id": "s1", "address": "OLD"}),
+            (200, {"address": "OLD"}),
+            (200, {"id": "other", "address": "OLD"}),
+            (200, {"id": "s1", "address": "CHANGED"}),
+            (200, {"id": "s1", "address": None}),
+        ],
+    )
+    def test_unverified_review_stops_before_update(
+        self, monkeypatch: pytest.MonkeyPatch, status: int | None, record: dict[str, str | None]
+    ) -> None:
+        """A refused read or a changed target invalidates the approval, even with a plausible response body."""
+        sites = Mock()
+        sites.getSiteInfo.return_value = Mock(status_code=status, data=record)
+        sites.updateSiteInfo.return_value = Mock(status_code=200)
+        monkeypatch.setattr(corr_mod.mistapi.api.v1.sites, "sites", sites)
+        outcome = AddressCorrector(None)._push("Store", "s1", "OLD", "NEW")
+        sites.updateSiteInfo.assert_not_called()
+        assert outcome.action == "failed" and "review" in outcome.error.lower()
+
     def test_fetch_modify_put_preserves_other_fields(self, monkeypatch):
         """Only 'address' changes; everything else in the site record is preserved on PUT."""
-        get_resp = MagicMock()
+        get_resp = MagicMock(status_code=200)
         get_resp.data = {
             "id": "s1",
             "address": "OLD",
@@ -103,8 +127,9 @@ class TestUpdateSiteAddress:
         sites.updateSiteInfo.return_value = put_resp
         monkeypatch.setattr(corr_mod.mistapi.api.v1.sites, "sites", sites)
         api = MagicMock()
-        ok = AddressCorrector(api)._update_site_address("s1", "NEW ADDRESS")
+        ok = AddressCorrector(api)._update_site_address("s1", "OLD", "NEW ADDRESS")
         assert ok is True
+        assert get_resp.data["address"] == "OLD"  # The SDK response remains evidence of the old state.
         body = sites.updateSiteInfo.call_args.args[2]
         assert body["address"] == "NEW ADDRESS"  # changed
         assert body["latlng"] == {"lat": 1, "lng": 2}  # preserved
@@ -112,7 +137,7 @@ class TestUpdateSiteAddress:
 
     def test_non_2xx_is_failure(self, monkeypatch):
         """A non-2xx status (e.g. 403 read-only token) is a failed update."""
-        get_resp = MagicMock()
+        get_resp = MagicMock(status_code=200)
         get_resp.data = {"id": "s1", "address": "OLD"}
         put_resp = MagicMock()
         put_resp.status_code = 403
@@ -120,16 +145,17 @@ class TestUpdateSiteAddress:
         sites.getSiteInfo.return_value = get_resp
         sites.updateSiteInfo.return_value = put_resp
         monkeypatch.setattr(corr_mod.mistapi.api.v1.sites, "sites", sites)
-        assert AddressCorrector(MagicMock())._update_site_address("s1", "NEW") is False
+        assert AddressCorrector(MagicMock())._update_site_address("s1", "OLD", "NEW") is False
+        sites.updateSiteInfo.assert_called_once()
 
     def test_empty_site_record_is_failure(self, monkeypatch):
         """An empty/list site payload cannot be written back."""
-        get_resp = MagicMock()
+        get_resp = MagicMock(status_code=200)
         get_resp.data = []
         sites = MagicMock()
         sites.getSiteInfo.return_value = get_resp
         monkeypatch.setattr(corr_mod.mistapi.api.v1.sites, "sites", sites)
-        assert AddressCorrector(MagicMock())._update_site_address("s1", "NEW") is False
+        assert AddressCorrector(MagicMock())._update_site_address("s1", "OLD", "NEW") is None
         sites.updateSiteInfo.assert_not_called()
 
     def test_http_503_push_is_failed_outcome(
@@ -138,7 +164,7 @@ class TestUpdateSiteAddress:
         """An HTTP 503 update produces a failed outcome without a success message."""
         record = {"id": "s1", "address": "OLD", "latlng": {"lat": 1, "lng": 2}, "timezone": "X"}
         sites = MagicMock()
-        sites.getSiteInfo.return_value = MagicMock(data=record.copy())
+        sites.getSiteInfo.return_value = MagicMock(status_code=200, data=record.copy())
         sites.updateSiteInfo.return_value = MagicMock(status_code=503)
         monkeypatch.setattr(corr_mod.mistapi.api.v1.sites, "sites", sites)
         api = MagicMock()

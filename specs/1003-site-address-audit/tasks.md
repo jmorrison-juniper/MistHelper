@@ -168,6 +168,8 @@ These measurements include the warm report save. They do not predict live Mist p
 - [X] T034 Reproduce a stale primary or business file after submission. Include a single automatic choice and an empty directory. Evidence: `tests/unit/web_portal/test_issue_4053_runtime_answers.py`
 - [X] T035 Bind each portal input to the validated name. Stop before Mist access if the selected file disappears. Preserve terminal retries. Evidence: `tests/e2e/web_portal/test_issue_4053_runtime_controls.py`
 - [X] T036 Verify the portal log and error fields when the authority file disappears or a selected file becomes unreadable (#5715). All four cases stop before Mist access. Evidence: `tests/e2e/web_portal/test_issue_4053_runtime_controls.py`
+- [X] T037 Distinguish failed inventory and site reads from successful empty lists. Verify partial replies, lost pages, and repeated links (#5716). Evidence: `tests/unit/site/address_audit/test_audit_engine.py`
+- [X] T038 Refuse a correction if the reviewed address or identity changes or the final site read fails. Seven synthetic cases sent no update (#5717). Evidence: `tests/unit/site/address_audit/test_address_corrector.py`
 
 ## Dependencies & Execution Order
 

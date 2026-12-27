@@ -124,7 +124,6 @@ def audit_sdk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, street_request: M
     monkeypatch.setenv("ADDRESS_AUDIT_GEOCODE", "off")  # Never attach a real browser.
     monkeypatch.setattr(address_resolver, "_NOMINATIM_MIN_INTERVAL", 0)  # The HTTP fixture replaces all requests.
     sdk = MagicMock()  # Test real pagination decisions, not the Mist transport.
-    sdk.get_all.side_effect = lambda response, mist_session: response.data  # Preserve each synthetic page.
     monkeypatch.setattr(audit_engine, "mistapi", sdk)  # Replace the three read endpoints.
     monkeypatch.setattr(address_corrector, "mistapi", sdk)  # Detect any unapproved site call.
     return sdk  # Expose the request counts and response bodies.
@@ -145,8 +144,8 @@ def _inventory(sdk: MagicMock, streets: list[str]) -> None:
         for index, street in enumerate(streets)
     ]
     api = sdk.api.v1  # Keep the inventory and site responses independent.
-    api.orgs.inventory.getOrgInventory.return_value = MagicMock(status_code=200, data=devices)
-    api.orgs.sites.listOrgSites.return_value = MagicMock(status_code=200, data=sites)
+    api.orgs.inventory.getOrgInventory.return_value = MagicMock(status_code=200, data=devices, next=None)
+    api.orgs.sites.listOrgSites.return_value = MagicMock(status_code=200, data=sites, next=None)
     api.sites.setting.getSiteSetting.side_effect = lambda session, site: MagicMock(
         status_code=200, data={"snmp_config": {"location": streets[int(site)]}}  # Exercise real enrichment.
     )

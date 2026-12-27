@@ -73,10 +73,13 @@ def test_address_writeback_stays_off_without_explicit_selection(monkeypatch) -> 
 def test_address_writeback_rejects_http_errors(monkeypatch, status_code: int) -> None:
     """Mocked HTTP failures cannot report a successful address update."""
     fake_mistapi = MagicMock(name="mistapi")
-    fake_mistapi.api.v1.sites.sites.getSiteInfo.return_value = SimpleNamespace(data={"address": "Old"})
+    fake_mistapi.api.v1.sites.sites.getSiteInfo.return_value = SimpleNamespace(
+        status_code=200, data={"id": "site-id", "address": "Old"}
+    )
     fake_mistapi.api.v1.sites.sites.updateSiteInfo.return_value = SimpleNamespace(status_code=status_code)
     monkeypatch.setattr(corrector_module, "mistapi", fake_mistapi)
 
-    result = AddressCorrector(object())._update_site_address("site-id", "New")
+    result = AddressCorrector(object())._update_site_address("site-id", "Old", "New")
 
     assert result is False
+    fake_mistapi.api.v1.sites.sites.updateSiteInfo.assert_called_once()

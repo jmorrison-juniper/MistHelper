@@ -153,16 +153,17 @@ def selected_files(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str,
     return normalized
 
 
-@pytest.mark.parametrize("status_code", [403, 503])
+@pytest.mark.parametrize(("inventory_status", "site_status"), [(403, 403), (503, 503), (403, 200), (200, 503)])
 def test_menu_195_rejects_refused_records_after_selection(
-    monkeypatch: pytest.MonkeyPatch, selected_files: dict[str, str], status_code: int
+    monkeypatch: pytest.MonkeyPatch, selected_files: dict[str, str], inventory_status: int, site_status: int
 ) -> None:
     """Do not match a selected row from an error body that resembles a valid inventory."""
     sdk = Mock()
     orgs = sdk.api.v1.orgs
     devices = [{"serial": "42", "site_id": "x"}]  # The selected row would match an accepted reply.
-    orgs.inventory.getOrgInventory.return_value = Mock(status_code=status_code, data=devices)
-    orgs.sites.listOrgSites.return_value = Mock(status_code=status_code, data=[{"id": "x", "name": "Store"}])
+    sites = [{"id": "x", "name": "Store", "address": "100 Main St", "city": "Town", "state": "FL"}]
+    orgs.inventory.getOrgInventory.return_value = Mock(status_code=inventory_status, data=devices, next=None)
+    orgs.sites.listOrgSites.return_value = Mock(status_code=site_status, data=sites, next=None)
     monkeypatch.setattr("src.mist.resources.site.address_audit.audit_engine.mistapi", sdk)
     renderer = Mock()
     renderer.prompt_post_table.return_value = "quit"  # Keep the run read-only.
@@ -170,7 +171,8 @@ def test_menu_195_rejects_refused_records_after_selection(
         AddressAuditEngine(renderer=renderer).run(None, "org", ui_geocode=False)
     orgs.inventory.getOrgInventory.assert_called_once_with(None, "org")
     orgs.sites.listOrgSites.assert_called_once_with(None, "org", limit=1000)
-    sdk.get_all.assert_not_called()  # Refused pages must never enter the matcher.
+    sdk.get_next.assert_not_called()
+    sdk.api.v1.sites.setting.getSiteSetting.assert_not_called()  # Neither partial reply can identify a site.
     (row,) = renderer.render.call_args.args[0]
     assert (row.address_row.serial, row.issue_type, row.resolver_result) == ("42", "UNMATCHED", None)
 

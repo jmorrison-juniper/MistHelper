@@ -86,13 +86,16 @@ class AddressCorrector:
 
     def _push(self, name: str, site_id: str, before: str, after: str) -> CorrectionOutcome:
         """Write the corrected address to one Mist site. Never raises."""
-        logger.info("Sending an approved address correction to Mist.")  # Keep the review out of diagnostics.
+        logger.info("Checking an approved address correction.")  # Keep the review out of diagnostics.
         try:
-            ok = self._update_site_address(site_id, after)  # Fetch-modify-PUT the site record.
+            ok = self._update_site_address(site_id, before, after)  # Bind the update to the private review.
         except Exception as exc:  # one failed write must not abort the batch.
             logger.error("Address correction failed with %s.", type(exc).__name__)  # The error can echo an address.
             InputUtils.show_operator("  FAILED: %s", type(exc).__name__)  # Show the failure without request data.
             return CorrectionOutcome(name, site_id, before, after, "failed", str(exc))
+        if ok is None:  # Distinguish a failed precondition from a rejected update.
+            InputUtils.show_operator("  FAILED: Cannot verify the reviewed site and address. Repeat the audit.")
+            return CorrectionOutcome(name, site_id, before, after, "failed", "site review not verified")
         if ok:  # Mist accepted the update.
             InputUtils.show_operator("  PUSHED.")  # Confirm this site before the next review.
             return CorrectionOutcome(name, site_id, before, after, "pushed")
@@ -101,18 +104,24 @@ class AddressCorrector:
         InputUtils.show_operator(notice, private=True)  # Show the rejection on the review terminal.
         return CorrectionOutcome(name, site_id, before, after, "failed", "update rejected")
 
-    def _update_site_address(self, site_id: str, address: str) -> bool:
-        """Fetch the full site, replace only ``address``, and PUT it back. Return success."""
-        logger.debug("Fetching site %s before write-back", site_id)  # Trace the read.
+    def _update_site_address(self, site_id: str, before: str, address: str) -> bool | None:
+        """Return None without submission if the fresh site does not match the approved review."""
+        logger.info("Reading the current site before the address update.")
         current = mistapi.api.v1.sites.sites.getSiteInfo(self._api, site_id)  # Full current site record.
-        site = current.data if isinstance(current.data, dict) else {}  # Guard against list/empty payloads.
-        if not site:  # No usable site record returned.
-            logger.warning("Site %s returned no record; cannot write back", site_id)  # Trace the miss.
-            return False  # Treat as a failed update.
-        site["address"] = address  # Replace ONLY the address. Everything else is preserved.
-        updated = mistapi.api.v1.sites.sites.updateSiteInfo(self._api, site_id, site)  # PUT the full record.
+        status = getattr(current, "status_code", None)
+        logger.debug("Site read returned HTTP 200: %s.", status == 200)
+        site = getattr(current, "data", None)
+        if status != 200 or not isinstance(site, dict) or not site_id or site.get("id") != site_id:
+            logger.warning("The site read did not verify the reviewed site. No update sent.")
+            return None
+        actual = site.get("address")
+        if not isinstance(actual, str) or actual.strip() != before:
+            logger.warning("The current address does not match the review. No update sent.")
+            return None
+        logger.info("Sending the verified address correction.")
+        updated = mistapi.api.v1.sites.sites.updateSiteInfo(self._api, site_id, site | {"address": address})
         success = updated.status_code in (200, 201)  # 2xx => Mist accepted the change.
-        logger.debug("Write-back for site %s status=%s", site_id, updated.status_code)  # Trace the result.
+        logger.debug("Mist accepted the address update: %s.", success)
         return success  # True only on a 2xx response.
 
     @staticmethod

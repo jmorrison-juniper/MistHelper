@@ -402,6 +402,43 @@ class TestResolveAndClassify:
 class TestGetAll:
     """Mist HTTP status controls whether the response can yield records."""
 
+    @pytest.mark.parametrize("failure", ["inventory", "sites", "pagination", "missing", "refused", "empty"])
+    def test_partial_inventory_cannot_establish_a_match(self, monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
+        """A valid empty inventory permits fuzzy matching. A failed read cannot prove a serial miss."""
+        sdk = MagicMock()
+        inventory = [] if failure == "empty" else [{"serial": "42", "site_id": "x"}]
+        sites = [{"id": "x", "address": "100 Main St", "city": "Town", "state": "FL"}]
+        orgs = sdk.api.v1.orgs
+        cursor = "page2" if failure in {"pagination", "missing", "refused"} else None
+        orgs.inventory.getOrgInventory.return_value = MagicMock(
+            status_code=403 if failure == "inventory" else 200, data=inventory, next=cursor
+        )
+        orgs.sites.listOrgSites.return_value = MagicMock(
+            status_code=503 if failure == "sites" else 200, data=sites, next=None
+        )
+        sdk.get_next.return_value = (
+            MagicMock(status_code=403, data=inventory, next=None) if failure == "refused" else None
+        )
+        if failure == "pagination":
+            sdk.get_next.side_effect = OSError("page unavailable")
+        monkeypatch.setattr(eng_mod, "mistapi", sdk)
+        devices, by_id, choices = AddressAuditEngine()._load_mist_data(None, "org")
+        if failure == "empty":
+            assert (devices, by_id, choices) == ({}, {"x": sites[0]}, sites)
+        else:
+            assert (devices, by_id, choices) == ({}, {}, [])
+
+    @pytest.mark.parametrize("cursor", [None, "page2"])
+    def test_next_page_is_required_once(self, monkeypatch: pytest.MonkeyPatch, cursor: str | None) -> None:
+        """Only a complete sequence can supply a usable inventory."""
+        first = MagicMock(status_code=200, data=[{"serial": "42"}], next="page2")
+        second = MagicMock(status_code=200, data={"results": [{"serial": "43"}]}, next=cursor)
+        fetch = MagicMock(return_value=second)
+        monkeypatch.setattr(eng_mod.mistapi, "get_next", fetch)
+        records = AddressAuditEngine._get_all(first, None)
+        fetch.assert_called_once_with(mist_session=None, response=first)
+        assert records == ([{"serial": "42"}, {"serial": "43"}] if cursor is None else None)
+
     @pytest.mark.parametrize(("status_code", "expected_count"), [(200, 1), (403, 0), (503, 0)])
     def test_results_body_is_paginated_only_for_successful_status(self, status_code, expected_count):
         """A plausible error body must not pass through SDK pagination."""
@@ -418,7 +455,7 @@ class TestGetAll:
         sdk_response = APIResponse(http_response, http_response.url)  # Use the SDK's real response wrapper.
 
         actual_records = AddressAuditEngine._get_all(sdk_response, MagicMock())  # Paginate only accepted responses.
-        expected_records = records[:expected_count]  # Keep the ordinary success result while rejecting error data.
+        expected_records = records if expected_count else None  # Refusal is distinct from an empty page.
         assert actual_records == expected_records  # Preserve only valid results.
 
 
