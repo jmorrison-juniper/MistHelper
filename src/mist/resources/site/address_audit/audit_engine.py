@@ -141,7 +141,7 @@ class AddressAuditEngine:
             return injected  # Preserve the injected collaborator without reconstructing it.
         return factory()  # No override -> build the production default lazily so tests never touch it.
 
-    def run(self, apisession: Any, org_id: str) -> None:
+    def run(self, apisession: Any, org_id: str, *, ui_geocode: bool | None = None) -> None:
         """Menu entry point: drive the full audit pipeline end-to-end.
 
         The Mist site address, the SNMP location variable, and the customer CSV
@@ -153,11 +153,11 @@ class AddressAuditEngine:
         only, never the terminal (keeps the progress bar clean).
         """
         with self._console_logs_to_file_only():  # Address-audit logs -> file only. Console stays clean.
-            self._run_pipeline(apisession, org_id)  # Drive the actual audit pipeline.
+            enabled = self._ui_geocode_enabled(ui_geocode)  # Resolve permission once for the entire audit.
+            self._run_pipeline(apisession, org_id, enabled)  # Share the decision with every row.
 
-    def _run_pipeline(self, apisession: Any, org_id: str) -> None:
+    def _run_pipeline(self, apisession: Any, org_id: str, ui_geocode: bool) -> None:
         """Run the audit pipeline: select CSV, audit, render, and offer write-back."""
-        ui_geocode = self._ui_geocode_enabled()  # Tier-3 web geocoding: env-gated, default auto, no CLI flag.
         logger.info("Starting site address audit (tier3_geocode=%s)", ui_geocode)  # Action-log start.
         csv_path = self._select_csv_file()  # Pick the customer CSV from data/.
         if csv_path is None:  # No CSV present -> nothing to audit.
@@ -225,8 +225,13 @@ class AddressAuditEngine:
         matched = self._match_sites(rows, matcher, sites_list)  # Serial -> fuzzy fallback per row.
         self._enrich_sites(apisession, matched)  # Fill SNMP location on matched sites.
         perf = PhaseTimer()  # One timer shared by the resolver + geocoder for this run.
-        resolver = self._build_resolver(ctx.ui_geocode, perf)  # Tiered resolver (+ optional Tier 3).
-        results = self._resolve_and_classify(rows, matched, resolver, ctx)  # Build results using bundled context.
+        browser = self._make_ui_geocoder(perf) if ctx.ui_geocode else None  # Acquire only with permission.
+        try:  # A partial connection can own a driver and a profile.
+            resolver = self._build_resolver(browser, perf)  # Check readiness before selecting the cache.
+            results = self._resolve_and_classify(rows, matched, resolver, ctx)  # Share one resolver across all rows.
+        finally:
+            if browser is not None:  # Release the session on completion, cancellation, and errors.
+                browser.close()  # Let the geocoder release only the resources it owns.
         if not perf.is_empty():  # Emit the per-phase timing breakdown so slow stages are visible.
             logger.info("Address audit phase timing (slowest first):\n%s", perf.summary())  # Diagnostic summary.
         return results  # Hand the classified results back to the pipeline.
@@ -444,40 +449,28 @@ class AddressAuditEngine:
         cache[site_id] = record  # Memoize for any repeat site_id.
         return record  # Hand back the settings record.
 
-    def _build_resolver(self, ui_geocode: bool, perf: PhaseTimer) -> AddressResolver:
-        """Construct the tiered resolver, wiring the Tier-3 UI geocoder when enabled."""
-        ui_geocoder = None  # Default: Tier 3 disabled.
-        if ui_geocode:  # Tier 3 permitted (env default auto) -> try to attach a browser.
-            ui_geocoder = self._make_ui_geocoder(perf)  # Build and connect the browser geocoder (fail-soft).
-        skip_ssl = self._skip_ssl_verify()  # Skip cert checks behind corporate SSL inspection (Zscaler).
-        return AddressResolver(skip_ssl_verify=skip_ssl, ui_geocoder=ui_geocoder, perf=perf)  # Resolver + Tier 3.
+    def _build_resolver(self, browser: Any, perf: PhaseTimer) -> AddressResolver:
+        """Use browser evidence only if the audit can access the search field."""
+        if browser is not None and not (browser.connect() and browser.ensure_location_field_ready()):
+            logger.info("Browser search unavailable. Use internal data and Nominatim only.")  # Explain the base path.
+            browser = None  # Keep partial sessions out of the browser cache.
+        return AddressResolver(skip_ssl_verify=self._skip_ssl_verify(), ui_geocoder=browser, perf=perf)
 
     @staticmethod
-    def _geocode_mode() -> str:
-        """Return the Tier-3 connection mode from a single env knob (no CLI flag).
-
-        ``ADDRESS_AUDIT_GEOCODE`` accepts: ``off`` (disable Tier 3), ``auto``
-        (default -- take over a debuggable browser if present, else spawn one and
-        guide login), ``attach`` (take over only. Operator pre-started Edge), or
-        ``launch`` (Playwright launches a fresh Edge). Unknown values fall back to
-        ``auto`` so a typo never disables suite discovery.
-        """
-        raw = os.environ.get("ADDRESS_AUDIT_GEOCODE", "auto").strip().lower()  # Single env knob. Default auto.
+    def _geocode_mode(default: str = "auto") -> str:
+        """Honor an explicit mode before the default for this invocation."""
+        raw = os.environ.get("ADDRESS_AUDIT_GEOCODE", "").strip().lower()  # Normalize the deployment setting.
         if raw in ("off", "0", "no", "false", "none", "disabled"):  # Any disable token.
             return "off"  # Tier 3 turned off.
         if raw in ("attach", "launch", "auto"):  # Explicit, recognized mode.
             return raw  # Honor the operator's choice.
-        return "auto"  # Unknown value -> safe default keeps suite discovery on.
+        return default  # A blank or unknown value does not grant permission to an unconfigured CLI.
 
     @staticmethod
-    def _ui_geocode_enabled() -> bool:
-        """Return whether Tier-3 web geocoding may run (env-gated, default on, no CLI flag).
-
-        Tier 3 engages automatically when a browser is reachable (taking one over
-        or spawning one) and degrades silently to Tier 1/2 otherwise, so routine
-        runs are never disrupted. Set ``ADDRESS_AUDIT_GEOCODE=off`` to skip it.
-        """
-        return AddressAuditEngine._geocode_mode() != "off"  # Enabled for every non-off mode.
+    def _ui_geocode_enabled(ui_geocode: bool | None = None) -> bool:
+        """Use automatic selection for interactive calls and explicit CLI requests only, unless configured."""
+        default = "off" if ui_geocode is False else "auto"  # Only direct CLI dispatch supplies False.
+        return AddressAuditEngine._geocode_mode(default) != "off"  # An explicit prohibition always wins.
 
     @staticmethod
     def _skip_ssl_verify() -> bool:
@@ -494,18 +487,10 @@ class AddressAuditEngine:
 
     @staticmethod
     def _make_ui_geocoder(perf: PhaseTimer) -> Any:
-        """Build and connect a ``MistUIGeocoder`` from env config; ``None`` if unavailable."""
+        """Create the optional geocoder before the audit acquires browser resources."""
         from src.mist.resources.site.address_audit.ui_geocoder import MistUIGeocoder  # Lazy: optional Playwright.
 
-        geocoder = MistUIGeocoder(AddressAuditEngine._ui_config(), perf=perf)  # Env-driven config + shared timer.
-        if not geocoder.connect():  # Establish the browser session (fail-soft).
-            logger.info(  # No browser is the normal case. Degrade quietly to Tier 1/2.
-                "Tier-3 web geocoder not available; using internal + OpenStreetMap hints only. "
-                "Set ADDRESS_AUDIT_GEOCODE=off to skip, or 'launch' to force a fresh Edge."
-            )
-            return None  # Disable Tier 3 for this run.
-        geocoder.ensure_location_field_ready()  # Guide the operator to a page with the Location Search box.
-        return geocoder  # Connected geocoder ready for suite-discovery lookups.
+        return MistUIGeocoder(AddressAuditEngine._ui_config(), perf=perf)  # Share the audit timer and limits.
 
     @staticmethod
     def _ui_config() -> UIGeocoderConfig:

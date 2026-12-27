@@ -3,7 +3,15 @@
 **Branch**: `1003-site-address-audit` | **Date**: 2026-06-29 | **Spec**: [spec.md](./spec.md)
 **Input**: Feature specification from `specs/1003-site-address-audit/spec.md`
 
-## Summary
+## Menu 195 revision (#5696)
+
+Use the registered handler to distinguish a CLI invocation from an interactive invocation.
+Resolve the [browser policy](contracts/cli-contract.md) before the engine creates the audit context.
+Use the same decision for browser connection and row resolution. Never change the process environment.
+Keep browser and non-browser [cache keys](contracts/geocoding-cache-contract.md) separate without a schema change.
+Exercise real dispatch and a temporary database with synthetic addresses. Replace Mist, browser, and Nominatim calls in the tests.
+
+## Original summary
 
 Deliver a **read-only** CLI menu option (safe export range 1-59) that reconciles a
 customer-provided tab-delimited CSV (serial -> address) against Mist Cloud site

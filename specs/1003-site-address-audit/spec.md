@@ -7,6 +7,14 @@
 
 ---
 
+## Released behavior
+
+Menu 195 replaced the proposed menu number in #552. The interactive default changed in #555.
+The separate correction review in #561 replaced the proposed stub.
+The [CLI contract](contracts/cli-contract.md) controls invocation and the [quickstart](quickstart.md) lists the current classifications.
+For #5696, apply FR-006a to the direct CLI. A configured mode takes precedence over the flag.
+The original proposals below describe the initial release.
+
 ## Problem / Goal *(mandatory)*
 
 ### Problem
@@ -285,7 +293,9 @@ Implemented in `ComparisonTableRenderer`; input via `safe_input()`. Invalid inpu
 - **FR-004**: `SiteMatchingEngine` MUST first attempt a serial number lookup via the Mist device inventory API; on miss, MUST attempt a rapidfuzz address fuzzy-match at threshold ≥ 85 % against all org sites; on miss of both strategies, the row MUST be classified `UNMATCHED`.
 - **FR-005**: `SNMPLocationEnricher` MUST read both `vars["snmp_location"]` and `snmp_config.location` from the site record; MUST return the more authoritative non-empty value; MUST not raise an exception if either field is absent.
 - **FR-006**: `AddressResolver` MUST resolve addresses in tiers: Tier 1 compares internal candidates (CSV, SNMP, Mist) for suite/unit discrepancies with no network call; Tier 2 validates the base street address via Nominatim (reusing `NominatimValidator`) with a <= 1 request/second rate limit; MUST NOT depend on any Mist geocoding REST endpoint (none exists).
-- **FR-006a**: When the `--ui-geocode` flag is set, `MistUIGeocoder` MAY drive the live Mist dashboard site-edit address autocomplete via Playwright to capture a Google-Places suggestion (Tier 3); this tier MUST be optional, MUST default to OFF, and MUST be invoked selectively (e.g. only for `AMBIGUOUS` rows), never as a per-row default.
+- **FR-006a**: Without a configured mode, `--menu 195` requires `--ui-geocode` to allow Tier 3.
+  An explicit disabled mode always prohibits browser access. Interactive selection retains the automatic default.
+  Use Tier 3 only for missing or conflicting suite evidence. Keep results from different resolution modes separate.
 - **FR-007**: Geocoding results MUST be cached in an SQLite table `geocoding_cache` within `mist_data.db`; a cache-hit MUST skip all live API calls for that query string.
 - **FR-008**: `AddressAuditEngine` MUST classify each audited row into exactly one of the eight defined states (see Address Classification States section).
 - **FR-009**: `ComparisonTableRenderer` MUST render a prettytable with columns: Site Name, Current Mist Address, CSV Address, SNMP Location, Suggested Address, Source, Issue Type.
@@ -417,7 +427,7 @@ black --check src/mist/resources/site/address_audit/       # Must pass clean
 - [ ] Drop a tab-delimited CSV (no headers) into `data/` and run the menu option; if multiple CSV files exist, operator is prompted to select one using `safe_input()`.
 - [ ] Script looks up each serial number in Mist device inventory; rows with matching serials show `match_strategy = serial` in logs.
 - [ ] Script pulls `snmp_location` and `snmp_config.location` for each matched site; non-empty values appear in the SNMP Location column.
-- [ ] Script resolves each row in tiers: Tier 1 compares CSV/SNMP/Mist internally for suite discrepancies; Tier 2 validates the base street via Nominatim; Tier 3 (only when `--ui-geocode` is set) drives the Mist dashboard autocomplete via Playwright. No dependency on any Mist geocoding REST endpoint.
+- [ ] Compare CSV, SNMP, and Mist addresses internally. Validate streets with Nominatim. Use browser autocomplete only when FR-006a permits it.
 - [ ] Script displays comparison table in terminal using prettytable; all seven columns present; every CSV row has an entry with exactly one of the eight Issue Type classifications.
 - [ ] Operator can save results as CSV to `data/` with a timestamped filename; file contains a header row matching the table columns.
 - [ ] No writes to any Mist site record occur in any code path of this release.

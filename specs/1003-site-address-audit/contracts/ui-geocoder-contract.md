@@ -1,13 +1,10 @@
 # Contract: `MistUIGeocoder` (Tier 3, optional Playwright "hijack")
 
-Resolves OQ-001 and OQ-002. This tier is OFF by default, enabled only by
-`--ui-geocode`, invoked selectively (e.g. `AMBIGUOUS` rows), and MUST fail soft.
-
-> **Status**: connection foundation IMPLEMENTED and verified
-> (`src/mist/resources/site/address_audit/ui_geocoder.py`, `models.py`). Both connection modes
-> below were proven end-to-end against the system browser on 2026-06-29. The
-> per-row resolver wiring (selective invocation from `AddressResolver`) lands
-> with the full feature implementation.
+Apply the [menu 195 browser policy](cli-contract.md) before opening a browser.
+Use one browser per audit. Register cleanup before the connection attempt.
+If the connection or search field is unavailable, use only the base resolution path and its cache.
+Release browser resources when resolution ends, even if setup or classification fails.
+The audit must not terminate a browser that the operator started.
 
 ---
 
@@ -30,7 +27,7 @@ so `browser_channel` defaults to `"msedge"`.
 
 Configured via `UIGeocoderConfig.connect_mode`:
 
-**1. `attach` (DEFAULT, recommended) -- CDP takeover.** Reuse a browser the
+**1. `attach` -- CDP connection.** Reuse a browser the
 operator already has open and logged into Mist. The operator (or
 `MistUIGeocoder.spawn_debuggable_browser()`) starts Edge with
 `--remote-debugging-port=9222` and a throwaway `--user-data-dir`; the tier calls

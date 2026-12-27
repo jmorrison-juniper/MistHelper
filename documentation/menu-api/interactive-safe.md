@@ -571,14 +571,14 @@ flowchart LR
 
 ## Menu 195
 
-- Title: Audit site addresses from CSV (data/) - fuse Mist + SNMP + CSV hints, verify vs. web; READ-ONLY, saves report. Tier-3 browser geocoding auto-engages when available (ADDRESS_AUDIT_GEOCODE=off to skip)
-- Handler: `lambda: AddressAuditEngine().run(MainEntrypoint.context.apisession, ConfigUtils.get_cached_or_prompted_org_id())`
+- Title: Audit site addresses from CSV (data/) with Mist and SNMP. Browser geocoding is automatic in the menu and optional on the CLI (--ui-geocode). Corrections require separate approval.
+- Handler: `lambda ui_geocode=None: AddressAuditEngine().run(MainEntrypoint.context.apisession, ConfigUtils.get_cached_or_prompted_org_id(), ui_geocode=ui_geocode)`
 - Shared helpers: [`ConfigUtils`](README.md#configutils), [`InputUtils`](README.md#inpututils), [`MainEntrypoint`](README.md#mainentrypoint)
 - Endpoints: 5
 
 ```mermaid
 flowchart LR
-    menu["Menu 195: Audit site<br/>addresses from CSV<br/>data/ -..."]
+    menu["Menu 195: Audit site<br/>addresses from CSV<br/>data/ w..."]
     menu --> c1["AddressAuditEngine"]
     c1 --> e1["GET<br/>/api/v1/orgs<br/>/{org_id}/inventory"]
     c1 --> e2["GET<br/>/api/v1/orgs<br/>/{org_id}/sites"]

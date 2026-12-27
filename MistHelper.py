@@ -3672,13 +3672,15 @@ menu_actions: dict[str, Any] = {
     # ==============================
     "195": GlobalImportManager.MenuEntry(  # Use named fields for menu 195.
         menu_id="195",  # Store key for drift checks.
-        handler=lambda: AddressAuditEngine().run(
-            MainEntrypoint.context.apisession, ConfigUtils.get_cached_or_prompted_org_id()
+        handler=lambda ui_geocode=None: AddressAuditEngine().run(  # Interactive callers retain automatic selection.
+            MainEntrypoint.context.apisession,  # Use the active Mist session.
+            ConfigUtils.get_cached_or_prompted_org_id(),  # Keep the existing organization selection.
+            ui_geocode=ui_geocode,  # Limit an explicit request to this audit.
         ),
         title=(
-            "Audit site addresses from CSV (data/) - fuse Mist + SNMP + CSV hints, "
-            "verify vs. web; READ-ONLY, saves report. Tier-3 browser geocoding "
-            "auto-engages when available (ADDRESS_AUDIT_GEOCODE=off to skip)"
+            "Audit site addresses from CSV (data/) with Mist and SNMP. "
+            "Browser geocoding is automatic in the menu and optional on the CLI (--ui-geocode). "
+            "Corrections require separate approval."
         ),
         category=OperationRegistry.skip_category("195"),  # Read the safety class.
         destructive=False,  # Keep the safety flag.
@@ -7369,7 +7371,12 @@ def _add_destructive_safety_flags(
 def _add_external_call_flags(
     parser: argparse.ArgumentParser,
 ) -> None:  # Preserve the existing behavior during the compliance refactor.
-    """Register the flags that govern SSL verification and .env loading."""
+    """Register the flags that govern external requests and environment loading."""
+    parser.add_argument(  # A direct audit needs permission before it can open a browser.
+        "--ui-geocode",
+        action="store_true",
+        help="Enable browser geocoding for menu 195 unless ADDRESS_AUDIT_GEOCODE disables it",
+    )
     parser.add_argument(  # Preserve the existing behavior during the compliance refactor.
         "--skip-ssl-verify",
         action="store_true",
@@ -7981,6 +7988,7 @@ def _build_cli_func_kwargs(
         "fast": args.fast,  # Pass fast mode flag to enable concurrency.
         "dry_run": args.dry_run,  # Pass the explicit tri-state destructive mode, or None when absent.
         "address_check": args.address_check,  # Pass address validation toggle.
+        "ui_geocode": getattr(args, "ui_geocode", False) if args.menu == "195" else None,  # Only the direct audit.
         "skip_ssl_verify": args.skip_ssl_verify,  # Pass SSL verification bypass flag.
     }
 

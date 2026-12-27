@@ -77,12 +77,15 @@ class AddressResolver:
     def resolve(self, candidates: ResolveCandidates) -> ResolverResult:
         """Resolve one site's address: cache -> Tier 1 -> Tier 2 -> optional Tier 3."""
         query = self._build_query(candidates)  # Construct the human-readable query string.
-        key = self._build_query_key(query)  # Normalize it into a cache key.
+        browser = candidates.ui_geocode and self._ui_geocoder is not None  # A failed connection cannot verify a suite.
+        tier = "ui" if browser and self._should_consult_ui(candidates) else "base"  # Separate browser evidence.
+        key = f"{tier}:{self._build_query_key(query)}"  # A cached base result must not defeat a later opt-in.
         logger.info("Resolving address (key=%s)", private_digest(key))  # Log the digest, never the street.
         with self._perf.phase("cache_read"):  # Time the SQLite cache lookup.
             cached = self._from_cache(key)  # Cache read before any external call.
         if cached is not None:  # Cache hit -> zero external calls.
-            return cached  # Return the cached result verbatim.
+            cached.query = query  # Keep the internal cache prefix out of the resolver response.
+            return cached  # Reuse only results from the same resolution path.
         result = self._resolve_uncached(candidates, query)  # Run the tier cascade.
         self._to_cache(key, result)  # Persist the outcome (including negatives).
         logger.debug("Resolved key=%s via source=%s", private_digest(key), result.source)  # Digest hides the street.

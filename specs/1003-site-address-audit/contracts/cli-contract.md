@@ -8,11 +8,10 @@ The feature is reachable as one numbered menu option in the safe-export range
 ## Entry
 
 ```
-<N>: Audit site addresses from CSV -- compare Mist vs. customer data vs. web
+python MistHelper.py --menu 195 [--ui-geocode]
 ```
-- `<N>` = an unoccupied key in range 1-59 (assigned at implementation; startup
-  collision check enforces uniqueness). Bound to `AddressAuditEngine.run`.
-- Optional flag `--ui-geocode` enables Tier 3 (default OFF).
+- Menu 195 calls `AddressAuditEngine.run`. The direct CLI disables Tier 3 unless you request it or configure an active mode.
+- Interactive callers retain automatic selection. See [mode precedence](../../../documentation/cli-reference.md#menu-195).
 
 ---
 
@@ -47,7 +46,7 @@ Enter business name for geocoding queries (e.g. "Starbucks"), or press Enter to 
 Site Name | Current Mist Address | CSV Address | SNMP Location | Suggested Address | Source | Issue Type
 ```
 - SNMP Location + Suggested Address truncated to 40 chars in terminal (full in CSV).
-- Every CSV row has exactly one of the 8 Issue Type values.
+- Each valid CSV row has one issue type. See the [classification table](../quickstart.md#what-each-classification-means).
 
 ### 5. Post-table prompt
 ```
@@ -59,7 +58,7 @@ Choice: _
 ```
 - `[1]` -> `Saved to data/address_audit_YYYYMMDD_HHMMSS.csv`.
 - `[q]` -> `No file saved. Exiting address audit.`
-- Invalid -> one-line error, re-prompt. No other options this release.
+- An invalid response repeats the prompt. After a save, a separate review controls any corrections.
 
 ---
 
@@ -68,11 +67,11 @@ Choice: _
 | Invariant | Spec ref |
 |-----------|----------|
 | 100% of CSV rows appear in output; none silently dropped | SC-002, FR-008 |
-| Exactly one of 8 Issue Types per row | FR-008 |
-| Zero Mist site writes in any path | FR-012, SC-004 |
+| One issue type for each valid row | FR-008 |
+| The audit and the report do not change Mist sites. Corrections require separate approval. | FR-012, SC-004 |
 | No dependency on a Mist geocoding endpoint (none exists) | FR-006 |
 | Nominatim <= 1 req/sec; identifies User-Agent | FR-014 |
-| Tier 3 OFF by default; selective; bounded; fail-soft | FR-006a |
+| A direct CLI audit requires the flag or an active mode for selective, bounded browser lookups. | FR-006a |
 | Cache hit -> zero external calls (DEBUG-visible) | FR-007, SC-003 |
 | All prompts via `safe_input()`; no bare `input()` | CR-003 |
 | Output CSV in `data/`, timestamped, full values, header row | FR-010 |

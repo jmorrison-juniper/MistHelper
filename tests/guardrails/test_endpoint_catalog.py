@@ -545,13 +545,13 @@ class TestMenuText:
             (
                 "MistHelper.py",
                 310,
-                "e9d7a58dfb1a13cfa0057a35f872a78864d27bfb4cb0160d41c7b488155f5890",
-            ),  # Only the menu 310 title changes. EVPN generation does not activate the fabric.
+                "32dc4af4ffc27008f768de9654902fcae9a2e3289c63f952fa70102ec0c36608",
+            ),  # Menu 195 adds the --ui-geocode option and its title. Other menu rows are unchanged.
             (
                 "web_portal/menu_registry.py",
                 192,
-                "e4540a36f946694cf33dd501ce8ddf18ab904aead1094995f8e0b58cb3fba198",
-            ),  # Preserve the portal menu identity after the menu 235 label update.
+                "25ef948c6c5073ca9834f116869912a1e95664bc395316a167c8f638f7dbd7ba",
+            ),  # Menu 195 portal label matches the menu title for the --ui-geocode option.
         ),
     )
     def test_menu_263_complete_identity(self, path: str, count: int, expected: str) -> None:

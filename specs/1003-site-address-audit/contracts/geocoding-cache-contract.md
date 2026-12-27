@@ -7,7 +7,7 @@ external call; upserted after a resolve. No existing tables touched.
 
 ```sql
 CREATE TABLE IF NOT EXISTS geocoding_cache (
-    query_key      TEXT PRIMARY KEY,   -- normalize(query): lowercase + whitespace-collapsed
+    query_key      TEXT PRIMARY KEY,   -- Prefix the normalized query with the available resolution path.
     canonical_addr TEXT,               -- resolved address; NULL allowed (negative cache => NO_RESULT)
     source         TEXT,               -- internal | nominatim | mist_ui
     confidence     REAL,               -- 0.0 .. 1.0
@@ -26,8 +26,9 @@ CREATE TABLE IF NOT EXISTS geocoding_cache (
 
 ## Rules
 
-- **Key** = `query_key` = lowercase + collapse-whitespace of the constructed query
-  (`"{BUSINESS_NAME} {best_candidate}"` or raw best candidate).
+- **Key**: Convert the query to lowercase and replace repeated whitespace with one space.
+  Prefix it with `ui:` only when the connected browser can check this row. Otherwise, use `base:`.
+  Old entries have no prefix. The first lookup for each mode creates a new entry without deleting old data.
 - **Cache hit** -> return `ResolverResult(source="cache")`; make ZERO external
   calls (FR-007, SC-003); log `debug "cache hit for %s"`.
 - **Upsert** (`INSERT OR REPLACE`) -> no duplicate-key errors on rerun.
