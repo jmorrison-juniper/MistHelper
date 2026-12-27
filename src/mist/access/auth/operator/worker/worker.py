@@ -1,4 +1,4 @@
-"""Long-lived operator worker that keeps one authenticated SDK session and answers allowlisted reads.
+"""Keep one authenticated SDK session for fixed reads and reviewed campus commands.
 
 The worker owns its SDK client. A caller sends JSON requests and receives JSON replies. Each
 reply holds a fixed reason code and bounded, projected data. It never holds a raw Mist error body.
@@ -10,7 +10,7 @@ import json
 import logging
 import re
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -18,6 +18,8 @@ from typing import Any
 import mistapi.__api_session as sdk_session  # The SDK module that holds the cloud catalog, read when called
 import mistapi.__logger as sdk_logging  # The SDK module that holds the console, changed only when called
 
+from src.interfaces.portals.licensing_comparison.api import ServiceContext
+from src.interfaces.portals.licensing_comparison.service import LicensingComparisonService
 from src.mist.access.auth.operator.identity.authorization import require_org_access
 from src.mist.access.auth.operator.identity.errors import OperatorAccessDenied, OperatorAuthenticationError
 from src.mist.access.auth.operator.identity.identity import OperatorIdentity
@@ -40,6 +42,7 @@ SDK_CLOUD_LITERAL_HOSTS = frozenset(
     {"api.mistsys.com", "api.ac99.mist.com", "api.gc1.mistsys.com", "api.us.mist-federal.com"}
 )  # Hosts that the SDK set_cloud method accepts outside its CLOUDS table
 DEFAULT_REQUEST_TIMEOUT_SECONDS = 20.0  # Longest time one command may run, and longest wait for the lock
+MSP_SITE_READ_TIMEOUT_SECONDS = LICENSING_COMMAND_DEADLINES["organizations"] + DEFAULT_REQUEST_TIMEOUT_SECONDS
 UUID_PATTERN = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )  # Org id shape
@@ -66,6 +69,30 @@ READ_OPERATIONS: dict[str, ReadSpec] = {
 def _refusal(reason: str) -> dict[str, Any]:
     """Return a reply that carries only a fixed reason code."""
     return {"ok": False, "reason": reason}  # No Mist text is included
+
+
+def _site_paging_complete(response: Any) -> bool:
+    """Require a complete first page before the worker returns a site list."""
+    if not isinstance(response.data, list):
+        return True  # The projection reports the invalid response shape.
+    headers = response.headers
+    if not isinstance(headers, Mapping):
+        return False
+    values: list[int] = []
+    for key in ("X-Page-Total", "X-Page-Limit", "X-Page-Page"):
+        value = headers.get(key)
+        if not isinstance(value, str) or re.fullmatch(r"[0-9]{1,9}", value) is None:
+            return False
+        values.append(int(value))
+    total, limit, page = values
+    return page == 1 and limit > 0 and total <= limit and total == len(response.data)
+
+
+def _paging_complete(spec: ReadSpec, response: Any) -> bool:
+    """Reject continuation markers and unproven site list completeness."""
+    if response.next:
+        return False
+    return spec != READ_OPERATIONS["org_sites"] or _site_paging_complete(response)
 
 
 def allowed_cloud_hosts() -> frozenset[str]:
@@ -124,12 +151,15 @@ class OperatorWorker:
         export_directory: Path | None = None,
     ) -> None:
         """Bind the worker to one SDK client. The client is never shared."""
+        from src.mist.access.auth.operator.worker.campus import CampusChannel
+
         self._api = api_session  # Authenticated client owned by this worker alone
         self._identity: OperatorIdentity | None = None  # Set only after a verified login
         self._closed = False  # True after a failed login, a shutdown, or a timeout
         self._request_timeout = request_timeout_seconds  # Bound on one command and on the wait for the lock
         self._lock = threading.Lock()  # Serializes commands, so concurrent callers never share a request
         self._licensing = LicensingCommands(api_session, export_directory)  # Fixed licensing commands
+        self._campus = CampusChannel(export_directory)  # Retain one review for this login only.
 
     @property
     def is_closed(self) -> bool:
@@ -177,7 +207,22 @@ class OperatorWorker:
         command = request.get("command") if request.get("op") == "licensing" else None  # Only licensing has its own
         if isinstance(command, str) and command in LICENSING_COMMAND_DEADLINES:  # A fixed licensing command
             return LICENSING_COMMAND_DEADLINES[command]  # Its own, longer deadline
-        return self._request_timeout  # Every other command keeps the short deadline
+        if self._needs_msp_discovery(request):  # Discovery and the site read need a longer shared deadline.
+            return MSP_SITE_READ_TIMEOUT_SECONDS  # Keep the operation bounded.
+        return self._campus.deadline(request) or self._request_timeout
+
+    def _needs_msp_discovery(self, request: dict[str, Any]) -> bool:
+        """Return whether the requested site read needs an MSP authorization snapshot."""
+        args = request.get("args")  # Check the organization before assigning the discovery deadline.
+        return (
+            request.get("op") == "read"
+            and request.get("name") == "org_sites"
+            and isinstance(args, dict)
+            and isinstance(args.get("org_id"), str)
+            and self._identity is not None
+            and self._identity.msp_operator
+            and not self._identity.has_org(args["org_id"])
+        )  # Only foreign organizations need discovery.
 
     def _dispatch(self, request: dict[str, Any]) -> dict[str, Any]:
         """Route one request to its handler and return the reply."""
@@ -188,6 +233,8 @@ class OperatorWorker:
             return self._login(request)  # Password and MFA path
         if operation == "read":  # Run an allowlisted read
             return self._read(request)  # Read path
+        if operation in ("campus", "campus_switch"):
+            return self._campus.run(self._api, self._identity, request)
         if operation == "licensing":  # Run one fixed licensing command
             return self._licensing_command(request)  # Licensing path
         return _refusal("unknown_command")  # Any other command is refused
@@ -211,6 +258,7 @@ class OperatorWorker:
     def _shutdown(self) -> dict[str, Any]:
         """Close the worker and drop its reference to the client."""
         self._closed = True  # Refuse every later command
+        self._campus.close()
         self._identity = None  # Drop the verified identity from memory
         logger.info("Operator worker shut down")  # Log the lifecycle change
         return {"ok": True, "reason": "shutdown"}  # Confirm the stop
@@ -271,19 +319,28 @@ class OperatorWorker:
         spec = READ_OPERATIONS.get(name) if isinstance(name, str) else None  # Allowlist lookup, string names only
         if spec is None:  # The name is not on the allowlist
             return _refusal("operation_not_allowed")  # Refuse before any request
-        try:  # Validate the path arguments and the organization grant
-            path = self._build_path(spec, request.get("args"))  # Expand the path template
-        except ValueError:  # A malformed argument
-            return _refusal("invalid_arguments")  # Refuse before any request
-        except OperatorAccessDenied:  # The organization is not in the verified grants
-            return _refusal("org_not_permitted")  # Refuse before any request
+        path, reason = self._checked_path(spec, request.get("args"))  # Validate arguments and organization grants.
+        if path is None:  # A denied request never reaches the organization endpoint.
+            return _refusal(reason)  # Keep the specific refusal without response data.
         response = self._api.mist_get(path)  # One GET to the allowlisted path
         if response.proxy_error or response.status_code != 200:  # Mist did not return a usable reply
             return {"ok": False, "reason": "upstream_error", "status": response.status_code}  # Status only, no body
-        if response.next:  # Mist has more pages, so this read is only part of the list
-            logger.info("Read refused: Mist returned a next page")  # Fact only, no link
-            return _refusal("pagination_incomplete")  # Never report a partial read as complete
-        return _project(spec, response.data)  # Copy only the allowed fields, within bounds
+        if not _paging_complete(spec, response):
+            logger.info("Read refused: pagination evidence is incomplete")
+            return _refusal("pagination_incomplete")
+        org_id = request["args"]["org_id"] if spec.requires_org else None  # The validated organization scope
+        return _project(spec, response.data, org_id)  # Copy only the allowed fields, within bounds
+
+    def _checked_path(self, spec: ReadSpec, args: Any) -> tuple[str | None, str]:
+        """Return an authorized path or a fixed refusal reason."""
+        try:  # Preserve the reason for each authorization failure.
+            return self._build_path(spec, args), ""  # A validated path has no refusal.
+        except ValueError:  # A malformed argument cannot form a safe path.
+            return None, "invalid_arguments"
+        except OperatorAccessDenied:  # No verified grant names the organization.
+            return None, "org_not_permitted"
+        except OperatorAuthenticationError:  # Incomplete discovery cannot grant access.
+            return None, "msp_discovery_incomplete"
 
     def _build_path(self, spec: ReadSpec, args: Any) -> str:
         """Return the concrete path, or raise for a bad argument or an org the operator may not reach."""
@@ -292,12 +349,30 @@ class OperatorWorker:
         if not isinstance(args, dict) or not isinstance(args.get("org_id"), str):  # The org id must be a string
             raise ValueError("org_id is required")  # Reject a missing org id
         org_id = args["org_id"]  # Organization UUID supplied by the caller
-        if not UUID_PATTERN.match(org_id):  # Reject anything that is not a UUID, such as a path fragment
+        if not UUID_PATTERN.fullmatch(org_id):  # Reject anything that is not a UUID, such as a path fragment
             raise ValueError("org_id is not a UUID")  # Reject a malformed org id
         if self._identity is None:  # Defensive check, the caller already verified the login
             raise OperatorAccessDenied("no verified identity")  # Fail closed
-        require_org_access(self._identity, org_id)  # Raises when the org is not granted
+        try:  # A direct grant is checked by the shared helper and needs no MSP discovery.
+            require_org_access(self._identity, org_id)  # Raises when no direct privilege names the org
+        except OperatorAccessDenied:  # Only a complete MSP snapshot can grant this read.
+            self._require_msp_org_access(org_id)  # Discovery decides, and raises when it does not grant
         return spec.path_template.format(org_id=org_id)  # Expanded path for the granted org
+
+    def _require_msp_org_access(self, org_id: str) -> None:
+        """Require complete discovery through the authenticated worker before a site read."""
+        if self._identity is None or not self._identity.msp_operator:  # An MSP flag alone never grants an org.
+            raise OperatorAccessDenied("No verified MSP grant")  # Refuse before discovery.
+        context = ServiceContext(
+            self._api, None, None, {}, verified_operator_id=self._identity.mist_user_id
+        )  # Bind discovery to the worker's verified identity.
+        logger.info("Checking the MSP organization grants before a site read.")  # Do not log account data.
+        organizations, errors = LicensingComparisonService(context).discover_organizations()  # Read-only discovery.
+        logger.debug("MSP discovery returned %d organizations and %d errors.", len(organizations), len(errors))
+        if errors:  # Partial discovery cannot prove access, even if it includes the selected organization.
+            raise OperatorAuthenticationError("MSP organization discovery is incomplete")  # No response body.
+        if not any(row.get("org_id") == org_id and row.get("source") == "msp" for row in organizations):
+            raise OperatorAccessDenied("Organization is not in the MSP grant")  # Refuse before a site read.
 
 
 def _scalar(value: Any) -> Any:
@@ -307,7 +382,31 @@ def _scalar(value: Any) -> Any:
     return None  # Drop nested structures, so no nested Mist data leaves the worker
 
 
-def _project(spec: ReadSpec, data: Any) -> dict[str, Any]:
+def _valid_site_fields(rows: list[Any], org_id: str) -> bool:
+    """Reject invalid, duplicate, or foreign sites before the output limit."""
+    seen: set[str] = set()  # Each site must appear only once
+    for row in rows:  # Check the whole source before applying the output limit
+        site_id, site_org, name = row.get("id"), row.get("org_id"), row.get("name")  # Read required evidence
+        if not isinstance(site_id, str) or not UUID_PATTERN.fullmatch(site_id):  # The site ID must be a UUID
+            return False  # No malformed site can enter a selection
+        if not isinstance(site_org, str) or site_org.lower() != org_id.lower():  # The site must belong to this org
+            return False  # Missing or foreign organization evidence refuses the full list
+        if not isinstance(name, str) or not name.strip() or site_id.lower() in seen:  # Name and unique ID required
+            return False  # Refuse missing names and duplicate IDs
+        seen.add(site_id.lower())  # UUID letter case cannot hide a duplicate
+    return True  # Every site has both required text fields
+
+
+def _valid_list_rows(spec: ReadSpec, rows: list[Any], org_id: str | None) -> bool:
+    """Validate all list rows before returning any projected data."""
+    if any(not isinstance(row, dict) for row in rows):  # A non-object would lose data during projection
+        return False  # Refuse the full list
+    if spec == READ_OPERATIONS["org_sites"]:  # Site rows need verified organization scope
+        return org_id is not None and _valid_site_fields(rows, org_id)  # Refuse without the requested scope
+    return True  # Other list operations retain their existing row validation
+
+
+def _project(spec: ReadSpec, data: Any, org_id: str | None = None) -> dict[str, Any]:
     """Copy the allowed fields of a Mist result, limit the row count, and check the size."""
     if not spec.is_list:  # One object, such as the self read
         if not isinstance(data, dict):  # Any other shape is refused
@@ -317,9 +416,9 @@ def _project(spec: ReadSpec, data: Any) -> dict[str, Any]:
     else:  # A list, such as the site list
         if not isinstance(data, list):  # Any other shape is refused
             return _refusal("unexpected_shape")  # Do not guess a shape
-        if any(not isinstance(row, dict) for row in data):  # Every row, not only the first page, must be an object
-            logger.info("Read refused: a list row is not an object")  # Fact only, no row content
-            return _refusal("unexpected_shape")  # The whole list is refused, no row is silently dropped
+        if not _valid_list_rows(spec, data, org_id):  # Check every source row, including those beyond the output limit
+            logger.info("Read refused: a list row has invalid fields")  # Do not log site data
+            return _refusal("unexpected_shape")  # Refuse the full list
         rows = [
             {field: _scalar(row.get(field)) for field in spec.fields} for row in data[:MAX_RESULT_ITEMS]
         ]  # Bounded rows, taken from the complete validated list

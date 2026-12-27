@@ -478,8 +478,36 @@ def test_curated_rules_match_the_source_tree() -> None:
     functions = [rule.function for rule in curated.dynamic_calls.values()]  # The dynamic call keys.
     absent = [key for key in functions if key not in index.functions]  # A renamed function.
     assert absent == [], f"curated.json names dynamic calls that do not exist: {absent}"  # Functions exist.
+    sdk = SdkIndex.load()
+    for rule in curated.dynamic_calls.values():
+        assert set(rule.sdk_functions) <= sdk.by_dotted.keys(), rule.function
     menu_ids = {str(option.menu_id) for option in MenuRegistryReader(index).read()}  # The real menu numbers.
     assert set(curated.no_endpoint_reasons) <= menu_ids  # Each reason names a real menu option.
+
+
+def test_private_worker_map_includes_only_approved_creation_and_generation_methods() -> None:
+    """Exclude any update, device assignment, or deletion from the operational workflow."""
+    page = (REPO_ROOT / "documentation/menu-api/destructive.md").read_text(encoding="utf-8")
+    section = page.split("## Menu 310\n", 1)[1].split("\n## ", 1)[0]
+    writes = [line for line in section.splitlines() if line.startswith(("| POST", "| PUT", "| DELETE", "| PATCH"))]
+    assert len(writes) == 5 and all(line.startswith("| POST") for line in writes)
+    for method in (
+        "createOrgNetworkTemplate",
+        "createOrgGatewayTemplate",
+        "createOrgSite",
+        "createOrgDeviceProfile",
+        "createSiteEvpnTopology",
+    ):
+        assert sum(method in line for line in writes) == 1
+    assert "getOrgDeviceProfile" in section and "listOrgDeviceProfiles" in section
+    assert "getOrgGatewayTemplate" in section and "listOrgGatewayTemplates" in section
+    assert "listMspOrgs" in section and "listSiteNetworkTemplatesDerived" in section
+    assert "listSiteGatewayTemplatesDerived" in section and "listSiteSiteTemplatesDerived" in section
+    assert "listSiteDevices" in section and "getSiteSetting" in section
+    assert "listOrgServices" in section and "listSiteServicesDerived" in section
+    assert "listOrgServicePolicies" in section and "listSiteServicePoliciesDerived" in section
+    assert "listSiteEvpnTopologies" in section and "getSiteEvpnTopology" in section
+    assert "listOrgEvpnTopologies" in section and "getOrgEvpnTopology" in section
 
 
 def test_sdk_index_load_stops_on_malformed_json(tmp_path: Path) -> None:

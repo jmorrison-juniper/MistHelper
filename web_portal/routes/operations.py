@@ -21,6 +21,7 @@ from flask import (
     request,
 )
 
+from web_portal.routes.campus_clone import campus_clone_bp
 from web_portal.routes.firmware_policy import firmware_policy_bp  # Keep destructive policy execution isolated.
 from web_portal.routes.site_filtering import EmptySiteFilter  # Issue #3915: one shared filter.
 
@@ -87,7 +88,7 @@ class PickList(list):
         self.reason = reason  # Hold the explanation for the route that renders the control.
 
     @classmethod
-    def failure_for_response(cls, response: object, operation: str, target: str) -> "PickList | None":
+    def failure_for_response(cls, response: object, operation: str, target: str) -> PickList | None:
         """Return a failed picker when the SDK response has no usable HTTP 2xx status."""
         status = getattr(response, "status_code", None)  # Read status before any response data can look successful.
         if type(status) is int and 200 <= status < 300:  # Accept only a final integer HTTP 2xx answer.
@@ -102,6 +103,7 @@ class PickList(list):
 
 
 operations_bp = Blueprint("operations", __name__)
+operations_bp.register_blueprint(campus_clone_bp)  # The preview must not use the generic operation executor.
 operations_bp.register_blueprint(firmware_policy_bp)  # Reuse portal CSRF and address access controls.
 MSP_LICENSE_HISTORY_MENU = "238"  # Menu whose organization history workflow has its own page.
 MSP_LICENSE_HISTORY_URL = "/license-history"  # Page that serves the organization selector and export.

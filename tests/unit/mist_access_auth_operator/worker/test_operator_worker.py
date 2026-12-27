@@ -59,12 +59,33 @@ def _operator_routes(user_id: str, org_id: str, sites: Any) -> dict[str, list[An
     }
 
 
-def _sites(count: int, name_length: int = 8) -> list[dict[str, Any]]:
+def _sites(count: int, name_length: int = 8, org_id: str = ORG_A) -> list[dict[str, Any]]:
     """Build synthetic site rows with a nested field the worker must not return."""
     return [
-        {"id": f"site-{index}", "name": "n" * name_length, "secret_setting": {"nested": RAW_MARKER}}
+        {
+            "id": f"00000000-0000-4000-8000-{index:012x}",
+            "org_id": org_id,
+            "name": "n" * name_length,
+            "secret_setting": {"nested": RAW_MARKER},
+        }
         for index in range(count)
     ]
+
+
+def _http_responses(routes: dict[str, list[Any]]) -> dict[str, FakeHttpResponse]:
+    """Give synthetic site lists explicit single-page evidence."""
+    responses = {path: FakeHttpResponse(route[0], route[1]) for path, route in routes.items()}
+    for path, route in routes.items():
+        body = route[1]
+        if path.endswith("/sites") and isinstance(body, list):
+            responses[path].headers = {
+                "X-Page-Total": str(len(body)),
+                "X-Page-Limit": str(max(1, len(body))),
+                "X-Page-Page": "1",
+            }
+        if len(route) == 3:
+            responses[path].headers = route[2]
+    return responses
 
 
 def _in_process_worker(
@@ -76,9 +97,7 @@ def _in_process_worker(
     """Build a worker with a real SDK client whose HTTP goes to the fake."""
     monkeypatch.delenv("MIST_APITOKEN", raising=False)  # No shared token in the environment
     monkeypatch.delenv("MIST_API_TOKEN", raising=False)  # Same for the alternate name
-    fake = session_class(
-        {path: FakeHttpResponse(status, body) for path, (status, body) in routes.items()}
-    )  # Canned HTTP
+    fake = session_class(_http_responses(routes))  # Canned HTTP
     api = APISession(host="api.mist.com", show_cli_notif=False)  # No request is sent at construction
     monkeypatch.setattr(api, "_new_session", lambda: fake)  # Login builds its client through this hook
     return (
@@ -182,7 +201,9 @@ def test_sites_of_a_granted_org_are_projected(monkeypatch: pytest.MonkeyPatch) -
     _login(worker)  # Verified operator with a grant for ORG_A
     reply = worker.handle({"op": "read", "name": "org_sites", "args": {"org_id": ORG_A}})  # Granted org
     assert reply["ok"] is True and reply["truncated"] is False  # Two rows fit
-    assert reply["data"] == [{"id": "site-0", "name": "n" * 8}, {"id": "site-1", "name": "n" * 8}]  # Projected rows
+    assert reply["data"] == [
+        {"id": row["id"], "name": row["name"]} for row in _sites(2)
+    ]  # Projected rows without source metadata
     assert RAW_MARKER not in json.dumps(reply)  # The nested value never leaves the worker
 
 
@@ -196,7 +217,7 @@ def test_org_outside_the_grant_is_refused_without_a_request(monkeypatch: pytest.
     assert len(fake.calls) == calls_before  # No request for the foreign org
 
 
-@pytest.mark.parametrize("org_id", ["../other", "not-a-uuid", ""])
+@pytest.mark.parametrize("org_id", ["../other", "not-a-uuid", "", ORG_A + "\n"])
 def test_malformed_org_id_is_refused_before_any_request(monkeypatch: pytest.MonkeyPatch, org_id: str) -> None:
     """A path fragment or a non-UUID value is refused as invalid, with no request."""
     worker, fake = _in_process_worker(monkeypatch, _operator_routes(OPERATOR_A_USER, ORG_A, _sites(1)))
@@ -279,7 +300,8 @@ def test_serve_lines_refuses_malformed_and_oversized_requests(monkeypatch: pytes
 def test_two_operator_sessions_stay_isolated(monkeypatch: pytest.MonkeyPatch) -> None:
     """Each worker reads only its own identity, its own grant, and its own HTTP session."""
     worker_a, fake_a = _in_process_worker(monkeypatch, _operator_routes(OPERATOR_A_USER, ORG_A, _sites(1)))
-    worker_b, fake_b = _in_process_worker(monkeypatch, _operator_routes(OPERATOR_B_USER, ORG_B, _sites(1)))
+    routes_b = _operator_routes(OPERATOR_B_USER, ORG_B, _sites(1, org_id=ORG_B))
+    worker_b, fake_b = _in_process_worker(monkeypatch, routes_b)
     _login(worker_a)  # Operator one logs in
     _login(worker_b)  # Operator two logs in
     assert worker_a.handle({"op": "read", "name": "self"})["data"]["id"] == OPERATOR_A_USER  # A sees A
@@ -297,8 +319,9 @@ import json, sys
 protocol_out = sys.stdout  # Replies go to the real stdout, the only channel the parent reads
 sys.stdout = sys.stderr  # Any stray print lands on stderr, so it cannot corrupt the reply stream
 from tests.unit.mist_access_auth_operator.worker.fake_mist_http import (
-    FakeHttpResponse, FakeHttpSession, install_network_block,
+    FakeHttpSession, install_network_block,
 )
+from tests.unit.mist_access_auth_operator.worker.test_operator_worker import _http_responses
 install_network_block()  # Any socket use in the worker fails at once
 from mistapi import APISession
 from src.mist.access.auth.operator.worker.worker import OperatorWorker, run_stdio_worker, serve_lines
@@ -309,7 +332,7 @@ def write_reply(line):  # One reply per request, flushed at once
 
 with open(sys.argv[1], encoding="utf-8") as handle:  # Synthetic Mist replies for this one operator
     canned = json.load(handle)
-fake = FakeHttpSession({path: FakeHttpResponse(status, body) for path, (status, body) in canned.items()})
+fake = FakeHttpSession(_http_responses(canned))
 api = APISession(host="api.mist.com", show_cli_notif=False, console_log_level=0)
 api._new_session = lambda: fake
 timeout = float(sys.argv[2])  # Deadline for each command, set by the parent
@@ -390,7 +413,8 @@ class ChildWorker:
 def test_child_workers_hold_separate_sessions_and_terminate(tmp_path: Path) -> None:
     """Two worker processes answer only for their own operator, and each exits on shutdown."""
     child_a = ChildWorker(tmp_path, "a", _operator_routes(OPERATOR_A_USER, ORG_A, _sites(1)))  # Operator one
-    child_b = ChildWorker(tmp_path, "b", _operator_routes(OPERATOR_B_USER, ORG_B, _sites(1)))  # Operator two
+    routes_b = _operator_routes(OPERATOR_B_USER, ORG_B, _sites(1, org_id=ORG_B))  # Second operator's sites
+    child_b = ChildWorker(tmp_path, "b", routes_b)  # Operator two
     try:
         login_a = child_a.send(
             {
@@ -415,7 +439,7 @@ def test_child_workers_hold_separate_sessions_and_terminate(tmp_path: Path) -> N
         )
         assert login_b["identity"]["mist_user_id"] == OPERATOR_B_USER  # Operator two verified inside its own process
         assert child_a.send({"op": "read", "name": "org_sites", "args": {"org_id": ORG_A}})["data"] == [
-            {"id": "site-0", "name": "n" * 8}
+            {"id": _sites(1)[0]["id"], "name": "n" * 8}
         ]  # Each process reads its own org
         assert child_a.send({"op": "read", "name": "org_sites", "args": {"org_id": ORG_B}}) == {
             "ok": False,
@@ -429,6 +453,21 @@ def test_child_workers_hold_separate_sessions_and_terminate(tmp_path: Path) -> N
     finally:
         child_a.stop()  # Never leave a worker process running after the test
         child_b.stop()  # Same cleanup for the second worker
+
+
+def test_child_worker_refuses_missing_site_paging_headers(tmp_path: Path) -> None:
+    """Keep the pagination refusal across the worker process boundary."""
+    routes = _operator_routes(OPERATOR_A_USER, ORG_A, _sites(1))
+    routes[f"/api/v1/orgs/{ORG_A}/sites"].append({})
+    child = ChildWorker(tmp_path, "missing-paging", routes)
+    try:
+        assert _login_with_secret(child)["ok"] is True
+        assert child.send({"op": "read", "name": "org_sites", "args": {"org_id": ORG_A}}) == {
+            "ok": False,
+            "reason": "pagination_incomplete",
+        }
+    finally:
+        child.stop()
 
 
 def test_child_worker_exits_when_its_input_ends(tmp_path: Path) -> None:
@@ -792,6 +831,103 @@ def _read_org_sites(monkeypatch: pytest.MonkeyPatch, body: Any) -> dict[str, Any
     worker, _ = _in_process_worker(monkeypatch, _operator_routes(OPERATOR_A_USER, ORG_A, body))  # Canned body
     assert _login(worker)["ok"] is True  # The read needs a verified login
     return worker.handle({"op": "read", "name": "org_sites", "args": {"org_id": ORG_A}})  # The read under test
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},
+        {"X-Page-Total": "1", "X-Page-Limit": "1"},
+        {"X-Page-Total": "bad", "X-Page-Limit": "1", "X-Page-Page": "1"},
+        {"X-Page-Total": "2", "X-Page-Limit": "100", "X-Page-Page": "1"},
+        {"X-Page-Total": "1", "X-Page-Limit": "1", "X-Page-Page": "2"},
+        {"X-Page-Total": "1", "X-Page-Limit": "0", "X-Page-Page": "1"},
+        {"X-Page-Total": " 1", "X-Page-Limit": "1", "X-Page-Page": "1"},
+        {"X-Page-Total": "1", "X-Page-Limit": "1", "X-Page-Page": "0"},
+        {"X-Page-Total": "0", "X-Page-Limit": "1", "X-Page-Page": "1"},
+        {"X-Page-Total": "١", "X-Page-Limit": "1", "X-Page-Page": "1"},
+        {"X-Page-Total": "0000000001", "X-Page-Limit": "1", "X-Page-Page": "1"},
+        {"X-Page-Total": "2", "X-Page-Limit": "1", "X-Page-Page": "1"},
+    ],
+)
+def test_sites_refuse_unproven_pagination(monkeypatch: pytest.MonkeyPatch, headers: dict[str, str]) -> None:
+    """Refuse a site list when its paging evidence is absent or inconsistent."""
+    worker, fake = _in_process_worker(monkeypatch, _operator_routes(OPERATOR_A_USER, ORG_A, _sites(1)))
+    fake.routes[f"/api/v1/orgs/{ORG_A}/sites"].headers = headers
+    assert _login(worker)["ok"] is True
+    assert worker.handle({"op": "read", "name": "org_sites", "args": {"org_id": ORG_A}}) == {
+        "ok": False,
+        "reason": "pagination_incomplete",
+    }
+
+
+def test_empty_site_page_with_valid_headers_is_complete(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An empty first page with a zero total is a complete site list."""
+    assert _read_org_sites(monkeypatch, []) == {"ok": True, "reason": "read", "data": [], "truncated": False}
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        {"name": "site", "org_id": ORG_A},  # Missing identifiers cannot identify a site
+        {"id": _sites(1)[0]["id"], "org_id": ORG_A},  # Missing names cannot identify a site to the operator
+        {"id": "", "name": "site", "org_id": ORG_A},  # Empty identifiers cannot identify a site
+        {"id": _sites(1)[0]["id"], "name": "  ", "org_id": ORG_A},  # Blank names cannot identify a site
+        {"id": 123, "name": "site", "org_id": ORG_A},  # Identifiers must be text
+        {"id": _sites(1)[0]["id"], "name": [], "org_id": ORG_A},  # Nested names cannot identify a site
+    ],
+)
+@pytest.mark.parametrize("prefix_count", [0, MAX_RESULT_ITEMS])
+def test_sites_refuse_invalid_fields(monkeypatch: pytest.MonkeyPatch, row: dict[str, Any], prefix_count: int) -> None:
+    """Reject invalid site fields before and beyond the output limit."""
+    rows = _sites(prefix_count) + [row]  # The final row can be beyond the output limit
+    assert _read_org_sites(monkeypatch, rows) == {"ok": False, "reason": "unexpected_shape"}  # No partial list
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"id": "site-0"},
+        {"id": "00000000000040008000000000000001"},
+        {"org_id": None},
+        {"org_id": ORG_B},
+        {"org_id": "not-a-uuid"},
+    ],
+)
+@pytest.mark.parametrize("prefix_count", [0, MAX_RESULT_ITEMS])
+def test_sites_refuse_invalid_identity_or_ownership(
+    monkeypatch: pytest.MonkeyPatch, change: dict[str, Any], prefix_count: int
+) -> None:
+    """Reject invalid identifiers and foreign organizations across the whole list."""
+    row = _sites(MAX_RESULT_ITEMS + 1)[-1]
+    row.update(change)
+    assert _read_org_sites(monkeypatch, _sites(prefix_count) + [row]) == {
+        "ok": False,
+        "reason": "unexpected_shape",
+    }
+
+
+@pytest.mark.parametrize("prefix_count", [1, MAX_RESULT_ITEMS])
+def test_sites_refuse_duplicate_identifiers(monkeypatch: pytest.MonkeyPatch, prefix_count: int) -> None:
+    """Reject duplicate identifiers even when the duplicate exceeds the output bound."""
+    rows = _sites(prefix_count)
+    rows.append(dict(rows[0]))
+    assert _read_org_sites(monkeypatch, rows) == {"ok": False, "reason": "unexpected_shape"}
+
+
+def test_sites_refuse_missing_organization(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reject a site when the response omits its organization."""
+    row = _sites(1)[0]
+    del row["org_id"]
+    assert _read_org_sites(monkeypatch, [row]) == {"ok": False, "reason": "unexpected_shape"}
+
+
+def test_sites_refuse_duplicate_uuid_with_different_case(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Treat uppercase and lowercase UUID text as the same site."""
+    row = _sites(11)[-1]
+    duplicate = dict(row)
+    duplicate["id"] = row["id"].upper()
+    assert _read_org_sites(monkeypatch, [row, duplicate]) == {"ok": False, "reason": "unexpected_shape"}
 
 
 def test_malformed_row_beyond_the_row_bound_refuses_the_whole_list(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = ("src.foundation.support.utils.rate_limiting",)  # Load the numeric backend at the first paced read.
+
 import logging
 import re
 import time
@@ -32,6 +34,7 @@ class ServiceContext:
     organization_id: str | None
     organization_name: str | None
     api_usage_cache: dict[str, Any]
+    verified_operator_id: str | None = None  # Optional identity bound by an authenticated operator worker.
 
 
 @dataclass(frozen=True, slots=True)
@@ -345,6 +348,12 @@ class OrganizationAccess:
             return [], [profile]
         if not isinstance(profile.data, dict):
             return [], [ApiOutcome("getSelf", profile.status_code, error="Mist returned an invalid profile.")]
+        if (
+            self.context.verified_operator_id is not None
+            and profile.data.get("id") != self.context.verified_operator_id
+        ):
+            error = ApiOutcome("getSelf", profile.status_code, error="Mist returned a different operator identity.")
+            return [], [error]
         choices: dict[str, dict[str, str]] = {}
         direct = self.DiscoveryRows.choice(self.context.organization_id, self.context.organization_name, "direct")
         if direct is not None:

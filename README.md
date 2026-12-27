@@ -33,11 +33,12 @@ With an API token, MistHelper sends the token to Mist over HTTPS. Keep the token
 
 ## When
 
-Use MistHelper for one of these tasks.
+MistHelper has 309 operations. Menu 0 exits the tool.
 
 | You need | Start at |
 |----------|----------|
 | The full organization in a CSV file or a database | [Menu reference](documentation/menu_reference.md) |
+| Plan a campus clone between two organizations under one MSP. [Map devices and EVPN links](documentation/cli-reference.md#map-devices-and-evpn-links) without changing existing sites or devices. Review inherited templates, reachable networks, and translated addresses. Protect dynamic and unreported routes separately. Create up to five switch profiles and two gateway profiles without device assignments. Each gateway keeps its own LAN BGP, BFD, routes, interfaces, and routing policies. A separate new site can use two eligible new templates. Inline rules and [linked organization policies](documentation/wiki/Campus-Fabric-Preview.md#check-linked-organization-policies) require matching lab services and unattached templates. The worker checks for conflicts again before each creation. Only `CONFIRM` permits creation or [EVPN generation without storage](documentation/wiki/Campus-Fabric-Preview.md#generate-evpn-infrastructure-without-storage). Neither operation activates the fabric or application policies. | [Menu 310](documentation/cli-reference.md#campus-fabric-address-preview) or [Operations](documentation/wiki/Campus-Fabric-Preview.md) |
 | Licensing records for selected MSP organizations in CSV, JSON, and YAML | [Menu 238 licensing workflow](specs/numbered/0/0/1/3/1/1/0/0/5150-msp-license-export/design/quickstart.md) |
 | The same export on a schedule | [Command line reference](documentation/cli-reference.md) |
 | A record of a site before a firmware upgrade and after it | [Upgrade capture portal](documentation/upgrade_capture_portal.md) |

@@ -174,6 +174,19 @@ class TestSelection:
 class TestExclusionAndCollection:
     """Prove that excluded organizations receive no license request."""
 
+    def test_discovery_error_excludes_response_data(
+        self, fake_mist: FakeMist, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Keep private discovery data out of the operator report and the saved snapshot."""
+        service = _service()
+        error = ApiOutcome("listMspOrgs", 403, data={"private": "other-account"}, error="refused")
+        monkeypatch.setattr(service.access, "discover", lambda: ([ORG_A], [error]))
+        result = service.export([ORG_A["org_id"]], ["json"], tmp_path)
+        snapshot = json.loads((tmp_path / result.files[0]["filename"]).read_text(encoding="utf-8"))
+        expected = [{"operation": "listMspOrgs", "status_code": 403, "error": "refused"}]
+        assert result.as_response()["discovery_errors"] == snapshot["discovery_errors"] == expected
+        assert {org for _operation, org in fake_mist.calls} == {ORG_A["org_id"]}
+
     def test_deselected_organization_receives_zero_license_requests(self, fake_mist: FakeMist, tmp_path: Path) -> None:
         """Only the selected organization may reach the two license endpoints."""
         result = _service().export([ORG_A["org_id"]], ["json"], tmp_path)

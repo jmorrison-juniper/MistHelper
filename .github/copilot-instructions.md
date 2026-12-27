@@ -8,7 +8,7 @@ file adds to it, and it does not hold a copy of a rule from it. Where the two fi
 ## What this repository is
 
 MistHelper is a Python tool for the operation of a network on the Juniper Mist cloud. It gives a
-network operations center 308 registered menu operations, numbered 1 through 309 with one gap at
+network operations center 309 registered menu operations, numbered 1 through 310 with one gap at
 152. Menu 0 exits the tool. The tool exports data, manages devices, and upgrades firmware.
 Each export writes to CSV, to SQLite, or to
 ArangoDB and Redis. The audience is a junior engineer in a network operations center, so each
@@ -218,7 +218,7 @@ category of each menu. The measurement date of the counts below is 2026-11-24. T
 | - | - | - |
 | `interactive_safe` | 106 | 60-96, 195-203, 209-229, 235-238, 240-242, 244-247, 254, 256-268, 270, 288-289, 294-304 |
 | `safe` | 86 | 1-13, 15-17, 20-58, 188, 193, 204-205, 230-234, 243, 248-253, 255, 269, 271-280, 282, 307-308 |
-| `destructive` | 50 | 154-187, 189-191, 194, 206-208, 239, 281, 286-287, 291-293, 305-306 |
+| `destructive` | 51 | 154-187, 189-191, 194, 206-208, 239, 281, 286-287, 291-293, 305-306, 310 |
 | `interactive` | 33 | 0, 124-150, 192, 283-285, 290 |
 | `websocket` | 22 | 102-123 |
 | `resource_intensive` | 11 | 14, 18-19, 59, 97-101, 153, 309 |
@@ -311,7 +311,7 @@ artifact.
 Warning: a `destructive` operation changes the Mist cloud or a production device, and a wrong
 run can cause an outage that nobody can undo. Do not automate one without an explicit
 confirmation from the user. The destructive set is 154-187, 189-191, 194, 206-208, 239, 281,
-286-287, 291-293, and 305-306. It is not one block, so do not treat a range boundary as a shortcut.
+286-287, 291-293, 305-306, and 310. It is not one block, so do not treat a range boundary as a shortcut.
 
 Menu 239 starts the upgrade capture portal and drives a firmware upgrade for the selected site.
 Menus 281, 286-287, and 291-293 change alarm state, client sessions, inventory, RRM, CSV imports,
@@ -323,6 +323,11 @@ The dedicated portal workflow and backup rules are in `documentation/org-auto-up
 
 Menu 306 restores firmware policies from complete private backups. It requires exact `RESTORE` and complete verified recovery backups.
 The scope, deletion limits, and graphical workflow are in `documentation/backup-restoration.md`.
+
+Menu 310 requires an MSP administrator review and exact `CONFIRM` to create lab switch or standalone gateway templates.
+The separate gateway profile review requires the same approval. Never assign the two profiles to devices.
+Only a separate site review can assign both new templates to a new lab site. Never change an existing site.
+Use `--dry-run` for a terminal review without creation. See `documentation/cli-reference.md`.
 
 A destructive operation asks the operator to type a word such as `UPGRADE`, `REBOOT`, `CONVERT`,
 or `CLEAR` through `InputUtils.safe_input`, and it returns at the first wrong answer.
