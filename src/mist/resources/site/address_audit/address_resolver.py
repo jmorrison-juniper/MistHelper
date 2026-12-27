@@ -213,8 +213,7 @@ class AddressResolver:
         csv_street = self._strip_suite_from_dict(candidates.csv_address)  # Strip suite so the street can match.
         street_for_log = csv_street.get("address", query)  # WHY: name the street once so the digest call stays short.
         logger.info("Validating street via Nominatim (key=%s)", private_digest(street_for_log))  # Digest, not street.
-        validator = NominatimValidator(self._nominatim_config)  # Build the reused validator.
-        outcome = validator.validate(mist_street, csv_street)  # Geocode both suite-stripped streets.
+        outcome = NominatimValidator(self._nominatim_config).validate(mist_street, csv_street)  # Check both streets.
         comparison = outcome.get("comparison_validation", {})  # The CSV-side geocode result.
         if not comparison.get("valid"):  # Nominatim could not validate the candidate street.
             self._log_nominatim_miss(csv_street, mist_street, query)  # WHY: keep miss-log path off the hot return.

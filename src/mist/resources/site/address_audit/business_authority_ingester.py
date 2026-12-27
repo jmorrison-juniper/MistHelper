@@ -82,37 +82,34 @@ class BusinessAuthorityIngester:
         index: dict[str, dict[str, list[BusinessAuthorityRow]]],
     ) -> dict[str, str]:
         """Return one unique authoritative address dict for a row/site, or ``{}`` when ambiguous/none."""
-        by_name = index.get("by_name", {})  # Name bucket map.
-        by_full = index.get("by_full", {})  # Full-address bucket map.
-        by_no_suite = index.get("by_no_suite", {})  # No-suite bucket map.
-        site_name_hits = by_name.get(
-            self._norm_key(site.site_name or ""), []
-        )  # Direct match on matched Mist site name.
-        if len(site_name_hits) == 1:  # Unique name match is trustworthy.
-            return self._to_address_dict(site_name_hits[0])  # Promote that authority row to a resolver dict.
-        csv_full = self._address_key(row.address, row.city, row.state, row.zip_code)  # Primary customer CSV full key.
-        csv_hits = by_full.get(csv_full, [])  # Exact full-address matches in authority data.
-        if len(csv_hits) == 1:  # Unique full-address match is trustworthy.
-            return self._to_address_dict(csv_hits[0])  # Promote that authority row to a resolver dict.
-        csv_no_suite = self._address_key(
-            self._strip_suite(row.address), row.city, row.state, row.zip_code
-        )  # Fallback key.
-        csv_no_suite_hits = by_no_suite.get(
-            csv_no_suite, []
-        )  # Same building/city/state/zip ignoring suite tokenization.
-        if len(csv_no_suite_hits) == 1:  # Unique no-suite match is trustworthy.
-            return self._to_address_dict(csv_no_suite_hits[0])  # Promote that authority row to a resolver dict.
-        mist = site.mist_address or {}  # Matched site's current Mist address (may be sparse/empty).
-        mist_no_suite = self._address_key(  # Last deterministic fallback uses the Mist address line.
-            self._strip_suite(str(mist.get("address", ""))),
-            str(mist.get("city", "")),
-            str(mist.get("state", "")),
-            str(mist.get("zip", mist.get("zipcode", ""))),
+        logger.info("Checking the business address index.")  # Keep lookup keys out of portal messages.
+        name = self._norm_key(site.site_name or "")  # Prefer the name from the assigned site.
+        locality = (row.city, row.state, row.zip_code)  # Use the same locality for both customer keys.
+        buildings = index.get("by_no_suite", {})  # Ignore suites only after both stronger keys fail.
+        match = (  # Stop at the first unique record. Never select an arbitrary duplicate.
+            self._unique(index.get("by_name", {}), name)  # Check the name before the customer address.
+            or self._unique(index.get("by_full", {}), self._address_key(row.address, *locality))  # Include the suite.
+            or self._unique(buildings, self._address_key(self._strip_suite(row.address), *locality))  # Customer first.
+            or self._unique(buildings, self._mist_building_key(site))  # Use Mist only as the last source.
         )
-        mist_hits = by_no_suite.get(mist_no_suite, [])  # Candidate authority rows by Mist no-suite key.
-        if len(mist_hits) == 1:  # Unique Mist-key match is trustworthy.
-            return self._to_address_dict(mist_hits[0])  # Promote that authority row to a resolver dict.
-        return {}  # No unique mapping -> fail-safe empty (never bind a row to a wrong authority record).
+        logger.debug("Unique business address match: %s.", match is not None)  # Never log names or addresses.
+        return self._to_address_dict(match) if match else {}  # Omit uncertain evidence from the resolver.
+
+    @staticmethod
+    def _unique(buckets: dict[str, list[BusinessAuthorityRow]], key: str) -> BusinessAuthorityRow | None:
+        """Reject ambiguous keys so another key can identify the store."""
+        records = buckets.get(key, [])  # A missing key supplies no business evidence.
+        return records[0] if len(records) == 1 else None  # Do not depend on the input order.
+
+    def _mist_building_key(self, site: MatchedSite) -> str:
+        """Use the published site address when customer keys cannot identify one building."""
+        mist = site.mist_address or {}  # Some sites have no address.
+        return self._address_key(  # Match the same fields as the business index.
+            self._strip_suite(str(mist.get("address", ""))),  # Ignore the existing suite.
+            str(mist.get("city", "")),  # Distinguish streets in different cities.
+            str(mist.get("state", "")),  # Distinguish cities in different states.
+            str(mist.get("zip", mist.get("zipcode", ""))),  # Accept either Mist postal field.
+        )
 
     def _parse_row(self, raw: dict[str, str]) -> BusinessAuthorityRow | None:
         """Normalize one authority CSV row. Skip rows with no usable street/city/state/zip."""
