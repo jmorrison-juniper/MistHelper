@@ -1687,15 +1687,13 @@ def linked_creation(cloud: Cloud, change: str) -> Callable[[str, dict[str, objec
     return create
 
 
-@pytest.mark.parametrize("case", ["override", "missing", "foreign", "alias", "same_id", "partial", "different"])
+@pytest.mark.parametrize("case", ["missing", "foreign", "alias", "same_id", "partial", "different"])
 def test_linked_policy_refusal(tmp_path: Path, case: str) -> None:
     """Reject incomplete policy evidence even when all service records match."""
     cloud = Cloud(tmp_path)
     args = asdict(policy_request(cloud))
     cloud.link_policy()
-    if case == "override":
-        cloud.gateway["service_policies"][0]["action"] = "allow"
-    elif case == "missing":
+    if case == "missing":
         cloud.policies[PROD].clear()
     elif case == "foreign":
         cloud.policies[EAST][0]["org_id"] = PROD
@@ -1709,6 +1707,38 @@ def test_linked_policy_refusal(tmp_path: Path, case: str) -> None:
         cloud.policies[EAST][0]["local_routing"] = cloud.policies[LAB][0]["local_routing"] = 0
     reply = exchange(SwitchCommands(cloud.staging), "policy_review", **args)
     assert reply == {"ok": False, "reason": "switch_unavailable"}
+    cloud.session.mist_post.assert_not_called()
+
+
+@pytest.mark.parametrize("paired", [False, True])
+@pytest.mark.parametrize(
+    ("case", "reason"),
+    [
+        ("group", "source_policy_services"),
+        ("tenant", "source_policy_tenants"),
+        ("override", "source_policy_override"),
+        ("lab", "switch_unavailable"),
+    ],
+)
+def test_unverified_policy_dependency(tmp_path: Path, paired: bool, case: str, reason: str) -> None:
+    """Name each source dependency that the Mist contract cannot define. Keep a lab gap generic."""
+    cloud = Cloud(tmp_path)
+    args = asdict(policy_request(cloud))
+    rule = cloud.gateway["service_policies"][1]
+    if case == "group":
+        rule["services"] = ["voice", "branch-apps"]  # A service group has no service record to compare.
+    elif case == "tenant":
+        rule["tenants"] = ["users", "contractors"]  # A user tenant is not a network in the template.
+    elif case == "lab":
+        cloud.lab_services.pop(1)  # The lab lacks a service, which is a lab gap and not a source limit.
+    else:
+        cloud.link_policy()
+        cloud.gateway["service_policies"][0]["action"] = "allow"  # An override has no defined precedence.
+    if paired:
+        args.update(family="switch", members=[FLOOR])
+    reply = exchange(SwitchCommands(cloud.staging), "policy_pair_review" if paired else "policy_review", **args)
+    assert reply == {"ok": False, "reason": reason}
+    assert "branch-apps" not in json.dumps(reply) and "contractors" not in json.dumps(reply)
     cloud.session.mist_post.assert_not_called()
 
 
@@ -3441,6 +3471,7 @@ def test_reject_partial_review_envelope(field: str, value: object, tmp_path: Pat
         {"reason": "private-marker"},
         {"reason": "destination_gateway_name"},
         {"reason": "source_gateway_relay"},
+        {"reason": "source_policy_services"},
         {"extra": "private-marker"},
     ],
 )
@@ -3454,6 +3485,31 @@ def test_untrusted_refusal(fields: dict[str, object]) -> None:
         SwitchFlow(service, "session").inspect(REQUEST)
     assert "private-marker" not in str(error.value)
     assert SwitchOutcome.describe("apply", reply).text == SwitchOutcome.UNKNOWN
+
+
+@pytest.mark.parametrize("paired", [False, True])
+@pytest.mark.parametrize(
+    ("reason", "text"),
+    [
+        ("source_policy_services", "cannot verify service groups"),
+        ("source_policy_tenants", "cannot verify user tenants"),
+        ("source_policy_override", "cannot verify override precedence"),
+    ],
+)
+def test_policy_refusal_guidance(tmp_path: Path, paired: bool, reason: str, text: str) -> None:
+    """Show local guidance for a gateway or paired review. A switch review cannot produce the code."""
+    source = policy_request(Cloud(tmp_path))
+    request = source
+    if paired:
+        fields = (source.allocation, source.service_digest, (OTHER,), (FLOOR,))
+        request = PolicyPairRequest(MSP, SOURCE, TARGET, REQUEST.name, *fields, family="switch")
+    service = Mock()
+    service.status.return_value = {"signed_in": True, "msp_operator": True}
+    service.run_campus.return_value = {"ok": False, "reason": reason}
+    with pytest.raises(PreviewError, match=text):
+        SwitchFlow(service, "session").inspect(request, paired=paired)
+    with pytest.raises(PreviewError, match="Cannot verify the switch review"):
+        SwitchFlow(service, "session").inspect(REQUEST)
 
 
 def test_worker_review_and_recovery(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:

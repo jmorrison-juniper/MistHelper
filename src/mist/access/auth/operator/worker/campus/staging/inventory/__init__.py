@@ -190,7 +190,8 @@ class PolicyBindings(PolicyEvidence):
     @classmethod
     def read(cls, inventory: Inventory, request: PolicyRequest, settings: dict[str, object]) -> PolicyBindings:
         """Require the organization and derived views to agree in both scopes."""
-        identifiers = PolicyLinks.identifiers(settings)
+        with TemplateChecks.policies():  # Name an override in the source rules for the operator.
+            identifiers = PolicyLinks.identifiers(settings)  # Only pure links can enter the source comparison.
         origin = cls._directory(inventory, request, request.source)
         source = Record.policy_links(origin, identifiers, by_name=False)
         target = cls._directory(inventory, request, request.destination)
@@ -216,7 +217,8 @@ class PolicyBindings(PolicyEvidence):
         for scope in (request.source, request.destination):
             inventory.site(request.msp, scope)
             inventory.grants.current(admin_msp=request.msp)
-            rows = services.services(scope, names)
+            with TemplateChecks.policies(source=scope == request.source):  # Name only a source gap.
+                rows = services.services(scope, names)
             inventory.grants.current(admin_msp=request.msp)
             derived = services.derived_services(scope, names)
             for name, row in zip(names, rows, strict=True):
@@ -244,7 +246,8 @@ class PolicyBindings(PolicyEvidence):
         split = len(self.records) // 2
         services = [json.loads(text) for _, text in self.records[:split]]
         settings = self.source.expand(settings)
-        ServiceDependencies.checked(settings, services)
+        with TemplateChecks.policies():  # Name a source tenant that is not a gateway network.
+            ServiceDependencies.checked(settings, services)
         document = {request.collection: [{**settings, "name": request.name}], "services": services}
         routing = preview.with_routing(json.dumps({"templates": document}, allow_nan=False)).routing
         result = json.loads(routing)["templates"]

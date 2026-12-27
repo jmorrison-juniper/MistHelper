@@ -108,6 +108,12 @@ A switch with no service references can use the original address map without tho
 Keep the gateway in the comparison proof. Require a separate switch decision instead of removing rules from a gateway.
 The service and tenant names alone do not prove the absence of a group or user with the same name.
 
+T137 examined the local Mist OpenAPI contract on 2026-12-27.
+`service_policy.services` permits application services or service groups, but no schema or path defines a service group.
+`service_policy.tenants` permits user or network tenants. Only `network_tenant` and `network_tenants` have schemas, and no path lists user tenants.
+`servicepolicy_id` links a rule and can override selected attributes. The contract does not list those attributes or their precedence.
+The worker therefore refuses each dependency with its own code. A lab service gap keeps the generic reason, because the lab must already hold each service.
+
 The `device_gateway` schema defines `router_id`, named `bgp_config` entries, and `routing_policies`.
 Each BGP entry uses `bgp_config`. Each device has its own `gw_routing_policies` collection.
 The read uses `listSiteDevices` with `type="all"`. Missing router IDs do not establish an explicit device address.

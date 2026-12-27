@@ -196,6 +196,9 @@ Check the order of custom service protocols and ports. A different port or rule 
 `matching` means the settings match exactly. `different` means the same name has different settings.
 `ambiguous` means a spelling conflict or multiple matches. `missing` means the lab has no matching name.
 The comparison cannot rule out service groups or user tenants with the same names.
+The worker stops a source rule that names a service with no organization record, such as a service group.
+It also stops a rule tenant that is not a template network, such as a user tenant, and a linked policy with an override.
+Each case shows its own cause. The Mist contract does not define these dependencies, so the worker cannot prove equivalence.
 
 **Store gateway rules without activation.** Select a source gateway and only the four components above.
 If each service shows `matching`, enter a new `lab-` name. Select **Review selected gateway template**.

@@ -82,6 +82,9 @@ class PolicyDirectory:
 class NetworkInventoryComposition:
     """Build bounded network and service readers without authorizing destination writes."""
 
+    class MissingService(ValueError):
+        """Identify a rule service with no organization record, such as a service group, which no API defines."""
+
     def __init__(self, session: APISession) -> None:
         """Store the caller's authenticated session for network reads."""
         self._session = session
@@ -91,7 +94,9 @@ class NetworkInventoryComposition:
         index = self.service_index(scope, names)
         records: list[dict[str, object]] = []
         for name in names:
-            matches = index[TemplateNames.key(name)]
+            matches = index[TemplateNames.key(name)]  # Collect every spelling of the referenced service name.
+            if not matches:
+                raise self.MissingService("A gateway service is missing or ambiguous.")  # No record can verify it.
             if len(matches) != 1 or matches[0]["name"] != name:
                 raise ValueError("A gateway service is missing or ambiguous.")
             records.append(matches[0])

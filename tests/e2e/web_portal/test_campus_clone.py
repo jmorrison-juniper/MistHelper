@@ -1028,6 +1028,36 @@ def change_service_after_create(cloud: staging.Cloud, uri: str, body: dict[str, 
     return result
 
 
+@pytest.mark.parametrize(
+    ("case", "text"),
+    [
+        ("group", b"cannot verify service groups"),
+        ("tenant", b"cannot verify user tenants"),
+        ("override", b"cannot verify override precedence"),
+    ],
+)
+def test_unverified_policy_guidance(
+    operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str, text: bytes
+) -> None:
+    """Name a rule dependency that the Mist contract cannot define, and offer no review."""
+    client, _ = operator_client
+    switch_cloud.matched_services()
+    rule = switch_cloud.gateway["service_policies"][1]
+    if case == "group":
+        rule["services"] = ["voice", "branch-apps"]
+    elif case == "tenant":
+        rule["tenants"] = ["users", "contractors"]
+    else:
+        switch_cloud.link_policy()
+        switch_cloud.gateway["service_policies"][0]["action"] = "allow"
+    fields = selected_fields(client)
+    fields["component"] = ["fabric_topology", "networks", "gateway_templates", "application_policies"]
+    page = client.post(PAGE, data=fields)
+    assert text in page.data and b"campus-selected-review" not in page.data
+    assert b"branch-apps" not in page.data and b"contractors" not in page.data
+    switch_cloud.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("case", ["translated", "unmapped", "missing", "private", "tenant"])
 def test_selected_gateway_services(
     operator_client: tuple[FlaskClient, Mock], switch_cloud: staging.Cloud, case: str

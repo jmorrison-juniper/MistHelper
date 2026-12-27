@@ -164,6 +164,9 @@ class NamedRecords:
 class ApplicationServices:
     """Translate custom subnets and retain explicit application matches in policy order."""
 
+    class TenantError(TemplateReferenceError):
+        """Identify a rule tenant that is not a template network, such as a user tenant, which no API defines."""
+
     class ProtocolRules:
         """Keep explicit custom matches distinct from the Mist defaults for an absent list."""
 
@@ -291,8 +294,10 @@ class ApplicationServices:
             ApplicationServices._rule_options(policy)
             if not services.issuperset(NamedRecords.names(policy["services"])):
                 raise TemplateReferenceError("Supply each service that a gateway template policy references.")
-            if not networks.issuperset(NamedRecords.names(policy["tenants"])):
-                raise TemplateReferenceError("Supply each policy tenant as a network in the same gateway template.")
+            if not networks.issuperset(NamedRecords.names(policy["tenants"])):  # A user tenant has no local record.
+                raise ApplicationServices.TenantError(
+                    "Supply each policy tenant as a network in the same gateway template."
+                )
         LOGGER.debug("Checked %d service policies in input order.", len(policies))
         return deepcopy(list(policies.values()))
 

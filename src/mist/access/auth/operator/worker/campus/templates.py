@@ -2,7 +2,8 @@
 
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from mistapi import APISession
@@ -34,7 +35,11 @@ from src.interfaces.campus_clone.discovery.site.template_references import (
 from src.interfaces.campus_clone.domain.selection import SiteScope
 from src.interfaces.campus_clone.planning.composition import AssignedTemplate
 from src.interfaces.campus_clone.planning.composition.names import TemplateNameConflict, TemplateNames
-from src.interfaces.campus_clone.planning.composition.services import ServiceDependencies, TemplateServers
+from src.interfaces.campus_clone.planning.composition.services import (
+    ApplicationServices,
+    ServiceDependencies,
+    TemplateServers,
+)
 from src.interfaces.campus_clone.planning.composition.templates import TemplateFields
 from src.interfaces.campus_clone.planning.evpn_options import EvpnOptionsError
 from src.interfaces.campus_clone.planning.routing.network import NetworkFields, StaticRoutes
@@ -99,6 +104,24 @@ class TemplateChecks:
         else:
             return
         raise TemplateRefusal(f"destination_{family}_name")
+
+    @staticmethod
+    @contextmanager
+    def policies(*, source: bool = True) -> Iterator[None]:
+        """Name a source rule dependency that the Mist contract cannot define. Keep a lab failure generic."""
+        try:
+            yield  # Run the caller's read or check inside the conversion scope.
+        except PolicyLinks.OverrideError as error:
+            LOGGER.error("A linked source policy rule has overrides.")
+            raise TemplateRefusal("source_policy_override") from error
+        except ApplicationServices.TenantError as error:
+            LOGGER.error("A source policy rule names a tenant outside the gateway networks.")
+            raise TemplateRefusal("source_policy_tenants") from error
+        except NetworkInventoryComposition.MissingService as error:
+            if not source:
+                raise  # The lab must already hold each service, so a lab gap stays a generic failure.
+            LOGGER.error("A source policy rule names a service with no organization record.")
+            raise TemplateRefusal("source_policy_services") from error
 
 
 class Record:
@@ -340,17 +363,18 @@ class TemplateReads:
         initial = self._references(request, before)
         assignment = before.verify(initial)
         identifier, settings, projection = self._settings(request, initial, assignment)
-        links = self._policy_links(request, initial, settings)
-        settings = links.expand(settings)
-        services = self._services(request, initial, settings)
-        if services and self._settings(request, initial, assignment)[2] != projection:
-            raise AccessDenied
-        if self._references(request, after) != initial or before != after:
-            raise AccessDenied
-        TemplateChecks.source(settings, switch)
-        plan = AssignedTemplate.checked(
-            identifier, "network_templates" if switch else "gateway_templates", settings, services
-        )
+        with TemplateChecks.policies():  # A plan reads only the selected source site.
+            links = self._policy_links(request, initial, settings)
+            settings = links.expand(settings)
+            services = self._services(request, initial, settings)
+            if services and self._settings(request, initial, assignment)[2] != projection:
+                raise AccessDenied
+            if self._references(request, after) != initial or before != after:
+                raise AccessDenied
+            TemplateChecks.source(settings, switch)
+            plan = AssignedTemplate.checked(
+                identifier, "network_templates" if switch else "gateway_templates", settings, services
+            )
         fields = {"id": identifier, "collection": plan.collection, "settings": plan.record(), "services": services}
         if links.records:
             fields["linked"] = list(links.names)

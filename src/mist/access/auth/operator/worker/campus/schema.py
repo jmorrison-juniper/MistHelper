@@ -28,6 +28,9 @@ class TemplateRefusal(ValueError):
         "source_switch_fields": "The source switch template has unsupported or invalid fields. Check its settings.",
         "source_gateway_fields": "The source gateway template has unsupported or invalid fields. Check its settings.",
         "source_gateway_relay": "Check dhcpd_config. Specify relay modes, local networks, and server IP addresses.",
+        "source_policy_services": "A gateway rule names an absent service. The worker cannot verify service groups.",
+        "source_policy_tenants": "A rule tenant is not a gateway network. The worker cannot verify user tenants.",
+        "source_policy_override": "A linked policy rule has overrides. The worker cannot verify override precedence.",
         "destination_switch_name": "The destination switch template name is in use. Choose a unique lab name.",
         "destination_gateway_name": "The destination gateway template name is in use. Choose a unique lab name.",
     }
@@ -56,7 +59,14 @@ class TemplateRefusal(ValueError):
         """Reject a reason that the requested resource or operation cannot produce."""
         if code is None or (selected and code.startswith("destination_")):
             return None
-        gateway = {"source_gateway_fields", "source_gateway_relay", "destination_gateway_name"}
+        gateway = {  # Only a gateway or paired review reads gateway rules, relays, and gateway names.
+            "source_gateway_fields",
+            "source_gateway_relay",
+            "source_policy_services",
+            "source_policy_tenants",
+            "source_policy_override",
+            "destination_gateway_name",
+        }
         if family == "switch" and code in gateway:
             return None
         if family == "gateway" and code not in gateway | {"source_commands"}:

@@ -438,6 +438,28 @@ def test_assigned_service_scope(
     lab.session.mist_post.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "case,reason",
+    [("group", "source_policy_services"), ("tenant", "source_policy_tenants"), ("override", "source_policy_override")],
+)
+def test_unverified_policy_plan(inherited_lab: cloud.CampusTransport, case: str, reason: str) -> None:
+    """Name each rule dependency that the Mist contract cannot define before a lab comparison starts."""
+    lab = inherited_lab
+    lab.application_policy()
+    if case == "group":
+        lab.gateway["service_policies"][1]["services"] = ["voice", "branch-apps"]
+    elif case == "tenant":
+        lab.gateway["service_policies"][1]["tenants"] = ["users", "contractors"]
+    else:
+        lab.link_policy()
+        lab.gateway["service_policies"][0]["action"] = "allow"
+    args = {"msp_id": cloud.MSP, "org_id": cloud.PROD, "site_id": cloud.WEST}
+    reply = CampusReads(lab.session, lab.identity).run({"op": "campus", "name": "gateway_plan", "args": args})
+    assert reply == {"ok": False, "reason": reason}
+    assert not any(name in str(reply) for name in ("branch-apps", "contractors", "voice", "allow"))
+    lab.session.mist_post.assert_not_called()
+
+
 @pytest.mark.parametrize("case", ["valid", "removed", "replaced", "partial"])
 def test_derived_only_plan(inherited_lab: cloud.CampusTransport, case: str) -> None:
     """Discard a read-only projection when the derived source changes during the detail request."""

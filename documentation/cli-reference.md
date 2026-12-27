@@ -279,6 +279,7 @@ The worker checks the dependencies again before submission and after creation. I
 If the final check fails, use `gateway-result`. A matching template alone does not verify its dependencies.
 Caution: Do not attach the template without an independent policy review. A name conflict can change traffic handling.
 The service list cannot verify group names or user tenants. See [the service comparison](wiki/Campus-Fabric-Preview.md).
+If a source rule names a service group, a user tenant, or a linked policy override, the CLI shows that cause and stops.
 
 For both templates, select a switch and a gateway with components `1,3,4,5,7`.
 The comparison must include both templates, a standalone gateway, and the complete service report.

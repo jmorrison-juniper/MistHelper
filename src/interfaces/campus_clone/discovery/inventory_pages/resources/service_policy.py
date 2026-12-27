@@ -106,6 +106,9 @@ class PolicyLinks:
 
     records: tuple[tuple[str, str], ...] = ()
 
+    class OverrideError(ValueError):
+        """Identify a linked rule override, because no API defines which linked setting it replaces."""
+
     @staticmethod
     def identifiers(settings: dict[str, object]) -> tuple[str, ...]:
         """Accept only pure links because overrides can change the effective policy."""
@@ -117,8 +120,8 @@ class PolicyLinks:
             if not isinstance(rule, dict):
                 raise ValueError("Check the gateway rule.")
             if "servicepolicy_id" in rule:
-                if len(rule) != 1:
-                    raise ValueError("Remove policy overrides before cloning.")
+                if len(rule) != 1:  # Any field beside the link overrides part of the organization policy.
+                    raise PolicyLinks.OverrideError("Remove policy overrides before cloning.")
                 identifier = ServicePolicyReferenceProjector.identifier(rule["servicepolicy_id"])
                 if identifier != rule["servicepolicy_id"]:
                     raise ValueError("Use canonical organization policy identifiers.")
