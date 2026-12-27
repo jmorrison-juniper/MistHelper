@@ -689,6 +689,70 @@ class TestStreamSessionManager:
         assert session.payload()["batch"]["counts"]["failed"] == 1
         assert session.payload()["batch"]["counts"]["completed"] == 0
 
+    @pytest.mark.parametrize("status_code", [403, 503])
+    def test_refused_shell_batch_target_stops_polling_and_releases_its_slot(self, status_code: int) -> None:
+        """A refused shell target ends its batch before the initial deadline and frees its transport slot."""
+        with FakeMistCloud() as cloud:  # The loopback cloud refuses only the shell handshake.
+            cloud.fail_handshake("/shell/fail", HandshakeFault("refuse", status_code=status_code))  # Refuse the open.
+            api = FakeApiSession(cloud)  # Keep the trigger and the handshake on the fake session.
+            api.add_override("/shell", status_code=200, data={"url": f"{cloud.base_ws_url}/shell/fail"})  # Route it.
+            settings = StreamSettings(max_sessions=1)  # One transport slot makes a leaked permit visible.
+            factory = self._real_factory(api, cloud, settings)  # Keep the factory to probe its transport pool.
+            manager = StreamSessionManager(settings, factory, time.monotonic)  # Use the real manager path.
+            target = BatchTargetRequest(
+                "target-1",
+                {"site_id": "site-a", "device_id": "dev-a", "target_id": "dev-a", "label": "EX-1"},
+                self._shell_request(),
+            )  # Freeze one refused hardware target.
+            plan = BatchExecutionPlan(
+                (target,),
+                1,
+                commands=(HardwareXmlPreset.COMMAND,),
+                output={"preset": HardwareXmlPreset.NAME, "format": "xml"},
+                artifact_id="test-artifact",
+                hardware_status=lambda _identity: "connected",
+            )  # Use the same hardware preset as the refusal test above.
+            parent_request = replace(self._shell_request(), title="hardware batch", batch_plan=plan)  # Bind the plan.
+            try:  # Stop any leftover batch even when an assertion fails.
+                payload = manager.start(parent_request)  # Start the real batch.
+                session = self._wait_for_state(
+                    manager, str(payload["session_id"]), {SessionState.FAILED}, timeout=5.0
+                )  # The batch must end well before its 30-second initial deadline.
+                assert session.state == SessionState.FAILED  # The parent reached its final state promptly.
+                scheduler = session.runner._thread  # The scheduler joins each target worker before it finishes.
+                scheduler.join(timeout=5.0)  # Bound the join so a leaked thread fails the test.
+                assert not scheduler.is_alive()  # The scheduler and its target worker have returned.
+                probe = threading.Event()  # Hold the probe open only while it waits for a slot.
+                guard = threading.Timer(2.0, probe.set)  # Give up the probe after two seconds.
+                guard.start()  # Start the probe deadline.
+                try:  # Cancel the deadline after the probe returns.
+                    reacquired = factory._transport.acquire(probe, batch=False)  # A released slot returns at once.
+                finally:
+                    guard.cancel()  # Stop the deadline timer.
+                assert reacquired is True  # The refused target returned its transport slot.
+                factory._transport.release()  # Return the probe slot.
+                assert session.payload()["batch"]["counts"]["failed"] == 1  # Report one refused target as failed.
+                assert session.payload()["batch"]["counts"]["completed"] == 0  # Report no completed target.
+            finally:
+                manager.shutdown()  # Stop live sessions and the reaper after each case.
+
+    @pytest.mark.parametrize("outcome", ["fail", "completed", "stopped"])
+    def test_child_outcome_closes_its_terminal_history(self, outcome: str) -> None:
+        """Every final child outcome closes the shell history that its poller reads."""
+        target = BatchTargetRequest("target", {"site_id": "site"}, self._channel_request("target"))  # Freeze identity.
+        plan = BatchExecutionPlan((target,), 1)  # Build one private shell target.
+        terminal = TerminalState(ByteHistory(), TerminalInput(), 30.0, "2030-01-01T00:00:00Z")  # Private state.
+        sink = BatchRunner.TargetSink(FakeSink(), plan, target, terminal)  # Route the child through one sink.
+        if outcome == "fail":  # A refused or failed child finishes through the failure path.
+            sink.fail("target_failed")  # Record the failure as the final outcome.
+        elif outcome == "completed":  # A finished child finishes through the completion path.
+            sink.completed()  # Record the completion as the final outcome.
+        else:  # An operator stop finishes through the stopped path.
+            sink.stopped()  # Record the stop as the final outcome.
+        assert terminal.history.read(0, 0.0).closed is True  # The poller sees a closed history at once.
+        sink.add_bytes(b"late output")  # Late device output arrives after the final outcome.
+        assert terminal.history.read(0, 0.0).data == b""  # A closed history refuses late bytes.
+
     def test_reaper_stops_idle_and_prunes_old_ended(self) -> None:
         """Stop idle sessions, keep 5 ended sessions at most, and remove them after 10 minutes."""
         manager, _factory, clock = self._manager(
@@ -775,6 +839,28 @@ class TestStreamSessionManager:
         )  # Avoid deriving a production address in the test.
         return RunnerFactory(FakeApiSession(), profile)  # Return a factory with SDK-shaped attributes.
 
+    def _real_factory(
+        self, api: FakeApiSession, cloud: FakeMistCloud, settings: StreamSettings | None = None
+    ) -> RunnerFactory:
+        """Build a runner factory that uses the loopback cloud.
+
+        Args:
+            api: The fake Mist API session.
+            cloud: The fake Mist cloud that owns loopback URLs.
+            settings: Optional transport settings. The factory reads the environment when this is None.
+
+        Returns:
+            A runner factory with short WebSocket waits.
+        """
+        profile = TransportProfile(
+            stream_url=f"{cloud.base_ws_url}/api-ws/v1/stream",
+            allow_loopback=True,
+            read_timeout_seconds=0.05,
+            subscribe_timeout_seconds=0.2,
+            reconnect_delays=(),
+        )  # Keep all failure paths fast and loopback-only.
+        return RunnerFactory(api, profile, settings)  # Build the real factory with the requested transport limits.
+
     def _real_manager(self, api: FakeApiSession, cloud: FakeMistCloud) -> StreamSessionManager:
         """Build a manager that uses the real runner factory.
 
@@ -785,15 +871,8 @@ class TestStreamSessionManager:
         Returns:
             A session manager with short WebSocket waits.
         """
-        profile = TransportProfile(
-            stream_url=f"{cloud.base_ws_url}/api-ws/v1/stream",
-            allow_loopback=True,
-            read_timeout_seconds=0.05,
-            subscribe_timeout_seconds=0.2,
-            reconnect_delays=(),
-        )  # Keep all failure paths fast and loopback-only.
         settings = StreamSettings(max_sessions=1)  # One session is enough for each failure case.
-        return StreamSessionManager(settings, RunnerFactory(api, profile), time.monotonic)  # Return manager.
+        return StreamSessionManager(settings, self._real_factory(api, cloud), time.monotonic)  # Return manager.
 
     def _wait_for_state(
         self, manager: StreamSessionManager, session_id: str, states: set[SessionState], timeout: float = 2.0
