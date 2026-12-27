@@ -64,3 +64,46 @@ class TestMatchFuzzy:
         monkeypatch.setattr(matcher_mod, "fuzz", None)
         engine = SiteMatchingEngine(_INVENTORY, _SITES_BY_ID)
         assert engine.match_fuzzy("5550 N Military Trail", _SITES).match_strategy == "unmatched"
+
+    def test_rapidfuzz_absent_warns_once_not_per_call(self, monkeypatch, caplog):
+        """Missing rapidfuzz logs one startup WARNING; repeated fuzzy calls add none."""
+        monkeypatch.setattr(matcher_mod, "process", None)
+        monkeypatch.setattr(matcher_mod, "fuzz", None)
+        with caplog.at_level("WARNING", logger=matcher_mod.logger.name):
+            engine = SiteMatchingEngine(_INVENTORY, _SITES_BY_ID)  # Startup warning fires here.
+            for _ in range(3):
+                engine.match_fuzzy("5550 N Military Trail", _SITES)  # Per-call path must stay quiet.
+        warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+        assert len(warnings) == 1
+        assert "rapidfuzz" in warnings[0].getMessage()
+
+    def test_fuzzy_logs_never_contain_raw_address(self, caplog):
+        """Fuzzy match logs record counts and outcomes, never the raw street text."""
+        raw_address = "5550 N Military Trail Boca Raton FL"  # Synthetic address that must stay out of logs.
+        engine = SiteMatchingEngine(_INVENTORY, _SITES_BY_ID, fuzzy_threshold=80.0)
+        with caplog.at_level("DEBUG", logger=matcher_mod.logger.name):
+            engine.match_fuzzy(raw_address, _SITES)  # Hit path logs the outcome.
+            engine.match_fuzzy("totally different place xyz", _SITES)  # Miss path logs the outcome.
+        assert "Military Trail" not in caplog.text
+        assert "totally different" not in caplog.text
+
+
+class TestUnmatchedReason:
+    """Each unmatched outcome names its reason so the engine can tell a miss from an unassigned device."""
+
+    def test_unknown_serial_reason_not_found(self):
+        """A serial absent from inventory reports serial_not_found (fuzzy may run)."""
+        engine = SiteMatchingEngine(_INVENTORY, _SITES_BY_ID)
+        result = engine.match_serial("0000000000")
+        assert result.unmatched_reason == "serial_not_found"
+
+    def test_unassigned_device_reason(self):
+        """A known device with no site reports device_unassigned (fuzzy must not run)."""
+        engine = SiteMatchingEngine(_INVENTORY, _SITES_BY_ID)
+        result = engine.match_serial("2012234081")
+        assert result.unmatched_reason == "device_unassigned"
+
+    def test_serial_hit_has_no_reason(self):
+        """A matched serial carries no unmatched reason."""
+        engine = SiteMatchingEngine(_INVENTORY, _SITES_BY_ID)
+        assert engine.match_serial("2012233588").unmatched_reason == ""

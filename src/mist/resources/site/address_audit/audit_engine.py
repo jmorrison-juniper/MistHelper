@@ -219,6 +219,9 @@ class AddressAuditEngine:
         matcher = SiteMatchingEngine(inventory_by_serial, sites_by_id, self._fuzzy_threshold())  # In-memory matcher.
         matched = self._match_sites(rows, matcher, sites_list)  # Serial -> fuzzy fallback per row.
         self._enrich_sites(apisession, matched)  # Fill SNMP location on matched sites.
+        if not self._has_matched_rows(matched):  # Every row unmatched: no resolver, no browser.
+            logger.info("No row matched a site; skipping resolver and browser setup")  # Action-log the skip.
+            return self._resolve_and_classify(rows, matched, None, ctx)  # Classify every row as UNMATCHED.
         perf = PhaseTimer()  # One timer shared by the resolver + geocoder for this run.
         browser = self._make_ui_geocoder(perf) if ctx.ui_geocode else None  # Acquire only with permission.
         try:  # A partial connection can own a driver and a profile.
@@ -458,14 +461,28 @@ class AddressAuditEngine:
     def _match_sites(
         self, rows: list[AddressRow], matcher: SiteMatchingEngine, sites_list: list[dict[str, Any]]
     ) -> list[MatchedSite]:
-        """Match each row by serial. Fall back to fuzzy address match on a miss."""
-        matched: list[MatchedSite] = []  # Per-row match outcomes.
-        for row in rows:  # Walk every parsed CSV row.
-            result = matcher.match_serial(row.serial)  # Try the golden-key serial match first.
-            if result.match_strategy == "unmatched":  # Serial missed -> try fuzzy address.
-                result = matcher.match_fuzzy(self._csv_text(row), sites_list)  # Fuzzy fallback.
-            matched.append(result)  # Record the outcome.
+        """Match each row. Only a serial absent from inventory may fall back to fuzzy."""
+        logger.info("Matching %d audit rows to Mist sites", len(rows))  # Action-log start.
+        matched = [self._match_row(row, matcher, sites_list) for row in rows]  # One outcome per row, in order.
+        logger.debug(
+            "Matched %d of %d audit rows", sum(1 for site in matched if site.site_id), len(matched)
+        )  # Result count.
         return matched  # Hand back one MatchedSite per row.
+
+    def _match_row(self, row: AddressRow, matcher: SiteMatchingEngine, sites_list: list[dict[str, Any]]) -> MatchedSite:
+        """Resolve one row. An empty street or a known unassigned device never reaches fuzzy matching."""
+        if not row.address.strip():  # Empty street gives no address evidence to audit.
+            logger.debug("Serial %s has an empty address; marking unmatched", row.serial)  # Trace the skip.
+            return MatchedSite(match_strategy="unmatched", unmatched_reason="empty_address")  # No lookup, no fuzzy.
+        result = matcher.match_serial(row.serial)  # Golden-key serial lookup first.
+        if result.unmatched_reason != "serial_not_found":  # A serial hit, or a known device with no site.
+            return result  # Keep the serial outcome; fuzzy would replace a known device with a guess.
+        return matcher.match_fuzzy(self._csv_text(row), sites_list)  # Fuzzy only for a serial not in inventory.
+
+    @staticmethod
+    def _has_matched_rows(matched: list[MatchedSite]) -> bool:
+        """Return True when at least one row matched a site and needs resolution."""
+        return any(site.match_strategy != "unmatched" for site in matched)  # Unmatched rows need no resolver.
 
     def _enrich_sites(self, apisession: Any, matched: list[MatchedSite]) -> None:
         """Populate ``snmp_location`` on each matched site (deduped, fail-soft)."""

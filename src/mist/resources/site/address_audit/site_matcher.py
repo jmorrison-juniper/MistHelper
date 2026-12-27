@@ -53,19 +53,19 @@ class SiteMatchingEngine:
         device = self._inventory_by_serial.get(serial)  # Exact serial lookup in inventory.
         if device is None:  # Serial not present in inventory at all.
             logger.debug("Serial %s not found in inventory", serial)  # Trace the miss.
-            return MatchedSite(match_strategy="unmatched")  # Caller may try fuzzy next.
+            return MatchedSite(match_strategy="unmatched", unmatched_reason="serial_not_found")  # Caller may try fuzzy.
         site_id = device.get("site_id")  # Device's assigned site (may be null/unassigned).
         if not site_id:  # Device exists but is not assigned to a site.
             logger.debug("Serial %s found but device is unassigned", serial)  # Trace unassigned device.
-            return MatchedSite(match_strategy="unmatched")  # Reason: device unassigned.
+            return MatchedSite(match_strategy="unmatched", unmatched_reason="device_unassigned")  # Never fuzzy.
         return self._build_matched_site(site_id, strategy="serial", confidence=1.0)  # Exact match.
 
     def match_fuzzy(self, address: str, sites: list[dict[str, Any]]) -> MatchedSite:
         """Fall back to a rapidfuzz address match across the provided sites."""
-        logger.info("Attempting fuzzy address match for: %s", address)  # Action-log start.
+        logger.info("Attempting fuzzy address match across %d sites", len(sites))  # Action-log start. No raw address.
         if process is None or fuzz is None or not address:  # No rapidfuzz or no address to match.
             logger.debug("Fuzzy match skipped (rapidfuzz unavailable or empty address)")  # Trace skip.
-            return MatchedSite(match_strategy="unmatched")  # Degrade to unmatched.
+            return MatchedSite(match_strategy="unmatched", unmatched_reason="no_fuzzy_match")  # Degrade to unmatched.
         choices = self._build_choice_map(sites)  # site_id -> normalized "address city state".
         best = process.extractOne(  # Find the single best candidate above the cutoff.
             address.lower(),  # Normalize the query for comparison.
@@ -74,8 +74,8 @@ class SiteMatchingEngine:
             score_cutoff=self._fuzzy_threshold,  # Reject anything below the threshold.
         )
         if best is None:  # No candidate cleared the cutoff.
-            logger.debug("No fuzzy match >= %.0f for: %s", self._fuzzy_threshold, address)  # Trace miss.
-            return MatchedSite(match_strategy="unmatched")  # Below threshold -> unmatched.
+            logger.debug("No fuzzy match >= %.0f", self._fuzzy_threshold)  # Trace miss without the raw address.
+            return MatchedSite(match_strategy="unmatched", unmatched_reason="no_fuzzy_match")  # Below threshold.
         _matched_text, score, site_id = best  # extractOne returns (value, score, key).
         return self._build_matched_site(site_id, strategy="fuzzy", confidence=score / 100.0)  # Scaled.
 

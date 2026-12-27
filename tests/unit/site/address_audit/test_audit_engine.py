@@ -17,6 +17,7 @@ from src.mist.resources.site.address_audit.models import (
     MatchedSite,
     ResolverResult,
 )
+from src.mist.resources.site.address_audit.site_matcher import SiteMatchingEngine
 
 _MIST_NO_SUITE = {"address": "100 Main St", "city": "Town", "state": "FL", "zip": "33000"}
 _MIST_WITH_SUITE = {"address": "100 Main St Suite 5", "city": "Town", "state": "FL", "zip": "33000"}
@@ -668,3 +669,76 @@ class TestFlagDuplicateAddresses:
         )  # No suffix.
         AddressAuditEngine._flag_duplicate_addresses([a, b])  # Run the post-pass.
         assert a.issue_type == "DUPLICATE_ADDRESS" and b.issue_type == "DUPLICATE_ADDRESS"  # Normalized to one key.
+
+
+_INVENTORY_5697 = {  # Synthetic inventory: one assigned serial, one known but unassigned serial.
+    "1000000001": {"serial": "1000000001", "site_id": "site-a"},  # Assigned to a site.
+    "1000000002": {"serial": "1000000002", "site_id": None},  # Claimed but unassigned.
+}
+_SITES_5697 = [  # Synthetic site list used by the fuzzy fallback.
+    {
+        "id": "site-a",
+        "name": "Site A",
+        "address": "10 Test Ave",
+        "city": "Testville",
+        "state": "TS",
+        "zipcode": "00000",
+    },
+]
+_SITES_BY_ID_5697 = {site["id"]: site for site in _SITES_5697}  # Site lookup by id for the matcher.
+
+
+def _row_5697(serial: str, address: str) -> AddressRow:
+    """Build one synthetic CSV row for the issue 5697 matching tests."""
+    return AddressRow(serial=serial, model="SSR130", address=address, city="Testville", state="TS", zip_code="00000")
+
+
+class TestMatchSitesIssue5697:
+    """Issue 5697: empty streets and known unassigned devices never reach fuzzy matching."""
+
+    def setup_method(self):
+        """Build the engine and the in-memory matcher with the synthetic inventory."""
+        self.engine = AddressAuditEngine()  # Default collaborators; _match_sites does no I/O.
+        self.matcher = SiteMatchingEngine(_INVENTORY_5697, _SITES_BY_ID_5697, fuzzy_threshold=85.0)
+
+    def test_strategies_for_empty_unassigned_and_unknown(self):
+        """Empty street -> unmatched; unassigned -> unmatched; unknown serial -> fuzzy."""
+        rows = [
+            _row_5697("1000000001", ""),  # Assigned serial, empty street.
+            _row_5697("1000000002", "10 Test Ave"),  # Unassigned serial with an exact address.
+            _row_5697("9999999999", "10 Test Ave"),  # Serial not in inventory with an exact address.
+        ]
+        matched = self.engine._match_sites(rows, self.matcher, _SITES_5697)
+        assert [site.match_strategy for site in matched] == ["unmatched", "unmatched", "fuzzy"]
+
+    def test_every_row_stays_in_report_order(self):
+        """Each input row yields exactly one MatchedSite in the original order."""
+        rows = [_row_5697("1000000001", ""), _row_5697("9999999999", "10 Test Ave")]
+        matched = self.engine._match_sites(rows, self.matcher, _SITES_5697)
+        assert len(matched) == len(rows)
+        assert matched[0].unmatched_reason == "empty_address"
+        assert matched[1].match_strategy == "fuzzy"
+
+    def test_unassigned_row_never_calls_fuzzy(self, monkeypatch):
+        """A known unassigned device must not invoke the fuzzy matcher at all."""
+        calls = []  # Records every fuzzy invocation.
+        monkeypatch.setattr(self.matcher, "match_fuzzy", lambda *args, **kwargs: calls.append(args))
+        self.engine._match_sites([_row_5697("1000000002", "10 Test Ave")], self.matcher, _SITES_5697)
+        assert calls == []
+
+    def test_all_unmatched_builds_no_resolver_or_browser(self, monkeypatch):
+        """When every row is unmatched, the browser factory and settings calls never run."""
+        built = []  # Records resolver, browser, and settings attempts.
+        mist_data = (_INVENTORY_5697, _SITES_BY_ID_5697, _SITES_5697)  # Synthetic inventory and sites.
+        monkeypatch.setattr(self.engine, "_build_resolver", lambda *args, **kwargs: built.append("resolver"))
+        monkeypatch.setattr(
+            AddressAuditEngine, "_make_ui_geocoder", staticmethod(lambda *a, **k: built.append("browser"))
+        )
+        monkeypatch.setattr(self.engine, "_load_mist_data", lambda *args, **kwargs: mist_data)
+        monkeypatch.setattr(self.engine, "_site_settings", lambda *args, **kwargs: built.append("settings"))
+        rows = [_row_5697("1000000001", ""), _row_5697("1000000002", "10 Test Ave")]
+        ctx = eng_mod._AuditContext(business="", ui_geocode=True, authoritative_index={})
+        results = self.engine._audit_rows(MagicMock(), "org", rows, ctx)
+        assert built == []
+        assert [result.issue_type for result in results] == ["UNMATCHED", "UNMATCHED"]
+        assert all(result.resolver_result is None for result in results)

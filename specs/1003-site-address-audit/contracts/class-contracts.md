@@ -32,12 +32,13 @@ def match_fuzzy(self, address: str, sites: list[dict]) -> MatchedSite: ...
 
 - `match_serial`: look up serial in Mist device inventory (via `mistapi`); resolve
   `device.site_id` -> site. Hit -> `MatchedSite(match_strategy="serial", confidence=1.0)`.
-  Device found but `site_id` null -> `unmatched` (reason "device unassigned"). Miss ->
-  delegate to `match_fuzzy`.
+  Device found but `site_id` null -> `unmatched` with `unmatched_reason="device_unassigned"`; never
+  fuzzy. Miss -> `unmatched` with `unmatched_reason="serial_not_found"`, then the engine delegates
+  to `match_fuzzy`. An empty street never reaches either lookup (`AddressAuditEngine._match_row`).
 - `match_fuzzy`: `rapidfuzz.process.extractOne(query, choices, score_cutoff=THRESHOLD)`
   (default 85, `.env FUZZY_MATCH_THRESHOLD`). >=cutoff -> `match_strategy="fuzzy"`,
   `confidence=score/100`. Below -> `unmatched`. `rapidfuzz` absent -> `unmatched` +
-  one startup WARNING (no per-call spam).
+  one startup WARNING (no per-call spam). Logs never contain the raw address.
 - Rate-limit/429 handling on inventory/site reads: back-off, retry up to 3, WARNING per retry.
 
 ---

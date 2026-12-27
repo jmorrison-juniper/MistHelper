@@ -41,6 +41,7 @@ class MatchedSite:
     snmp_location: str | None = None  # Filled by SNMPLocationEnricher. None/(none) when absent.
     match_strategy: str = "unmatched"  # One of: serial | fuzzy | unmatched.
     match_confidence: float = 0.0  # 1.0 serial. Rapidfuzz score/100 fuzzy; 0.0 unmatched.
+    unmatched_reason: str = ""  # Why unmatched: empty_address | device_unassigned | serial_not_found | no_fuzzy_match.
 
 
 @dataclass
