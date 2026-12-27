@@ -6,6 +6,7 @@ import json
 import multiprocessing
 import os
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -14,7 +15,7 @@ import pytest
 
 from src.operations.execution.firmware_policy.sdk import PolicyError
 from web_portal.routes.firmware_policy.jobs.manager import JobManager
-from web_portal.routes.firmware_policy.jobs.ownership import WorkerOwner
+from web_portal.routes.firmware_policy.jobs.ownership import FileAccess, WorkerOwner
 from web_portal.routes.firmware_policy.jobs.ownership.targets import TargetWrites
 from web_portal.routes.firmware_policy.jobs.storage import JobFiles
 from web_portal.services.data_browser import DataBrowserService
@@ -217,6 +218,63 @@ def test_shared_writer_lock_refuses_overlap_and_releases_after_process_exit(tmp_
             process.terminate()  # Stop only this exact test-owned writer.
             process.join(timeout=10)
         parent_pipe.close()
+
+
+def test_transaction_lock_waits_for_holder_instead_of_failing_on_read(tmp_path: Path) -> None:
+    """A second reader waits for the transaction lock instead of failing on the locked marker byte."""
+    record = tmp_path / "job.json"  # Its transaction lock sits beside the job record
+    holder_ready = threading.Event()  # Signals that the first handle owns the transaction lock
+    outcome: dict[str, str] = {}  # Records how the second reader finished
+    acquired_at: list[float] = []  # Records when the reader owns the lock
+
+    def second_reader() -> None:
+        """Take the same transaction lock from another thread and record the result."""
+        holder_ready.wait(10)  # Start only after the first handle owns the lock
+        try:  # Turn a lock failure into a recorded outcome
+            with FileAccess.hold(record):  # Block until the first handle releases the lock
+                acquired_at.append(time.monotonic())  # Record when the reader owns the lock
+                outcome["result"] = "acquired"  # The reader owns the lock without an error
+        except OSError as error:  # Capture a lock failure for the assertion
+            outcome["result"] = type(error).__name__  # Name the failure type without its message
+
+    reader = threading.Thread(target=second_reader)  # Second handle runs in its own thread
+    with FileAccess.hold(record):  # First handle owns the transaction lock
+        reader.start()  # Start the competing reader while the lock is held
+        holder_ready.set()  # Let the reader request the lock now
+        time.sleep(0.3)  # Keep the lock held long enough for the reader to wait
+        released_at = time.monotonic()  # Mark the release just before the handle closes
+    reader.join(timeout=15)  # Wait for the reader to finish after the release
+    assert outcome.get("result") == "acquired", outcome  # Report the observed outcome when the reader did not acquire
+    assert acquired_at and acquired_at[0] >= released_at  # The reader acquired the lock only after the release
+
+
+def test_organization_writer_lock_refuses_held_organization_with_policy_error(tmp_path: Path) -> None:
+    """A second writer for a held organization receives the documented refusal, not a permission error."""
+    with TargetWrites.hold(tmp_path, "api.mist.com", {"org"}):  # First writer owns the organization lock
+        with pytest.raises(PolicyError, match="another active settings writer"):  # Second writer must refuse at once
+            with TargetWrites.hold(tmp_path, "api.mist.com", {"org"}):  # Same organization through a second handle
+                pytest.fail("A second writer entered the settings mutation boundary.")  # Refusal stops before this line
+
+
+def test_refused_organization_request_releases_organizations_it_already_took(tmp_path: Path) -> None:
+    """A refused request releases each organization lock that it acquired before the refusal."""
+    reacquired: list[bool] = []  # Records whether the first organization is free again after the refusal
+    with TargetWrites.hold(tmp_path, "api.mist.com", {"beta"}):  # Another writer holds the second organization
+        with pytest.raises(PolicyError, match="another active settings writer"):  # The request must refuse
+            with TargetWrites.hold(tmp_path, "api.mist.com", {"alpha", "beta"}):  # Alpha comes first in sorted order
+                pytest.fail("A refused request entered the settings mutation boundary.")  # Refusal stops first
+        with TargetWrites.hold(tmp_path, "api.mist.com", {"alpha"}):  # Alpha must be free after the refusal
+            reacquired.append(True)  # The acquisition succeeded without a refusal
+    assert reacquired == [True]  # The first organization lock was released by the refused request
+
+
+def test_organization_writer_lock_record_holds_one_marker_byte(tmp_path: Path) -> None:
+    """A new organization writer lock record holds one marker byte after its writer releases it."""
+    with TargetWrites.hold(tmp_path, "api.mist.com", {"org"}):  # Writer creates the record while it holds the lock
+        pass  # Nothing else runs while the record is held
+    records = list((tmp_path / ".writer-locks").glob("*.lock"))  # Find the one record created for the organization
+    assert len(records) == 1, records  # One organization gives one record
+    assert records[0].read_bytes() == b"1"  # The record carries exactly one marker byte
 
 
 def preparation(progress: Any) -> tuple[Any, dict[str, Any]]:
