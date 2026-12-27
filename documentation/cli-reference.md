@@ -60,6 +60,15 @@ The audit stores browser results separately so a previous lookup without a brows
 The first run after this change refreshes old cache entries as needed.
 The flag does not authorize a site correction.
 
+The terminal shows the comparison table before the save prompt.
+Enter `1` to save all columns in `data/`, or enter `q` to quit without a file.
+The portal shows counts. To review full addresses in the portal, select the CSV report before the run.
+The audit does not send the table or correction values to diagnostic logs or redirected output.
+
+**Warning:** An approved correction changes the address of a Mist site.
+After a save, the CLI requires separate approval for the batch and each site.
+Use an interactive terminal to review the old and new values. The portal does not permit corrections.
+
 ## Campus fabric address preview
 
 Run `python MistHelper.py --menu 310` from the repository root.

@@ -89,6 +89,26 @@ class InputUtils:
         return user_input  # Normal path: return the trimmed user response.
 
     @staticmethod
+    def show_operator(message: str, *values: object, private: bool = False) -> bool:
+        """Show public notices to the current run and private reviews only to an attached terminal."""
+        from contextvars import copy_context  # A positional portal queue sets the answer context to None.
+
+        from src.foundation.support.utils.console import echo  # Use the normal terminal and log path for public text.
+
+        if _CONTEXT_ANSWERS in copy_context():  # A portal worker never owns the process terminal.
+            if not private:  # The portal captures public records through its run log handler.
+                logger.info(message, *values)  # Leave the private data in the report.
+            return not private  # A hidden review must not authorize a correction.
+        if not private:  # Public instructions and counts are safe to redirect.
+            echo(message, *values)  # Preserve the normal console filter and log copy.
+            return True  # The operator received the notice.
+        if not (sys.stdin and sys.stdout and sys.stdin.isatty() and sys.stdout.isatty()):  # Never log private rows.
+            logger.debug("Skipped a private review without an interactive terminal.")  # Explain the missing display.
+            return False  # Do not send customer data to an output file or worker log.
+        print(message % values if values else message, flush=True)  # Show the review before any decision.
+        return True  # Only an attached operator can review these values.
+
+    @staticmethod
     def _terminal_line(prompt: str) -> str:
         """Read a complete terminal line without the portal hook on builtins.input."""
         logger.info("Requesting an exact terminal decision.")

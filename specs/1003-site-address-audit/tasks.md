@@ -73,7 +73,7 @@ description: "Task list for Site Address Audit from CSV"
 - [X] T006 [P] [US1] Verify four rows, newline removal, invalid serial counts, whitespace, and a missing file. Evidence: `tests/unit/site/address_audit/test_csv_ingester.py`
 - [X] T007 [P] [US1] Verify the SNMP configuration preference, the variable alternative, and absent locations. Evidence: `tests/unit/site/address_audit/test_snmp_enricher.py`
 - [X] T008 [P] [US1] Verify internal suite comparison, simulated Nominatim hits and misses, rate limits, and disabled browser calls. Evidence: `tests/unit/site/address_audit/test_address_resolver.py`
-- [ ] T009 [P] [US1] `tests/unit/site/address_audit/test_comparison_display.py`: `render()` returns non-empty prettytable string; SNMP Location truncated at 40 chars; `[1]` and `[q]` options presented after table.
+- [X] T009 [P] [US1] Verify the visible table, the 40-character limits and the save and quit choices under the diagnostic filter. Evidence: `tests/unit/site/address_audit/test_comparison_display.py`
 - [X] T010 [P] [US1] Verify the original classifications and zero-row results in `TestClassify` and `TestResolveAndClassify`. Evidence: `tests/unit/site/address_audit/test_audit_engine.py`
 
 ### Implementation for User Story 1
@@ -82,7 +82,7 @@ description: "Task list for Site Address Audit from CSV"
 - [X] T012 [P] [US1] Prefer `snmp_config.location` to `vars.snmp_location` on the site settings record. T007 verifies both sources. Evidence: `src/mist/resources/site/address_audit/snmp_enricher.py`
 - [ ] T013 [US1] Implement `SiteMatchingEngine.match_serial` in `src/mist/resources/site/address_audit/site_matcher.py`: serial -> Mist device inventory (via `mistapi`) -> `device.site_id` -> site; hit -> `MatchedSite(match_strategy="serial", confidence=1.0)`; device found but `site_id` null -> `unmatched` (reason "device unassigned"); 429/rate-limit back-off, retry up to 3, WARNING per retry. (Fuzzy fallback deferred to US3 T024.)
 - [X] T014 [US1] Compare hints internally, limit Nominatim to one request per second, and restrict selective browser calls. T008 and T029 exercise the resolution paths. Evidence: `src/mist/resources/site/address_audit/address_resolver.py`
-- [ ] T015 [US1] Implement `ComparisonTableRenderer` in `src/mist/resources/site/address_audit/comparison_display.py`: `render(results)` builds 7-column prettytable (Site Name, Current Mist Address, CSV Address, SNMP Location, Suggested Address, Source, Issue Type) with `max_width=40` on SNMP Location + Suggested Address; returns string (also printed). `prompt_post_table(results)` prints one-line summary then loops `safe_input` offering `[1]`/`[q]` (Save-CSV wiring lands in US2 T020). Per class-contracts.md.
+- [X] T015 [US1] Show the seven-column table on the operator terminal. Keep private values out of logs and portal output. Show the summary and both choices. Evidence: `src/mist/resources/site/address_audit/comparison_display.py`
 - [ ] T016 [US1] Implement `AddressAuditEngine` orchestrator in `src/mist/resources/site/address_audit/audit_engine.py`: `run(apisession, org_id)` menu entry point; split into `_load_csv` / `_match_sites` / `_enrich_and_resolve` / `_classify_and_render` (each <=25 lines, 5-Item Rule); `tqdm` progress around resolve loop (suppressed when stdout non-interactive); zero Mist writes. `apply_corrections(*args, **kwargs)` present but raises `NotImplementedError`, NOT menu-registered.
 - [X] T017 [US1] Assign one classification per parsed row. Changes #560 and #567 extend the original eight states with three review states. Evidence: `tests/unit/site/address_audit/test_audit_engine.py`
 - [X] T018 [US1] Export `AddressAuditEngine` for menu registration. Evidence: `src/mist/resources/site/address_audit/__init__.py`
@@ -100,12 +100,12 @@ description: "Task list for Site Address Audit from CSV"
 
 ### Tests for User Story 2
 
-- [ ] T020 [P] [US2] `tests/unit/site/address_audit/test_audit_reporter.py`: `save()` writes CSV to temp dir with expected 7-column header; filename contains `YYYYMMDD_HHMMSS`; all 8 classification states appear in written CSV when present.
+- [X] T020 [P] [US2] Verify the timestamped file, seven columns, full values and all eleven classifications in input order. Evidence: `tests/unit/site/address_audit/test_audit_reporter.py`
 
 ### Implementation for User Story 2
 
 - [X] T021 [US2] Save a timestamped CSV with seven columns and full values. `TestSave` verifies the path, header, and long fields. Evidence: `tests/unit/site/address_audit/test_audit_reporter.py`
-- [ ] T022 [US2] Wire the `[1] Save CSV` branch in `ComparisonTableRenderer.prompt_post_table` (`src/mist/resources/site/address_audit/comparison_display.py`) and/or `AddressAuditEngine._classify_and_render` to call `AddressAuditReporter.save`; `[q]` -> "No file saved. Exiting address audit."; invalid -> one-line error + re-prompt. (Depends on T015, T021.)
+- [X] T022 [US2] Verify the saved CSV and separate correction refusal. Verify that an invalid choice repeats the prompt and quit saves no file. Evidence: `tests/unit/site/address_audit/test_comparison_display.py`
 
 **Checkpoint**: US1 + US2 both work independently; report persists to `data/`; gates green.
 

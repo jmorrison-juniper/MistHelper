@@ -160,14 +160,11 @@ class AddressAuditEngine:
         """Run the audit pipeline: select CSV, audit, render, and offer write-back."""
         logger.info("Starting site address audit (tier3_geocode=%s)", ui_geocode)  # Action-log start.
         csv_path = self._select_csv_file()  # Pick the customer CSV from data/.
-        if csv_path is None:  # No CSV present -> nothing to audit.
-            # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-            logger.warning("No CSV/TSV files found in data/. Drop your address file there and retry.")
+        if csv_path is None:  # The selector explains a missing file or cancellation.
             return  # Clean early return.
         rows, failures = self._ingester.load(csv_path)  # Parse the CSV into rows.
         if not rows:  # Every row was malformed/empty-serial.
-            # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-            logger.warning("No valid rows parsed from %s (%s skipped).", csv_path, failures)
+            InputUtils.show_operator("No valid rows in the address file (%d skipped).", failures)  # Report omissions.
             return  # Nothing further to do.
         business_csv_path = self._select_business_csv_file(csv_path)  # Optional second prompt for authoritative CSV.
         ctx = _AuditContext(  # Bundle the three read-only per-run inputs into one frozen record.
@@ -240,36 +237,27 @@ class AddressAuditEngine:
         """Find CSV/TSV files in data/. Auto-pick one, prompt when several, else None."""
         candidates = sorted(glob.glob(os.path.join(_DATA_DIR, "*.csv")) + glob.glob(os.path.join(_DATA_DIR, "*.tsv")))
         if not candidates:  # No files at all.
-            logger.debug("No CSV/TSV files found in %s", _DATA_DIR)  # Trace the empty case.
+            InputUtils.show_operator("No CSV/TSV files found in data/. Add an address file and retry.")  # Explain exit.
             return None  # Signal "nothing to audit".
         if len(candidates) == 1:  # Exactly one -> auto-select.
-            logger.info("Auto-selected CSV file: %s", candidates[0])  # Action-log the pick.
+            InputUtils.show_operator("Selected address file: %s", os.path.basename(candidates[0]), private=True)
             return candidates[0]  # Use it without prompting.
         return self._prompt_csv_choice(candidates)  # Multiple -> ask the operator.
 
     def _prompt_csv_choice(self, candidates: list[str]) -> str | None:
         """Prompt the operator to choose one CSV from a numbered list. Empty input aborts."""
-        # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-        logger.info("Available CSV files in data/:")  # Header for the choices.
+        InputUtils.show_operator("Available CSV files in data/:")  # Explain the numbered list.
         for index, path in enumerate(candidates, start=1):  # Enumerate options 1..N.
-            # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-            logger.info("  [%s] %s", index, os.path.basename(path))  # Show each filename.
+            InputUtils.show_operator("  [%s] %s", index, os.path.basename(path), private=True)  # Limit file visibility.
         while True:  # Loop until a valid selection is made or the operator/EOF aborts.
             raw = InputUtils.safe_input("Select file number: ", context="address_audit_csv_pick").strip()
-            if (
-                not raw
-            ):  # Empty response (blank Enter or EOF sentinel from safe_input) -> abort so we cannot infinite-loop under non-interactive stdin (for example --test).  # noqa: E501
-                logger.info("No CSV selection made (empty input); skipping address audit")  # Action-log the abort.
-                # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-                logger.info(
-                    "No CSV selected. Skipping address audit."
-                )  # Inform the operator (also covers non-TTY --test).
+            if not raw:  # Blank input and EOF cancel the selection.
+                InputUtils.show_operator("No CSV selected. Skipping address audit.")  # Distinguish cancellation.
                 return None  # Caller treats None as "nothing to audit".
             selected = self._parse_csv_choice(raw, candidates)  # Resolve a current numeric or exact-name choice.
             if selected is not None:  # Only an existing listed candidate can proceed.
                 return selected  # Return the selected path.
-            # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-            logger.warning("Invalid selection. Please enter a number between 1 and %s: ", len(candidates))  # Re-prompt.
+            InputUtils.show_operator("Invalid selection. Enter 1-%d.", len(candidates))  # Show the available range.
 
     @staticmethod
     def _parse_csv_choice(raw: str, candidates: list[str]) -> str | None:
@@ -306,14 +294,10 @@ class AddressAuditEngine:
     @staticmethod
     def _print_business_csv_menu(candidates: list[str], primary_csv_path: str) -> None:
         """Print the numbered business-authoritative CSV menu with a primary-file marker."""
-        # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-        logger.info(
-            "\nOptional: select business-authoritative CSV file in data/ (or q to skip):"
-        )  # Second prompt header.
+        InputUtils.show_operator("\nOptional: select a business address file in data/ or enter q to skip.")
         for index, path in enumerate(candidates, start=1):  # Enumerate options 1..N.
             marker = " (primary file)" if path == primary_csv_path else ""  # Guard hint when selecting same file.
-            # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-            logger.info("  [%s] %s%s", index, os.path.basename(path), marker)  # Show indexed filename choice.
+            InputUtils.show_operator("  [%s] %s%s", index, os.path.basename(path), marker, private=True)
 
     def _read_business_csv_selection(self, candidates: list[str]) -> str | None:
         """Loop reading operator input until a valid index or explicit 'q' skip is entered."""
@@ -331,10 +315,7 @@ class AddressAuditEngine:
             picked = self._parse_business_csv_choice(raw, candidates)  # Interpret the raw operator entry.
             if picked is not _INVALID_CHOICE:  # Valid choice (path) or explicit skip (None) -> exit the retry loop.
                 return picked  # type: ignore[no-any-return]  # Sentinel guarantees str|None here.
-            # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-            logger.warning(
-                "Invalid selection. Enter 1-%s or q to skip.", len(candidates)
-            )  # One-line validation message.
+            InputUtils.show_operator("Invalid selection. Enter 1-%d or q to skip.", len(candidates))  # Explain retry.
 
     @staticmethod
     def _parse_business_csv_choice(raw: str, candidates: list[str]) -> Any:
@@ -347,7 +328,7 @@ class AddressAuditEngine:
             picked = AddressAuditEngine._csv_file_from_name(raw, candidates)  # Match only the listed basename.
         if picked is None:  # Not a valid numeric index -> report as invalid so the loop re-prompts.
             return _INVALID_CHOICE  # Sentinel prompts the outer loop to ask again.
-        logger.info("Selected business-authoritative CSV: %s", picked)  # Action-log selected file.
+        logger.info("Selected a business address file.")  # Do not repeat the private file name.
         return picked  # Use the selected authority file.
 
     @staticmethod
@@ -371,7 +352,7 @@ class AddressAuditEngine:
             rows = self._authority_ingester.load(business_csv_path)  # Parse authoritative rows from selected file.
             return self._authority_ingester.build_index(rows)  # Pre-index for O(1) per-row lookup.
         except Exception as exc:  # authority file is additive, never run-blocking.
-            logger.warning("Business-authoritative CSV load failed (%s); continuing without it", exc)  # Fail-soft log.
+            InputUtils.show_operator("Cannot read the business file (%s). Continuing without it.", type(exc).__name__)
             return {"by_name": {}, "by_full": {}, "by_no_suite": {}}  # Degrade to empty authority index.
 
     @staticmethod
@@ -452,7 +433,7 @@ class AddressAuditEngine:
     def _build_resolver(self, browser: Any, perf: PhaseTimer) -> AddressResolver:
         """Use browser evidence only if the audit can access the search field."""
         if browser is not None and not (browser.connect() and browser.ensure_location_field_ready()):
-            logger.info("Browser search unavailable. Use internal data and Nominatim only.")  # Explain the base path.
+            InputUtils.show_operator("Browser search unavailable. Use internal data and Nominatim only.")
             browser = None  # Keep partial sessions out of the browser cache.
         return AddressResolver(skip_ssl_verify=self._skip_ssl_verify(), ui_geocoder=browser, perf=perf)
 
@@ -595,11 +576,7 @@ class AddressAuditEngine:
     @staticmethod
     def _mark_duplicate(result: AuditResult, site_count: int) -> None:
         """Rewrite a single result in-place as ``DUPLICATE_ADDRESS`` (review-only, no push)."""
-        logger.info(
-            "Duplicate address across %d sites (e.g. %s): not unique, flagging for review",
-            site_count,
-            result.matched_site.site_name,
-        )  # Action-log the collision so script.log explains the flag.
+        logger.info("Duplicate address across %d sites. Review required.", site_count)  # Log only the count.
         result.issue_type = "DUPLICATE_ADDRESS"  # Review-only: excluded from the correctable/push set.
         result.suggested_address = ""  # Never recommend pushing a non-unique address.
         result.source = "-"  # No trustworthy single source for a colliding address.
@@ -648,7 +625,7 @@ class AddressAuditEngine:
     @staticmethod
     def _conflicting_hints_result(row: AddressRow, site: MatchedSite) -> AuditResult:
         """Build the review-only ``CONFLICTING_HINTS`` result when the resolver refuses to pick."""
-        logger.info("Conflicting address hints for site %s; flagging CONFLICTING_HINTS", site.site_name)
+        logger.info("Conflicting address hints. Review required.")  # A site name can include an address.
         return AuditResult(  # Review-only: the tool refuses to auto-pick among divergent stores.
             address_row=row,  # Original CSV row.
             matched_site=site,  # Keep the three hint columns visible for manual review.
@@ -902,12 +879,10 @@ class AddressAuditEngine:
         """Save the report (operator's choice), then optionally write corrections back to Mist."""
         action = self._renderer.prompt_post_table(results)  # Ask save vs quit.
         if action != "save":  # Operator quit without saving.
-            # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-            logger.info("No file saved. Exiting address audit.")  # Quit branch confirmation.
+            InputUtils.show_operator("No file saved. Exiting address audit.")  # Confirm a read-only exit.
             return  # No write-back when nothing was saved.
         path = self._reporter.save(results)  # Write the timestamped comparison CSV.
-        # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-        logger.info("Saved to %s", path)  # Confirm the written path.
+        InputUtils.show_operator("Saved to %s", path)  # Identify the generated report.
         self._offer_write_back(results, apisession)  # Offer to push corrections to Mist.
 
     def _offer_write_back(self, results: list[AuditResult], apisession: Any) -> None:
@@ -920,10 +895,13 @@ class AddressAuditEngine:
         prompt = f"\nPush corrected addresses back to Mist for up to {len(targets)} site(s)? [y/N]: "
         choice = InputUtils.safe_input(prompt, context="address_audit_writeback_gate").strip().lower()
         if choice not in ("y", "yes"):  # Operator declined the whole batch.
-            # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-            logger.info("Skipped write-back. No Mist changes made.")  # Confirm no writes.
+            InputUtils.show_operator("Skipped write-back. No Mist changes made.")  # Confirm no writes.
             return  # Audit ends here.
-        outcomes = corrector.review_and_apply(results)  # Per-site review + push.
+        try:
+            outcomes = corrector.review_and_apply(results)  # Require a visible review before each decision.
+        except EOFError:  # A redirected terminal cannot display private corrections.
+            InputUtils.show_operator("Address corrections stopped. Use an interactive terminal for review.")
+            return  # Keep the comparison report and stop before any further action.
         self._maybe_save_corrections(outcomes)  # Offer the before/after report.
 
     def _maybe_save_corrections(self, outcomes: list[Any]) -> None:
@@ -938,12 +916,10 @@ class AddressAuditEngine:
             .lower()
         )
         if choice not in ("y", "yes"):  # Operator declined the report.
-            # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-            logger.info("No correction report saved.")  # Confirm the skip.
+            InputUtils.show_operator("No correction report saved.")  # Confirm the skip.
             return  # Done.
         path = self._reporter.save_corrections(outcomes)  # Write the before/after CSV.
-        # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-        logger.info("Saved correction report to %s", path)  # Confirm the written path.
+        InputUtils.show_operator("Saved correction report to %s", path)  # Identify the second report.
 
     @staticmethod
     def _make_corrector(apisession: Any) -> AddressCorrector:

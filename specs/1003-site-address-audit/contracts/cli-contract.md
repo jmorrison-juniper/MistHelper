@@ -1,7 +1,6 @@
 # Contract: CLI Behavior
 
-The feature is reachable as one numbered menu option in the safe-export range
-(1-59) bound to `AddressAuditEngine.run`. All input via `InputUtils.safe_input()`.
+Menu 195 calls `AddressAuditEngine.run`. Use `InputUtils.safe_input()` for all prompts.
 
 ---
 
@@ -27,7 +26,8 @@ Available CSV files in data/:
   [2] addresses_boca_raton.tsv
 Select file number: _
 ```
-- Invalid (non-integer/out-of-range) -> `Invalid selection. Please enter a number between 1 and {n}: ` (loop).
+- An invalid number repeats the prompt with the available range.
+- The second file list marks the primary file. Enter `q` to skip the optional business address file.
 
 ### 2. Business name (only if `.env BUSINESS_NAME` blank)
 ```
@@ -46,6 +46,8 @@ Enter business name for geocoding queries (e.g. "Starbucks"), or press Enter to 
 Site Name | Current Mist Address | CSV Address | SNMP Location | Suggested Address | Source | Issue Type
 ```
 - SNMP Location + Suggested Address truncated to 40 chars in terminal (full in CSV).
+- Only an attached terminal receives private columns. The portal receives counts and the selected report.
+- A correction requires an interactive terminal for the before and after values. Never record these values in diagnostic logs.
 - Each valid CSV row has one issue type. See the [classification table](../quickstart.md#what-each-classification-means).
 
 ### 5. Post-table prompt

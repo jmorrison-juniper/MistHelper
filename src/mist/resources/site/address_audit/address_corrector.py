@@ -64,8 +64,7 @@ class AddressCorrector:
         """Per-site BEFORE/AFTER + ``[y/N]``. Push the accepted ones. Return all outcomes."""
         targets = self.correctable(results)  # Rows eligible for write-back.
         if not targets:  # Nothing to push.
-            # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-            logger.info("No correctable addresses to push.")
+            InputUtils.show_operator("No addresses need a correction.")  # Explain why no prompt follows.
             return []  # Empty outcome list.
         logger.info("Reviewing %d correctable address(es) for write-back", len(targets))  # Action-log start.
         self._print_intro(len(targets))  # Warn that this writes to Mist.
@@ -87,20 +86,19 @@ class AddressCorrector:
 
     def _push(self, name: str, site_id: str, before: str, after: str) -> CorrectionOutcome:
         """Write the corrected address to one Mist site. Never raises."""
-        logger.info("Pushing corrected address to site %s (%s)", site_id, name)  # Action-log the write.
+        logger.info("Sending an approved address correction to Mist.")  # Keep the review out of diagnostics.
         try:
             ok = self._update_site_address(site_id, after)  # Fetch-modify-PUT the site record.
         except Exception as exc:  # one failed write must not abort the batch.
-            logging.warning("Write-back failed for site %s: %s", site_id, exc)  # Surface the cause.
-            # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-            logger.warning("  FAILED: %s", exc)
+            logger.error("Address correction failed with %s.", type(exc).__name__)  # The error can echo an address.
+            InputUtils.show_operator("  FAILED: %s", type(exc).__name__)  # Show the failure without request data.
             return CorrectionOutcome(name, site_id, before, after, "failed", str(exc))
         if ok:  # Mist accepted the update.
-            # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-            logger.info("  PUSHED.")
+            InputUtils.show_operator("  PUSHED.")  # Confirm this site before the next review.
             return CorrectionOutcome(name, site_id, before, after, "pushed")
-        # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-        logger.warning("  FAILED: Mist rejected the update (check token permissions).")
+        notice = "  FAILED: Mist rejected the update (check token permissions)."  # Preserve the diagnostic contract.
+        logger.warning(notice)  # Record the rejection without the site address.
+        InputUtils.show_operator(notice, private=True)  # Show the rejection on the review terminal.
         return CorrectionOutcome(name, site_id, before, after, "failed", "update rejected")
 
     def _update_site_address(self, site_id: str, address: str) -> bool:
@@ -120,20 +118,16 @@ class AddressCorrector:
     @staticmethod
     def _print_intro(count: int) -> None:
         """Print a clear banner before any Mist write occurs."""
-        # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-        logger.info("\n--- Address write-back: %d site(s) to review ---", count)
-        # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-        logger.info("This WRITES to your Mist sites. Confirm each site with y/N (default No).\n")
+        InputUtils.show_operator("\nAddress corrections: %d site(s) to review.", count)  # Give the operator scope.
+        InputUtils.show_operator("Warning: Each yes changes a Mist site. The default answer is No.\n")  # Warn first.
 
     @staticmethod
     def _show(name: str, before: str, after: str) -> None:
         """Display one site's current vs corrected address side by side."""
-        # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-        logger.info("Site: %s", name)
-        # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-        logger.info("  BEFORE: %s", before or "(empty)")
-        # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-        logger.info("  AFTER:  %s", after)
+        review = "Site: %s\n  BEFORE: %s\n  AFTER:  %s"  # Display the complete comparison before approval.
+        if not InputUtils.show_operator(review, name, before or "(empty)", after, private=True):
+            logger.error("A site correction requires an interactive terminal.")  # Do not accept a blind decision.
+            raise EOFError("The address review needs an interactive terminal.")  # Use the portal refusal path.
 
     @staticmethod
     def _print_summary(outcomes: list[CorrectionOutcome]) -> None:
@@ -141,5 +135,6 @@ class AddressCorrector:
         pushed = sum(1 for o in outcomes if o.action == "pushed")  # Successful writes.
         skipped = sum(1 for o in outcomes if o.action == "skipped")  # Operator declines.
         failed = sum(1 for o in outcomes if o.action == "failed")  # API failures.
-        # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-        logger.info("\nWrite-back complete: %d pushed, %d skipped, %d failed.", pushed, skipped, failed)
+        InputUtils.show_operator(  # Display totals without the site values.
+            "\nWrite-back complete: %d pushed, %d skipped, %d failed.", pushed, skipped, failed
+        )

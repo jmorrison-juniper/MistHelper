@@ -42,8 +42,7 @@ class ComparisonTableRenderer:
         for result in results:  # Add one terminal row per audited CSV row.
             table.add_row(self._build_row(result))  # Append the (truncated) row cells.
         rendered = table.get_string()  # Materialize the table as a string.
-        # WHY: preserve operator-facing table render. Route through logger for capture/redirection.
-        logger.info("%s", rendered)
+        InputUtils.show_operator(rendered, private=True)  # Addresses belong only on the operator terminal.
         logger.debug("Comparison table rendered (%d rows)", len(results))  # Action-log completion.
         return rendered  # Return for tests/callers.
 
@@ -78,10 +77,9 @@ class ComparisonTableRenderer:
     def prompt_post_table(self, results: list[AuditResult]) -> str:
         """Print a one-line summary, then loop until the operator picks save/quit."""
         logger.info("Prompting operator for post-table action")  # Action-log start.
-        # WHY: preserve operator-facing summary + menu. Route through logger for capture/redirection.
-        logger.info("%s", self._summary_line(results))
-        logger.info("\n[1] Save comparison as CSV to data/ for review")
-        logger.info("[q] Quit without saving")
+        InputUtils.show_operator(self._summary_line(results))  # Show counts without the private columns.
+        InputUtils.show_operator("\n[1] Save comparison as CSV to data/ for review")  # Keep the save option visible.
+        InputUtils.show_operator("[q] Quit without saving")  # Allow a read-only exit.
         while True:  # Re-prompt until a valid choice is entered.
             choice = InputUtils.safe_input("Choice: ", context="address_audit_post_table").strip().lower()
             if not choice:  # EOF, interruption, and an empty portal queue must stop safely.
@@ -93,8 +91,7 @@ class ComparisonTableRenderer:
             if choice == "q":  # Operator chose to quit.
                 logger.debug("Operator selected quit")  # Trace the choice.
                 return "quit"  # Engine exits without saving.
-            # WHY: preserve invalid-choice feedback verbatim. Route through logger for capture/redirection.
-            logger.warning("Invalid choice. Enter 1 to save or q to quit.")
+            InputUtils.show_operator("Invalid choice. Enter 1 to save or q to quit.")  # Explain the next prompt.
 
     def _summary_line(self, results: list[AuditResult]) -> str:
         """Build the 'N sites processed: ...' per-state summary string."""

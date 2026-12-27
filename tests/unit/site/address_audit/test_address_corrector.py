@@ -6,6 +6,7 @@ fail-soft behavior on permission/API errors.
 """
 
 import logging
+import sys  # Model an operator with an interactive terminal.
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import MagicMock, Mock
@@ -156,6 +157,42 @@ class TestUpdateSiteAddress:
 
 class TestReviewAndApply:
     """The per-site review/confirm loop."""
+
+    @pytest.fixture(autouse=True)
+    def operator_terminal(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Use interactive streams for the tests that answer per-site prompts."""
+        monkeypatch.setattr(sys.stdin, "isatty", lambda: True)  # Simulate an operator at the keyboard.
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: True)  # Keep the review on a terminal.
+
+    def test_private_decline(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Show the operator both values without placing either one in a diagnostic record."""
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: True)  # The capture fixture replaces the terminal.
+        monkeypatch.setattr(corr_mod.InputUtils, "safe_input", Mock(return_value="n"))  # Decline this site.
+        push = Mock()  # Refusal must prevent the SDK call.
+        corrector = AddressCorrector(None)  # The operator needs no account to decline.
+        monkeypatch.setattr(corrector, "_push", push)  # Isolate Mist from the review.
+        with caplog.at_level(logging.DEBUG):  # Include even debug records in the privacy check.
+            outcomes = corrector.review_and_apply([_result(mist="Private old", suggested="Private new")])
+        text = capsys.readouterr().out  # Inspect the actual prompt context.
+        assert "BEFORE: Private old" in text and "AFTER:  Private new" in text  # Both values must be visible.
+        assert "1 skipped" in text and "Private" not in caplog.text  # Report counts only to diagnostics.
+        assert outcomes[0].action == "skipped"  # Preserve the report outcome.
+        push.assert_not_called()  # A decline must make no change.
+
+    def test_no_blind_approval(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A redirected terminal cannot review a correction, even with a queued yes."""
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: False)  # Simulate an output pipe.
+        answer = Mock(return_value="yes")  # This must not replace a visible review.
+        monkeypatch.setattr(corr_mod.InputUtils, "safe_input", answer)  # Detect an unsafe prompt.
+        corrector = AddressCorrector(None)  # Exercise the actual per-site gate.
+        push = Mock()  # Do not contact a real site.
+        monkeypatch.setattr(corrector, "_push", push)  # Trap an accidental write.
+        with pytest.raises(EOFError, match="interactive terminal"):  # Stop before any confirmation.
+            corrector.review_and_apply([_result()])  # Supply an otherwise eligible change.
+        answer.assert_not_called()  # Never ask for a decision without the review.
+        push.assert_not_called()  # No site can change.
 
     def test_yes_pushes_no_skips(self, monkeypatch):
         """'y' pushes the correction; 'n' records a skip; both appear in outcomes."""
