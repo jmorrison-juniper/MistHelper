@@ -58,7 +58,7 @@ def test_menu_195_real_routes_refuse_affirmative_writeback(client: Any, monkeypa
     handler.assert_not_called()
 
 
-def _queued_audit(monkeypatch: pytest.MonkeyPatch, primary: Path) -> dict[str, Any]:
+def _queued_audit(monkeypatch: pytest.MonkeyPatch, primary: Path, change: str) -> dict[str, Any]:
     """Run the real portal worker after a file change at the scheduling boundary."""
     from src.mist.resources.site.address_audit.audit_engine import AddressAuditEngine
     from web_portal.menu_registry import build_static_menu_actions
@@ -66,16 +66,19 @@ def _queued_audit(monkeypatch: pytest.MonkeyPatch, primary: Path) -> dict[str, A
 
     actions = build_static_menu_actions()
     engine = AddressAuditEngine()
+    reads = Mock(side_effect=AssertionError("Rejected files must not reach Mist."))
+    monkeypatch.setattr(engine, "_load_mist_data", reads)
     actions["195"] = replace(actions["195"], handler=lambda: engine.run(None, "org", ui_geocode=False))
     executor = OperationExecutor(actions, None, None, None)
     submit = Mock(return_value=None)  # Hold the submitted work until the file changes.
     monkeypatch.setattr(executor._pool, "submit", submit)
     try:
-        pending = executor.start_operation("195", {"input_context_answers": {}})
+        pending = executor.start_operation("195", {"input_context_answers": _file_answers(primary, change)})
         assert pending["status"] == "pending"
         worker, run, parameters = submit.call_args.args
-        primary.rename(primary.with_name("replacement.tsv"))  # The only candidate now has a different name.
+        _change_input(monkeypatch, primary, change)
         worker(run, parameters)  # Include real logger capture and the terminal run state.
+        reads.assert_not_called()
         status = executor.get_run_status(pending["run_id"])
         assert status is not None
         return status
@@ -83,17 +86,48 @@ def _queued_audit(monkeypatch: pytest.MonkeyPatch, primary: Path) -> dict[str, A
         executor.shutdown(0)
 
 
-def test_single_portal_input_stays_bound_after_submission(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """A single automatic choice must not change while a portal run waits."""
+def _file_answers(primary: Path, change: str) -> dict[str, str]:
+    """Keep the sole choice automatic unless the operator also selects a reference."""
+    if change in {"replace", "primary_read"}:
+        return {}
+    authority = primary.with_name("reference.csv")
+    authority.touch()
+    return {
+        "address_audit_csv_pick": f"file:{primary.name}",
+        "address_audit_business_csv_pick": f"file:{authority.name}",
+    }
+
+
+def _change_input(monkeypatch: pytest.MonkeyPatch, primary: Path, change: str) -> None:
+    """Change the selection while queued or simulate a lost read permission after enumeration."""
+    if change == "replace":
+        primary.rename(primary.with_name("replacement.tsv"))
+    elif change == "remove":
+        primary.with_name("reference.csv").unlink()
+    else:
+        reader = "csv_ingester" if change == "primary_read" else "business_authority_ingester"
+        name = primary.name if change == "primary_read" else "reference.csv"
+        denied = Mock(side_effect=PermissionError(13, "Read refused", name))  # Include the private name in the error.
+        monkeypatch.setattr(f"src.mist.resources.site.address_audit.{reader}.open", denied, raising=False)
+
+
+@pytest.mark.parametrize("change", ["replace", "remove", "primary_read", "authority_read"])
+def test_portal_inputs_stay_private_after_submission(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture, change: str
+) -> None:
+    """Neither a lost choice nor an operating system error may expose the inputs."""
+    caplog.set_level(logging.DEBUG)  # Include messages that the portal sends to its debug panel.
     monkeypatch.chdir(tmp_path)  # Keep file discovery independent of operator data.
     data = tmp_path / "data"
     data.mkdir()
     primary = data / "original.tsv"
-    primary.touch()
-    status = _queued_audit(monkeypatch, primary)
+    primary.write_text("42\tSSR130\t100 Main St\tTown\tFL\t33000\nprivate-row\n", encoding="utf-8")
+    status = _queued_audit(monkeypatch, primary, change)
     assert status["status"] == "failed"
-    assert "no longer available" in status["error_message"]
-    assert "original.tsv" not in str(status) and "replacement.tsv" not in str(status)
+    reason = "Cannot read" if change.endswith("_read") else "no longer available"
+    assert reason in status["error_message"]
+    for private in ("original.tsv", "replacement.tsv", "reference.csv", "private-row"):
+        assert private not in str(status) and private not in caplog.text
     assert status["output_files"] == []  # A rejected input must not produce a comparison.
 
 

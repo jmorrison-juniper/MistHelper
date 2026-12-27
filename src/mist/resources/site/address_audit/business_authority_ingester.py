@@ -11,7 +11,7 @@ from __future__ import annotations  # PEP 604 union syntax on Python 3.13.
 
 import csv  # Header-based CSV parsing for the business export.
 import logging  # Action logging before/after every operation (project NON-NEGOTIABLE).
-import os  # File-existence checks and basename diagnostics.
+import os  # Detect removal after the operator selects the file.
 import re  # Address and key normalization.
 from dataclasses import dataclass  # Typed value object for loaded business rows.
 
@@ -42,14 +42,14 @@ class BusinessAuthorityIngester:
 
     def load(self, path: str) -> list[BusinessAuthorityRow]:
         """Load ``path`` and return normalized authority rows (empty on malformed body)."""
-        logger.info("Loading business-authoritative CSV from %s", path)  # Action-log the selected authority file.
+        logger.info("Reading the business address file.")  # Keep the name out of portal messages.
         if not os.path.isfile(path):  # Guard: prompt-selected path might still be missing on disk.
-            logger.error("Business-authoritative CSV not found: %s", path)  # Log the hard failure clearly.
-            raise FileNotFoundError(f"Business-authoritative CSV not found: {path}")  # Controlled caller-visible error.
+            logger.error("The business address file is missing.")  # Never include a customer path.
+            raise FileNotFoundError("The business address file is missing.")
         with open(path, encoding="utf-8-sig", newline="") as handle:  # utf-8-sig tolerates Excel/BOM exports.
             reader = csv.DictReader(handle)  # Header-aware parser for T-Builder-like exports.
             rows = [parsed for raw in reader if (parsed := self._parse_row(raw)) is not None]  # Normalize valid rows.
-        logger.debug("Loaded %d authoritative rows from %s", len(rows), os.path.basename(path))  # Action-log totals.
+        logger.debug("Read %d business address rows.", len(rows))  # Report the count without the input name.
         return rows  # Return normalized authority rows for indexing.
 
     def build_index(self, rows: list[BusinessAuthorityRow]) -> dict[str, dict[str, list[BusinessAuthorityRow]]]:

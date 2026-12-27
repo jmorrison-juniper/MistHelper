@@ -33,15 +33,15 @@ class CSVAddressIngester:
 
     def load(self, path: str) -> tuple[list[AddressRow], int]:
         """Parse ``path`` into ``AddressRow`` objects plus a parse-failure count."""
-        logger.info("Starting CSV ingestion from %s", path)  # Action-log the source file.
+        logger.info("Reading the primary address file.")  # The portal displays this message.
         if not os.path.isfile(path):  # Guard: a missing file is a controlled error, not a crash.
-            logger.error("CSV file not found: %s", path)  # Log the missing-file condition.
-            raise FileNotFoundError(f"CSV file not found: {path}")  # Controlled, caller-catchable error.
+            logger.error("The primary address file is missing.")  # Keep the input name private.
+            raise FileNotFoundError("The primary address file is missing.")
         with open(path, encoding="utf-8-sig", newline="") as handle:  # utf-8-sig strips an Excel BOM.
             sample = self._read_sample_line(handle)  # First non-blank line, for delimiter detection.
             handle.seek(0)  # Rewind so the csv.reader sees the whole file (quoted newlines intact).
             delimiter = self._detect_delimiter(sample)  # Pick tab/comma/and so on from the data itself.
-            logger.debug("Detected delimiter %r for %s", delimiter, path)  # Trace the chosen delimiter.
+            logger.debug("Detected address delimiter %r.", delimiter)  # No file name in the debug panel.
             reader = csv.reader(handle, delimiter=delimiter)  # Reader honors quoted multi-line fields.
             rows, failures = self._parse_reader(reader)  # Parse every record.
         logger.debug("Ingested %d rows, %d parse failures", len(rows), failures)  # Action-log totals.
@@ -94,11 +94,11 @@ class CSVAddressIngester:
         cleaned = [field.strip() for field in raw_fields]  # Trim every field up front.
         if len(cleaned) < _MIN_COLUMNS:  # Too few columns to be a valid 6-field record.
             if any(cleaned):  # Only log non-blank short rows (blank lines are silent skips).
-                logger.debug("Skipping short row (%d fields): %r", len(cleaned), raw_fields)  # Trace.
+                logger.debug("Skipping a short address row with %d fields.", len(cleaned))  # Omit customer data.
             return None  # Signal a parse failure.
         serial = cleaned[0]  # Serial is the golden key (already trimmed).
         if not serial.isdigit():  # Non-numeric serial cannot match a device (also rejects headers).
-            logger.debug("Skipping row with non-numeric serial: %r", cleaned[0])  # Trace the skip.
+            logger.debug("Skipping an address row with a nonnumeric serial.")  # The field can contain private text.
             return None  # Signal a parse failure to the caller.
         return self._build_row(cleaned)  # Assemble the AddressRow by fixed structure.
 

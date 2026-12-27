@@ -15,6 +15,7 @@ companions) are pure and unit-testable without any live API.
 
 from __future__ import annotations  # PEP 604 union syntax on Python 3.13.
 
+import csv  # A parse error can contain private input details.
 import glob  # Discover candidate CSV/TSV files in data/.
 import logging  # Action logging before/after every operation (project NON-NEGOTIABLE).
 import os  # Path handling and environment access.
@@ -157,7 +158,7 @@ class AddressAuditEngine:
         csv_path = self._select_csv_file()  # Pick the customer CSV from data/.
         if csv_path is None:  # The selector explains a missing file or cancellation.
             return  # Clean early return.
-        rows, failures = self._ingester.load(csv_path)  # Parse the CSV into rows.
+        rows, failures = self._read_primary(csv_path)  # A file read failure must not expose an input path.
         counters = AuditCounters(total_rows=len(rows), parse_failures=failures)  # Distinguish omissions from misses.
         if not rows:  # Every row was malformed/empty-serial.
             InputUtils.show_operator("No valid rows in the address file (%d skipped).", failures)  # Report omissions.
@@ -363,6 +364,14 @@ class AddressAuditEngine:
             return candidates[index - 1]  # 1-based menu maps to a 0-based list index.
         return None  # Out-of-range -> caller treats as invalid.
 
+    def _read_primary(self, path: str) -> tuple[list[AddressRow], int]:
+        """Keep paths and rejected input out of the worker error after file selection."""
+        try:
+            return self._ingester.load(path)  # Access can change after the directory check.
+        except (OSError, UnicodeError, csv.Error) as exc:
+            logger.error("Cannot read the primary address file (%s).", type(exc).__name__)  # Hide the path.
+            raise ValueError("Cannot read the primary address file. Check the file and retry.") from None
+
     def _load_business_authority_index(
         self,
         business_csv_path: str | None,
@@ -373,7 +382,10 @@ class AddressAuditEngine:
         try:
             rows = self._authority_ingester.load(business_csv_path)  # Parse authoritative rows from selected file.
             return self._authority_ingester.build_index(rows)  # Pre-index for O(1) per-row lookup.
-        except Exception as exc:  # authority file is additive, never run-blocking.
+        except (OSError, UnicodeError, csv.Error) as exc:
+            if InputUtils.has_named_answers():  # A browser selection is not permission to omit the file.
+                logger.error("Cannot read the business address file (%s).", type(exc).__name__)
+                raise ValueError("Cannot read the business address file. Check the file and retry.") from None
             InputUtils.show_operator("Cannot read the business file (%s). Continuing without it.", type(exc).__name__)
             return {"by_name": {}, "by_full": {}, "by_no_suite": {}}  # Degrade to empty authority index.
 

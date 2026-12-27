@@ -25,6 +25,8 @@ Use the same file list for validation and the automatic primary choice. Do not a
 If the list is empty, refuse the submission before the portal creates a run.
 The worker must match each named answer to a current file. A fixed answer cannot change on a retry.
 Stop on a missing file before Mist access. Keep numeric retries and automatic selection in the terminal.
+The two readers report counts and skip reasons without the file names or the rejected fields.
+If a file read fails, give the worker a public error instead of the operating system path.
 
 Technical approach is constrained by a verified fact: **Mist exposes no geocoding
 REST endpoint** (`/api/v1/utils/geocoding` is absent from the `mistapi` SDK and

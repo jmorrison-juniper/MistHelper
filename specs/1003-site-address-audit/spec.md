@@ -274,6 +274,8 @@ Implemented in `ComparisonTableRenderer`; input via `safe_input()`. Invalid inpu
 - **FR-003a**: Bind the portal selection at submission, including a single automatic choice. Recheck each selected name before use.
   If no files exist at submission, explain how to add a file. Do not start a worker.
   If a file disappears, stop without a replacement or a repeated prompt. Do not disclose the file name in the error.
+  If a selected file becomes unreadable before the worker opens it, stop before Mist access.
+  Keep input names and rejected row contents out of the run messages and diagnostic logs.
 - **FR-004**: Match a nonblank street by serial first. Only an unknown serial can use fuzzy matching. The default threshold is 85 percent.
   An empty street, an unassigned device, or a failed match produces `UNMATCHED`.
 - **FR-005**: `SNMPLocationEnricher` MUST read both `vars["snmp_location"]` and `snmp_config.location` from the site record; MUST return the more authoritative non-empty value; MUST not raise an exception if either field is absent.
