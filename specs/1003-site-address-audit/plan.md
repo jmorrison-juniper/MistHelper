@@ -24,6 +24,8 @@ Distinguish an empty list from a failed read. Use neither list if one fails. Kee
 After approval, read the current site. Check the status, ID, and reviewed address before creating a copy for the update.
 Use one safe failure description for the diagnostic log, operator notice, and correction report.
 Test refusal and failure with synthetic identifiers and simulated responses. Preserve the private report columns.
+Force a browser failure and a resolver failure that include private text. Check all diagnostic levels.
+Exercise SQLite failures and browser cleanup separately. Keep the existing profile recovery notice.
 Refuse a stale review without an update. Preserve all other fields from the fresh read.
 During matching, log the strategy and reason without serials, streets, or site IDs.
 Validate each site settings response before SNMP enrichment. Cache an unavailable result only for this run.
@@ -73,8 +75,8 @@ The initial design used constitution v1.4.0. These checks distinguish the design
 | III | Safety | Tested | T022, T035, T037, and T038 exercise refusal paths with simulated requests. |
 | IV | Deployment | Check each revision | T032 records local checks. The pull request records remote checks. |
 | V | Diagnostics | Tested | T036 and T039 check public worker messages and logs. |
-| VI | Inline comments | Review | Apply CR-001 when editing code. Unit tests do not check comment intent. |
-| VII | Action logs | Review | Apply CR-002 without private values. Keep the comparison separate from diagnostics. |
+| VI | Inline comments | Reviewed | T043 covers 14 modules. The scan checks comment presence. The manual review checks intent. |
+| VII | Action logs | Reviewed | T043 checks action messages and ASCII templates. T036, T039, and T042 check private values. |
 
 ## Project Structure
 
@@ -149,10 +151,7 @@ The CLI and portal share the registered handler and the operator output controls
 
 ## Open Questions Carried Into Tasks (non-blocking)
 
-- **OQ-001 (Tier 3 auth)** -> RESOLVED in research.md: v1 uses interactive operator
-  login in the Playwright-launched browser at run start (option a). No new `.env`
-  secrets. Scripted login (option b) is a documented later opt-in.
-- **OQ-002 (UI selector stability)** -> Captured in `contracts/ui-geocoder-contract.md`
-  with a documented re-capture procedure; tier MUST fail soft to `NO_RESULT`/`AMBIGUOUS`.
+- **OQ-001**: Apply FR-006a before browser access. The operator signs in when a new browser needs authentication.
+- **OQ-002**: Use the [browser contract](contracts/ui-geocoder-contract.md) for selector changes. Apply FR-013 after a failed lookup.
 - **OQ-003**: #561 introduced a separate correction review. See [the class contract](contracts/class-contracts.md).
 - **PLAN-001**: #552 registered menu 195. Keep the `interactive_safe` category.

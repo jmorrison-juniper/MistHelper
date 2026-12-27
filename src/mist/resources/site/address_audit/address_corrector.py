@@ -27,7 +27,9 @@ from src.foundation.support.utils.input_utils import InputUtils  # EOF-safe oper
 from src.mist.resources.site.address_audit.models import AuditResult, CorrectionOutcome  # Shared dataclasses.
 
 # Issue states whose suggested address represents a correction worth pushing.
-_CORRECTABLE = frozenset({"MISSING_SUITE", "MISSING_NUMBER", "WRONG_STREET", "CSV_BETTER", "AMBIGUOUS"})
+_CORRECTABLE = frozenset(  # Exclude duplicates and conflicts from the correction review.
+    {"MISSING_SUITE", "MISSING_NUMBER", "WRONG_STREET", "CSV_BETTER", "AMBIGUOUS"}
+)
 _YES = ("y", "yes")  # Accepted affirmative responses (case-insensitive).
 
 logger = logging.getLogger(__name__)  # Name the logger for this module so a reader can filter by source.
@@ -70,6 +72,7 @@ class AddressCorrector:
         self._print_intro(len(targets))  # Warn that this writes to Mist.
         outcomes = [self._review_one(result) for result in targets]  # Review/push each row.
         self._print_summary(outcomes)  # Show pushed/skipped/failed tally.
+        logger.debug("Reviewed %d correction decisions.", len(outcomes))  # Omit the site list.
         return outcomes  # Outcomes drive the optional before/after report.
 
     def _review_one(self, result: AuditResult) -> CorrectionOutcome:
@@ -84,7 +87,7 @@ class AddressCorrector:
         approved = choice.strip().lower() in _YES  # Reject a blank or unrecognized answer.
         logger.debug("Operator approved the correction: %s.", approved)  # Omit the answer and site identifier.
         if not approved:  # Retain the private fields only in the operator report.
-            return CorrectionOutcome(site.site_name or "-", site.site_id or "", before, after, "skipped")
+            return CorrectionOutcome(site.site_name or "-", site.site_id or "", before, after, "skipped")  # No update.
         return self._push(site.site_name or "-", site.site_id or "", before, after)  # Accepted -> push.
 
     def _push(self, name: str, site_id: str, before: str, after: str) -> CorrectionOutcome:
@@ -98,15 +101,16 @@ class AddressCorrector:
             InputUtils.show_operator("  FAILED: %s", reason)  # Use the same description on the terminal.
             return CorrectionOutcome(name, site_id, before, after, "failed", reason)  # Protect the CSV error field.
         if ok is None:  # Distinguish a failed precondition from a rejected update.
-            InputUtils.show_operator("  FAILED: Cannot verify the reviewed site and address. Repeat the audit.")
-            return CorrectionOutcome(name, site_id, before, after, "failed", "site review not verified")
+            notice = "  FAILED: Cannot verify the reviewed site and address. Repeat the audit."  # Require a new review.
+            InputUtils.show_operator(notice)  # A failed read is not a rejected write.
+            return CorrectionOutcome(name, site_id, before, after, "failed", "site review not verified")  # No attempt.
         if ok:  # Mist accepted the update.
             InputUtils.show_operator("  PUSHED.")  # Confirm this site before the next review.
-            return CorrectionOutcome(name, site_id, before, after, "pushed")
+            return CorrectionOutcome(name, site_id, before, after, "pushed")  # Record only accepted requests.
         notice = "  FAILED: Mist rejected the update (check token permissions)."  # Preserve the diagnostic contract.
         logger.warning(notice)  # Record the rejection without the site address.
         InputUtils.show_operator(notice, private=True)  # Show the rejection on the review terminal.
-        return CorrectionOutcome(name, site_id, before, after, "failed", "update rejected")
+        return CorrectionOutcome(name, site_id, before, after, "failed", "update rejected")  # Omit the response.
 
     @staticmethod
     def _failure_reason(exc: Exception) -> str:
@@ -148,7 +152,7 @@ class AddressCorrector:
     def _show(name: str, before: str, after: str) -> None:
         """Display one site's current vs corrected address side by side."""
         review = "Site: %s\n  BEFORE: %s\n  AFTER:  %s"  # Display the complete comparison before approval.
-        if not InputUtils.show_operator(review, name, before or "(empty)", after, private=True):
+        if not InputUtils.show_operator(review, name, before or "(empty)", after, private=True):  # Require visibility.
             logger.error("A site correction requires an interactive terminal.")  # Do not accept a blind decision.
             raise EOFError("The address review needs an interactive terminal.")  # Use the portal refusal path.
 

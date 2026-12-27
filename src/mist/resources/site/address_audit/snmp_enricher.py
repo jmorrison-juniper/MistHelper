@@ -58,14 +58,14 @@ class SNMPLocationEnricher:  # WHY: single-purpose class extracting SNMP locatio
     @staticmethod
     def _location(section: object, field: str) -> str | None:
         """Accept only a text location so a malformed field cannot hide a usable second source."""
-        if section is None:
+        if section is None:  # An absent optional section is not an error.
             return None  # This optional section has no location.
-        if not isinstance(section, dict):
+        if not isinstance(section, dict):  # Do not assume that a successful response has valid nested data.
             logger.warning("Invalid settings section for %s.", field)  # Do not log the response.
-            return None
-        value = section.get(field)
-        if value is not None and not isinstance(value, str):
-            logger.warning("Invalid SNMP location type for %s.", field)
+            return None  # Permit a valid alternate location.
+        value = section.get(field)  # An absent field does not provide evidence.
+        if value is not None and not isinstance(value, str):  # Reject nontext values before normalization.
+            logger.warning("Invalid SNMP location type for %s.", field)  # Omit the rejected value.
             return None  # Retain the other source if it is valid.
         return (value or "").strip() or None  # Treat a blank field as absent.
 

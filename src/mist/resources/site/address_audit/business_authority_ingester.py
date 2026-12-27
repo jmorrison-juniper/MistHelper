@@ -45,7 +45,7 @@ class BusinessAuthorityIngester:
         logger.info("Reading the business address file.")  # Keep the name out of portal messages.
         if not os.path.isfile(path):  # Guard: prompt-selected path might still be missing on disk.
             logger.error("The business address file is missing.")  # Never include a customer path.
-            raise FileNotFoundError("The business address file is missing.")
+            raise FileNotFoundError("The business address file is missing.")  # Hide the submitted name.
         with open(path, encoding="utf-8-sig", newline="") as handle:  # utf-8-sig tolerates Excel/BOM exports.
             reader = csv.DictReader(handle)  # Header-aware parser for T-Builder-like exports.
             rows = [parsed for raw in reader if (parsed := self._parse_row(raw)) is not None]  # Normalize valid rows.
@@ -54,6 +54,7 @@ class BusinessAuthorityIngester:
 
     def build_index(self, rows: list[BusinessAuthorityRow]) -> dict[str, dict[str, list[BusinessAuthorityRow]]]:
         """Build lookup buckets keyed by name/full-address/no-suite-address."""
+        logger.info("Indexing %d business address rows.", len(rows))  # Do not print customer data.
         by_name: dict[str, list[BusinessAuthorityRow]] = {}  # Normalized business name -> candidate authority rows.
         by_full: dict[str, list[BusinessAuthorityRow]] = {}  # Normalized full address key -> candidate rows.
         by_no_suite: dict[str, list[BusinessAuthorityRow]] = {}  # Normalized no-suite key -> candidate rows.
@@ -62,14 +63,15 @@ class BusinessAuthorityIngester:
             self._add_bucket(
                 by_full, self._address_key(row.address, row.city, row.state, row.zip_code), row
             )  # Full key.
-            self._add_bucket(
+            self._add_bucket(  # Keep all rows for a building so ambiguity remains visible.
                 by_no_suite,
                 self._address_key(
                     self._strip_suite(row.address), row.city, row.state, row.zip_code
                 ),  # Suite-stripped key.
                 row,
             )
-        return {
+        logger.debug("Indexed %d distinct building keys.", len(by_no_suite))  # Report only the count.
+        return {  # Keep the three matching rules independent.
             "by_name": by_name,
             "by_full": by_full,
             "by_no_suite": by_no_suite,
@@ -122,7 +124,9 @@ class BusinessAuthorityIngester:
         if not street or not city or not state:  # Reject rows missing basic geocoding identity.
             return None  # Skip incomplete rows. Caller keeps ingestion fail-soft.
         merged = self._merge_street_and_space(street, space)  # Build one street line with space/suite included.
-        return BusinessAuthorityRow(site_name=site_name, address=merged, city=city, state=state, zip_code=zip_code)
+        return BusinessAuthorityRow(  # Preserve the full suite for exact comparisons.
+            site_name=site_name, address=merged, city=city, state=state, zip_code=zip_code
+        )
 
     @staticmethod
     def _merge_street_and_space(street: str, space: str) -> str:
@@ -151,7 +155,8 @@ class BusinessAuthorityIngester:
     @staticmethod
     def _address_key(street: str, city: str, state: str, zip_code: str) -> str:
         """Build a normalized address key for exact/equivalent matching."""
-        return BusinessAuthorityIngester._norm_key(" ".join(part for part in [street, city, state, zip_code] if part))
+        parts = (street, city, state, zip_code)  # Keep the locality in both building keys.
+        return BusinessAuthorityIngester._norm_key(" ".join(part for part in parts if part))  # Ignore absent fields.
 
     @staticmethod
     def _norm_key(text: str) -> str:

@@ -95,15 +95,20 @@ class AddressResolver:
         """Run Tier 1 (internal) + Tier 2 (OSM) + optional Tier 3 (web authority), fail-soft."""
         try:
             with self._perf.phase("tier1_internal"):  # Time the no-network internal comparison.
+                logger.info("Comparing internal address hints.")  # Do not log the hint values.
                 internal = self._compare_internal(candidates)  # Tier 1: internal suite candidate (no network).
+                logger.debug("Internal suggestion available: %s.", internal is not None)  # No suite details.
             with self._perf.phase("tier2_nominatim"):  # Time OSM validation incl. its rate-limit sleep.
                 osm = self._validate_nominatim(candidates, query)  # Tier 2: OpenStreetMap street validation.
+                logger.debug("Street validation succeeded: %s.", osm is not None)  # Include a miss in the trace.
             with self._perf.phase("tier3_ui"):  # Time the browser tier incl. typing/read/politeness.
                 ui = self._maybe_ui(candidates, query)  # Tier 3: Google-via-Mist authority (gated. Fail-soft).
+                logger.debug("Browser suggestion available: %s.", self._has_address(ui))  # Never log the query.
             return self._combine(internal, osm, ui, query)  # Merge the tiers into one result. Candidates are unused.
         except Exception as exc:  # one row must never abort the audit.
-            logging.warning("Resolve failed for key=%s: %s", private_digest(query), exc)  # Digest hides the street.
-            return ResolverResult(query=query, canonical_address=None, source="internal", confidence=0.0)
+            reason = type(exc).__name__  # A provider can repeat the street in its error text.
+            logger.error("Resolve failed for key=%s: %s", private_digest(query), reason)  # Keep only the digest.
+            return ResolverResult(query=query, canonical_address=None, source="internal", confidence=0.0)  # No match.
 
     def _combine(
         self,
@@ -122,7 +127,7 @@ class AddressResolver:
         """
         winner = self._pick_tier_winner(ui, internal, osm)  # WHY: encapsulate priority order in a pure helper.
         if winner is None:  # WHY: no tier produced an address -> NO_RESULT sentinel.
-            return ResolverResult(query=query, canonical_address=None, source="internal", confidence=0.0)
+            return ResolverResult(query=query, canonical_address=None, source="internal", confidence=0.0)  # Cache miss.
         winner.query = query  # WHY: stamp the query so the cache key round-trips consistently.
         winner.street_validated = self._resolve_validated(winner, ui, osm)  # WHY: preserve OSM cross-check semantics.
         return winner  # WHY: single return keeps the merge trivial and free of tier-specific branches.
@@ -169,9 +174,8 @@ class AddressResolver:
         if not suite:  # Neither internal source supplies a suite Mist lacks.
             return None  # Nothing to add. Defer to Tier 2.
         clean = self._build_clean_suggestion(candidates.mist_address, suite)  # Mist base + suite, no pollution.
-        # WHY: log a digest and a suite-found flag. The suite and the street are both private (issue 1733).
-        logger.debug("Tier 1 internal suggestion (suite_found=%s, key=%s)", bool(suite), private_digest(clean))
-        return ResolverResult(query="", canonical_address=clean, source="internal", confidence=0.7)
+        logger.debug("Tier 1 internal suggestion (suite_found=True, key=%s)", private_digest(clean))  # Hide the suite.
+        return ResolverResult(query="", canonical_address=clean, source="internal", confidence=0.7)  # Not yet verified.
 
     def _pick_internal_suite(self, candidates: ResolveCandidates) -> str:  # WHY: keep suite fallback out of Tier 1.
         """Return the first available suite token: authority > CSV > SNMP. Empty string when none."""
@@ -220,8 +224,8 @@ class AddressResolver:
             return None  # Defer to Tier 3 / NO_RESULT.
         confidence = float(comparison.get("confidence", 0.0))  # OSM importance-derived confidence.
         canonical = self._nominatim_canonical(candidates, comparison)  # Clean street line (not raw display_name).
-        # WHY: the digest proves which street matched without writing the street into the support bundle.
-        logger.info("Nominatim validated street (key=%s, confidence=%.2f)", private_digest(canonical), confidence)
+        digest = private_digest(canonical)  # A street must not enter the support log.
+        logger.info("Nominatim validated street (key=%s, confidence=%.2f)", digest, confidence)  # Report the match.
         return ResolverResult(  # Build the Tier-2 result.
             query=query,  # Echo the query for caching.
             canonical_address=canonical,  # OSM-canonicalized address.
@@ -256,7 +260,8 @@ class AddressResolver:
         """
         mist_address = (candidates.mist_address.get("address") or "").strip()  # Mist's full address string.
         if mist_address:  # Mist has a usable address line.
-            return re.sub(r",?\s*(?:USA|United States)\s*$", "", mist_address, flags=re.IGNORECASE).strip()
+            country = r",?\s*(?:USA|United States)\s*$"  # Remove the country only at the end.
+            return re.sub(country, "", mist_address, flags=re.IGNORECASE).strip()  # Preserve any suite.
         return comparison.get("display_name") or self._format_address(candidates.csv_address)  # Last resort.
 
     def _maybe_ui(self, candidates: ResolveCandidates, query: str) -> ResolverResult | None:
@@ -387,8 +392,8 @@ class AddressResolver:
             return False  # Nothing for the sources to disagree about.
         if not self._has_tied_leaders(numbers, distinct):  # WHY: single leader = majority-wins, no conflict.
             return False  # Clear leader breaks the tie -> not a conflict.
-        # WHY: a house number is part of a private address, so log the count only (issue 1733).
-        logger.info("Conflicting hint house numbers: %d distinct values, no majority to trust", len(distinct))
+        count = len(distinct)  # House numbers are private.
+        logger.info("Conflicting hint house numbers: %d distinct values, no majority to trust", count)  # Count only.
         return True  # True only when the sources actively disagree with no winner.
 
     @staticmethod
@@ -486,11 +491,13 @@ class AddressResolver:
     @staticmethod
     def _ensure_cache_table(conn: sqlite3.Connection) -> None:
         """Create the additive ``geocoding_cache`` table if absent (idempotent)."""
+        logger.info("Checking the address cache table.")  # A new data directory has no cache.
         conn.execute(  # CREATE IF NOT EXISTS keeps reruns and existing DBs safe.
             "CREATE TABLE IF NOT EXISTS geocoding_cache ("
             "query_key TEXT PRIMARY KEY, canonical_addr TEXT, source TEXT, "
             "confidence REAL, raw_json TEXT, cached_at TEXT)"
         )
+        logger.debug("The address cache table is available.")  # Do not log the database path.
 
     def _from_cache(self, key: str) -> ResolverResult | None:
         """Return a cached ``ResolverResult`` for ``key``, or ``None`` on miss/error."""
@@ -503,16 +510,19 @@ class AddressResolver:
 
     def _fetch_cached_row(self, key: str) -> tuple[Any, Any, Any, Any] | None:  # WHY: split I/O from mapping.
         """Return the raw SQLite row for ``key``, or None on miss / error (fail-soft)."""
+        logger.info("Reading the address cache.")  # The key can contain the full query.
         try:
             self._ensure_db_dir()  # Make sure the data/ directory exists.
             with closing(sqlite3.connect(self._db_path)) as conn, conn:  # Close on exit; commit or roll back.
                 self._ensure_cache_table(conn)  # Ensure the table exists before querying.
-                return conn.execute(  # WHY: single-row lookup by normalized cache key.
+                row = conn.execute(  # Read only the entry for this lookup mode.
                     "SELECT canonical_addr, source, confidence, raw_json FROM geocoding_cache WHERE query_key = ?",
                     (key,),
                 ).fetchone()
+            logger.debug("Address cache hit: %s.", row is not None)  # A negative entry is also a hit.
+            return row  # Report a hit only after the transaction closes.
         except sqlite3.Error as exc:  # Cache problems must never break the audit.
-            logging.debug("Cache read error (ignored): %s", exc)  # Trace and treat as a miss.
+            logger.error("Address cache read failed: %s.", type(exc).__name__)  # Do not expose database values.
             return None  # Fall through to live resolution.
 
     def _row_to_result(self, row: tuple[Any, Any, Any, Any], key: str) -> ResolverResult:  # WHY: pure hydration.
@@ -529,6 +539,7 @@ class AddressResolver:
 
     def _to_cache(self, key: str, result: ResolverResult) -> None:
         """Upsert a resolved result into the cache (negatives included)."""
+        logger.info("Saving an address cache entry.")  # Keep the query and response private.
         try:
             self._ensure_db_dir()  # Ensure the data/ directory exists.
             with closing(sqlite3.connect(self._db_path)) as conn, conn:  # Close on exit; commit or roll back.
@@ -545,8 +556,9 @@ class AddressResolver:
                         datetime.now(UTC).isoformat(),
                     ),
                 )
+            logger.debug("Saved one address cache entry.")  # The transaction has committed.
         except sqlite3.Error as exc:  # A cache-write failure is non-fatal.
-            logging.debug("Cache write error (ignored): %s", exc)  # Trace and continue.
+            logger.error("Address cache write failed: %s.", type(exc).__name__)  # The result is still usable.
 
     @staticmethod
     def _loads_json(raw: str | None) -> dict[str, Any]:

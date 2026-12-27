@@ -71,7 +71,7 @@ class ComparisonTableRenderer:
         site = result.matched_site  # Match outcome for this row.
         mist_text = self._format_address(site.mist_address)  # Current Mist address as text.
         csv_text = self._format_csv_address(result.address_row)  # CSV address as text.
-        return (
+        return (  # Keep the column positions stable when a value is absent.
             site.site_name or "-",  # Site name or placeholder.
             mist_text or "-",  # Mist address or placeholder.
             csv_text or "-",  # CSV address or placeholder.
@@ -84,7 +84,7 @@ class ComparisonTableRenderer:
         InputUtils.show_operator("\n[1] Save comparison as CSV to data/ for review")  # Keep the save option visible.
         InputUtils.show_operator("[q] Quit without saving")  # Allow a read-only exit.
         while True:  # Re-prompt until a valid choice is entered.
-            choice = InputUtils.safe_input("Choice: ", context="address_audit_post_table").strip().lower()
+            choice = InputUtils.safe_input("Choice: ", context="address_audit_post_table").strip().lower()  # Accept Q.
             if not choice:  # EOF, interruption, and an empty portal queue must stop safely.
                 logger.debug("No post-table choice supplied; defaulting to quit")  # Trace the safe decline.
                 return "quit"  # Keep later file and Mist write gates unreachable.
@@ -101,7 +101,7 @@ class ComparisonTableRenderer:
         """Show the final row counts and resolver activity without exposing addresses."""
         states = sorted(counters.by_state.items())  # Keep the order stable across input files.
         breakdown = ", ".join(f"{count} {state}" for state, count in states)  # Show only observed states.
-        return (
+        return (  # The portal can display counts but not the comparison.
             f"\nAudit complete. Rows: {counters.total_rows}, skipped: {counters.parse_failures}, "
             f"cache hits: {counters.cache_hits}, external lookups: {counters.external_calls}. {breakdown}"
         )

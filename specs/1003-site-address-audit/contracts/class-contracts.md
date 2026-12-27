@@ -80,8 +80,8 @@ def _ensure_cache_table(conn: sqlite3.Connection) -> None: ...
   honor the <=5-param rule. Order: build query key -> `_from_cache` (hit ->
   `source="cache"`, return) -> `_compare_internal` (Tier 1) -> `_validate_nominatim`
   (Tier 2) -> optional Tier 3 (delegated to `MistUIGeocoder` when `ui_geocode` and
-  row warrants it) -> `_to_cache`. Any exception -> log + `ResolverResult(canonical_address=None)`
-  (row classifies `NO_RESULT`) -- never abort the audit (FR-013).
+  row warrants it) -> `_to_cache`. If resolution fails, return `ResolverResult(canonical_address=None)`.
+  The engine checks internal evidence before classification (FR-013). A cache error does not discard a suggestion.
 - `_validate_nominatim`: compose existing `NominatimValidator.validate(mist, comp)`;
   enforce <=1 req/sec (validator's `RATE_LIMIT_DELAY` + a guarded `time.sleep`);
   reuse its User-Agent.

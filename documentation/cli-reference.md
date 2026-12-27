@@ -76,6 +76,8 @@ An empty inventory can still permit an address match. A known device without a s
 If Mist cannot return valid site settings, the audit continues without that SNMP location.
 The matching messages omit serials, site IDs, and addresses. The CSV contains the full comparison.
 The audit does not send the table or correction values to diagnostic logs or redirected output.
+If a browser or cache request fails, use the operation name and exception type to identify the cause.
+The audit omits the query and raw exception from these messages.
 
 **Warning:** An approved correction changes the address of a Mist site.
 After a save, the CLI requires separate approval for the batch and each site.

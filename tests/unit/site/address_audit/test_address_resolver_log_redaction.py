@@ -9,6 +9,9 @@ text is absent while the stable digest is present.
 """
 
 import logging  # Set the caplog capture level for DEBUG-level assertions.
+import sqlite3  # Simulate a cache failure without changing the database.
+from pathlib import Path  # Keep the test cache separate from operator data.
+from unittest.mock import Mock  # Avoid a real browser and external requests.
 
 import pytest  # Fixtures for temporary paths and log capture.
 
@@ -19,6 +22,7 @@ from src.foundation.support.utils.logger_utils import (
 from src.mist.resources.site.address_audit import address_resolver as resolver_mod  # Patch the Nominatim validator.
 from src.mist.resources.site.address_audit.address_resolver import AddressResolver  # Class under test.
 from src.mist.resources.site.address_audit.models import ResolveCandidates, ResolverResult  # Resolver input and output.
+from src.mist.resources.site.address_audit.ui_geocoder import MistUIGeocoder  # Exercise the browser error boundary.
 
 _STREET = "742 Evergreen Terrace Suite 12"  # A private street the log must never show.
 _CITY = "Springfield"  # City of the test address.
@@ -110,7 +114,7 @@ class TestResolveLogsNoStreet:
 
         def _boom(*args, **kwargs):
             """Raise so the resolver takes its fail-soft warning path."""
-            raise RuntimeError("tier exploded")  # A generic failure. The message holds no address.
+            raise RuntimeError(_STREET)  # An external error can repeat the query.
 
         monkeypatch.setattr(AddressResolver, "_compare_internal", _boom)  # Force the except branch.
         resolver = AddressResolver(db_path=str(tmp_path / "mist_data.db"))  # Isolated cache DB per test.
@@ -124,6 +128,37 @@ class TestResolveLogsNoStreet:
     def test_private_digest_none_returns_the_empty_token(self) -> None:
         """A missing private value MUST use the fixed empty token."""
         assert private_digest(None) == PRIVATE_DIGEST_EMPTY  # The log must not build a digest from missing text.
+
+
+class TestPrivateFailures:
+    """Check the actual failure paths rather than a mock of the diagnostic logger."""
+
+    def test_browser_failure(self, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Keep the query and the browser error out of the captured messages."""
+        browser = MistUIGeocoder()  # Use the production lookup and cleanup paths.
+        browser._connected = True  # Simulate a successful interactive login.
+        monkeypatch.setattr(browser, "_active_page", Mock(return_value=Mock()))  # Use an offline page.
+        failure = Mock(side_effect=RuntimeError(_CITY))  # A selector error can include page text.
+        monkeypatch.setattr(browser, "_perform_lookup", failure)  # Fail only after the lookup starts.
+        with caplog.at_level(logging.DEBUG):  # The portal also captures diagnostic messages.
+            result = browser.geocode_via_ui(_STREET)  # The query and the error use different private markers.
+        failure.assert_called_once()  # Prove that a connection refusal did not cause the missing result.
+        assert result is None and "RuntimeError" in caplog.text  # Retain a useful failure diagnosis.
+        assert _STREET not in caplog.text and _CITY not in caplog.text  # Hide both independent fields.
+
+    def test_cache_failure(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A failed cache read or write must not expose a database message or lose the result."""
+        resolver = AddressResolver(db_path=str(tmp_path / "cache.db"))  # Avoid the shared data store.
+        connect = Mock(side_effect=sqlite3.OperationalError(_STREET))  # Force both cache operations to fail.
+        monkeypatch.setattr(resolver_mod.sqlite3, "connect", connect)  # Keep actual exception handling.
+        result = ResolverResult(query=_STREET, canonical_address=_STREET)  # Simulate a useful suggestion.
+        monkeypatch.setattr(resolver, "_resolve_uncached", Mock(return_value=result))  # Do not contact a provider.
+        with caplog.at_level(logging.DEBUG):  # Include both the read and write diagnostics.
+            actual = resolver.resolve(_candidates())  # A failed read must not prevent resolution.
+        assert actual is result and connect.call_count == 2  # A failed write must not discard the suggestion.
+        assert caplog.text.count("OperationalError") >= 2 and _STREET not in caplog.text  # Retain both causes.
 
 
 class TestTierLogsNoStreet:

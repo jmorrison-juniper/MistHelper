@@ -57,7 +57,7 @@ Output of the tiered resolver for one site's best-candidate query.
 | Field | Type | Notes |
 |-------|------|-------|
 | `query` | `str` | The query string built from best candidate (+ optional business name). |
-| `canonical_address` | `str \| None` | Resolved/validated address; `None` => `NO_RESULT`. |
+| `canonical_address` | `str \| None` | If the resolver returns `None` for this field, the engine checks internal evidence (FR-013). |
 | `source` | `str` | One of `"internal"`, `"nominatim"`, `"mist_ui"`, `"cache"`. |
 | `confidence` | `float` | 0.0-1.0. |
 | `raw_response` | `dict[str, Any]` | Raw tier payload (Nominatim JSON / UI capture); persisted to cache as `raw_json`. |

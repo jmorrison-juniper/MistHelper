@@ -120,12 +120,12 @@ Only the second row can have `match_strategy="fuzzy"`. The Source column identif
 
 ### Tests for User Story 3
 
-- [X] T023 [P] [US3] `tests/unit/site/address_audit/test_site_matcher.py`: serial hit -> `match_strategy="serial"`; serial miss -> fuzzy fallback invoked with site list; fuzzy >=85% -> `match_strategy="fuzzy"`, `confidence=score/100`; fuzzy <85% -> `unmatched`; `rapidfuzz` absent -> `unmatched` + one startup WARNING. Evidence (issue #5697): `test_rapidfuzz_absent_warns_once_not_per_call`, `test_fuzzy_logs_never_contain_raw_address`; `test_audit_engine.py::TestMatchSitesIssue5697::test_unassigned_row_never_calls_fuzzy`.
+- [X] T023 [P] [US3] Check serial matches, the 85 percent threshold, one warning for missing `rapidfuzz`, and private diagnostics (#5697). Evidence: `tests/unit/site/address_audit/test_site_matcher.py::TestMatchSerial`, `tests/unit/site/address_audit/test_site_matcher.py::TestMatchFuzzy`, `tests/unit/site/address_audit/test_audit_engine.py::TestMatchSitesIssue5697::test_unassigned_row_never_calls_fuzzy`.
 
 ### Implementation for User Story 3
 
 - [X] T024 [US3] Use `rapidfuzz.process.extractOne` only after `serial_not_found`. Use `FUZZY_MATCH_THRESHOLD` (default 85) and divide the score by 100. If the local import fails, warn once and return `unmatched`. Omit addresses from logs (#5697). Evidence: `src/mist/resources/site/address_audit/site_matcher.py`
-- [X] T025 [US3] Confirm `UNMATCHED` handling in `AddressAuditEngine`/`csv_ingester` (`src/mist/resources/site/address_audit/`): empty-address rows -> `UNMATCHED` (reason "empty address"), no serial lookup, no fuzzy, no geocoding; unassigned-device rows -> `UNMATCHED` with no fuzzy; no browser or resolver is built when every row is unmatched; all report rows kept. Address-field newlines/whitespace sanitized before comparison. Ensure `resolver_result is None` for `UNMATCHED` rows (no resolution attempted). Evidence (issue #5697): `test_audit_engine.py::TestMatchSitesIssue5697`. (Mostly validation/glue over T011/T013/T017.)
+- [X] T025 [US3] Keep `empty_address` and `device_unassigned` rows in the report as `UNMATCHED`. Skip resolution for those rows. If no row matches, do not start a browser or resolver (#5697). Evidence: `tests/unit/site/address_audit/test_audit_engine.py::TestMatchSitesIssue5697`.
 
 **Checkpoint**: 100% row accountability proven; fuzzy fallback and `UNMATCHED` paths covered; gates green.
 
@@ -181,6 +181,15 @@ These measurements include the warm report save. They do not predict live Mist p
 ## Private correction results (#5722)
 
 - [X] T042 [US2] Verify FR-020 for refusal, HTTP 403 and 503, and a transport failure. Check the saved CSV and logs. Evidence: `tests/unit/site/address_audit/test_address_corrector.py::TestReviewAndApply`.
+
+## Private resolution diagnostics (#5723)
+
+- [X] T043 [US1] Verify FR-021 with private text in the browser query and exception. Check the action logs and inline rationale in all 14 audit modules. Evidence: `tests/unit/site/address_audit/test_address_resolver_log_redaction.py::TestPrivateFailures`, `tests/unit/site/address_audit/test_address_resolver_log_redaction.py::TestResolveLogsNoStreet::test_resolve_failure_logs_digest_only`.
+
+Three privacy tests failed before the repair. The focused selection then passed 76 tests.
+The final combined selection passed 545 tests with two conditional skips and 95.87 percent focused coverage.
+The scan found 229 functions, no bare input calls, no missing inline explanations, and 188 ASCII diagnostic calls.
+The maximum values were 25 lines, five explicit parameters, and three nested blocks.
 
 ## Dependencies & Execution Order
 

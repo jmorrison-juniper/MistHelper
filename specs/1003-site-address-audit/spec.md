@@ -120,7 +120,7 @@ As a NOC operator running the audit a second time on the same or updated CSV, I 
 
 - **CSV with zero matchable rows**: All rows flagged `UNMATCHED`; table renders with all `UNMATCHED` entries; no crash.
 - **Empty address**: Report `UNMATCHED` with reason `empty_address`. Do not query the serial or geocoder.
-- **No street validation**: Preserve usable internal or permitted browser evidence. If no tier supplies a suggestion, report `NO_RESULT`.
+- **No street validation**: Preserve usable internal or permitted browser evidence. Apply FR-013 if no tier supplies a suggestion.
 - **Multiple CSV files in `data/`**: Operator is prompted to select one by index; `safe_input()` used; invalid input loops gracefully.
 - **Single CSV file in `data/`**: Auto-selected without prompting.
 - **SNMP location variable absent or empty**: Treated as missing; comparison proceeds with remaining candidates; no error.
@@ -294,7 +294,8 @@ Implemented in `ComparisonTableRenderer`; input via `safe_input()`. Invalid inpu
 - **FR-010**: After rendering, the operator MUST be offered `[1] Save CSV` and `[q] Quit`; selecting `[1]` MUST write a timestamped CSV to `data/` via `AddressAuditReporter`; no other choices exist in this release.
 - **FR-011**: Corrections require a saved report, separate batch approval, and a visible private review with approval for each site.
 - **FR-012**: The audit, report, and portal MUST NOT change Mist sites.
-- **FR-013**: All geocoding operations MUST be guarded by a `try/except` block; any single-row geocoding failure MUST be logged and the row classified `NO_RESULT`; the audit MUST continue for remaining rows.
+- **FR-013**: Catch and log lookup failures per row. Continue the audit with the remaining evidence.
+  If no tier supplies a suggestion, report `MISSING_SUITE` when the internal comparison identifies a missing suite. Otherwise, report `NO_RESULT`.
 - **FR-014**: Nominatim requests MUST be rate-limited to ≤ 1 request/second.
 - **FR-015**: Before pagination, `AddressAuditEngine` MUST reject any inventory or site response without an integer 2xx HTTP status; rejected responses MUST yield no records.
 - **FR-016**: If either list request or pagination fails, keep all rows unmatched. A failed inventory does not prove that a serial is unknown.
@@ -303,14 +304,17 @@ Implemented in `ComparisonTableRenderer`; input via `safe_input()`. Invalid inpu
   If the read fails or either value differs, refuse the correction. Do not alter the returned record.
 - **FR-018**: Keep serials, site identifiers and address text out of matching and SNMP messages. Preserve the full comparison in the report.
 - **FR-019**: Only use a successful site settings record. Ignore invalid location values and continue without unavailable evidence.
+  Never add a log identifier to the SDK record. Read settings once per matched site per audit.
 - **FR-020**: Omit site identifiers from correction logs. Do not copy exception text into logs, notices, or correction reports.
   Report a verified HTTP error status or the exception type. Keep the reviewed fields in the private CSV.
-  Never add a log identifier to the SDK record. Read settings once per matched site per audit.
+- **FR-021**: On a resolver, cache, or browser failure, log the failed action and exception type.
+  Do not include the query, the browser endpoint, or the exception message. Continue the audit without the unavailable result.
 
 ### Coding-Standard Requirements (NON-NEGOTIABLE — from `agents.md` / `copilot-instructions.md`)
 
 - **CR-001 Inline comments**: Every executable line in every new module MUST carry an inline comment explaining *why*, not just *what*.
-- **CR-002 Action logging**: `logging.info()` MUST appear before each meaningful operation (e.g., "Starting CSV ingestion", "Validating base street via Nominatim for site {name}"); `logging.debug()` MUST appear after with a result summary; ASCII-only (no Unicode/emoji in log strings).
+- **CR-002 Action logging**: Write an INFO message before each meaningful operation and a DEBUG summary after it.
+  Use ASCII only. Report counts and outcomes instead of private values.
 - **CR-003 safe_input**: Every `input()` call MUST be replaced with `InputUtils.safe_input(prompt, context=<tag>)`; no bare `input()` calls in any new file.
 - **CR-004 Class-based**: No standalone functions outside a class body in any new module; all logic lives inside the class defined in that module.
 - **CR-005 5-Item Rule**: No new method exceeds 5 parameters / 25 lines / 5 nested blocks; orchestration that needs more state MUST be split into smaller private methods.
@@ -380,7 +384,7 @@ Use the project environment and the [synthetic walkthrough](quickstart.md). Keep
    - Internal candidate comparison: CSV has suite, Mist does not -> returns suite-bearing canonical; zero network calls
    - Query with cache hit -> returns cached result; zero network calls made
    - Query with cache miss -> calls Nominatim (mocked); result written to cache
-   - If no tier supplies an address, verify `NO_RESULT`. A Nominatim miss alone does not remove a suite suggestion.
+   - Without a suggestion, verify both internal results in FR-013. A Nominatim miss alone does not remove a suite suggestion.
    - Nominatim delay of 1 s enforced (monkeypatched `time.sleep` call count >= 1)
    - `MistUIGeocoder` is NOT invoked unless `ui_geocode=True` is passed (mocked Playwright; assert not called by default)
 
@@ -434,7 +438,8 @@ The [task record](tasks.md) identifies the source and tests. The local walkthrou
 - [X] Reuse `mist_data.db` without new Nominatim or browser calls for unchanged queries. Record hits at DEBUG (T026, T027, T033).
 - [X] Handle missing SNMP, unresolved addresses, and malformed rows (T006, T007, `TestClassify.test_no_result`).
 - [X] Pass `python -m py_compile MistHelper.py`, `ruff check .`, and `black --check --diff .` (T032 and the local review for #5721).
-- [ ] Every executable line in every new file carries an inline comment; `logging.info()` before every meaningful operation; `logging.debug()` after with a result summary; ASCII-only log strings.
+- [X] Each executable line in each new module has an inline explanation. Each meaningful action has an INFO message before it and a DEBUG summary after it. All log templates use ASCII (T043).
+  The review covers file selection, reads, matching, resolution, caching, browser use, classification, reports, and correction decisions.
 - [X] Limit methods to five explicit parameters, 25 lines, and five nested blocks. The syntax tree scan covers all 14 audit modules (#5721).
 - [X] Use `InputUtils.safe_input()` for keyboard input. The same scan found no bare `input()` call.
 

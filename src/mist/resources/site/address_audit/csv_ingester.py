@@ -36,7 +36,7 @@ class CSVAddressIngester:
         logger.info("Reading the primary address file.")  # The portal displays this message.
         if not os.path.isfile(path):  # Guard: a missing file is a controlled error, not a crash.
             logger.error("The primary address file is missing.")  # Keep the input name private.
-            raise FileNotFoundError("The primary address file is missing.")
+            raise FileNotFoundError("The primary address file is missing.")  # Do not expose the submitted path.
         with open(path, encoding="utf-8-sig", newline="") as handle:  # utf-8-sig strips an Excel BOM.
             sample = self._read_sample_line(handle)  # First non-blank line, for delimiter detection.
             handle.seek(0)  # Rewind so the csv.reader sees the whole file (quoted newlines intact).
