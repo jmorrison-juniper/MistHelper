@@ -467,7 +467,19 @@ def test_licensing_commands_use_their_own_deadlines_for_reply_and_lock() -> None
     assert client._reply_deadline(history, 5.0) == 5.0  # A caller deadline is used as given
 
 
-@pytest.mark.parametrize("bad_timeout", [0, 0.0, -1, -0.5, float("nan"), float("inf"), -float("inf"), True, "5", None])
+def test_constructor_refuses_zero_and_negative_deadlines() -> None:
+    """A literal zero or negative deadline is refused for each constructor field before any wait (issue #5282)."""
+    with pytest.raises(ValueError, match="must be a finite number above 0"):  # Zero cannot bound a wait
+        WorkerClient(SESSION_ONE, request_timeout_seconds=0)  # Integer zero request deadline
+    with pytest.raises(ValueError, match="must be a finite number above 0"):  # A past deadline is refused
+        WorkerClient(SESSION_ONE, request_timeout_seconds=-1)  # Negative integer request deadline
+    with pytest.raises(ValueError, match="must be a finite number above 0"):  # Same lower bound for startup
+        WorkerClient(SESSION_ONE, startup_timeout_seconds=0)  # Integer zero startup deadline
+    with pytest.raises(ValueError, match="must be a finite number above 0"):  # Same refusal for startup
+        WorkerClient(SESSION_ONE, startup_timeout_seconds=-1)  # Negative integer startup deadline
+
+
+@pytest.mark.parametrize("bad_timeout", [0.0, -0.5, float("nan"), float("inf"), -float("inf"), True, "5", None])
 def test_constructor_refuses_timeouts_that_cannot_bound_a_wait(bad_timeout: Any) -> None:
     """A zero, negative, non-finite, boolean, or non-numeric constructor deadline is refused before any wait."""
     with pytest.raises(ValueError, match="must be a finite number above 0"):  # Fixed message, no value echoed

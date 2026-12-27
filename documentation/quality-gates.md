@@ -38,6 +38,11 @@ To make the baseline hold the current findings and nothing else, use
 entry that matches no current finding. Examine each new entry in the pull
 request, because the gate stops reporting that finding.
 
+An analyzer pin update can show findings that the earlier analyzer could not see.
+Before you write the baseline, run the earlier analyzer with `--write-baseline`
+on a copy of the baseline. Each entry that the new baseline removes must also be
+absent from that copy. This proves that the update hides no current finding (issue #5108).
+
 Warning: do not add `--roots` to either command, because that can delete most
 of the baseline. Each command keeps only the entries for the files that it
 scanned.
