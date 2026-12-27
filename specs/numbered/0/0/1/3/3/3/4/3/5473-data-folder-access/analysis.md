@@ -15,7 +15,7 @@
 | M1 | Coverage (SC-003) | MEDIUM | `spec.md` SC-003 | Cross-account append was not exercised. | **Remediated**: the sharing probe appends in both directions, and both appends succeed on the candidate image. |
 | M2 | Underspecification | MEDIUM | `spec.md` FR-011, Assumptions | Startup lines that existed before this fix still print the configured account name. The scope was not stated. | **Remediated**: an assumption now names the scope and links issue #5494, which records the owner decision. |
 | M3 | Inconsistency | MEDIUM | `plan.md` project structure | `plan.md` lists `analysis.md`, which did not exist. | **Remediated**: this file. |
-| M4 | Coverage (SC-001, SC-002, SC-004) | MEDIUM | `spec.md` SC-001, SC-002, SC-004 | The fresh-start criteria need ten consecutive starts and a 60-second run check. The default-account container run was not executed. | **Open**: the default account is covered by a unit test. The live acceptance run for the criteria is owned by the parent, with the lab environment. |
+| M4 | Coverage (SC-001, SC-002, SC-004) | MEDIUM | `spec.md` SC-001, SC-002, SC-004 | The fresh-start criteria need ten consecutive starts and a 60-second run check. The default-account container run was not executed. | **Open**: the default account is covered by a unit test. The live acceptance run for the criteria is owned by the parent coordinator, in its validation environment. |
 | L1 | Duplication | LOW | `design/research.md` sections 2 and 6; `design/data-model.md` | Some rationale repeats between research and the data model. | **Accepted**: each file serves a different reader. |
 | L2 | Terminology | LOW | `tasks.md` superseded entries | The superseded helper names remain for traceability. | **Accepted**: each superseded entry says it is superseded. |
 
@@ -96,5 +96,5 @@
 ## 8. Next actions
 
 - Resolve issues #5490 and #5494 through the owner decisions they name. Issues #5491, #5492, and #5493 need the owner decisions in their bodies.
-- The parent runs the live acceptance for SC-001, SC-002, and SC-004 with the lab environment.
+- The parent coordinator runs the live acceptance for SC-001, SC-002, and SC-004 in its validation environment.
 - Commit and open the draft pull request for issue #5473. Do not merge.
