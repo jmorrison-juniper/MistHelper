@@ -9,7 +9,7 @@ import requests  # Use the HTTP exceptions that the street validator handles.
 
 import MistHelper  # Use the public parser and registered menu handler.
 from src.foundation.support.utils.address_utils import NominatimValidator  # Replace only the HTTP transport.
-from src.mist.resources.site.address_audit import audit_engine  # Substitute the Mist reads for this run.
+from src.mist.resources.site.address_audit import audit_engine, ui_geocoder  # Isolate the Mist and browser calls.
 from src.mist.resources.site.address_audit.models import ResolverResult  # Return a real browser result.
 
 
@@ -45,7 +45,7 @@ def browser_factory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, street_requ
     gateway = MagicMock()  # Substitute a browser without a logged-in session.
     gateway.geocode_via_ui.return_value = ResolverResult(query="sample", canonical_address="100 Main St Suite 1")
     factory = MagicMock(return_value=gateway)  # Detect browser startup as well as address lookups.
-    monkeypatch.setattr(audit_engine.AddressAuditEngine, "_make_ui_geocoder", factory)  # Never launch a real browser.
+    monkeypatch.setattr(ui_geocoder, "MistUIGeocoder", factory)  # Keep real startup decisions without a browser.
     return factory  # Let each case inspect the two separate boundaries.
 
 
@@ -92,11 +92,33 @@ def test_browser_opt_in_is_per_run(browser_factory: MagicMock) -> None:
 def test_unavailable_browser_does_not_poison_next_lookup(browser_factory: MagicMock) -> None:
     """When the browser returns, a previous base-only result must not hide its evidence."""
     gateway = browser_factory.return_value  # Keep a handle to the working browser.
-    browser_factory.side_effect = [None, gateway]  # Simulate a failed connection on the first run.
+    gateway.connect.side_effect = [False, True]  # Simulate a failed connection on the first run.
     dispatch("--ui-geocode")  # Finish the audit without a browser.
     gateway.geocode_via_ui.assert_not_called()  # A disconnected session cannot receive a query.
     dispatch("--ui-geocode")  # Retry with a connected browser and the same cache.
     gateway.geocode_via_ui.assert_called_once()  # The prior miss cannot block the user request.
+    assert gateway.close.call_count == 2  # Release both the partial driver and the connected browser.
+
+
+def test_unavailable_search_field_does_not_cache_browser_evidence(browser_factory: MagicMock) -> None:
+    """Retry the same street after the operator opens the correct page."""
+    gateway = browser_factory.return_value  # Keep the same synthetic address across both runs.
+    gateway.ensure_location_field_ready.side_effect = [False, True]  # Only the second run can use the field.
+    dispatch("--ui-geocode")  # A connection alone cannot provide evidence.
+    gateway.geocode_via_ui.assert_not_called()  # No search field is available.
+    gateway.close.assert_called_once()  # The browser still needs cleanup.
+    dispatch("--ui-geocode")  # The successful session must not reuse the base-only miss.
+    gateway.geocode_via_ui.assert_called_once()  # A ready browser can search again.
+    assert gateway.close.call_count == 2  # Release each session at the end of its audit.
+
+
+def test_classification_failure_closes_browser(browser_factory: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Release the connected browser even if the audit cannot finish its report."""
+    failure = MagicMock(side_effect=RuntimeError("classification stopped"))  # Fail after browser startup.
+    monkeypatch.setattr(audit_engine.AddressAuditEngine, "_resolve_and_classify", failure)  # Keep real ownership.
+    with pytest.raises(RuntimeError, match="classification stopped"):  # Cleanup must preserve the original error.
+        dispatch("--ui-geocode")  # Open a browser before the failure.
+    browser_factory.return_value.close.assert_called_once()  # The next audit must not inherit the session.
 
 
 def test_empty_body_cannot_enable_browser(street_request: MagicMock, browser_factory: MagicMock) -> None:

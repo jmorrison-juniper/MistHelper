@@ -53,7 +53,9 @@ Use `off` to prohibit browser access. The values `0`, `no`, `false`, `none`, and
 Use `auto`, `attach`, or `launch` to request that connection mode even without the flag.
 An empty or unrecognized setting uses the default for that invocation.
 
-If the browser cannot connect, the audit still uses internal data and Nominatim.
+If the browser cannot connect or find the search field, the audit still uses internal data and Nominatim.
+The audit releases browser resources after resolution, even if the audit stops early.
+`UI_GEOCODE_TIMEOUT_SECONDS` limits each lookup. `UI_GEOCODE_MAX_LOOKUPS` limits the number of lookups per audit.
 The audit stores browser results separately so a previous lookup without a browser cannot prevent a later browser lookup.
 The first run after this change refreshes old cache entries as needed.
 The flag does not authorize a site correction.
