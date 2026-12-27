@@ -171,13 +171,13 @@ description: "Tasks for the campus fabric clone"
 ## Phase 7: Documentation and validation
 
 - [X] T033 Update `README.md`, relevant `documentation/` pages, generated wiki references, and `changelog.d/` for the supported behavior and limits. (#5668)
-- [ ] T034 Run focused unit, integration, contract, and browser tests and the applicable local gates from `.github/copilot-instructions.md`.
-- [ ] T135 Verify the private MSP login, both inventories, inherited dependencies, and the translated plan against an authorized source and lab. Record only sanitized results. (#5058)
+- [X] T034 Run focused unit, integration, contract, and browser tests and the applicable local gates from `.github/copilot-instructions.md`. Result: the focused run gave 3109 passed, 1 skipped, and 96.75 percent focused coverage. The Chromium run gave 25 passed with a screenshot and a trace for each test. (#5694)
+- [ ] T135 Verify the private MSP login, both inventories, inherited dependencies, and the translated plan against an authorized source and lab. Record only sanitized results. Blocked: no credential with an MSP grant is available. (#5692)
 - [X] T136 Establish independent proof of new, run-owned lab devices and isolated management connectivity before persistent EVPN or profile deployment. Never modify an existing device. Require a separate approved contract before enabling activation. Result: no approved contract exists, so this release enables no activation. `test_private_worker_map_includes_only_approved_creation_and_generation_methods` permits only five creation methods. Activation moves to #5688. (#5065)
 - [X] T137 Verify effective service groups, user tenants, and policy overrides against an authoritative Mist contract before supporting those dependencies. Do not infer equivalence from names. Result: the contract defines none of the three, so T139 refuses each one. (#5058, #5687)
 - [X] T035 Run the Spec Kit consistency analysis against `spec.md`, `plan.md`, and `tasks.md`. Check the field citations and the scope of policy storage. (#5672)
-- [ ] T036 Commit the verified feature, push the branch, and inspect remote CI. Require a reviewed lab target and exact confirmation for each live change.
-- [ ] T130 Require all checks and human approval. After the squash merge, verify the main image revision, deployment health, and public wiki against the merged commit.
+- [X] T036 Commit the verified feature, push the branch, and inspect remote CI. Require a reviewed lab target and exact confirmation for each live change. Result: remote CI passed on the final head `4c64877e6`, and #5315 merged as `eb24dabc1`. (#5694)
+- [X] T130 Require all checks and human approval. After the squash merge, verify the main image revision, deployment health, and public wiki against the merged commit. Result: image `26.12.27.11.10` carries revision `eb24dabc1`. An isolated container answered `/ready` and `/metrics` with 200, and menu 310 stopped safely at end of input. All 26 wiki pages equal the merged source. (#5694)
 - [X] T037 Divide the discovery and address modules so their structures meet the repository limits before integration.
 
 ## Dependencies and Execution Order
