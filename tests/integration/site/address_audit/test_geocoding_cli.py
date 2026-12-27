@@ -5,6 +5,7 @@ from pathlib import Path  # Keep all audit input and output in the temporary dir
 from unittest.mock import MagicMock  # Replace only external services and operator answers.
 
 import pytest  # Exercise each supported invocation with isolated settings.
+import requests  # Use the HTTP exceptions that the street validator handles.
 
 import MistHelper  # Use the public parser and registered menu handler.
 from src.foundation.support.utils.address_utils import NominatimValidator  # Replace only the HTTP transport.
@@ -13,17 +14,19 @@ from src.mist.resources.site.address_audit.models import ResolverResult  # Retur
 
 
 @pytest.fixture
-def street_response(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+def street_request(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     """Keep real street validation and response parsing without making a network request."""
     response = MagicMock(status_code=200, url="https://example.invalid/search")  # Simulate a successful transport.
     response.json.return_value = []  # No matching street unless the test supplies another body.
-    monkeypatch.setattr(NominatimValidator, "_make_api_request", MagicMock(return_value=response))  # No network.
+    request = MagicMock(return_value=response)  # Count attempts across both address queries.
+    monkeypatch.setattr(requests, "get", request)  # Keep the retry loop but prevent network traffic.
     monkeypatch.setattr(NominatimValidator, "RATE_LIMIT_DELAY", 0)  # Simulated responses need no delay.
-    return response  # Let the test verify both address lookups.
+    monkeypatch.setattr(NominatimValidator, "RETRY_DELAY", 0)  # Run retry exhaustion without real delays.
+    return request  # Let each case control the transport outcome.
 
 
 @pytest.fixture
-def browser_factory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, street_response: MagicMock) -> MagicMock:
+def browser_factory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, street_request: MagicMock) -> MagicMock:
     """Provide one assigned device without a suite so the resolver needs browser evidence when permitted."""
     monkeypatch.chdir(tmp_path)  # Never read the operator cache or CSV files.
     data = tmp_path / "data"  # Exercise the normal single-file selection.
@@ -96,9 +99,10 @@ def test_unavailable_browser_does_not_poison_next_lookup(browser_factory: MagicM
     gateway.geocode_via_ui.assert_called_once()  # The prior miss cannot block the user request.
 
 
-def test_empty_body_cannot_enable_browser(street_response: MagicMock, browser_factory: MagicMock) -> None:
+def test_empty_body_cannot_enable_browser(street_request: MagicMock, browser_factory: MagicMock) -> None:
     """An empty HTTP body must not grant browser permission or prevent a later opt-in."""
-    street_response.json.side_effect = lambda: json.loads("")  # Decode a zero-byte HTTP response.
+    street_response = street_request.return_value  # Return identical bodies for the two street queries.
+    street_response.json.side_effect = lambda: json.loads(b"")  # Decode a zero-byte HTTP response.
     dispatch()  # Unconfigured runs cannot use the dashboard to compensate for an empty response.
     assert street_response.json.call_count == 2  # The validator checks the Mist street and the CSV street.
     browser_factory.assert_not_called()  # Refuse the browser without explicit permission.
@@ -106,14 +110,36 @@ def test_empty_body_cannot_enable_browser(street_response: MagicMock, browser_fa
     browser_factory.return_value.geocode_via_ui.assert_called_once()  # Continue after the empty response.
 
 
-def test_malformed_json_preserves_browser_result(street_response: MagicMock, browser_factory: MagicMock) -> None:
+def test_malformed_json_preserves_browser_result(street_request: MagicMock, browser_factory: MagicMock) -> None:
     """A malformed street response must not discard or falsely validate a browser result."""
-    street_response.json.side_effect = lambda: json.loads('{"lat":')  # Decode a truncated object.
+    street_response = street_request.return_value  # Simulate successful HTTP transport with invalid data.
+    street_response.json.side_effect = json.JSONDecodeError("Missing value", '{"lat":', 7)  # Truncated object.
     dispatch("--ui-geocode")  # Continue with the independently authorized lookup.
     assert street_response.json.call_count == 2  # Both malformed responses must reach the parser.
     lookup = browser_factory.return_value.geocode_via_ui  # Inspect the result that the resolver combines.
     lookup.assert_called_once()  # Browser evidence remains available.
     assert lookup.return_value.street_validated is False  # Invalid JSON cannot validate a street.
+
+
+@pytest.mark.parametrize("status_code", [403, 503])
+def test_http_refusal_skips_body(street_request: MagicMock, browser_factory: MagicMock, status_code: int) -> None:
+    """A refused lookup cannot contribute address evidence or trigger a browser."""
+    street_request.return_value.status_code = status_code  # Reject both street queries.
+    dispatch()  # Exercise the default direct CLI policy.
+    assert street_request.call_count == 2  # Neither response needs a transport retry.
+    street_request.return_value.json.assert_not_called()  # Do not use an error body as evidence.
+    browser_factory.assert_not_called()  # Refusal does not grant browser permission.
+
+
+@pytest.mark.parametrize("error", [requests.Timeout(), requests.ConnectionError()])
+def test_transport_failure_keeps_opt_in(
+    street_request: MagicMock, browser_factory: MagicMock, error: requests.RequestException
+) -> None:
+    """Exhaust the bounded attempts without losing the independent browser lookup."""
+    street_request.side_effect = error  # Fail each request before a response exists.
+    dispatch("--ui-geocode")  # Proceed with the explicitly authorized browser.
+    assert street_request.call_count == 2 * (1 + NominatimValidator.MAX_RETRIES)  # Both streets exhaust retries.
+    browser_factory.return_value.geocode_via_ui.assert_called_once()  # Do not retry the browser with HTTP.
 
 
 def test_other_menu_receives_no_geocoding_option() -> None:
