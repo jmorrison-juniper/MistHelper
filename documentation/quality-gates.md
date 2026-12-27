@@ -258,6 +258,65 @@ Read the type check scope from the `MYPY_PATHS` value in
 `.github/workflows/ci.yml`. This page does not repeat that value, because a
 repeated value drifts when the scope moves.
 
+### Verify a deliberate symbol change
+
+For a scripted edit, compare each changed Python file with the reviewed base commit.
+Start with `symbol-diff --base <base> <file>` in the project environment.
+If the command reports a loss or an addition, inspect the diff and each caller.
+Do not treat a failed comparison as a pass.
+
+The project version does not accept declarations for deliberate changes.
+For a second comparison, use this separate UV environment from the repository root.
+The revision comes from [the shared tool repair](https://github.com/jmorrison-juniper/misthelper-devtools/pull/120).
+The command does not change the project lock.
+
+```powershell
+$tool = 'git+https://github.com/jmorrison-juniper/misthelper-devtools.git@6d40414079fbd71a420fafe62dab5f45295b9806'
+$base = git rev-parse --verify 'origin/main^{commit}'
+if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the comparison base.' }
+$file = 'src\interfaces\campus_clone\domain\addressing\address_translation.py'
+uv tool run --python 3.15.2 --from $tool symbol-diff --base $base $file
+```
+
+The next example applies **only after** you move the three functions into `CanonicalAddressRules` in that file.
+On unchanged code, the declarations must fail.
+
+```powershell
+uv tool run --python 3.15.2 --from $tool symbol-diff --base $base `
+  --relocate _reject_scope=CanonicalAddressRules `
+  --relocate _parse_canonical_address=CanonicalAddressRules `
+  --relocate _parse_canonical_network=CanonicalAddressRules $file
+```
+
+Use one path per command with declarations.
+Each `--relocate NAME=CLASS` requires a function in the base and a method with the same name in the class.
+An import or an assignment does not qualify.
+For a separate new name, use `--add NAME` once per addition.
+Never generate declarations from the list of reported changes.
+
+| Exit code | Decision |
+| - | - |
+| `0` | The tool found no unexplained change. It did not verify equivalent behavior. |
+| `1` | An unexplained change or an invalid declaration remains. Stop and inspect the names. |
+| `2` | The command or input failed. Correct the cause before you compare again. |
+
+Require the requested and compared path counts to match and exceed zero.
+Record the base, both results, each declaration, and the number of removed lines that are not comments.
+
+The repository guard makes a separate decision. It also checks private names.
+Run the behavior tests and the guard. For this example, use:
+
+```powershell
+python -m pytest tests\unit\campus_clone\domain\test_address_translation.py `
+  tests\unit\campus_clone\planning\test_network_preview.py `
+  tests\guardrails\test_src_public_symbol_preservation.py -q -s
+```
+
+If the guard reports a loss, stop publication.
+Restore the declaration or obtain a review of the exact path and names under `INTENTIONAL_SYMBOL_REMOVALS`.
+Do not add an alias or a blanket exclusion.
+Run both checks and the behavior tests again after the repair.
+
 ### Audit dependencies on macOS with uv
 
 On macOS, `pip-audit -r requirements.txt` can stop with a uv-managed Python
