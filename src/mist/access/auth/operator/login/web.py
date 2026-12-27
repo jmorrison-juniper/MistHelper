@@ -17,6 +17,7 @@ from contextlib import AbstractContextManager  # Type of the throttle attempt co
 from dataclasses import dataclass
 from datetime import timedelta  # Session lifetime bound for the retained session entries
 from typing import Any, Protocol
+from urllib.parse import quote  # Percent-encodes a cookie value, so no delimiter can reach the header
 
 from flask import Blueprint, Response, current_app, jsonify, request
 
@@ -659,7 +660,7 @@ class OperatorSignInHandler:
         body = jsonify({"ok": reason == "identity_ready", "reason": reason})  # Fixed fields only
         if identity is not None:  # Accepted handshake, so the browser stores the shared identity
             body.set_cookie(  # Same flags as the other operator cookies, from one helper
-                value=identity,
+                value=quote(identity, safe=""),  # URL-safe tokens pass through unchanged, delimiters never do
                 **_identity_cookie_attributes(request.is_secure),
             )
         return body, status  # The status describes the reason only
@@ -767,7 +768,7 @@ class OperatorSignInHandler:
             )  # Remove only this port's unbound handle
             return  # Nothing else to set for the unbound handle
         unbound_attributes = _kept_cookie_attributes(secure, UNBOUND_COOKIE_NAME)  # No fixed retry expiry
-        response.set_cookie(value=cookie_unbound, **unbound_attributes)  # Release-only handle, the same one again
+        response.set_cookie(value=quote(cookie_unbound, safe=""), **unbound_attributes)  # Same handle, percent-encoded
 
     def _end_pending(self, token: str | None) -> bool:
         """End one pending record and retry its open release. Return False while that token's cleanup is open."""
