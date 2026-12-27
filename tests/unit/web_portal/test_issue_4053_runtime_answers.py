@@ -135,18 +135,66 @@ def test_menu_195_preserves_an_automatic_choice_and_skip(monkeypatch: pytest.Mon
         assert engine._select_business_csv_file(str(primary)) is None
 
 
-def test_menu_195_has_no_controls_when_no_file_exists(monkeypatch, tmp_path: Path) -> None:
-    """No data file means no form answer can be consumed by the operation."""
-    (tmp_path / "data").mkdir()
+@pytest.fixture
+def selected_files(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, str]:
+    """Validate a named primary file and an explicit authority skip through the real portal."""
+    monkeypatch.chdir(tmp_path)  # Keep file discovery and the cache inside this test.
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "other.csv").touch()  # Put the selected file second in the list.
+    (data / "primary.tsv").write_text("42\tSSR130\t100 Main St\tTown\tFL\t33000\n", encoding="utf-8")
+    executor = _build_executor()
+    try:
+        answers = {"address_audit_csv_pick": "file:primary.tsv", "address_audit_business_csv_pick": ""}
+        normalized, error = executor._prepare_context_answers("195", {"input_context_answers": answers})
+    finally:
+        executor.shutdown(0)
+    assert error is None and normalized is not None
+    return normalized
+
+
+@pytest.mark.parametrize("status_code", [403, 503])
+def test_menu_195_rejects_refused_records_after_selection(
+    monkeypatch: pytest.MonkeyPatch, selected_files: dict[str, str], status_code: int
+) -> None:
+    """Do not match a selected row from an error body that resembles a valid inventory."""
+    sdk = Mock()
+    orgs = sdk.api.v1.orgs
+    devices = [{"serial": "42", "site_id": "x"}]  # The selected row would match an accepted reply.
+    orgs.inventory.getOrgInventory.return_value = Mock(status_code=status_code, data=devices)
+    orgs.sites.listOrgSites.return_value = Mock(status_code=status_code, data=[{"id": "x", "name": "Store"}])
+    monkeypatch.setattr("src.mist.resources.site.address_audit.audit_engine.mistapi", sdk)
+    renderer = Mock()
+    renderer.prompt_post_table.return_value = "quit"  # Keep the run read-only.
+    with web_input_context([], selected_files):
+        AddressAuditEngine(renderer=renderer).run(None, "org", ui_geocode=False)
+    orgs.inventory.getOrgInventory.assert_called_once_with(None, "org")
+    orgs.sites.listOrgSites.assert_called_once_with(None, "org", limit=1000)
+    sdk.get_all.assert_not_called()  # Refused pages must never enter the matcher.
+    (row,) = renderer.render.call_args.args[0]
+    assert (row.address_row.serial, row.issue_type, row.resolver_result) == ("42", "UNMATCHED", None)
+
+
+def test_menu_195_has_no_controls_when_no_file_exists(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """An empty form cannot schedule a worker without a primary selection."""
+    data = tmp_path / "data"
+    data.mkdir()
     monkeypatch.chdir(tmp_path)
     executor = _build_executor()
+    submit = Mock()  # Capture unexpected work without allowing the worker to run.
+    monkeypatch.setattr(executor._pool, "submit", submit)
 
     try:
         parameters = executor.get_operation_parameters("195")
+        result = executor.start_operation("195", {"input_context_answers": {}})
+        (data / "late.csv").touch()  # A later arrival must require a new submission.
     finally:
         executor.shutdown(0)
 
     assert parameters["parameters"] == []
+    assert result == {"error": "No CSV/TSV files found in data/. Add an address file and retry."}
+    assert executor._runs == {}
+    submit.assert_not_called()
 
 
 def test_menu_195_rejects_missing_required_context_before_start(monkeypatch, tmp_path: Path) -> None:

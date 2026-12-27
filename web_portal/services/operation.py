@@ -1196,6 +1196,9 @@ class OperationExecutor:
         received = parameters.get("input_context_answers", {})
         if not isinstance(received, dict):
             return None, {"error": "Prompt answers must be an object"}
+        if menu_number == "195" and not controls:  # An empty form cannot bind a file that arrives later.
+            logger.warning("Menu 195 has no address file at submission.")
+            return None, {"error": "No CSV/TSV files found in data/. Add an address file and retry."}
         unknown = set(received) - set(controls)
         if unknown:
             return None, {"error": f"Unknown prompt answer: {sorted(unknown)[0]}"}

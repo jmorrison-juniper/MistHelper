@@ -272,6 +272,7 @@ Implemented in `ComparisonTableRenderer`; input via `safe_input()`. Invalid inpu
 - **FR-002**: `CSVAddressIngester` MUST accept tab-delimited files with zero header rows; MUST sanitize address fields (strip whitespace, collapse newlines); MUST skip and log rows where `Col 0` (serial) is empty after sanitization.
 - **FR-003**: When multiple CSV files exist in `data/`, the operator MUST be prompted to select one by index using `safe_input()`; when exactly one CSV exists, it MUST be auto-selected.
 - **FR-003a**: Bind the portal selection at submission, including a single automatic choice. Recheck each selected name before use.
+  If no files exist at submission, explain how to add a file. Do not start a worker.
   If a file disappears, stop without a replacement or a repeated prompt. Do not disclose the file name in the error.
 - **FR-004**: Match a nonblank street by serial first. Only an unknown serial can use fuzzy matching. The default threshold is 85 percent.
   An empty street, an unassigned device, or a failed match produces `UNMATCHED`.

@@ -66,6 +66,7 @@ The terminal and portal show valid rows, skipped rows, cache hits, external look
 Each Nominatim validation counts once, even if it makes several HTTP requests.
 Each browser search counts separately. A cache hit skips these lookups, not the Mist inventory and settings reads.
 To review full addresses in the portal, select the CSV report before the run.
+If `data/` has no CSV or TSV file, the portal refuses the run. Add an address file before you retry.
 The portal retains the selected file names while the audit waits, even if it selects a single file automatically.
 If a selected file disappears, refresh the file list and submit the audit again.
 The audit does not send the table or correction values to diagnostic logs or redirected output.

@@ -22,6 +22,7 @@ Neither the audit nor the CSV save changes Mist. The separate correction review 
 ## Queued portal inputs (#5707)
 
 Use the same file list for validation and the automatic primary choice. Do not add a form control for a single file.
+If the list is empty, refuse the submission before the portal creates a run.
 The worker must match each named answer to a current file. A fixed answer cannot change on a retry.
 Stop on a missing file before Mist access. Keep numeric retries and automatic selection in the terminal.
 
