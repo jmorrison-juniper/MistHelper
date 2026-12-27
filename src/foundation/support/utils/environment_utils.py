@@ -83,24 +83,16 @@ class EnvironmentUtils:
             getuid = getattr(os, uid_name)  # WHY: fetch the Unix-only UID lookup; raises AttributeError when absent.
             getpwuid = getattr(pwd_module, account_name)  # WHY: fetch the account lookup without a None default.
         except AttributeError:  # WHY: nonstandard runtimes can omit either required lookup.
-            logger.debug(
-                "Container detection: UID account lookup unavailable"
-            )  # WHY: trace why the optional detector was skipped.
+            logger.debug("Container detection: UID account lookup unavailable")  # WHY: trace the skipped detector.
             return None  # WHY: without both lookups, account resolution is not possible.
         if not callable(getuid) or not callable(getpwuid):  # WHY: reject a non-callable attribute on an odd runtime.
-            logger.debug(
-                "Container detection: UID account lookup is not callable"
-            )  # WHY: trace the rejected non-callable lookup.
+            logger.debug("Container detection: UID account lookup is not callable")  # WHY: trace the rejected lookup.
             return None  # WHY: a non-callable lookup cannot resolve the account.
         try:
-            current_account_name: str = getpwuid(
-                getuid()
-            ).pw_name  # WHY: resolve the effective Unix account for this process.
+            current_account_name: str = getpwuid(getuid()).pw_name  # WHY: resolve the effective Unix account.
             return current_account_name  # WHY: return the typed account name to the caller.
         except KeyError:  # WHY: account databases can omit an otherwise valid numeric UID.
-            logging.debug(
-                "Container detection: no account found for current UID"
-            )  # WHY: record the benign lookup miss.
+            logging.debug("Container detection: no account found for current UID")  # WHY: record the lookup miss.
             return None  # WHY: no matching account means this detector cannot confirm the image user.
 
     @staticmethod
