@@ -7,7 +7,11 @@ import pytest
 import redis
 from requests import PreparedRequest, Response
 
-from src.interfaces.wan_performance.collection.request_admission import AdmittedAdapter, RequestLedger
+from src.interfaces.wan_performance.collection.request_admission import (
+    AdmittedAdapter,
+    RequestLedger,
+    StatsPageCollector,
+)
 
 
 def request():
@@ -42,6 +46,32 @@ def test_transport_admits_every_send_and_hashes_credential():
     assert "placeholder" not in key
     assert send.call_args.kwargs["timeout"] == 15
     assert adapter.max_retries.total == 0
+
+
+@pytest.mark.parametrize("result", [0, -1, None])
+def test_malformed_store_results_refuse_the_reservation(result):
+    """Refuse every store reply that is not exactly one admitted reservation."""
+    store = MagicMock()  # Stand in for the shared Redis service without a network call.
+    store.eval.return_value = result  # Return a zero, negative, or missing reservation result.
+    with pytest.raises(ConnectionError, match="quota"):  # Refuse the request before any network access.
+        RequestLedger(store).admit(request())
+
+
+def test_stats_page_collector_refuses_zero_and_negative_page_limits():
+    """Refuse page limits outside the fixed range before any search begins."""
+    check = MagicMock()  # Stand in for the shared admission check without a network call.
+    with pytest.raises(ValueError, match="pagination limits"):  # Refuse a zero page limit.
+        StatsPageCollector(check, 0)
+    with pytest.raises(ValueError, match="pagination limits"):  # Refuse a negative page limit.
+        StatsPageCollector(check, -1)
+
+
+def test_absent_ledger_organization_uses_the_request_organization():
+    """Use the organization in the request URL when the ledger has no selected organization."""
+    store = MagicMock()  # Stand in for the shared Redis service without a network call.
+    store.eval.return_value = 1  # Admit the reservation so the organization key is recorded.
+    RequestLedger(store, None).admit(request())  # Pass an absent selected organization to the ledger.
+    assert store.eval.call_args.args[3] == "misthelper:api:v1:org:org-one"  # Count the request organization.
 
 
 def test_shared_quota_or_outage_refuses_network():

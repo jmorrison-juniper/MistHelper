@@ -2,6 +2,8 @@
 
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from src.interfaces.wan_performance.collection.live_service import LiveService
 from src.interfaces.wan_performance.domain.identity import CircuitIdentity, GatewayIdentity, SiteIdentity
 
@@ -28,6 +30,26 @@ def _snapshot(ports):
 def _port(site_id, mac, port_id="ge-0/0/0"):
     """Return one cached port row with its full gateway identity."""
     return {"org_id": "org-one", "site_id": site_id, "mac": mac, "port_id": port_id}
+
+
+def test_unscoped_refresh_publishes_only_the_organization_entry():
+    """Publish the organization snapshot when no gateway target is selected."""
+    store, history = MagicMock(), MagicMock()
+    snapshot = _snapshot([])
+    with patch(COLLECT, return_value=snapshot):
+        assert LiveService(MagicMock(), "org-one", store, history).refresh(None) == snapshot
+    store.publish.assert_called_once_with("org-one", snapshot)
+    store.publish_gateway.assert_not_called()
+
+
+def test_selected_gateway_refresh_without_history_writes_no_gateway_entry():
+    """Refuse a selected gateway refresh without a durable store, before any entry is written."""
+    store = MagicMock()
+    with patch(COLLECT, return_value=_snapshot([])) as collect:
+        with pytest.raises(ConnectionError, match="History is unavailable"):
+            LiveService(MagicMock(), "org-one", store, None).refresh(GATEWAY_ONE)  # No durable store is configured.
+    collect.assert_not_called()  # The refusal happens before any Mist collection.
+    store.publish_gateway.assert_not_called()  # No gateway entry is written.
 
 
 def test_selected_gateway_refresh_writes_only_its_entry_after_history():

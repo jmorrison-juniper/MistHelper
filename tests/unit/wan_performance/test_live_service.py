@@ -157,6 +157,17 @@ def test_port_history_refresh_writes_before_return_without_replacing_snapshot():
     store.publish.assert_not_called()
 
 
+def test_port_refresh_without_history_store_refuses_before_any_lease():
+    """Refuse a selected-port refresh when no durable history store is configured."""
+    from src.interfaces.wan_performance.domain.identity import CircuitIdentity, GatewayIdentity, SiteIdentity
+
+    store = MagicMock()
+    target = CircuitIdentity(GatewayIdentity(SiteIdentity("org-one", "site-one"), "aabbccddeeff"), "ge-0/0/0")
+    with pytest.raises(ConnectionError, match="History is unavailable"):
+        LiveService(MagicMock(), "org-one", store, None).refresh_port(target)  # No history store is configured.
+    store.acquire.assert_not_called()  # The refusal happens before a shared lease is taken.
+
+
 def test_peer_history_refresh_uses_cached_path_and_shared_admission():
     """Collect and persist one peer series only for a validated cached path."""
     from datetime import UTC, datetime, timedelta
