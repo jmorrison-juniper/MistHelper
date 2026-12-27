@@ -85,7 +85,7 @@ class TestOperatorReview:
         _attach_terminal(monkeypatch)  # Exercise the interactive review.
         monkeypatch.chdir(tmp_path)  # A mistaken save must not change a real report.
         monkeypatch.setattr(builtins, "input", Mock(side_effect=["x", "q"]))  # Require a second prompt.
-        engine = AddressAuditEngine()  # Exercise the real renderer and action selection.
+        engine = AddressAuditEngine(renderer=None)  # Without a custom renderer, the menu must still show the choices.
         write = Mock()  # Detect any attempt to enter the correction workflow.
         monkeypatch.setattr(engine, "_offer_write_back", write)  # Prevent external changes on regression.
         results = [_result()]  # Include the private columns and a possible correction.
@@ -154,7 +154,7 @@ class TestOperatorReview:
         """Explain the difference between a missing file and an unusable file."""
         monkeypatch.chdir(tmp_path)  # Do not inspect operator files.
         engine = AddressAuditEngine()  # Use the real CSV parser.
-        engine.run(None, "org", ui_geocode=False)  # No files exist.
+        engine.run(None, "org", ui_geocode=None)  # The interactive default must stop before browser setup.
         assert "No CSV/TSV files found" in capsys.readouterr().out  # The operator must know where to start.
         data = tmp_path / "data"  # Use the normal input location.
         data.mkdir(exist_ok=True)  # Prepare the only candidate.
