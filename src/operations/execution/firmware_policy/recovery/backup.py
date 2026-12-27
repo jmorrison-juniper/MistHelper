@@ -98,12 +98,60 @@ class AclSizeInformation(ctypes.Structure):
 class WindowsAclReader:
     """Return the owner, the current account, and each DACL rule for one open Windows handle."""
 
-    @staticmethod
-    def kernel_library() -> Any:
-        """Load kernel32 only on Windows, so no other platform reaches the Windows API call."""
-        if sys.platform != "win32":
-            raise PolicyError("The Windows kernel library is unavailable on this platform.")
-        return ctypes.WinDLL("kernel32", use_last_error=True)  # Release memory and handles that Windows allocated
+    class Libraries:
+        """Load kernel32 and advapi32 once per process, with the argument types that the backup checks need."""
+
+        _instance: WindowsAclReader.Libraries | None = None  # The process-wide pair, created by the first check
+        _guard = threading.Lock()  # Keep two first checks from loading the same libraries twice
+        kernel: Any  # Kernel32 for file handles, process pseudo handles, and memory release
+        advapi: Any  # Advapi32 for security descriptors, SID text, and process tokens
+
+        def __init__(self) -> None:
+            """Load both libraries and declare their argument types once."""
+            if sys.platform != "win32":
+                raise PolicyError("The Windows API libraries are unavailable on this platform.")
+            logger.info("Load Windows kernel32 and advapi32 for private backup checks")  # Trace the one-time load
+            self.kernel = ctypes.WinDLL("kernel32", use_last_error=True)  # Load kernel32 with error support
+            self.advapi = ctypes.WinDLL("advapi32", use_last_error=True)  # Load advapi32 with error support
+            self._declare_prototypes()  # Declare argument types before any check calls these functions
+            logger.debug("Loaded Windows kernel32 and advapi32 for private backup checks")  # Confirm the load
+
+        def _declare_prototypes(self) -> None:
+            """Declare the argument and return types of each function that the backup checks call."""
+            from ctypes import wintypes  # Declare Windows handle types only on Windows
+
+            self.kernel.CreateFileW.argtypes = [
+                wintypes.LPCWSTR,
+                wintypes.DWORD,
+                wintypes.DWORD,
+                ctypes.c_void_p,
+                wintypes.DWORD,
+                wintypes.DWORD,
+                ctypes.c_void_p,
+            ]  # Declare each argument so the handle is not truncated
+            self.kernel.CreateFileW.restype = ctypes.c_void_p  # Return the handle as a pointer-sized value
+            self.kernel.GetCurrentProcess.restype = ctypes.c_void_p  # Keep the pseudo handle at full pointer width
+            self.advapi.GetSecurityInfo.restype = ctypes.c_uint32  # Status is a Win32 error code
+            self.advapi.GetSecurityInfo.argtypes = [  # Keep the file handle at full pointer width
+                ctypes.c_void_p,
+                ctypes.c_uint32,
+                ctypes.c_uint32,
+                ctypes.POINTER(ctypes.c_void_p),
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_void_p),
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_void_p),
+            ]
+            self.advapi.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_wchar_p)]
+            self.advapi.OpenProcessToken.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p)]
+
+        @classmethod
+        def load(cls) -> WindowsAclReader.Libraries:
+            """Return the process-wide pair, loading it only on the first call."""
+            with cls._guard:  # Serialize the first load when two checks run at the same time
+                if cls._instance is None:  # Load only when no pair exists yet
+                    cls._instance = cls()  # Construct the pair once for this process
+                return cls._instance  # Reuse the same pair for every later check
 
     @staticmethod
     def read_descriptor(descriptor: int) -> dict[str, Any]:
@@ -112,23 +160,13 @@ class WindowsAclReader:
             raise PolicyError("The Windows ACL reader is unavailable on this platform.")
         import msvcrt  # Convert the CRT descriptor to a Windows handle only on Windows
 
-        kernel = WindowsAclReader.kernel_library()  # Free the descriptor memory that Windows allocated
-        advapi = ctypes.WinDLL("advapi32", use_last_error=True)  # Read the security descriptor and token
+        libraries = WindowsAclReader.Libraries.load()  # Reuse the process-wide kernel32 and advapi32 pair
+        kernel = libraries.kernel  # Kernel32 releases the descriptor memory in the finally block
+        advapi = libraries.advapi  # Read the security descriptor and token
         handle = msvcrt.get_osfhandle(descriptor)  # Native handle of the already bound file
         owner = ctypes.c_void_p()  # Receives the owner SID pointer
         dacl = ctypes.c_void_p()  # Receives the DACL pointer, which is null for a null DACL
         security = ctypes.c_void_p()  # Receives the descriptor memory that must be freed
-        advapi.GetSecurityInfo.restype = ctypes.c_uint32  # Status is a Win32 error code
-        advapi.GetSecurityInfo.argtypes = [  # Keep the file handle at full pointer width
-            ctypes.c_void_p,
-            ctypes.c_uint32,
-            ctypes.c_uint32,
-            ctypes.POINTER(ctypes.c_void_p),
-            ctypes.c_void_p,
-            ctypes.POINTER(ctypes.c_void_p),
-            ctypes.c_void_p,
-            ctypes.POINTER(ctypes.c_void_p),
-        ]
         status = advapi.GetSecurityInfo(  # Read owner and DACL from the handle itself
             handle,
             SE_FILE_OBJECT,
@@ -163,9 +201,8 @@ class WindowsAclReader:
         """Convert one binary SID to its S-1-... text form."""
         if not sid:
             raise PolicyError("A Windows backup account identifier is invalid.")
-        kernel = WindowsAclReader.kernel_library()  # Release the text buffer that Windows allocated
+        kernel = WindowsAclReader.Libraries.load().kernel  # Release the text buffer that Windows allocated
         text = ctypes.c_wchar_p()  # Receives the converted SID text
-        advapi.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_wchar_p)]
         if not advapi.ConvertSidToStringSidW(ctypes.c_void_p(sid), ctypes.byref(text)):
             raise PolicyError("A Windows backup account identifier is invalid.")
         try:
@@ -176,9 +213,7 @@ class WindowsAclReader:
     @staticmethod
     def current_sid(advapi: Any) -> str:
         """Return the SID of the account that runs this process."""
-        kernel = WindowsAclReader.kernel_library()  # Current-process pseudo handle and CloseHandle
-        advapi.OpenProcessToken.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p)]
-        kernel.GetCurrentProcess.restype = ctypes.c_void_p  # Keep the pseudo handle at full pointer width
+        kernel = WindowsAclReader.Libraries.load().kernel  # Current-process pseudo handle and CloseHandle
         token = ctypes.c_void_p()  # Receives the process token handle
         if not advapi.OpenProcessToken(kernel.GetCurrentProcess(), TOKEN_QUERY, ctypes.byref(token)):
             raise PolicyError("The Windows account identity is unavailable. Backup access cannot be verified.")
@@ -265,19 +300,8 @@ class BackupAccess:
         if sys.platform != "win32":
             raise PolicyError("The Windows reparse-point open is unavailable on this platform.")
         import msvcrt  # Convert the Windows handle to a descriptor only on Windows
-        from ctypes import wintypes  # Declare Windows handle types only on Windows
 
-        kernel = ctypes.WinDLL("kernel32", use_last_error=True)  # Call the documented Windows file API
-        kernel.CreateFileW.argtypes = [
-            wintypes.LPCWSTR,
-            wintypes.DWORD,
-            wintypes.DWORD,
-            ctypes.c_void_p,
-            wintypes.DWORD,
-            wintypes.DWORD,
-            ctypes.c_void_p,
-        ]  # Declare each argument so the handle is not truncated
-        kernel.CreateFileW.restype = ctypes.c_void_p  # Return the handle as a pointer-sized value
+        kernel = WindowsAclReader.Libraries.load().kernel  # Call the documented Windows file API
         flags = FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS  # Open the link itself
         handle = kernel.CreateFileW(
             str(path), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, flags, None
@@ -379,9 +403,8 @@ class PolicyBackup:
             encoder = json.JSONEncoder(sort_keys=True, separators=(",", ":"), allow_nan=False)
             for index, record in enumerate(records):  # Bound serialization to each record.
                 if index:
-                    digest.update(b",")
-                for chunk in encoder.iterencode(record):
-                    digest.update(chunk.encode("utf-8"))
+                    digest.update(b",")  # Separate records as the legacy canonical list does
+                digest.update(encoder.encode(record).encode("utf-8"))  # One C encode per record, same bytes
             digest.update(b"]")
         except (TypeError, ValueError) as error:
             logger.error("Firmware policy backup contains invalid JSON values: %s", type(error).__name__)

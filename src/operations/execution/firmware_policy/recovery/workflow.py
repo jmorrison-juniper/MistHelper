@@ -279,10 +279,9 @@ class RestoreWorkflow:
         """Refresh each target and stop on the first failed write or saved-state check."""
         if self.stopped() or RestoreSelection.cloud(self.api) != plan.cloud:
             raise PolicyError("Restoration cancelled or cloud context changed. Changes can remain.")
-        self.files.unchanged(plan.bundle)  # Detect source replacement without repeated complete parsing.
         if self.api.read(target.scope, target.identifier) != target.original:
             raise PolicyError("Settings changed after recovery backup. Changes can remain.")
-        self.files.unchanged(plan.bundle)  # Recheck source freshness after any settings-read admission wait.
+        self.files.unchanged(plan.bundle)  # Check source freshness after the settings read and before this write.
         proof.ensure(self.files.backup)  # Keep complete durable recovery available throughout the run.
         self.api.write(target.scope, target.identifier, target.body)
         saved = self.api.read(target.scope, target.identifier)
