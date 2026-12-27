@@ -355,6 +355,7 @@ def test_a_refusal_that_echoes_the_password_is_reduced_to_a_fixed_reason(
     logs = " ".join(record.getMessage() for record in caplog.records)  # Everything the parent logged
     assert opened.ok is False and opened.reason == REASON_NOT_VERIFIED  # Only the fixed reason is returned
     assert GOOD_PASSWORD not in logs and GOOD_PASSWORD not in repr(opened)  # The echoed secret stays out of both
+    assert "reason not_verified" in logs  # The log names the fixed label, not the echoed text
     assert worker.closed is True  # The refused worker is still ended
 
 

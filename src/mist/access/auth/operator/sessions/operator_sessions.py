@@ -66,7 +66,7 @@ KNOWN_CODE_REASONS = frozenset(
     }
 )  # Fixed reasons a second-factor step may return to the browser
 WORKER_FAILURE_REASONS = frozenset({"timeout", "worker_exited", "reply_too_large", "malformed_reply", "start_failed"})
-KNOWN_PASSWORD_REASONS = (
+KNOWN_STEP_ONE_REASONS = (
     frozenset(
         {
             REASON_CREDENTIALS_MISSING,
@@ -126,9 +126,32 @@ def _allowed_reason(reason: object, allowed: frozenset[str], fallback: str) -> s
     return fallback  # Any other text becomes the fixed fallback
 
 
-def _password_step_reason(reason: object) -> str:
-    """Return a fixed refusal reason for a password step. Unknown worker text becomes not_verified."""
-    return _allowed_reason(reason, KNOWN_PASSWORD_REASONS, REASON_NOT_VERIFIED)  # Fail closed on unknown text
+_REFUSAL_LOG_LABELS = (  # Literal labels for every fixed refusal reason, so no worker value reaches a log
+    "credentials_missing",
+    "login_rejected",
+    "not_verified",
+    "rate_limited",
+    "worker_unavailable",
+    "timeout",
+    "worker_exited",
+    "reply_too_large",
+    "malformed_reply",
+    "start_failed",
+    "msp_evidence_missing",
+)
+
+
+def _refusal_log_label(reason: str) -> str:
+    """Return the literal log label for a fixed refusal reason. Any other value becomes ``unknown``."""
+    for label in _REFUSAL_LOG_LABELS:  # Each entry is a literal, so the log never receives the reason value
+        if reason == label:  # Exact match only, so no longer or different text is accepted
+            return label  # The literal table entry
+    return "unknown"  # Any other value fails closed to one literal label
+
+
+def _step_one_reason(reason: object) -> str:
+    """Return a fixed refusal reason for the first sign-in step. Unknown worker text becomes not_verified."""
+    return _allowed_reason(reason, KNOWN_STEP_ONE_REASONS, REASON_NOT_VERIFIED)  # Fail closed on unknown text
 
 
 def _code_step_reason(reason: object) -> str:
@@ -383,7 +406,7 @@ class OperatorSessionService:
             challenge = OperatorChallenge(client, reservation)  # The worker and the slot now belong to the challenge
             return PasswordStep(OpenedSession(False, REASON_MFA_REQUIRED), challenge), True  # Slot kept
         if reply.get("ok") is not True:  # Mist or the worker refused the login
-            refused = self._refuse_unbound(client, _password_step_reason(reply.get("reason")), reservation)
+            refused = self._refuse_unbound(client, _step_one_reason(reply.get("reason")), reservation)
             return refused, False  # The slot is released by the caller unless a handle keeps it
         return self._store_verified_session(client, reply, reservation), False  # Bind the worker
 
@@ -495,7 +518,7 @@ class OperatorSessionService:
         if handle is not None:  # The worker is still open, so the browser receives the handle
             logger.error("Operator login refused, and its worker could not be released, so it is kept for a retry")
             return self._cleanup_step(handle)  # Explicit cleanup failure with a handle, no detail
-        logger.info("Operator login refused: reason %s", reason)  # Reason only
+        logger.info("Operator login refused: reason %s", _refusal_log_label(reason))  # Fixed label only
         return PasswordStep(OpenedSession(False, reason))  # Fixed reason
 
     def _discard_after_failure(self, client: WorkerClient, reservation: object) -> str | None:

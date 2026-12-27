@@ -40,11 +40,7 @@ from src.mist.access.auth.operator.login.login_policy import (
     socket_peer_address,
 )
 from src.mist.access.auth.operator.sessions.browser_attempts.attempt import CancelledAttempts, SignInAttempt
-from src.mist.access.auth.operator.sessions.browser_attempts.identity import (
-    OPAQUE_TOKEN_PATTERN,
-    BrowserIdentity,
-    cookie_name_for_port,
-)
+from src.mist.access.auth.operator.sessions.browser_attempts.identity import BrowserIdentity, cookie_name_for_port
 from src.mist.access.auth.operator.sessions.browser_attempts.table import AttemptTable
 from src.mist.access.auth.operator.sessions.operator_sessions import (
     REASON_BUSY,
@@ -237,7 +233,7 @@ def _operator_cookie_name(cookie_name: str) -> str:
 
 def _opaque_token(value: str | None) -> str | None:
     """Return a value only when it has the opaque token shape. Any other value is treated as absent."""
-    if value is None or OPAQUE_TOKEN_PATTERN.fullmatch(value) is None:  # Only URL-safe tokens may reach a cookie
+    if value is None or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value) is None:  # Same shape as BrowserIdentity
         return None  # Absent, so no retry runs and no cookie is set from it
     return value  # Shaped like the tokens the portal issues
 

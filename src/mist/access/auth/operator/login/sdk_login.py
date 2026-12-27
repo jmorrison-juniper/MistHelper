@@ -58,7 +58,7 @@ def login_operator_session(api_session: Any, email: str, password: str) -> Login
         logger.info("Operator password login succeeded")  # Log the success without any identity data
         return LoginOutcome(True, REASON_AUTHENTICATED)  # Caller still runs the identity check
     reason = _classify_failure(result.get("error"))  # Map the raw SDK error to a fixed code
-    logger.info("Operator login did not authenticate with reason %s", reason)  # Reason only
+    logger.info("Operator login did not authenticate with reason %s", _reason_log_label(reason))  # Literal label only
     return LoginOutcome(False, reason)  # The raw error value is dropped here
 
 
@@ -99,6 +99,17 @@ def _clear_environment_token(api_session: Any) -> None:
         api_session._apitoken = []  # Same reset that login_orchestrator applies
         api_session._apitoken_index = -1  # Reset the rotation cursor with the token list
         logger.info("Cleared an inherited API token before the password login")  # Log that the reset happened
+
+
+_REASON_LOG_LABELS = ("mfa_required", "credentials_missing", "worker_unavailable", "not_verified")  # Literal text only
+
+
+def _reason_log_label(reason: str) -> str:
+    """Return the literal log label for a fixed reason. Any other value becomes ``unknown``."""
+    for label in _REASON_LOG_LABELS:  # Each entry is a literal, so the log never receives the reason value
+        if reason == label:  # Exact match only, so no other text is accepted
+            return label  # The literal table entry
+    return "unknown"  # Any other value fails closed to one literal label
 
 
 def _classify_failure(error: Any) -> str:

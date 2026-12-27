@@ -6,6 +6,7 @@ two-factor logins, and which SDK paths can prompt on stdin.
 
 from __future__ import annotations
 
+import logging
 from types import SimpleNamespace
 
 import pytest
@@ -44,6 +45,24 @@ def _no_prompt(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setattr("builtins.input", refuse)  # Block input()
     monkeypatch.setattr(sdk_session_module, "getpass", refuse)  # Block getpass()
     return prompts  # Caller can assert on it
+
+
+def test_a_refused_login_logs_a_fixed_label_and_never_the_sdk_error(caplog: pytest.LogCaptureFixture) -> None:
+    """An SDK error that repeats the password stays out of the log, and the log names only the fixed reason."""
+    caplog.set_level(logging.DEBUG)  # Capture every line that the login module logs
+
+    class RejectingSession:
+        """A stand-in session whose refusal repeats the password in its error text."""
+
+        def login_with_return(self, email: str, password: str) -> dict[str, str]:
+            """Refuse the login, and echo the password and the email in the error text, as an unsafe SDK could."""
+            return {"authenticated": False, "error": f"denied {password} for {email}"}  # Unsafe text from the SDK
+
+    outcome = login_operator_session(RejectingSession(), "op@example.com", "synthetic-secret")  # Password step only
+    logs = " ".join(record.getMessage() for record in caplog.records)  # Everything the module logged
+    assert outcome.reason == "worker_unavailable"  # Non-empty SDK error text is an unconfirmed upstream state
+    assert "synthetic-secret" not in logs and "op@example.com" not in logs  # Neither value reaches the log
+    assert "did not authenticate with reason worker_unavailable" in logs  # The fixed label is logged
 
 
 def test_password_login_without_mfa_is_authenticated(monkeypatch: pytest.MonkeyPatch) -> None:
