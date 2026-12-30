@@ -8,7 +8,7 @@ external call; upserted after a resolve. No existing tables touched.
 ```sql
 CREATE TABLE IF NOT EXISTS geocoding_cache (
     query_key      TEXT PRIMARY KEY,   -- Prefix the normalized query with the available resolution path.
-    canonical_addr TEXT,               -- resolved address; NULL allowed (negative cache => NO_RESULT)
+    canonical_addr TEXT,               -- NULL means that the resolver supplied no address.
     source         TEXT,               -- internal | nominatim | mist_ui
     confidence     REAL,               -- 0.0 .. 1.0
     raw_json       TEXT,               -- raw tier payload (JSON string) for debug/audit
@@ -29,14 +29,15 @@ CREATE TABLE IF NOT EXISTS geocoding_cache (
 - **Key**: Convert the query to lowercase and replace repeated whitespace with one space.
   Prefix it with `ui:` only when the connected browser can check this row. Otherwise, use `base:`.
   Old entries have no prefix. The first lookup for each mode creates a new entry without deleting old data.
-- **Cache hit** -> return `ResolverResult(source="cache")`; make ZERO external
-  calls (FR-007, SC-003); log `debug "cache hit for %s"`.
+- **Cache hit**: Return `ResolverResult(source="cache")` and increment `cache_hits`.
+  Skip Nominatim and browser lookups for the query. Refresh Mist inventory and site settings on each run.
+  Use a digest instead of the address in the diagnostic log.
 - **Upsert** (`INSERT OR REPLACE`) -> no duplicate-key errors on rerun.
-- **Negative caching**: a `NULL canonical_addr` row MAY be stored to skip re-querying
-  dead addresses; treated as a hit that yields `NO_RESULT`.
+- **Negative caching**: A hit with a null `canonical_addr` skips external resolution.
+  The engine still checks internal evidence before it assigns the issue type (FR-013).
 - **DB path**: resolve to `data/mist_data.db` (constitution-fixed location), built
   with `os.path.join`. Single path constant in `AddressResolver`.
-- **Security**: stores only public addresses + query strings; no credentials/PII
-  beyond what `mist_data.db` already holds; local-only, never transmitted.
+- **Privacy**: Treat local query text, addresses, and `raw_json` as private data.
+  A query can include a business name. Do not include the query in diagnostics.
 - **Migration**: purely additive; `mist_data.db` created if absent. No
   `ENDPOINT_PRIMARY_KEY_STRATEGIES` entry needed (local cache, not a multi-backend export).

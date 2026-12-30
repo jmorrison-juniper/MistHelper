@@ -8,7 +8,7 @@ dataclasses beyond trivial defaults (logic lives in the owning classes).
 
 ---
 
-## Entity: `AddressRow`
+## Entity: AddressRow
 
 One parsed, sanitized CSV row.
 
@@ -21,14 +21,14 @@ One parsed, sanitized CSV row.
 | `state` | `str` | CSV col 4; 2-letter code. |
 | `zip_code` | `str` | CSV col 5; 5-digit. |
 
-**Validation**: produced only for rows whose `serial` is non-empty after strip.
+**Validation**: Require a numeric serial after the reader removes surrounding whitespace.
 Malformed rows (empty/non-numeric serial) are skipped and counted, not emitted.
 
 **Produced by**: `CSVAddressIngester.load()`.
 
 ---
 
-## Entity: `MatchedSite`
+## Entity: MatchedSite
 
 A CSV row resolved (or not) to a Mist site.
 
@@ -40,35 +40,36 @@ A CSV row resolved (or not) to a Mist site.
 | `snmp_location` | `str \| None` | Populated later by `SNMPLocationEnricher`; `None`/`(none)` when absent. |
 | `match_strategy` | `str` | One of `"serial"`, `"fuzzy"`, `"unmatched"`. |
 | `match_confidence` | `float` | 1.0 for serial; rapidfuzz score/100 for fuzzy; 0.0 for unmatched. |
+| `unmatched_reason` | `str` | An empty string for matches. Otherwise `empty_address`, `device_unassigned`, `serial_not_found`, or `no_fuzzy_match`. |
 
-**State transitions** (`match_strategy`):
-`serial` (inventory hit, site_id present) | `fuzzy` (>=85% address) | `unmatched`
-(both miss, OR device found but `site_id` null, OR empty address).
+An empty street or unassigned device ends matching. Only `serial_not_found` permits an address comparison.
+The default threshold is 85 percent. The comparison replaces that intermediate reason with the final result.
 
 **Produced by**: `SiteMatchingEngine.match_serial()` / `match_fuzzy()`; enriched by
 `SNMPLocationEnricher.enrich()`.
 
 ---
 
-## Entity: `ResolverResult`
+## Entity: ResolverResult
 
 Output of the tiered resolver for one site's best-candidate query.
 
 | Field | Type | Notes |
 |-------|------|-------|
 | `query` | `str` | The query string built from best candidate (+ optional business name). |
-| `canonical_address` | `str \| None` | Resolved/validated address; `None` => `NO_RESULT`. |
+| `canonical_address` | `str \| None` | If the resolver returns `None` for this field, the engine checks internal evidence (FR-013). |
 | `source` | `str` | One of `"internal"`, `"nominatim"`, `"mist_ui"`, `"cache"`. |
 | `confidence` | `float` | 0.0-1.0. |
 | `raw_response` | `dict[str, Any]` | Raw tier payload (Nominatim JSON / UI capture); persisted to cache as `raw_json`. |
 | `ambiguous` | `bool` | `True` when multiple plausible results (mall scenario) -> drives `AMBIGUOUS`. |
+| `street_validated` | `bool` | True when Nominatim confirms the street. The cache retains this flag. |
 
 **Produced by**: `AddressResolver.resolve()` (Tiers 1-2 + cache) and optionally
 `MistUIGeocoder.geocode_via_ui()` (Tier 3).
 
 ---
 
-## Entity: `AuditResult`
+## Entity: AuditResult
 
 The per-row result that drives BOTH the table and the saved CSV. Composes the above.
 
@@ -77,73 +78,43 @@ The per-row result that drives BOTH the table and the saved CSV. Composes the ab
 | `address_row` | `AddressRow` | Original CSV input. |
 | `matched_site` | `MatchedSite` | Match outcome (+ SNMP). |
 | `resolver_result` | `ResolverResult \| None` | `None` for `UNMATCHED` rows (no resolution attempted). |
-| `issue_type` | `str` | Exactly one of the eight classification states. |
+| `issue_type` | `str` | One final classification for each valid row. |
 | `suggested_address` | `str` | Best correction to display (full value; truncated only in terminal). |
-| `source` | `str` | Display label for the Source column (`Internal` / `Nominatim` / `Mist UI` / `Cache` / `-`). |
+| `source` | `str` | `Internal`, `Internal+OSM`, `Nominatim`, `Google (Mist UI)`, `Cache`, or `-`. This field does not identify the matching strategy. |
 
 **One per CSV row** -- 100% row accountability (SC-002). No row silently dropped.
 
-**Produced by**: `AddressAuditEngine._classify_and_render()`.
+**Produced by**: `AddressAuditEngine._resolve_and_classify()`.
 
 ---
 
-## Entity: `AuditCounters` (lightweight, inline)
+## AuditCounters
 
-Run summary counters (fresh per run; NOT the existing `AddressComparisonCounters`,
-to avoid coupling the two workflows -- see spec AI-hint 10).
+Each audit owns a new set of counters. The inventory comparison uses separate counters.
 
 | Field | Type | Notes |
 |-------|------|-------|
 | `total_rows` | `int` | CSV rows emitted by ingester. |
-| `parse_failures` | `int` | Rows skipped (empty/non-numeric serial). |
-| `by_state` | `dict[str, int]` | Count per classification state (all 8 keys). |
-| `cache_hits` | `int` | Resolver cache hits (DEBUG-visible). |
-| `external_calls` | `int` | Nominatim + UI calls actually made. |
+| `parse_failures` | `int` | Nonblank rows with too few columns or an invalid serial. |
+| `by_state` | `dict[str, int]` | Counts for observed states after duplicate detection. The sum equals `total_rows`. |
+| `cache_hits` | `int` | Queries that used a stored result, including repeats within the run. |
+| `external_calls` | `int` | One per Nominatim validation and one per browser search. Exclude HTTP retries and Mist inventory reads. |
 
 **Used by**: post-table one-line summary; not persisted.
 
 ---
 
-## Classification States (eight, mutually exclusive)
+## Classification States
 
-`issue_type` is exactly one of:
-
-| State | Trigger summary |
-|-------|-----------------|
-| `ADDRESS_MATCH` | Mist address == resolved/validated result (normalized). |
-| `MISSING_SUITE` | Resolved candidate (CSV/SNMP/UI) has suite/unit; Mist lacks it. |
-| `WRONG_STREET` | Mismatch beyond suite (street number/name differs); Nominatim-driven. |
-| `CSV_BETTER` | CSV/SNMP more specific than current Mist address. |
-| `MIST_BETTER` | Mist already the most specific source. |
-| `AMBIGUOUS` | Resolver returned multiple plausible results (mall). |
-| `NO_RESULT` | Internal inconclusive AND Nominatim (and UI if enabled) returned nothing. |
-| `UNMATCHED` | No site paired via serial or fuzzy (or empty address / unassigned device). |
+Use one of the [eleven classifications](quickstart.md#what-each-classification-means) for each valid row.
+An unmatched row contributes to the summary but does not require a resolver.
 
 ---
 
-## SQLite Table: `geocoding_cache`
+## SQLite geocoding cache
 
-Additive table in `data/mist_data.db` (`CREATE TABLE IF NOT EXISTS`; `INSERT OR REPLACE`).
-
-```sql
-CREATE TABLE IF NOT EXISTS geocoding_cache (
-    query_key      TEXT PRIMARY KEY,   -- normalized (lowercased, ws-collapsed) query string
-    canonical_addr TEXT,               -- resolved canonical address (nullable => NO_RESULT cached)
-    source         TEXT,               -- internal | nominatim | mist_ui
-    confidence     REAL,               -- 0.0 - 1.0
-    raw_json       TEXT,               -- raw tier payload for audit/debug
-    cached_at      TEXT                -- ISO-8601 UTC timestamp
-);
-```
-
-**Key**: `query_key` = `normalize(query)` -- lowercase + collapse whitespace.
-**Lifecycle**: read before any Tier 2/3 call (cache hit -> `source="cache"`, zero
-external calls); write/upsert after a successful resolve. Negative results (no
-canonical address) MAY be cached to avoid re-querying dead addresses on rerun.
-
-**Migration safety**: purely additive; no changes to existing tables; DB created if
-absent. No primary-key-strategy registration needed (this is a local cache, not a
-`DataExporter` multi-backend export).
+The [cache contract](contracts/geocoding-cache-contract.md) defines the columns, mode prefixes, and migration rules.
+The cache permits a null `geocoding_cache.canonical_addr`. A hit restores the original query without its mode prefix.
 
 ---
 

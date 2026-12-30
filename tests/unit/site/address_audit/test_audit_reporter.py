@@ -3,6 +3,7 @@
 import csv
 import os
 import re
+from pathlib import Path  # Isolate the complete classification report.
 
 from src.mist.resources.site.address_audit.audit_reporter import AddressAuditReporter
 from src.mist.resources.site.address_audit.models import AddressRow, AuditResult, MatchedSite
@@ -31,6 +32,28 @@ def _result(issue="MISSING_SUITE"):
 
 class TestSave:
     """AddressAuditReporter.save output file."""
+
+    def test_every_classification_in_input_order(self, tmp_path: Path) -> None:
+        """Retain each current issue type and the original row order in one report."""
+        issues = (  # Include the three review outcomes added after the original release.
+            "ADDRESS_MATCH",
+            "MISSING_SUITE",
+            "WRONG_STREET",
+            "CSV_BETTER",
+            "MIST_BETTER",
+            "AMBIGUOUS",
+            "NO_RESULT",
+            "UNMATCHED",
+            "MISSING_NUMBER",
+            "CONFLICTING_HINTS",
+            "DUPLICATE_ADDRESS",
+        )
+        results = [_result(issue) for issue in issues]  # Supply one row per state.
+        path = AddressAuditReporter().save(results, output_dir=str(tmp_path))  # Exercise the real writer.
+        with open(path, encoding="utf-8", newline="") as handle:  # Read actual CSV fields, not substrings.
+            rows = list(csv.DictReader(handle))  # Detect extra or missing rows.
+        assert [row["Issue Type"] for row in rows] == list(issues)  # Preserve state and order.
+        assert all(len(row) == 7 and None not in row for row in rows)  # Keep the seven-column contract.
 
     def test_writes_timestamped_csv_with_header(self, tmp_path):
         """save() writes a timestamped CSV with the 7-column header and a data row."""

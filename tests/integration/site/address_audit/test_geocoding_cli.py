@@ -1,7 +1,11 @@
 """Check the menu 195 browser policy with real dispatch, row resolution, and a private SQLite cache."""
 
+import csv  # Check the operator report independently of the renderer.
 import json  # Decode synthetic response bodies through the normal JSON error path.
+import sys  # Model a private terminal for the interactive walkthrough.
+from collections.abc import Callable  # Describe the per-run file and menu driver.
 from pathlib import Path  # Keep all audit input and output in the temporary directory.
+from time import perf_counter  # Measure the complete warm audit and report save.
 from unittest.mock import MagicMock  # Replace only external services and operator answers.
 
 import pytest  # Exercise each supported invocation with isolated settings.
@@ -9,7 +13,13 @@ import requests  # Use the HTTP exceptions that the street validator handles.
 
 import MistHelper  # Use the public parser and registered menu handler.
 from src.foundation.support.utils.address_utils import NominatimValidator  # Replace only the HTTP transport.
-from src.mist.resources.site.address_audit import audit_engine, ui_geocoder  # Isolate the Mist and browser calls.
+from src.mist.resources.site.address_audit import (  # Keep the real pipeline between the external services.
+    address_corrector,
+    address_resolver,
+    audit_engine,
+    site_matcher,
+    ui_geocoder,
+)
 from src.mist.resources.site.address_audit.models import ResolverResult  # Return a real browser result.
 
 
@@ -87,6 +97,153 @@ def test_browser_opt_in_is_per_run(browser_factory: MagicMock) -> None:
     MistHelper.menu_actions["195"].handler()  # Keep automatic interactive selection.
     assert browser_factory.call_count == 2  # Only the opted-in and interactive runs connect.
     browser_factory.return_value.geocode_via_ui.assert_called_once()  # Reuse the browser-specific cache.
+
+
+def test_lookup_counts_are_per_audit(
+    browser_factory: MagicMock, street_request: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """One validation can use two HTTP requests. Count the browser separately and reset on a cache hit."""
+    dispatch("--ui-geocode")  # Populate a real cache from both resolution services.
+    first = capsys.readouterr().out  # Keep the first summary separate from the second.
+    assert street_request.call_count == 2  # The validator checks two addresses.
+    browser_factory.return_value.geocode_via_ui.assert_called_once()  # One additional service invocation.
+    assert "Rows: 1, skipped: 0" in first  # Count parsed input rather than sites.
+    assert "cache hits: 0, external lookups: 2" in first  # Do not count the HTTP attempts separately.
+    dispatch("--ui-geocode")  # The stored result should require neither service.
+    assert "cache hits: 1, external lookups: 0" in capsys.readouterr().out  # No totals from the previous audit.
+    assert street_request.call_count == 2  # Verify the actual transport, not only the summary.
+    browser_factory.return_value.geocode_via_ui.assert_called_once()  # Browser lookups also remain unchanged.
+
+
+@pytest.fixture
+def audit_sdk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, street_request: MagicMock) -> MagicMock:
+    """Run the real audit against private files and synthetic SDK replies without a live session."""
+    monkeypatch.chdir(tmp_path)  # Keep every cache entry and report outside the checkout.
+    (tmp_path / "data").mkdir()  # Exercise normal file discovery.
+    monkeypatch.setenv("BUSINESS_NAME", "Example")  # Keep the query prefix stable.
+    monkeypatch.setenv("ADDRESS_AUDIT_GEOCODE", "off")  # Never attach a real browser.
+    monkeypatch.setattr(address_resolver, "_NOMINATIM_MIN_INTERVAL", 0)  # The HTTP fixture replaces all requests.
+    sdk = MagicMock()  # Test real pagination decisions, not the Mist transport.
+    monkeypatch.setattr(audit_engine, "mistapi", sdk)  # Replace the three read endpoints.
+    monkeypatch.setattr(address_corrector, "mistapi", sdk)  # Detect any unapproved site call.
+    return sdk  # Expose the request counts and response bodies.
+
+
+def _inventory(sdk: MagicMock, streets: list[str]) -> None:
+    """Use one assigned serial per site, even when two sites share a street."""
+    devices = [{"serial": str(index), "site_id": str(index)} for index in range(len(streets))]
+    sites = [
+        {
+            "id": str(index),
+            "name": f"Store {index}",
+            "address": street,
+            "city": "Town",
+            "state": "FL",
+            "zipcode": "33000",
+        }
+        for index, street in enumerate(streets)
+    ]
+    api = sdk.api.v1  # Keep the inventory and site responses independent.
+    api.orgs.inventory.getOrgInventory.return_value = MagicMock(status_code=200, data=devices, next=None)
+    api.orgs.sites.listOrgSites.return_value = MagicMock(status_code=200, data=sites, next=None)
+    api.sites.setting.getSiteSetting.side_effect = lambda session, site: MagicMock(
+        status_code=200, data={"snmp_config": {"location": streets[int(site)]}}  # Exercise real enrichment.
+    )
+
+
+@pytest.fixture
+def run_audit(
+    audit_sdk: MagicMock, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> Callable[[list[str]], str]:
+    """Use the same engine for each audit to detect stale totals."""
+    engine = audit_engine.AddressAuditEngine()  # Do not replace the parser, matcher, cache, or reporter.
+    answers = MagicMock()  # Fail on unexpected questions instead of waiting for input.
+    monkeypatch.setattr(audit_engine.InputUtils, "safe_input", answers)  # Supply one bounded sequence per run.
+
+    def run(choices: list[str]) -> str:
+        """Collect only the output from this invocation."""
+        answers.side_effect = choices  # A missing choice raises StopIteration.
+        engine.run(None, "org", ui_geocode=False)  # Exercise both approval gates without credentials.
+        audit_sdk.api.v1.sites.sites.updateSiteInfo.assert_not_called()  # Never approve a correction here.
+        return capsys.readouterr().out  # Separate summary text between runs.
+
+    return run  # Test the same engine with a cold and a warm cache.
+
+
+def _read_report() -> list[dict[str, str]]:
+    """Require exactly one saved comparison and read the complete CSV columns."""
+    (report,) = Path("data").glob("address_audit_*.csv")  # A missing or duplicate file must fail.
+    with report.open(encoding="utf-8", newline="") as stream:  # Use the report as an operator would.
+        return list(csv.DictReader(stream))  # Preserve the row order for comparison.
+
+
+class TestAuditWalkthrough:
+    """Exercise audit-only behavior, including service costs and the saved report."""
+
+    @staticmethod
+    @pytest.mark.parametrize(("size", "seconds"), [(200, 30), (500, 900)])
+    def test_warm_save(
+        size: int,
+        seconds: int,
+        audit_sdk: MagicMock,
+        run_audit: Callable[[list[str]], str],
+        street_request: MagicMock,
+    ) -> None:
+        """Time the second complete audit, including CSV output, without an external resolution call."""
+        streets = [f"{1000 + index} Main St" for index in range(size)]  # Distinct queries prevent false cache hits.
+        _inventory(audit_sdk, streets)  # Include all site settings in the measured audit.
+        rows = [f"{index}\tSSR130\t{street}\tTown\tFL\t33000\n" for index, street in enumerate(streets)]
+        Path("data", "input.tsv").write_text("".join(rows), encoding="utf-8")  # Use the normal parser.
+        first = run_audit(["q", "q"])  # Populate the temporary database without creating another input candidate.
+        assert f"cache hits: 0, external lookups: {size}." in first  # One validation for each new query.
+        assert street_request.call_count == size * 2  # Confirm the actual number of street requests.
+        street_request.reset_mock()  # Count only the second run from this point.
+        start = perf_counter()  # Include discovery, resolution, comparison, prompts, and the file close.
+        second = run_audit(["q", "1", "n"])  # Save without approving corrections.
+        elapsed = perf_counter() - start  # Exclude only the independent report checks.
+        assert elapsed < seconds, (size, elapsed)  # Enforce each acceptance limit.
+        assert f"Rows: {size}, skipped: 0, cache hits: {size}, external lookups: 0." in second
+        street_request.assert_not_called()  # Counters alone cannot prove the absence of calls.
+        report = _read_report()  # Read every saved field.
+        assert [row["Site Name"] for row in report] == [f"Store {index}" for index in range(size)]
+        assert [row["SNMP Location"] for row in report] == streets  # Verify the real settings path.
+        assert all(row["Issue Type"].strip() for row in report)  # Every valid row needs a classification.
+        assert audit_sdk.api.v1.sites.setting.getSiteSetting.call_count == 2 * size  # Mist reads remain fresh.
+
+    def test_final_classifications(
+        self, audit_sdk: MagicMock, run_audit: Callable[[list[str]], str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Count duplicate addresses after classification and keep parse failures separate from unmatched rows."""
+        _inventory(audit_sdk, ["100 Main St", "100 Main St"])  # Two sites share one final address.
+        monkeypatch.setattr(site_matcher, "process", None)  # Unknown serials cannot use the optional matcher.
+        rows = [f"{serial},SSR130,100 Main St,Town,FL,33000\n" for serial in ("0", "bad", "1", "900")]
+        customer = Path("data", "input.csv")  # Reuse the same path to check a different batch.
+        customer.write_text("".join(rows), encoding="utf-8")  # Include one invalid serial.
+        summary = run_audit(["q", "q"])  # Inspect the final classification counts.
+        assert "Rows: 3, skipped: 1, cache hits: 1, external lookups: 1." in summary
+        assert "2 DUPLICATE_ADDRESS, 1 UNMATCHED" in summary  # Do not count a provisional classification.
+        customer.write_text(rows[-1], encoding="utf-8")  # Only the unknown device remains.
+        unmatched = run_audit(["q", "1"])  # An entirely unmatched batch still has a report.
+        assert "Rows: 1, skipped: 0, cache hits: 0, external lookups: 0. 1 UNMATCHED" in unmatched
+        assert "DUPLICATE_ADDRESS" not in unmatched  # Discard the first run's totals.
+        assert [row["Issue Type"] for row in _read_report()] == ["UNMATCHED"]  # Preserve the valid row.
+
+    def test_optional_authority_review(
+        self, audit_sdk: MagicMock, run_audit: Callable[[list[str]], str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Select two input files, reject a bad choice, save the full suggestion, and decline a site change."""
+        _inventory(audit_sdk, ["100 Main St"])  # Only the authority file supplies the suite.
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: True)  # Show the private comparison on the test terminal.
+        monkeypatch.setattr(sys.stdin, "isatty", lambda: True)  # Allow the operator to refuse the visible review.
+        Path("data", "customer.tsv").write_text("0\tSSR130\t100 Main St\tTown\tFL\t33000\n", encoding="utf-8")
+        authority = "Name,Address,Space #,City,State,Zip\nStore 0,100 Main St,Suite 101,Town,FL,33000\n"
+        Path("data", "reference.csv").write_text(authority, encoding="utf-8")  # Use the production header names.
+        text = run_audit(["1", "2", "x", "1", "y", "n", "n"])  # Allow review but refuse the site change.
+        assert "Invalid choice" in text and "1 MISSING_SUITE" in text  # Retry without losing the row.
+        assert "BEFORE:" in text and "AFTER:" in text and "0 pushed, 1 skipped, 0 failed" in text
+        (row,) = _read_report()  # Check the actual full-value export.
+        assert "Suite 101" in row["Suggested Address"] and row["Issue Type"] == "MISSING_SUITE"
+        audit_sdk.api.v1.sites.sites.getSiteInfo.assert_not_called()  # Refusal stops even the pre-update read.
 
 
 def test_unavailable_browser_does_not_poison_next_lookup(browser_factory: MagicMock) -> None:

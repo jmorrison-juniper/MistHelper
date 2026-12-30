@@ -89,7 +89,7 @@ _SPAWNED_EXIT_TIMEOUT_S = 10.0  # WHY: bounded wait for Edge to exit, because Ed
 # Google Places Autocomplete attaches ``pac-target-input`` to the bound input and
 # renders suggestions in a ``.pac-container`` of ``.pac-item`` rows. These Google
 # classes are stable across sites, so we anchor on them rather than Mist's markup.
-INPUT_SELECTORS: tuple[str, ...] = (
+INPUT_SELECTORS: tuple[str, ...] = (  # Prefer the bound input over translated labels.
     "input.pac-target-input",  # Google's own class on autocomplete-bound inputs (most stable).
     "input[placeholder*='Location Search']",  # Mist's placeholder text from the site-settings screen.
     "input[placeholder*='Location']",  # Looser placeholder fallback.
@@ -151,7 +151,7 @@ class MistUIGeocoder:
             logger.debug("Browser connect result=%s", ok)  # Action-log outcome.
             return ok  # True when a usable context was established.
         except Exception as exc:  # never crash the audit on connect failure.
-            logging.warning("Browser connect failed: %s", exc)  # Surface the cause.
+            logger.error("Browser connect failed: %s.", type(exc).__name__)  # Omit the browser endpoint.
             self.close()  # Tidy any partially started driver/browser.
             return False  # Signal Tier-3 unavailable for this run.
 
@@ -183,7 +183,7 @@ class MistUIGeocoder:
         try:
             return self._connect_attach()  # Reuse the standard takeover path.
         except Exception as exc:  # a missing endpoint is expected in auto mode.
-            logging.info("CDP takeover at %s not available yet: %s", self._config.cdp_endpoint, exc)  # Trace.
+            logger.info("CDP connection unavailable: %s.", type(exc).__name__)  # Auto mode can still launch Edge.
             return False  # Signal "no debuggable browser" so the caller can spawn one.
 
     def _cdp_port(self) -> int:
@@ -194,20 +194,21 @@ class MistUIGeocoder:
 
     def _await_spawn_login(self) -> None:
         """Block until the operator has logged in and opened a site's Location Search page."""
+        logger.info("Waiting for the operator to sign in to Edge.")  # Keep login under operator control.
         InputUtils.safe_input(  # Pause the run until the operator confirms readiness.
             "A browser opened. Log into Mist, open a SITE's settings page so the "
             "'Location Search' box is visible, then press Enter to continue: ",
             context="ui_geocoder_spawn_login",
         )
-        logger.info("Operator confirmed spawned-browser login; taking over via CDP")  # Action-log gate pass.
+        logger.debug("Operator confirmed the Edge login.")  # Do not log account data.
 
     def _connect_attach(self) -> bool:
         """Take over a debuggable browser over CDP and reuse its first context."""
         endpoint = self._config.cdp_endpoint  # DevTools URL of the operator's browser.
-        logger.info("Attaching over CDP at %s", endpoint)  # Action-log the takeover target.
+        logger.info("Connecting to the browser through CDP.")  # The endpoint can contain private parameters.
         self._browser = self._playwright.chromium.connect_over_cdp(endpoint)  # Attach to the session.
         if not self._browser.contexts:  # A debuggable browser should expose >=1 context.
-            logger.warning("No browser context found at CDP endpoint %s", endpoint)  # Nothing to drive.
+            logger.warning("The browser has no available context.")  # The operator must open a tab.
             return False  # Cannot proceed without a context.
         self._context = self._browser.contexts[0]  # Reuse the operator's context (cookies/SSO intact).
         logger.debug("CDP attach succeeded; %d context(s) present", len(self._browser.contexts))  # Trace.
@@ -227,12 +228,15 @@ class MistUIGeocoder:
         """Open the dashboard and block until the operator confirms login."""
         page = self._context.new_page()  # Tab for the operator to authenticate in.
         timeout_ms = int(self._config.per_lookup_timeout_s * 1000)  # Playwright navigation uses milliseconds.
+        logger.info("Opening the Mist dashboard.")  # Keep the dashboard URL private.
         page.goto(self._config.dashboard_url, timeout=timeout_ms)  # Navigate to the Mist login/landing page.
+        logger.debug("The dashboard page loaded.")  # Navigation alone does not establish login.
+        logger.info("Waiting for the operator to sign in to Mist.")  # Do not automate credentials.
         InputUtils.safe_input(  # Pause the run until the operator says they are in.
             "Log into the Mist dashboard in the opened browser, then press Enter to continue: ",
             context="ui_geocoder_login",
         )
-        logger.info("Operator confirmed dashboard login; proceeding with UI geocoding")  # Action-log gate pass.
+        logger.debug("Operator confirmed the dashboard login.")  # The next step checks the field.
 
     def ensure_location_field_ready(self, max_prompts: int = 3) -> bool:
         """Probe for the Location Search field. Guide the operator until it appears (fail-soft).
@@ -243,17 +247,20 @@ class MistUIGeocoder:
         """
         if not self._connected:  # Nothing to probe without a connection.
             return False  # Caller already handled the disconnected case.
+        logger.info("Checking for the Location Search field.")  # A connected page may not support geocoding.
         for attempt in range(1, max_prompts + 1):  # Bounded retries so we never loop forever.
             page = self._active_page()  # Current tab in the operator's context.
             if page is not None and self._field_present(page):  # Location Search input is visible.
-                logger.info("Location Search field detected on attempt %d; Tier-3 ready", attempt)  # Ready.
+                logger.debug("Location Search field detected on attempt %d.", attempt)  # Now permit lookups.
                 return True  # Proceed to the per-row lookups.
+            logger.info("Waiting for the operator to open site settings.")  # Never select a site automatically.
             InputUtils.safe_input(  # Guide the operator to the correct page, then re-probe.
                 "Could not see the 'Location Search' box. In the browser, open a "
                 "SITE's settings page where that box is visible, then press Enter: ",
                 context="ui_geocoder_navigate",
             )
-        logger.info("Location Search field not found after %d prompts; Tier-3 will fail-soft", max_prompts)
+            logger.debug("Navigation prompt %d complete.", attempt)  # Do not log the operator response.
+        logger.warning("No Location Search field after %d prompts.", max_prompts)  # Continue without the browser.
         return False  # Lookups will return None. The audit still completes on Tier 1/2.
 
     def _field_present(self, page: Any) -> bool:
@@ -263,7 +270,7 @@ class MistUIGeocoder:
                 if page.query_selector(selector) is not None:  # Immediate (non-waiting) DOM probe.
                     return True  # Found the autocomplete input.
             except Exception as exc:  # a transient DOM error must not abort the probe.
-                logging.debug("Field probe error for %s: %s", selector, exc)  # Trace and keep probing.
+                logger.debug("Field probe failed: %s.", type(exc).__name__)  # Page details can include addresses.
         return False  # No candidate matched on the current page.
 
     def geocode_via_ui(self, query: str) -> ResolverResult | None:
@@ -285,7 +292,7 @@ class MistUIGeocoder:
                 time.sleep(self._config.politeness_delay_s)  # >=1 req/sec politeness toward Google.
             return self._build_result(query, suggestions)  # Convert suggestions to a ResolverResult.
         except Exception as exc:  # fail soft per OQ-002.
-            logging.warning("UI geocode failed for query '%s': %s", query, exc)  # Log and continue.
+            logger.error("UI geocode failed: %s.", type(exc).__name__)  # Both the query and error can name a site.
             return None  # One flaky lookup must not abort the audit.
 
     def _active_page(self) -> Any:
@@ -350,7 +357,9 @@ class MistUIGeocoder:
         """
         deadline = time.monotonic() + max(0.0, timeout_ms / 1000.0)  # WHY: absolute wait deadline for the poll loop.
         grace = min(_SUITE_GRACE_S, max(0.0, timeout_ms / 1000.0))  # WHY: bounded window for a lagging suite.
-        fresh_fallback, resolved = self._poll_for_fresh_top(page, expected, expected_suite, deadline, grace)
+        fresh_fallback, resolved = self._poll_for_fresh_top(  # Never reuse suggestions from the previous query.
+            page, expected, expected_suite, deadline, grace
+        )
         if resolved is not None:  # WHY: helper accepted the top row (suite present or grace expired).
             return resolved  # Top suggestion accepted for THIS query.
         return self._fresh_timeout_result(fresh_fallback, expected)  # WHY: convert timeout into fallback or NO_RESULT.
@@ -375,7 +384,7 @@ class MistUIGeocoder:
             texts = self._current_suggestions(page)  # Snapshot the current dropdown rows.
             if self._is_fresh_top(texts, expected):  # WHY: only THIS query's street/number qualifies as fresh.
                 fresh_fallback = texts  # Remember: street/number belongs to THIS query.
-                resolved, house_ok_at = self._evaluate_suite(texts, expected_suite, house_ok_at, grace)
+                resolved, house_ok_at = self._evaluate_suite(texts, expected_suite, house_ok_at, grace)  # Allow UI lag.
                 if resolved is not None:  # WHY: helper decided we can finalize (suite present or grace expired).
                     return fresh_fallback, resolved  # Top suggestion accepted for THIS query.
             self._settle(page, _POLL_INTERVAL_MS)  # Brief pause before re-polling.
@@ -435,7 +444,7 @@ class MistUIGeocoder:
         try:
             page.wait_for_timeout(millis)  # Cooperative wait that yields to the browser event loop.
         except Exception as exc:  # a timing helper must never abort the lookup.
-            logging.debug("wait_for_timeout ignored: %s", exc)  # Trace and continue.
+            logger.debug("Browser wait failed: %s.", type(exc).__name__)  # The deadline still limits polling.
 
     @staticmethod
     def _house_number(text: str) -> str:
@@ -512,13 +521,13 @@ class MistUIGeocoder:
         """Turn ranked Google suggestions into a ``ResolverResult`` (cleaned address)."""
         if not suggestions:  # No autocomplete suggestions at all.
             logger.debug("No UI suggestions for query: %s", _PRIVATE_LOG_VALUE)  # Trace the empty result.
-            return ResolverResult(query=query, canonical_address=None, source="mist_ui", confidence=0.0)
+            return ResolverResult(query=query, canonical_address=None, source="mist_ui", confidence=0.0)  # No evidence.
         top = self._clean_address(suggestions[0])  # Strip the glued business name + trailing country.
         top = self._preserve_query_suite(query, top)  # Keep the unit we typed if Google returned the bare street.
         ambiguous = len(suggestions) > 1  # Multiple hits => mall/strip-center ambiguity.
         confidence = 0.6 if ambiguous else 0.9  # Lower confidence when several candidates exist.
         logger.info("UI geocode top suggestion: %s (ambiguous=%s)", _PRIVATE_LOG_VALUE, ambiguous)  # Action-log result.
-        return ResolverResult(
+        return ResolverResult(  # Retain complete suggestions only in the private result.
             query=query,  # Echo the query for cache keying.
             canonical_address=top,  # Best suite-corrected, shippable address.
             source="mist_ui",  # Mark the originating tier.
@@ -550,12 +559,10 @@ class MistUIGeocoder:
 
     def _skip_suite_preservation(self, query: str, suggestion: str, suite_id: str) -> bool:
         """Return True when the suggestion should be returned untouched (no unit preservation)."""
-        if not suite_id:  # WHY: we never asked about a unit -- nothing to preserve.
-            return True
-        if self._reflects_suite(suggestion, suite_id):  # WHY: Google already shows our unit.
-            return True
-        if self._suite_phrase(suggestion):  # WHY: Google returned a DIFFERENT unit -- it is the authority.
-            return True
+        if not suite_id or self._reflects_suite(suggestion, suite_id):  # No omitted suite to restore.
+            return True  # Avoid a duplicate unit.
+        if self._suite_phrase(suggestion):  # The provider specifies a different unit.
+            return True  # Do not overwrite a conflicting suggestion.
         return self._different_house(query, suggestion)  # WHY: never graft a unit across buildings.
 
     @staticmethod
@@ -575,7 +582,7 @@ class MistUIGeocoder:
         return f"{joined}{sep}{tail}"  # Reattach the city/state/zip remainder unchanged.
 
     # Street-type suffixes (abbreviated and spelled out) used to split a street glued to a city.
-    _STREET_SUFFIXES = (
+    _STREET_SUFFIXES = (  # Separate a street from an adjacent city before comparison.
         r"Hwy|Highway|St|Street|Ave|Avenue|Blvd|Boulevard|Rd|Road|Dr|Drive|Trl|Trail|Pkwy|Parkway|"
         r"Ln|Lane|Ct|Court|Cir|Circle|Pl|Place|Ter|Terrace|Sq|Square|Way|Loop|Pike|Plz|Plaza|Walk|Run|Row|Path"
     )
@@ -608,19 +615,20 @@ class MistUIGeocoder:
 
     def close(self) -> None:
         """Tear down browser and driver handles. Never raises."""
-        logger.debug("Closing MistUIGeocoder browser resources")  # Action-log teardown.
+        logger.info("Closing the browser geocoder.")  # Release only the resources that this run owns.
         try:
             if self._browser is not None:  # Disconnect/close the browser if open.
                 self._browser.close()  # In attach mode this only drops our CDP connection.
         except Exception as exc:  # teardown must not raise.
-            logging.debug("Browser close error (ignored): %s", exc)  # Trace and continue.
+            logger.error("Browser close failed: %s.", type(exc).__name__)  # Continue with driver cleanup.
         try:
             if self._playwright is not None:  # Stop the Playwright driver process.
                 self._playwright.stop()  # Release the driver subprocess.
         except Exception as exc:  # teardown must not raise.
-            logging.debug("Playwright stop error (ignored): %s", exc)  # Trace and continue.
+            logger.error("Playwright stop failed: %s.", type(exc).__name__)  # Still release a local profile.
         self._terminate_spawned()  # Close any Edge we spawned ourselves (auto mode).
         self._connected = False  # Reset state so a stale handle is never reused.
+        logger.debug("Browser geocoder disconnected.")  # Do not claim that profile removal succeeded.
 
     def _terminate_spawned(self) -> None:
         """Stop the debuggable Edge we spawned in auto mode and remove its profile (never raises)."""
@@ -639,7 +647,7 @@ class MistUIGeocoder:
             logging.warning("The spawned Edge did not exit in %.1f seconds", _SPAWNED_EXIT_TIMEOUT_S)  # Inform.
             MistUIGeocoder._kill_spawned_process(proc)  # Force the exit so the profile lock is released.
         except Exception as exc:  # teardown must not raise.
-            logging.debug("Spawned Edge terminate error (ignored): %s", exc)  # Trace and continue.
+            logger.error("Edge termination failed: %s.", type(exc).__name__)  # Omit the command line.
         self._spawned_proc = None  # Drop the handle so close() is idempotent.
         logger.debug("Stopped the spawned debuggable Edge (pid=%s)", proc.pid)  # Action-log the result.
 
@@ -651,7 +659,7 @@ class MistUIGeocoder:
             proc.kill()  # Force the exit so the profile directory lock is released.
             proc.wait(timeout=_SPAWNED_EXIT_TIMEOUT_S)  # Reap the process before the profile removal runs.
         except Exception as exc:  # teardown must not raise.
-            logging.debug("Spawned Edge kill error (ignored): %s", exc)  # Trace and continue.
+            logger.error("Forced Edge stop failed: %s.", type(exc).__name__)  # The process can still hold a lock.
         logger.debug("Killed the spawned debuggable Edge (pid=%s)", proc.pid)  # Action-log the result.
 
     def _remove_spawned_profile(self) -> None:
@@ -664,7 +672,8 @@ class MistUIGeocoder:
         try:
             shutil.rmtree(profile, ignore_errors=True)  # Drop the cache, the cookies, and the local storage.
         except Exception as exc:  # teardown must not raise.
-            logging.warning("Could not remove the browser profile directory %s: %s", profile, exc)  # Inform.
+            reason = type(exc).__name__  # The exception can contain private browser data.
+            logger.warning("Could not remove the browser profile directory %s: %s", profile, reason)  # Recovery path.
             return  # The audit continues, because a leftover directory does not stop it.
         if os.path.isdir(profile):  # The ignore_errors flag hides a failure, so confirm the removal.
             logger.warning("The browser profile directory remains on disk: %s", profile)  # Inform the operator.

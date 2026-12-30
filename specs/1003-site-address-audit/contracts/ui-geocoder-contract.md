@@ -1,4 +1,4 @@
-# Contract: `MistUIGeocoder` (Tier 3, optional Playwright "hijack")
+# Contract: `MistUIGeocoder` (optional browser lookup)
 
 Apply the [menu 195 browser policy](cli-contract.md) before opening a browser.
 Use one browser per audit. Register cleanup before the connection attempt.
@@ -26,6 +26,9 @@ so `browser_channel` defaults to `"msedge"`.
 ## Connection modes (OQ-001 -> resolved)
 
 Configured via `UIGeocoderConfig.connect_mode`:
+
+**`auto`** first tries to connect to the operator browser. If that fails, it starts Edge with a temporary profile.
+If Edge is unavailable, it tries `launch`. The operator completes any necessary sign-in.
 
 **1. `attach` -- CDP connection.** Reuse a browser the
 operator already has open and logged into Mist. The operator (or
@@ -91,13 +94,12 @@ and fall back to their Tier 1/2 outcome.
 
 ---
 
-## Fail-soft (OQ-002 -> resolved)
+## Browser failures (OQ-002)
 
-Any selector miss, timeout, navigation error, or exception:
-- log a WARNING with context (never the session/credentials),
-- return `None` so the row classifies `NO_RESULT` (or `AMBIGUOUS` when multiple
-  suggestions were seen before failure),
-- NEVER raise out of the audit loop. One flaky lookup must not abort the run.
+If a browser operation fails, log the action and exception type without the query, endpoint, or exception text.
+If a selector fails, try the next selector within the time limit.
+If the lookup fails, return `None`. The resolver can still use an internal suggestion or a validated street.
+If no source supplies an address, apply FR-013. Continue with the next row.
 
 ---
 

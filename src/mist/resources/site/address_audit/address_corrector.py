@@ -27,7 +27,9 @@ from src.foundation.support.utils.input_utils import InputUtils  # EOF-safe oper
 from src.mist.resources.site.address_audit.models import AuditResult, CorrectionOutcome  # Shared dataclasses.
 
 # Issue states whose suggested address represents a correction worth pushing.
-_CORRECTABLE = frozenset({"MISSING_SUITE", "MISSING_NUMBER", "WRONG_STREET", "CSV_BETTER", "AMBIGUOUS"})
+_CORRECTABLE = frozenset(  # Exclude duplicates and conflicts from the correction review.
+    {"MISSING_SUITE", "MISSING_NUMBER", "WRONG_STREET", "CSV_BETTER", "AMBIGUOUS"}
+)
 _YES = ("y", "yes")  # Accepted affirmative responses (case-insensitive).
 
 logger = logging.getLogger(__name__)  # Name the logger for this module so a reader can filter by source.
@@ -64,13 +66,13 @@ class AddressCorrector:
         """Per-site BEFORE/AFTER + ``[y/N]``. Push the accepted ones. Return all outcomes."""
         targets = self.correctable(results)  # Rows eligible for write-back.
         if not targets:  # Nothing to push.
-            # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-            logger.info("No correctable addresses to push.")
+            InputUtils.show_operator("No addresses need a correction.")  # Explain why no prompt follows.
             return []  # Empty outcome list.
         logger.info("Reviewing %d correctable address(es) for write-back", len(targets))  # Action-log start.
         self._print_intro(len(targets))  # Warn that this writes to Mist.
         outcomes = [self._review_one(result) for result in targets]  # Review/push each row.
         self._print_summary(outcomes)  # Show pushed/skipped/failed tally.
+        logger.debug("Reviewed %d correction decisions.", len(outcomes))  # Omit the site list.
         return outcomes  # Outcomes drive the optional before/after report.
 
     def _review_one(self, result: AuditResult) -> CorrectionOutcome:
@@ -79,61 +81,80 @@ class AddressCorrector:
         before = (site.mist_address.get("address") or "").strip()  # Current Mist address string.
         after = result.suggested_address.strip()  # Corrected address to write.
         self._show(site.site_name or "-", before, after)  # Side-by-side display.
-        choice = InputUtils.safe_input("Push this corrected address to Mist? [y/N]: ", context="address_writeback")
-        if choice.strip().lower() not in _YES:  # Operator declined this site.
-            logger.info("Operator skipped write-back for site %s", site.site_id)  # Action-log the skip.
-            return CorrectionOutcome(site.site_name or "-", site.site_id or "", before, after, "skipped")
+        logger.info("Requesting a decision for the displayed correction.")  # Never repeat the private review.
+        prompt = "Push this corrected address to Mist? [y/N]: "  # The default must leave the site unchanged.
+        choice = InputUtils.safe_input(prompt, context="address_writeback")  # Ask after the visible review.
+        approved = choice.strip().lower() in _YES  # Reject a blank or unrecognized answer.
+        logger.debug("Operator approved the correction: %s.", approved)  # Omit the answer and site identifier.
+        if not approved:  # Retain the private fields only in the operator report.
+            return CorrectionOutcome(site.site_name or "-", site.site_id or "", before, after, "skipped")  # No update.
         return self._push(site.site_name or "-", site.site_id or "", before, after)  # Accepted -> push.
 
     def _push(self, name: str, site_id: str, before: str, after: str) -> CorrectionOutcome:
         """Write the corrected address to one Mist site. Never raises."""
-        logger.info("Pushing corrected address to site %s (%s)", site_id, name)  # Action-log the write.
+        logger.info("Checking an approved address correction.")  # Keep the review out of diagnostics.
         try:
-            ok = self._update_site_address(site_id, after)  # Fetch-modify-PUT the site record.
+            ok = self._update_site_address(site_id, before, after)  # Bind the update to the private review.
         except Exception as exc:  # one failed write must not abort the batch.
-            logging.warning("Write-back failed for site %s: %s", site_id, exc)  # Surface the cause.
-            # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-            logger.warning("  FAILED: %s", exc)
-            return CorrectionOutcome(name, site_id, before, after, "failed", str(exc))
+            reason = self._failure_reason(exc)  # An SDK exception can contain private request data.
+            logger.error("Address correction failed with %s.", reason)  # Record only the safe description.
+            InputUtils.show_operator("  FAILED: %s", reason)  # Use the same description on the terminal.
+            return CorrectionOutcome(name, site_id, before, after, "failed", reason)  # Protect the CSV error field.
+        if ok is None:  # Distinguish a failed precondition from a rejected update.
+            notice = "  FAILED: Cannot verify the reviewed site and address. Repeat the audit."  # Require a new review.
+            InputUtils.show_operator(notice)  # A failed read is not a rejected write.
+            return CorrectionOutcome(name, site_id, before, after, "failed", "site review not verified")  # No attempt.
         if ok:  # Mist accepted the update.
-            # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-            logger.info("  PUSHED.")
-            return CorrectionOutcome(name, site_id, before, after, "pushed")
-        # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-        logger.warning("  FAILED: Mist rejected the update (check token permissions).")
-        return CorrectionOutcome(name, site_id, before, after, "failed", "update rejected")
+            InputUtils.show_operator("  PUSHED.")  # Confirm this site before the next review.
+            return CorrectionOutcome(name, site_id, before, after, "pushed")  # Record only accepted requests.
+        notice = "  FAILED: Mist rejected the update (check token permissions)."  # Preserve the diagnostic contract.
+        logger.warning(notice)  # Record the rejection without the site address.
+        InputUtils.show_operator(notice, private=True)  # Show the rejection on the review terminal.
+        return CorrectionOutcome(name, site_id, before, after, "failed", "update rejected")  # Omit the response.
 
-    def _update_site_address(self, site_id: str, address: str) -> bool:
-        """Fetch the full site, replace only ``address``, and PUT it back. Return success."""
-        logger.debug("Fetching site %s before write-back", site_id)  # Trace the read.
+    @staticmethod
+    def _failure_reason(exc: Exception) -> str:
+        """Identify an HTTP error without parsing or storing the exception message."""
+        response = getattr(exc, "response", None)  # A transport error can have no response.
+        status = getattr(response, "status_code", None)  # Error responses may evaluate to false.
+        if isinstance(status, int) and 400 <= status <= 599:  # Accept only structured error codes.
+            return f"HTTP {int(status)}"  # Keep client and server failures distinct.
+        return type(exc).__name__  # Never use the request URL or body as a failure reason.
+
+    def _update_site_address(self, site_id: str, before: str, address: str) -> bool | None:
+        """Return None without submission if the fresh site does not match the approved review."""
+        logger.info("Reading the current site before the address update.")  # Approval applies to one snapshot.
         current = mistapi.api.v1.sites.sites.getSiteInfo(self._api, site_id)  # Full current site record.
-        site = current.data if isinstance(current.data, dict) else {}  # Guard against list/empty payloads.
-        if not site:  # No usable site record returned.
-            logger.warning("Site %s returned no record; cannot write back", site_id)  # Trace the miss.
-            return False  # Treat as a failed update.
-        site["address"] = address  # Replace ONLY the address. Everything else is preserved.
-        updated = mistapi.api.v1.sites.sites.updateSiteInfo(self._api, site_id, site)  # PUT the full record.
+        status = getattr(current, "status_code", None)  # A missing status cannot verify a site.
+        logger.debug("Site read returned HTTP 200: %s.", status == 200)  # Do not log the site record.
+        site = getattr(current, "data", None)  # A refused read can still contain plausible data.
+        if status != 200 or not isinstance(site, dict) or not site_id or site.get("id") != site_id:  # Check scope.
+            logger.warning("The site read did not verify the reviewed site. No update sent.")  # Explain refusal.
+            return None  # Distinguish no attempt from an update rejection.
+        actual = site.get("address")  # Review values omit surrounding spaces.
+        if not isinstance(actual, str) or actual.strip() != before:  # Reject stale approvals.
+            logger.warning("The current address does not match the review. No update sent.")  # Omit both values.
+            return None  # The operator must review the new address.
+        logger.info("Sending the verified address correction.")  # Only a current approval permits this request.
+        payload = site | {"address": address}  # Preserve unrelated fields without changing the SDK record.
+        updated = mistapi.api.v1.sites.sites.updateSiteInfo(self._api, site_id, payload)  # Use the verified site.
         success = updated.status_code in (200, 201)  # 2xx => Mist accepted the change.
-        logger.debug("Write-back for site %s status=%s", site_id, updated.status_code)  # Trace the result.
+        logger.debug("Mist accepted the address update: %s.", success)  # Never log the response body.
         return success  # True only on a 2xx response.
 
     @staticmethod
     def _print_intro(count: int) -> None:
         """Print a clear banner before any Mist write occurs."""
-        # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-        logger.info("\n--- Address write-back: %d site(s) to review ---", count)
-        # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-        logger.info("This WRITES to your Mist sites. Confirm each site with y/N (default No).\n")
+        InputUtils.show_operator("\nAddress corrections: %d site(s) to review.", count)  # Give the operator scope.
+        InputUtils.show_operator("Warning: Each yes changes a Mist site. The default answer is No.\n")  # Warn first.
 
     @staticmethod
     def _show(name: str, before: str, after: str) -> None:
         """Display one site's current vs corrected address side by side."""
-        # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-        logger.info("Site: %s", name)
-        # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-        logger.info("  BEFORE: %s", before or "(empty)")
-        # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-        logger.info("  AFTER:  %s", after)
+        review = "Site: %s\n  BEFORE: %s\n  AFTER:  %s"  # Display the complete comparison before approval.
+        if not InputUtils.show_operator(review, name, before or "(empty)", after, private=True):  # Require visibility.
+            logger.error("A site correction requires an interactive terminal.")  # Do not accept a blind decision.
+            raise EOFError("The address review needs an interactive terminal.")  # Use the portal refusal path.
 
     @staticmethod
     def _print_summary(outcomes: list[CorrectionOutcome]) -> None:
@@ -141,5 +162,6 @@ class AddressCorrector:
         pushed = sum(1 for o in outcomes if o.action == "pushed")  # Successful writes.
         skipped = sum(1 for o in outcomes if o.action == "skipped")  # Operator declines.
         failed = sum(1 for o in outcomes if o.action == "failed")  # API failures.
-        # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-        logger.info("\nWrite-back complete: %d pushed, %d skipped, %d failed.", pushed, skipped, failed)
+        InputUtils.show_operator(  # Display totals without the site values.
+            "\nWrite-back complete: %d pushed, %d skipped, %d failed.", pushed, skipped, failed
+        )

@@ -10,7 +10,14 @@ from src.mist.resources.site.address_audit import audit_engine as eng_mod
 from src.mist.resources.site.address_audit.audit_engine import AddressAuditEngine
 from src.mist.resources.site.address_audit.business_authority_ingester import BusinessAuthorityRow
 from src.mist.resources.site.address_audit.comparison_display import ComparisonTableRenderer
-from src.mist.resources.site.address_audit.models import AddressRow, AuditResult, MatchedSite, ResolverResult
+from src.mist.resources.site.address_audit.models import (
+    AddressRow,
+    AuditCounters,
+    AuditResult,
+    MatchedSite,
+    ResolverResult,
+)
+from src.mist.resources.site.address_audit.site_matcher import SiteMatchingEngine
 
 _MIST_NO_SUITE = {"address": "100 Main St", "city": "Town", "state": "FL", "zip": "33000"}
 _MIST_WITH_SUITE = {"address": "100 Main St Suite 5", "city": "Town", "state": "FL", "zip": "33000"}
@@ -149,7 +156,7 @@ class TestWriteBackWiring:
         """Choosing quit saves nothing and never offers write-back."""
         engine, corrector = self._engine_with_mocks()
         engine._renderer.prompt_post_table.return_value = "quit"
-        engine._finish([], MagicMock())
+        engine._finish([], MagicMock(), AuditCounters())  # No rows can affect the quit choice.
         assert engine._reporter.save.call_count == 0
         assert corrector.correctable.call_count == 0
 
@@ -159,7 +166,7 @@ class TestWriteBackWiring:
         engine._renderer = ComparisonTableRenderer()
         api_session = MagicMock()
         monkeypatch.setattr(eng_mod.InputUtils, "safe_input", staticmethod(lambda *a, **k: ""))
-        engine._finish([], api_session)
+        engine._finish([], api_session, AuditCounters())  # An empty answer cannot authorize a save.
         assert engine._reporter.save.call_count == 0
         assert corrector.correctable.call_count == 0
         assert api_session.mock_calls == []
@@ -170,7 +177,7 @@ class TestWriteBackWiring:
         engine._renderer.prompt_post_table.return_value = "save"
         engine._reporter.save.return_value = "data/x.csv"
         corrector.correctable.return_value = []  # No targets -> offer ends quietly.
-        engine._finish([], MagicMock())
+        engine._finish([], MagicMock(), AuditCounters())  # Exercise the empty report path.
         assert engine._reporter.save.call_count == 1
         assert corrector.correctable.call_count == 1
 
@@ -374,6 +381,14 @@ class TestBusinessAuthorityIntegration:
 class TestResolveAndClassify:
     """Row-accountability invariant."""
 
+    def test_missing_match_cannot_drop_a_row(self) -> None:
+        """Stop before a partial report can hide a valid customer row."""
+        row = AddressRow(serial="5", model="M", address="1 Main St", city="Town", state="FL", zip_code="33000")
+        ctx = eng_mod._AuditContext(business="", ui_geocode=False, authoritative_index={})  # No external lookup.
+        with pytest.raises(ValueError, match="shorter"):  # An empty report would imply a successful audit.
+            AddressAuditEngine()._resolve_and_classify([row], [], None, ctx)  # Simulate a lost match record.
+        assert ctx.counters.by_state == {}  # Never publish incomplete totals.
+
     def test_zero_rows_yields_empty(self):
         """An empty input produces an empty result list (no exception)."""
         engine = AddressAuditEngine()
@@ -387,6 +402,43 @@ class TestResolveAndClassify:
 
 class TestGetAll:
     """Mist HTTP status controls whether the response can yield records."""
+
+    @pytest.mark.parametrize("failure", ["inventory", "sites", "pagination", "missing", "refused", "empty"])
+    def test_partial_inventory_cannot_establish_a_match(self, monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
+        """A valid empty inventory permits fuzzy matching. A failed read cannot prove a serial miss."""
+        sdk = MagicMock()
+        inventory = [] if failure == "empty" else [{"serial": "42", "site_id": "x"}]
+        sites = [{"id": "x", "address": "100 Main St", "city": "Town", "state": "FL"}]
+        orgs = sdk.api.v1.orgs
+        cursor = "page2" if failure in {"pagination", "missing", "refused"} else None
+        orgs.inventory.getOrgInventory.return_value = MagicMock(
+            status_code=403 if failure == "inventory" else 200, data=inventory, next=cursor
+        )
+        orgs.sites.listOrgSites.return_value = MagicMock(
+            status_code=503 if failure == "sites" else 200, data=sites, next=None
+        )
+        sdk.get_next.return_value = (
+            MagicMock(status_code=403, data=inventory, next=None) if failure == "refused" else None
+        )
+        if failure == "pagination":
+            sdk.get_next.side_effect = OSError("page unavailable")
+        monkeypatch.setattr(eng_mod, "mistapi", sdk)
+        devices, by_id, choices = AddressAuditEngine()._load_mist_data(None, "org")
+        if failure == "empty":
+            assert (devices, by_id, choices) == ({}, {"x": sites[0]}, sites)
+        else:
+            assert (devices, by_id, choices) == ({}, {}, [])
+
+    @pytest.mark.parametrize("cursor", [None, "page2"])
+    def test_next_page_is_required_once(self, monkeypatch: pytest.MonkeyPatch, cursor: str | None) -> None:
+        """Only a complete sequence can supply a usable inventory."""
+        first = MagicMock(status_code=200, data=[{"serial": "42"}], next="page2")
+        second = MagicMock(status_code=200, data={"results": [{"serial": "43"}]}, next=cursor)
+        fetch = MagicMock(return_value=second)
+        monkeypatch.setattr(eng_mod.mistapi, "get_next", fetch)
+        records = AddressAuditEngine._get_all(first, None)
+        fetch.assert_called_once_with(mist_session=None, response=first)
+        assert records == ([{"serial": "42"}, {"serial": "43"}] if cursor is None else None)
 
     @pytest.mark.parametrize(("status_code", "expected_count"), [(200, 1), (403, 0), (503, 0)])
     def test_results_body_is_paginated_only_for_successful_status(self, status_code, expected_count):
@@ -404,8 +456,51 @@ class TestGetAll:
         sdk_response = APIResponse(http_response, http_response.url)  # Use the SDK's real response wrapper.
 
         actual_records = AddressAuditEngine._get_all(sdk_response, MagicMock())  # Paginate only accepted responses.
-        expected_records = records[:expected_count]  # Keep the ordinary success result while rejecting error data.
+        expected_records = records if expected_count else None  # Refusal is distinct from an empty page.
         assert actual_records == expected_records  # Preserve only valid results.
+
+
+class TestSiteSettings:
+    """Require successful SNMP evidence without leaking SDK values or losing other rows."""
+
+    @pytest.mark.parametrize(
+        ("code", "body", "expected"),
+        [
+            (200, {"snmp_config": {"location": "Example"}}, "Example"),
+            (403, {"snmp_config": {"location": "Example"}}, None),
+            (503, ["invalid"], None),
+            (200, ["invalid"], None),
+            (200, {"snmp_config": {"location": 123}, "vars": {"snmp_location": "Valid"}}, "Valid"),
+            (200, {"vars": ["invalid"]}, None),
+        ],
+    )
+    def test_repeated_site_uses_only_valid_evidence(
+        self, monkeypatch: pytest.MonkeyPatch, code: int, body: object, expected: str | None
+    ) -> None:
+        """Repeated sites share the same outcome, including an unavailable setting."""
+        sdk = MagicMock()
+        monkeypatch.setattr(eng_mod, "mistapi", sdk)
+        read = sdk.api.v1.sites.setting.getSiteSetting
+        read.return_value = MagicMock(status_code=code, data=body)
+        matches = [MatchedSite(site_id="demo"), MatchedSite(site_id="demo")]
+        AddressAuditEngine()._enrich_sites(None, matches)
+        assert [match.snmp_location for match in matches] == [expected, expected]
+        read.assert_called_once_with(None, "demo")
+        if isinstance(body, dict):
+            assert "id" not in body  # The worker does not own the SDK reply.
+
+    def test_failed_settings_keep_identifiers_private(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A transport exception can contain the requested URL and the site ID."""
+        sdk = MagicMock()
+        monkeypatch.setattr(eng_mod, "mistapi", sdk)
+        sdk.api.v1.sites.setting.getSiteSetting.side_effect = ConnectionError("private-url")
+        with caplog.at_level("DEBUG"):
+            result = AddressAuditEngine()._site_settings(None, "private-id", {})
+        assert result == {}
+        assert "ConnectionError" in caplog.text
+        assert "private-id" not in caplog.text and "private-url" not in caplog.text
 
 
 class TestEnvConfig:
@@ -617,3 +712,76 @@ class TestFlagDuplicateAddresses:
         )  # No suffix.
         AddressAuditEngine._flag_duplicate_addresses([a, b])  # Run the post-pass.
         assert a.issue_type == "DUPLICATE_ADDRESS" and b.issue_type == "DUPLICATE_ADDRESS"  # Normalized to one key.
+
+
+_INVENTORY_5697 = {  # Synthetic inventory: one assigned serial, one known but unassigned serial.
+    "1000000001": {"serial": "1000000001", "site_id": "site-a"},  # Assigned to a site.
+    "1000000002": {"serial": "1000000002", "site_id": None},  # Claimed but unassigned.
+}
+_SITES_5697 = [  # Synthetic site list used by the fuzzy fallback.
+    {
+        "id": "site-a",
+        "name": "Site A",
+        "address": "10 Test Ave",
+        "city": "Testville",
+        "state": "TS",
+        "zipcode": "00000",
+    },
+]
+_SITES_BY_ID_5697 = {site["id"]: site for site in _SITES_5697}  # Site lookup by id for the matcher.
+
+
+def _row_5697(serial: str, address: str) -> AddressRow:
+    """Build one synthetic CSV row for the issue 5697 matching tests."""
+    return AddressRow(serial=serial, model="SSR130", address=address, city="Testville", state="TS", zip_code="00000")
+
+
+class TestMatchSitesIssue5697:
+    """Issue 5697: empty streets and known unassigned devices never reach fuzzy matching."""
+
+    def setup_method(self):
+        """Build the engine and the in-memory matcher with the synthetic inventory."""
+        self.engine = AddressAuditEngine()  # Default collaborators; _match_sites does no I/O.
+        self.matcher = SiteMatchingEngine(_INVENTORY_5697, _SITES_BY_ID_5697, fuzzy_threshold=85.0)
+
+    def test_strategies_for_empty_unassigned_and_unknown(self):
+        """Empty street -> unmatched; unassigned -> unmatched; unknown serial -> fuzzy."""
+        rows = [
+            _row_5697("1000000001", ""),  # Assigned serial, empty street.
+            _row_5697("1000000002", "10 Test Ave"),  # Unassigned serial with an exact address.
+            _row_5697("9999999999", "10 Test Ave"),  # Serial not in inventory with an exact address.
+        ]
+        matched = self.engine._match_sites(rows, self.matcher, _SITES_5697)
+        assert [site.match_strategy for site in matched] == ["unmatched", "unmatched", "fuzzy"]
+
+    def test_every_row_stays_in_report_order(self):
+        """Each input row yields exactly one MatchedSite in the original order."""
+        rows = [_row_5697("1000000001", ""), _row_5697("9999999999", "10 Test Ave")]
+        matched = self.engine._match_sites(rows, self.matcher, _SITES_5697)
+        assert len(matched) == len(rows)
+        assert matched[0].unmatched_reason == "empty_address"
+        assert matched[1].match_strategy == "fuzzy"
+
+    def test_unassigned_row_never_calls_fuzzy(self, monkeypatch):
+        """A known unassigned device must not invoke the fuzzy matcher at all."""
+        calls = []  # Records every fuzzy invocation.
+        monkeypatch.setattr(self.matcher, "match_fuzzy", lambda *args, **kwargs: calls.append(args))
+        self.engine._match_sites([_row_5697("1000000002", "10 Test Ave")], self.matcher, _SITES_5697)
+        assert calls == []
+
+    def test_all_unmatched_builds_no_resolver_or_browser(self, monkeypatch):
+        """When every row is unmatched, the browser factory and settings calls never run."""
+        built = []  # Records resolver, browser, and settings attempts.
+        mist_data = (_INVENTORY_5697, _SITES_BY_ID_5697, _SITES_5697)  # Synthetic inventory and sites.
+        monkeypatch.setattr(self.engine, "_build_resolver", lambda *args, **kwargs: built.append("resolver"))
+        monkeypatch.setattr(
+            AddressAuditEngine, "_make_ui_geocoder", staticmethod(lambda *a, **k: built.append("browser"))
+        )
+        monkeypatch.setattr(self.engine, "_load_mist_data", lambda *args, **kwargs: mist_data)
+        monkeypatch.setattr(self.engine, "_site_settings", lambda *args, **kwargs: built.append("settings"))
+        rows = [_row_5697("1000000001", ""), _row_5697("1000000002", "10 Test Ave")]
+        ctx = eng_mod._AuditContext(business="", ui_geocode=True, authoritative_index={})
+        results = self.engine._audit_rows(MagicMock(), "org", rows, ctx)
+        assert built == []
+        assert [result.issue_type for result in results] == ["UNMATCHED", "UNMATCHED"]
+        assert all(result.resolver_result is None for result in results)

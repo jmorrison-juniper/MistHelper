@@ -227,22 +227,12 @@ def _choice_param(name: str, label: str, options: list, **kwargs) -> dict:
     return param
 
 
-def _indexed_options(operation_names: list) -> list:
-    """Number a list of operation names the way the chooser prompt numbers them.
-
-    Why:
-        ``CountExporter._choose`` and ``SimpleEndpointExporter._choose`` print a
-        numbered table and then read one digit. The recorded answer must be that
-        digit, so the control stores the position and shows the operation name.
-
-    Args:
-        operation_names: The operation names, in the order the chooser prints them.
-
-    Returns:
-        One option for each name, whose value is the 1-based position.
-    """
-    # The chooser numbers its rows from one, so the value must match that origin.
-    return [{"value": str(position), "label": name} for position, name in enumerate(operation_names, start=1)]
+def _indexed_options(operations: tuple) -> list[dict[str, str]]:
+    """Preserve the count and endpoint table order so each answer selects the same CLI operation."""
+    return [
+        {"value": str(position), "label": entry.operation}  # Show the name but submit the CLI position.
+        for position, entry in enumerate(operations, start=1)  # Both choosers number their first row one.
+    ]
 
 
 def _identifier_label(identifier: str) -> str:
@@ -314,8 +304,8 @@ def _site_scoped_chooser_options() -> tuple:
     from src.operations.exporting.export.count_exporter import _SITE_OPS as site_count_ops
     from src.operations.exporting.export.simple_endpoint_exporter import _SITE_OPS as site_endpoint_ops
 
-    count_options = _indexed_options([entry.operation for entry in site_count_ops])  # Menu 236 offers these.
-    endpoint_options = _indexed_options([entry.operation for entry in site_endpoint_ops])  # Menu 261 offers these.
+    count_options = _indexed_options(site_count_ops)  # Menu 236 offers these.
+    endpoint_options = _indexed_options(site_endpoint_ops)  # Menu 261 offers these.
     return count_options, endpoint_options
 
 
@@ -812,13 +802,11 @@ def _build_registry() -> dict:
         _ORG_OPS as org_endpoint_ops,
     )  # Read the org endpoint table.
 
-    org_count_options = _indexed_options([entry.operation for entry in org_count_ops])  # Match menu 235 chooser order.
-    msp_count_options = _indexed_options([entry.operation for entry in msp_count_ops])  # Match menu 237 chooser order.
-    global_endpoint_options = _indexed_options(  # Build menu 259 choices from the exporter table.
-        [entry.operation for entry in global_endpoint_ops]
-    )
-    org_endpoint_options = _indexed_options([entry.operation for entry in org_endpoint_ops])  # Match menu 260 order.
-    msp_endpoint_options = _indexed_options([entry.operation for entry in msp_endpoint_ops])  # Match menu 262 order.
+    org_count_options = _indexed_options(org_count_ops)  # Match menu 235 chooser order.
+    msp_count_options = _indexed_options(msp_count_ops)  # Match menu 237 chooser order.
+    global_endpoint_options = _indexed_options(global_endpoint_ops)  # Match menu 259 chooser order.
+    org_endpoint_options = _indexed_options(org_endpoint_ops)  # Match menu 260 chooser order.
+    msp_endpoint_options = _indexed_options(msp_endpoint_ops)  # Match menu 262 chooser order.
     endpoint_family_tables = {  # Map each endpoint family menu to its source table.
         "263": site_sle_ops,  # Site SLE endpoints ask for SLE scope identifiers after choice.
         "264": site_map_ops,  # Site map endpoints ask for map and site identifiers after choice.
@@ -1132,19 +1120,20 @@ class OperationExecutor:
             options.insert(0, {"value": "", "label": "Skip"})
         return options
 
-    def _address_audit_parameters(self) -> list[dict]:
-        """Build menu 195 controls from the current file and prompt state."""
-        files = self._address_audit_files()
-        if not files:
+    def _address_audit_parameters(self, *, bind_primary: bool = False) -> list[dict]:
+        """Bind a sole file at submission without adding a choice to the operator form."""
+        files = self._address_audit_files()  # Use one listing for both choices and the automatic default.
+        if not files:  # No form answer can identify a file that arrives later.
             return []
-        options = self._address_audit_file_options(files)
+        options = self._address_audit_file_options(files)  # Keep paths out of the submitted values.
         parameters = []
-        if len(files) > 1:
+        if bind_primary or len(files) > 1:  # A queued run always needs the original basename.
             parameters.append(
                 _choice_param(
                     "primary_csv",
                     "Primary CSV",
                     options,
+                    default=options[0]["value"] if len(files) == 1 else "",  # Never guess between candidates.
                     answer_context="address_audit_csv_pick",
                 )
             )
@@ -1207,6 +1196,9 @@ class OperationExecutor:
         received = parameters.get("input_context_answers", {})
         if not isinstance(received, dict):
             return None, {"error": "Prompt answers must be an object"}
+        if menu_number == "195" and not controls:  # An empty form cannot bind a file that arrives later.
+            logger.warning("Menu 195 has no address file at submission.")
+            return None, {"error": "No CSV/TSV files found in data/. Add an address file and retry."}
         unknown = set(received) - set(controls)
         if unknown:
             return None, {"error": f"Unknown prompt answer: {sorted(unknown)[0]}"}
@@ -1214,12 +1206,12 @@ class OperationExecutor:
 
     def _context_answer_controls(self, menu_number: str) -> dict[str, dict]:
         """Index live portal controls by the prompt context they answer."""
-        details = self.get_operation_parameters(menu_number) or {}
-        return {
-            parameter["answer_context"]: parameter
-            for parameter in details.get("parameters", [])
-            if parameter.get("answer_context")
-        }
+        if menu_number == "195":  # A worker cannot safely repeat the automatic choice after a queue delay.
+            parameters = self._address_audit_parameters(bind_primary=True)
+        else:
+            details = self.get_operation_parameters(menu_number) or {}  # Keep other menu controls unchanged.
+            parameters = details.get("parameters", [])
+        return {parameter["answer_context"]: parameter for parameter in parameters if parameter.get("answer_context")}
 
     @staticmethod
     def _normalize_context_answers(
@@ -1741,7 +1733,7 @@ class _RunLogHandler(logging.Handler):
     """
 
     _active_lock = threading.RLock()  # Guard the ownerless helper-thread fallback registry.
-    _active_handlers: set["_RunLogHandler"] = set()  # Track run-bound handlers during operation execution.
+    _active_handlers: set[_RunLogHandler] = set()  # Track run-bound handlers during operation execution.
 
     # Logger name prefixes whose output always goes to debug panel
     _DEBUG_LOGGERS = frozenset(

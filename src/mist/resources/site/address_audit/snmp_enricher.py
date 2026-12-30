@@ -38,14 +38,13 @@ class SNMPLocationEnricher:  # WHY: single-purpose class extracting SNMP locatio
         site variable (often set at provisioning) when both are present. The
         customer's SAP store-code prefix is stripped from whichever value wins.
         """
-        site_id = site_record.get("id", "unknown")  # For log context only.
-        logger.info("Enriching SNMP location for site %s", site_id)  # Action-log start.
-        var_value = self._read_var_location(site_record)  # Read the snmp_location site variable.
-        config_value = self._read_config_location(site_record)  # Read snmp_config.location.
+        logger.info("Checking the SNMP location fields.")  # Keep the site ID private.
+        var_value = self._location(site_record.get("vars"), "snmp_location")  # Use when the setting is absent.
+        config_value = self._location(site_record.get("snmp_config"), "location")  # Prefer the explicit setting.
         chosen = config_value or var_value  # Prefer the authoritative config value when present.
         cleaned = self._strip_store_prefix(chosen)  # Drop the SAP store code (not part of the address).
         source = self._describe_source(config_value, var_value)  # Which field won (for the log line).
-        logger.debug("SNMP location for site %s resolved from %s (store-code stripped)", site_id, source)
+        logger.debug("SNMP location source: %s.", source)  # Report only the field name.
         return cleaned  # De-prefixed location, or None when neither field is populated.
 
     @staticmethod
@@ -57,18 +56,18 @@ class SNMPLocationEnricher:  # WHY: single-purpose class extracting SNMP locatio
         return stripped or None  # Normalize an empty remainder back to None.
 
     @staticmethod
-    def _read_var_location(site_record: dict[str, Any]) -> str | None:  # WHY: read snmp_location site variable
-        """Read and trim ``vars["snmp_location"]``. Return ``None`` if absent/blank."""
-        site_vars = site_record.get("vars") or {}  # Site variables dict (may be missing/None).
-        value = (site_vars.get("snmp_location") or "").strip()  # Trim the variable's value.
-        return value or None  # Normalize empty string to None.
-
-    @staticmethod
-    def _read_config_location(site_record: dict[str, Any]) -> str | None:  # WHY: read snmp_config.location
-        """Read and trim ``snmp_config.location``. Return ``None`` if absent/blank."""
-        snmp_config = site_record.get("snmp_config") or {}  # SNMP config block (may be missing/None).
-        value = (snmp_config.get("location") or "").strip()  # Trim the standard SNMP location.
-        return value or None  # Normalize empty string to None.
+    def _location(section: object, field: str) -> str | None:
+        """Accept only a text location so a malformed field cannot hide a usable second source."""
+        if section is None:  # An absent optional section is not an error.
+            return None  # This optional section has no location.
+        if not isinstance(section, dict):  # Do not assume that a successful response has valid nested data.
+            logger.warning("Invalid settings section for %s.", field)  # Do not log the response.
+            return None  # Permit a valid alternate location.
+        value = section.get(field)  # An absent field does not provide evidence.
+        if value is not None and not isinstance(value, str):  # Reject nontext values before normalization.
+            logger.warning("Invalid SNMP location type for %s.", field)  # Omit the rejected value.
+            return None  # Retain the other source if it is valid.
+        return (value or "").strip() or None  # Treat a blank field as absent.
 
     @staticmethod
     def _describe_source(config_value: str | None, var_value: str | None) -> str:  # WHY: name winning source

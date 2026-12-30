@@ -15,6 +15,7 @@ companions) are pure and unit-testable without any live API.
 
 from __future__ import annotations  # PEP 604 union syntax on Python 3.13.
 
+import csv  # A parse error can contain private input details.
 import glob  # Discover candidate CSV/TSV files in data/.
 import logging  # Action logging before/after every operation (project NON-NEGOTIABLE).
 import os  # Path handling and environment access.
@@ -22,7 +23,7 @@ import re  # Address normalization / suite extraction in classification.
 import sys  # Detect a non-interactive stdout to suppress the progress bar.
 from collections.abc import Callable  # Type of the collaborator factory used by _default.
 from contextlib import contextmanager  # Scope the console-log suppression to one run.
-from dataclasses import dataclass  # Frozen bundle for audit context (STRUCT-PARAMS fix).
+from dataclasses import dataclass, field  # Give each invocation a separate summary.
 from typing import Any, TypeVar  # Loose typing for Mist API records + generic collaborator default.
 
 import mistapi  # Mist API SDK (sole Mist interface. Hard dependency of MistHelper).
@@ -39,6 +40,7 @@ from src.mist.resources.site.address_audit.comparison_display import ComparisonT
 from src.mist.resources.site.address_audit.csv_ingester import CSVAddressIngester  # CSV parser.
 from src.mist.resources.site.address_audit.models import (  # Shared dataclasses.
     AddressRow,
+    AuditCounters,
     AuditResult,
     MatchedSite,
     ResolveCandidates,
@@ -83,18 +85,12 @@ logger = logging.getLogger(__name__)  # WHY: module-scoped logger for #886 print
 
 @dataclass(frozen=True, slots=True)
 class _AuditContext:
-    """Frozen bundle of per-run audit inputs shared across pipeline helpers.
-
-    Groups the three read-only inputs (business-name prefix, Tier-3 enablement,
-    business-authoritative index) that previously travelled as three positional
-    arguments through ``_audit_rows``, ``_resolve_and_classify`` and
-    ``_build_audit_result``. Bundling them keeps every function within the
-    five-parameter limit while preserving intent at each call site.
-    """
+    """Keep the audit inputs and its own counters together, even when the engine runs again."""
 
     business: str  # Optional business-name prefix injected into geocoding queries (empty when skipped).
     ui_geocode: bool  # Whether Tier-3 (browser/Google) geocoding may attach for this run.
     authoritative_index: dict[str, dict[str, list[Any]]]  # Pre-indexed authoritative CSV lookup (empty when unused).
+    counters: AuditCounters = field(default_factory=AuditCounters)  # Never share totals between operators.
 
 
 class _AddressAuditConsoleFilter(logging.Filter):
@@ -160,24 +156,24 @@ class AddressAuditEngine:
         """Run the audit pipeline: select CSV, audit, render, and offer write-back."""
         logger.info("Starting site address audit (tier3_geocode=%s)", ui_geocode)  # Action-log start.
         csv_path = self._select_csv_file()  # Pick the customer CSV from data/.
-        if csv_path is None:  # No CSV present -> nothing to audit.
-            # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-            logger.warning("No CSV/TSV files found in data/. Drop your address file there and retry.")
+        if csv_path is None:  # The selector explains a missing file or cancellation.
             return  # Clean early return.
-        rows, failures = self._ingester.load(csv_path)  # Parse the CSV into rows.
+        rows, failures = self._read_primary(csv_path)  # A file read failure must not expose an input path.
+        counters = AuditCounters(total_rows=len(rows), parse_failures=failures)  # Distinguish omissions from misses.
         if not rows:  # Every row was malformed/empty-serial.
-            # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-            logger.warning("No valid rows parsed from %s (%s skipped).", csv_path, failures)
+            InputUtils.show_operator("No valid rows in the address file (%d skipped).", failures)  # Report omissions.
             return  # Nothing further to do.
         business_csv_path = self._select_business_csv_file(csv_path)  # Optional second prompt for authoritative CSV.
-        ctx = _AuditContext(  # Bundle the three read-only per-run inputs into one frozen record.
+        ctx = _AuditContext(  # Pass the input counts to the same run that classifies the rows.
             business=self._resolve_business_name(),  # Business-name prefix (env or prompt).
             ui_geocode=ui_geocode,  # Whether Tier-3 web geocoding may attach for this run.
             authoritative_index=self._load_business_authority_index(business_csv_path),  # Pre-indexed authority.
+            counters=counters,  # Keep the totals independent of other audits.
         )
         results = self._audit_rows(apisession, org_id, rows, ctx)  # Core pipeline driven by the bundled context.
         self._renderer.render(results)  # Render the comparison table.
-        self._finish(results, apisession)  # Post-table save/quit prompt + optional write-back.
+        self._finish(results, apisession, counters)  # Report the totals before any optional correction.
+        logger.debug("Completed the address audit for %d rows.", len(results))  # Keep report data private.
 
     @contextmanager
     def _console_logs_to_file_only(self) -> Any:
@@ -203,7 +199,7 @@ class AddressAuditEngine:
     def _console_handlers() -> list[logging.Handler]:
         """Return the console (non-file) ``StreamHandler`` instances on the root logger."""
         root = logging.getLogger()  # Root logger carries both file and console handlers.
-        return [handler for handler in root.handlers if AddressAuditEngine._is_console_handler(handler)]
+        return [handler for handler in root.handlers if AddressAuditEngine._is_console_handler(handler)]  # Keep files.
 
     @staticmethod
     def _is_console_handler(handler: logging.Handler) -> bool:
@@ -213,17 +209,16 @@ class AddressAuditEngine:
         return not isinstance(handler, logging.FileHandler)  # StreamHandler AND not-a-FileHandler == console.
 
     def _audit_rows(
-        self,
-        apisession: Any,
-        org_id: str,
-        rows: list[AddressRow],
-        ctx: _AuditContext,
+        self, apisession: Any, org_id: str, rows: list[AddressRow], ctx: _AuditContext
     ) -> list[AuditResult]:
         """Load Mist data, match/enrich/resolve every row, and classify the outcomes."""
         inventory_by_serial, sites_by_id, sites_list = self._load_mist_data(apisession, org_id)  # One read.
         matcher = SiteMatchingEngine(inventory_by_serial, sites_by_id, self._fuzzy_threshold())  # In-memory matcher.
         matched = self._match_sites(rows, matcher, sites_list)  # Serial -> fuzzy fallback per row.
         self._enrich_sites(apisession, matched)  # Fill SNMP location on matched sites.
+        if not self._has_matched_rows(matched):  # Every row unmatched: no resolver, no browser.
+            logger.info("No row matched a site. The audit needs no resolver or browser.")  # Explain the early exit.
+            return self._resolve_and_classify(rows, matched, None, ctx)  # Classify every row as UNMATCHED.
         perf = PhaseTimer()  # One timer shared by the resolver + geocoder for this run.
         browser = self._make_ui_geocoder(perf) if ctx.ui_geocode else None  # Acquire only with permission.
         try:  # A partial connection can own a driver and a profile.
@@ -238,38 +233,60 @@ class AddressAuditEngine:
 
     def _select_csv_file(self) -> str | None:
         """Find CSV/TSV files in data/. Auto-pick one, prompt when several, else None."""
-        candidates = sorted(glob.glob(os.path.join(_DATA_DIR, "*.csv")) + glob.glob(os.path.join(_DATA_DIR, "*.tsv")))
+        candidates = self._address_files()  # Recheck the files when the worker starts.
+        if InputUtils.has_named_answers() or len(candidates) > 1:  # A sole remaining file can be a replacement.
+            return self._prompt_csv_choice(candidates)  # Honor a queued choice even with one file.
         if not candidates:  # No files at all.
-            logger.debug("No CSV/TSV files found in %s", _DATA_DIR)  # Trace the empty case.
+            InputUtils.show_operator("No CSV/TSV files found in data/. Add an address file and retry.")  # Explain exit.
             return None  # Signal "nothing to audit".
-        if len(candidates) == 1:  # Exactly one -> auto-select.
-            logger.info("Auto-selected CSV file: %s", candidates[0])  # Action-log the pick.
-            return candidates[0]  # Use it without prompting.
-        return self._prompt_csv_choice(candidates)  # Multiple -> ask the operator.
+        name = os.path.basename(candidates[0])  # Show only the selected file name.
+        InputUtils.show_operator("Selected address file: %s", name, private=True)  # Never use the shared log.
+        return candidates[0]  # Only a terminal can choose the sole current file automatically.
+
+    @staticmethod
+    def _address_files() -> list[str]:
+        """Use regular files only, as the portal does when it accepts the run."""
+        logger.info("Checking address files.")  # Do not record private names.
+        patterns = ("*.csv", "*.tsv")  # Match the file types in the portal.
+        paths = (path for pattern in patterns for path in glob.glob(os.path.join(_DATA_DIR, pattern)))  # Local only.
+        files = sorted(path for path in paths if os.path.isfile(path))  # Keep CLI numbering stable.
+        logger.debug("Found %d address files.", len(files))  # Omit private names.
+        return files  # The terminal uses this order for numeric choices.
+
+    @staticmethod
+    def _queued_file(context: str, candidates: list[str]) -> str | None:
+        """Read a fixed answer once and reject stale names before the audit contacts Mist."""
+        logger.info("Checking the submitted file choice for %s.", context)  # The context identifies the control.
+        raw = InputUtils.safe_input("", context=context)  # The portal already collected this decision.
+        if not raw and context == "address_audit_business_csv_pick":  # Only the second file is optional.
+            logger.debug("The operator skipped the business file.")  # No name needs verification.
+            return None  # Only the optional authority selection permits a blank answer.
+        selected = AddressAuditEngine._csv_file_from_name(raw, candidates)  # Never use a position in a new list.
+        if selected is None:  # Do not substitute a different file after submission.
+            logger.error("The selected address file is unavailable for %s.", context)  # Do not expose the name.
+            raise ValueError("The selected file is no longer available. Refresh the file list and retry.")  # Stop here.
+        logger.debug("Verified the file choice for %s.", context)  # Do not log the submitted answer.
+        return selected  # Only use a candidate still on disk.
 
     def _prompt_csv_choice(self, candidates: list[str]) -> str | None:
         """Prompt the operator to choose one CSV from a numbered list. Empty input aborts."""
-        # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-        logger.info("Available CSV files in data/:")  # Header for the choices.
+        if InputUtils.has_named_answers():  # A fixed browser answer cannot change on a retry.
+            return self._queued_file("address_audit_csv_pick", candidates)  # Workers cannot retry.
+        InputUtils.show_operator("Available CSV files in data/:")  # Explain the numbered list.
         for index, path in enumerate(candidates, start=1):  # Enumerate options 1..N.
-            # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-            logger.info("  [%s] %s", index, os.path.basename(path))  # Show each filename.
+            InputUtils.show_operator("  [%s] %s", index, os.path.basename(path), private=True)  # Limit file visibility.
         while True:  # Loop until a valid selection is made or the operator/EOF aborts.
-            raw = InputUtils.safe_input("Select file number: ", context="address_audit_csv_pick").strip()
-            if (
-                not raw
-            ):  # Empty response (blank Enter or EOF sentinel from safe_input) -> abort so we cannot infinite-loop under non-interactive stdin (for example --test).  # noqa: E501
-                logger.info("No CSV selection made (empty input); skipping address audit")  # Action-log the abort.
-                # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-                logger.info(
-                    "No CSV selected. Skipping address audit."
-                )  # Inform the operator (also covers non-TTY --test).
+            logger.info("Requesting the primary file choice.")  # Keep the list on the private terminal.
+            prompt = "Select file number: "  # The terminal permits a new choice after an invalid entry.
+            raw = InputUtils.safe_input(prompt, context="address_audit_csv_pick").strip()  # Also accept a file name.
+            logger.debug("Primary choice supplied: %s.", bool(raw))  # A typed file name is private.
+            if not raw:  # Blank input and EOF cancel the selection.
+                InputUtils.show_operator("No CSV selected. Skipping address audit.")  # Distinguish cancellation.
                 return None  # Caller treats None as "nothing to audit".
             selected = self._parse_csv_choice(raw, candidates)  # Resolve a current numeric or exact-name choice.
             if selected is not None:  # Only an existing listed candidate can proceed.
                 return selected  # Return the selected path.
-            # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-            logger.warning("Invalid selection. Please enter a number between 1 and %s: ", len(candidates))  # Re-prompt.
+            InputUtils.show_operator("Invalid selection. Enter 1-%d.", len(candidates))  # Show the available range.
 
     @staticmethod
     def _parse_csv_choice(raw: str, candidates: list[str]) -> str | None:
@@ -292,8 +309,8 @@ class AddressAuditEngine:
 
     def _select_business_csv_file(self, primary_csv_path: str) -> str | None:
         """Prompt for an optional business-authoritative CSV from data/ (second selector)."""
-        candidates = sorted(glob.glob(os.path.join(_DATA_DIR, "*.csv")) + glob.glob(os.path.join(_DATA_DIR, "*.tsv")))
-        if not candidates:  # No second-file candidates available.
+        candidates = self._address_files()  # Detect removal during primary input processing.
+        if not candidates and not InputUtils.has_named_answers():  # A queued choice still needs verification.
             logger.debug("No candidate business-authoritative CSV files found in %s", _DATA_DIR)  # Trace skip.
             return None  # Continue without authority data.
         return self._prompt_business_csv_choice(candidates, primary_csv_path)  # Prompt operator from indexed list.
@@ -306,24 +323,22 @@ class AddressAuditEngine:
     @staticmethod
     def _print_business_csv_menu(candidates: list[str], primary_csv_path: str) -> None:
         """Print the numbered business-authoritative CSV menu with a primary-file marker."""
-        # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-        logger.info(
-            "\nOptional: select business-authoritative CSV file in data/ (or q to skip):"
-        )  # Second prompt header.
+        InputUtils.show_operator("\nOptional: select a business address file in data/ or enter q to skip.")  # No names.
         for index, path in enumerate(candidates, start=1):  # Enumerate options 1..N.
             marker = " (primary file)" if path == primary_csv_path else ""  # Guard hint when selecting same file.
-            # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-            logger.info("  [%s] %s%s", index, os.path.basename(path), marker)  # Show indexed filename choice.
+            InputUtils.show_operator("  [%s] %s%s", index, os.path.basename(path), marker, private=True)  # Local only.
 
     def _read_business_csv_selection(self, candidates: list[str]) -> str | None:
         """Loop reading operator input until a valid index or explicit 'q' skip is entered."""
+        if InputUtils.has_named_answers():  # A missing authority file is not permission to skip it.
+            return self._queued_file("address_audit_business_csv_pick", candidates)  # Preserve an explicit skip.
         while True:  # Re-prompt until valid selection or explicit skip.
-            raw = InputUtils.safe_input(
+            logger.info("Requesting the optional business file.")  # Keep the file list private.
+            raw = InputUtils.safe_input(  # Only a terminal can retry a choice.
                 "Select business file number (or q to skip): ", context="address_audit_business_csv_pick"
             ).strip()  # Normalize once for downstream comparisons.
-            if (
-                not raw
-            ):  # Empty response (blank Enter or EOF sentinel) is treated as explicit skip to avoid infinite loops under non-interactive stdin (for example --test).  # noqa: E501
+            logger.debug("Business file choice supplied: %s.", bool(raw))  # Never log the answer.
+            if not raw:  # Treat an empty answer as a skip instead of repeating it forever.
                 logger.info(
                     "Business-authoritative CSV selection skipped (empty input)"
                 )  # Action-log the implicit skip.
@@ -331,10 +346,7 @@ class AddressAuditEngine:
             picked = self._parse_business_csv_choice(raw, candidates)  # Interpret the raw operator entry.
             if picked is not _INVALID_CHOICE:  # Valid choice (path) or explicit skip (None) -> exit the retry loop.
                 return picked  # type: ignore[no-any-return]  # Sentinel guarantees str|None here.
-            # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-            logger.warning(
-                "Invalid selection. Enter 1-%s or q to skip.", len(candidates)
-            )  # One-line validation message.
+            InputUtils.show_operator("Invalid selection. Enter 1-%d or q to skip.", len(candidates))  # Explain retry.
 
     @staticmethod
     def _parse_business_csv_choice(raw: str, candidates: list[str]) -> Any:
@@ -347,7 +359,7 @@ class AddressAuditEngine:
             picked = AddressAuditEngine._csv_file_from_name(raw, candidates)  # Match only the listed basename.
         if picked is None:  # Not a valid numeric index -> report as invalid so the loop re-prompts.
             return _INVALID_CHOICE  # Sentinel prompts the outer loop to ask again.
-        logger.info("Selected business-authoritative CSV: %s", picked)  # Action-log selected file.
+        logger.info("Selected a business address file.")  # Do not repeat the private file name.
         return picked  # Use the selected authority file.
 
     @staticmethod
@@ -360,18 +372,31 @@ class AddressAuditEngine:
             return candidates[index - 1]  # 1-based menu maps to a 0-based list index.
         return None  # Out-of-range -> caller treats as invalid.
 
+    def _read_primary(self, path: str) -> tuple[list[AddressRow], int]:
+        """Keep paths and rejected input out of the worker error after file selection."""
+        try:
+            return self._ingester.load(path)  # Access can change after the directory check.
+        except (OSError, UnicodeError, csv.Error) as exc:
+            logger.error("Cannot read the primary address file (%s).", type(exc).__name__)  # Hide the path.
+            raise ValueError("Cannot read the primary address file. Check the file and retry.") from None  # Hide paths.
+
     def _load_business_authority_index(
         self,
         business_csv_path: str | None,
     ) -> dict[str, dict[str, list[Any]]]:
-        """Load + index the optional business-authoritative CSV (fail-soft to empty index)."""
+        """Allow a terminal to omit an unreadable reference, but respect a fixed portal selection."""
         if not business_csv_path:  # No authority file selected this run.
             return {"by_name": {}, "by_full": {}, "by_no_suite": {}}  # Empty index keeps flow unchanged.
         try:
             rows = self._authority_ingester.load(business_csv_path)  # Parse authoritative rows from selected file.
             return self._authority_ingester.build_index(rows)  # Pre-index for O(1) per-row lookup.
-        except Exception as exc:  # authority file is additive, never run-blocking.
-            logger.warning("Business-authoritative CSV load failed (%s); continuing without it", exc)  # Fail-soft log.
+        except (OSError, UnicodeError, csv.Error) as exc:
+            if InputUtils.has_named_answers():  # A browser selection is not permission to omit the file.
+                logger.error("Cannot read the business address file (%s).", type(exc).__name__)  # Hide private paths.
+                message = "Cannot read the business address file. Check the file and retry."  # Safe portal notice.
+                raise ValueError(message) from None  # Do not silently omit a submitted file.
+            notice = "Cannot read the business file (%s). Continuing without it."  # The terminal file is optional.
+            InputUtils.show_operator(notice, type(exc).__name__)  # Do not print the file contents.
             return {"by_name": {}, "by_full": {}, "by_no_suite": {}}  # Degrade to empty authority index.
 
     @staticmethod
@@ -380,81 +405,140 @@ class AddressAuditEngine:
         configured = os.environ.get("BUSINESS_NAME", "").strip()  # Preferred .env source.
         if configured:  # Already configured -> use it silently.
             return configured  # Business name from environment.
-        return InputUtils.safe_input(  # Otherwise prompt once. Enter skips the prefix.
+        logger.info("Requesting an optional business name.")  # Keep the query private.
+        answer = InputUtils.safe_input(  # A blank answer omits the business prefix.
             'Enter business name for geocoding queries (e.g. "Starbucks"), or press Enter to skip: ',
             context="address_audit_business_name",
         ).strip()
+        logger.debug("Business name supplied: %s.", bool(answer))  # Do not log the name.
+        return answer  # Use only for this run.
 
     def _load_mist_data(
         self, apisession: Any, org_id: str
     ) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]], list[dict[str, Any]]]:
         """Read org inventory + sites once and build serial/site lookup maps."""
-        logger.info("Loading Mist inventory and sites for org %s", org_id)  # Action-log start.
-        devices = self._get_all(mistapi.api.v1.orgs.inventory.getOrgInventory(apisession, org_id), apisession)
-        sites = self._get_all(mistapi.api.v1.orgs.sites.listOrgSites(apisession, org_id, limit=1000), apisession)
+        logger.info("Reading the Mist device inventory.")  # Only a complete inventory permits a fuzzy match.
+        try:
+            inventory = mistapi.api.v1.orgs.inventory.getOrgInventory(apisession, org_id)  # Selected scope only.
+            devices = self._get_all(inventory, apisession)  # Validate every page before matching serials.
+            logger.debug("Complete inventory: %s.", devices is not None)  # Distinguish empty from unavailable.
+            logger.info("Reading the Mist site list.")  # Resolve assignments in the same organization.
+            response = mistapi.api.v1.orgs.sites.listOrgSites(apisession, org_id, limit=1000)  # First page only.
+            sites = self._get_all(response, apisession)  # Do not index partial site data.
+            logger.debug("Complete site list: %s.", sites is not None)  # Omit names and addresses.
+        except (OSError, RuntimeError, ValueError) as exc:
+            logger.error("Mist list request failed (%s).", type(exc).__name__)  # Omit request details.
+            devices = sites = None  # Never mix valid records with incomplete evidence.
+        if devices is None or sites is None:  # A failed list is not proof of an unknown serial.
+            notice = "Mist could not return both lists. All rows remain unmatched. Retry the audit."  # Recovery step.
+            InputUtils.show_operator(notice)  # Show the cause even when diagnostic output is off.
+            return {}, {}, []  # A failed read cannot prove that a serial is absent.
         inventory_by_serial = {d.get("serial", ""): d for d in devices if d.get("serial")}  # serial -> device.
         sites_by_id = {s.get("id", ""): s for s in sites if s.get("id")}  # site_id -> site.
         logger.debug("Loaded %d devices, %d sites", len(inventory_by_serial), len(sites_by_id))  # Action-log.
         return inventory_by_serial, sites_by_id, sites  # Hand back maps + raw site list (fuzzy needs it).
 
     @staticmethod
-    def _get_all(response: Any, apisession: Any) -> list[dict[str, Any]]:
-        """Fully paginate a Mist API response into a list (empty on failure)."""
-        status_code = getattr(response, "status_code", None)  # Require an explicit status from the SDK response.
-        if not isinstance(status_code, int) or not 200 <= status_code < 300:  # Reject refused or malformed responses.
-            logger.warning("Mist API response status %s is not successful; skipping pagination", status_code)
-            logger.debug("Skipped Mist pagination and returned 0 records")  # Report the fail-closed result.
-            return []  # Refused response data must not become inventory or site records.
-        logger.info("Paginating Mist API response with HTTP status %s", status_code)  # Action-log start.
-        try:
-            records = mistapi.get_all(response=response, mist_session=apisession) or []  # Exhaust pagination.
-            logger.debug("Mist pagination returned %d records", len(records))  # Summarize the result.
-            return records  # Hand back only records from successful responses.
-        except Exception as exc:  # a read failure must not crash the audit.
-            logger.warning("Mist pagination failed: %s", exc)  # Log and degrade to empty.
-            return []  # Return nothing so the audit continues.
+    def _get_all(response: Any, apisession: Any) -> list[dict[str, Any]] | None:
+        """Return complete lists only. An empty inventory and an unavailable inventory have different meanings."""
+        records: list[dict[str, Any]] = []  # Hold records until the last page succeeds.
+        seen: set[str] = set()  # Refuse a repeated cursor instead of processing a partial list.
+        while True:  # The SDK supplies the next page link, not a fixed page count.
+            page = AddressAuditEngine._page_records(response)  # Reject an error body before it enters the list.
+            if page is None:  # An empty successful page is valid.
+                return None  # Discard earlier pages as well.
+            records.extend(page)  # Preserve the order across pages.
+            cursor = getattr(response, "next", None)  # The last SDK response has no next link.
+            if cursor is None:  # Only the last page establishes a complete list.
+                logger.debug("Mist returned %d records.", len(records))  # Keep inventory values private.
+                return records  # A complete empty list can support a fuzzy match.
+            if not isinstance(cursor, str) or not cursor.strip() or cursor in seen:  # Stop a pagination loop.
+                logger.warning("Mist returned an invalid or repeated page link.")  # The link can identify the site.
+                return None  # Discard earlier pages too.
+            seen.add(cursor)  # Detect cycles longer than one page.
+            logger.info("Reading the next Mist page.")  # The SDK owns the page link.
+            response = mistapi.get_next(mist_session=apisession, response=response)  # Retain the SDK session.
+            logger.debug("Mist page request complete. Page count: %d.", len(seen) + 1)  # Include the initial page.
+
+    @staticmethod
+    def _page_records(response: Any) -> list[dict[str, Any]] | None:
+        """Accept a list or a results envelope only after checking the status of this page."""
+        status = getattr(response, "status_code", None)  # A missing response has no trustworthy status.
+        if not isinstance(status, int) or not 200 <= status < 300:  # Check status before inspecting records.
+            logger.warning("Mist refused a list page or returned no successful status.")  # Omit the response.
+            return None  # Invalidate the complete list.
+        data = getattr(response, "data", None)  # The SDK can return either supported list shape.
+        rows = data.get("results") if isinstance(data, dict) else data  # Unwrap a paginated response.
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):  # Refuse mixed shapes.
+            logger.warning("Mist returned an invalid record list.")  # Do not print the invalid record.
+            return None  # Filtering the list could hide an assignment.
+        return rows  # Preserve an empty success.
 
     def _match_sites(
         self, rows: list[AddressRow], matcher: SiteMatchingEngine, sites_list: list[dict[str, Any]]
     ) -> list[MatchedSite]:
-        """Match each row by serial. Fall back to fuzzy address match on a miss."""
-        matched: list[MatchedSite] = []  # Per-row match outcomes.
-        for row in rows:  # Walk every parsed CSV row.
-            result = matcher.match_serial(row.serial)  # Try the golden-key serial match first.
-            if result.match_strategy == "unmatched":  # Serial missed -> try fuzzy address.
-                result = matcher.match_fuzzy(self._csv_text(row), sites_list)  # Fuzzy fallback.
-            matched.append(result)  # Record the outcome.
+        """Match each row. Only a serial absent from inventory may fall back to fuzzy."""
+        logger.info("Matching %d audit rows to Mist sites", len(rows))  # Action-log start.
+        matched = [self._match_row(row, matcher, sites_list) for row in rows]  # One outcome per row, in order.
+        logger.debug(
+            "Matched %d of %d audit rows", sum(1 for site in matched if site.site_id), len(matched)
+        )  # Result count.
         return matched  # Hand back one MatchedSite per row.
+
+    def _match_row(self, row: AddressRow, matcher: SiteMatchingEngine, sites_list: list[dict[str, Any]]) -> MatchedSite:
+        """Resolve one row. An empty street or a known unassigned device never reaches fuzzy matching."""
+        if not row.address.strip():  # Empty street gives no address evidence to audit.
+            logger.debug("No match: empty street.")  # The reason is public, but the serial is private.
+            return MatchedSite(match_strategy="unmatched", unmatched_reason="empty_address")  # No lookup, no fuzzy.
+        result = matcher.match_serial(row.serial)  # Golden-key serial lookup first.
+        if result.unmatched_reason != "serial_not_found":  # A serial hit, or a known device with no site.
+            return result  # Keep the serial outcome; fuzzy would replace a known device with a guess.
+        return matcher.match_fuzzy(self._csv_text(row), sites_list)  # Fuzzy only for a serial not in inventory.
+
+    @staticmethod
+    def _has_matched_rows(matched: list[MatchedSite]) -> bool:
+        """Return True when at least one row matched a site and needs resolution."""
+        return any(site.match_strategy != "unmatched" for site in matched)  # Unmatched rows need no resolver.
 
     def _enrich_sites(self, apisession: Any, matched: list[MatchedSite]) -> None:
         """Populate ``snmp_location`` on each matched site (deduped, fail-soft)."""
+        logger.info("Checking SNMP locations for matched sites.")  # Read each site at most once per run.
         settings_cache: dict[str, dict[str, Any]] = {}  # site_id -> fetched settings record.
         for site in matched:  # Walk every matched site.
             if not site.site_id:  # Skip unmatched rows.
                 continue  # Nothing to enrich.
             record = self._site_settings(apisession, site.site_id, settings_cache)  # Fetch (cached).
             site.snmp_location = self._enricher.enrich(record)  # Best SNMP location (or None).
+        logger.debug("Checked settings for %d distinct sites.", len(settings_cache))  # No site IDs.
 
     def _site_settings(self, apisession: Any, site_id: str, cache: dict[str, dict[str, Any]]) -> dict[str, Any]:
         """Fetch a site's settings (vars + snmp_config), memoized per site_id."""
         if site_id in cache:  # Already fetched this run.
             return cache[site_id]  # Reuse the cached record.
+        logger.info("Reading site settings for SNMP location.")  # Do not expose the requested site.
+        record: dict[str, Any] = {}  # Missing settings must not discard the matched row.
         try:
-            response = mistapi.api.v1.sites.setting.getSiteSetting(apisession, site_id)  # Site settings call.
-            record = getattr(response, "data", {}) or {}  # Settings payload (vars, snmp_config).
-        except Exception as exc:  # enrichment is best-effort.
-            logger.debug("Site settings fetch failed for %s: %s", site_id, exc)  # Trace and degrade.
-            record = {}  # Empty record -> enricher yields None.
-        record.setdefault("id", site_id)  # Carry the id for log context.
+            response = mistapi.api.v1.sites.setting.getSiteSetting(apisession, site_id)  # Read only this match.
+            data = getattr(response, "data", None)  # Error responses can also contain dictionaries.
+            if getattr(response, "status_code", None) == 200 and isinstance(data, dict):  # Require both checks.
+                record = data  # The enricher reads this record without adding an identifier.
+            else:
+                logger.warning("Mist did not return valid site settings. No SNMP location is available.")  # No payload.
+        except (OSError, RuntimeError, ValueError) as exc:
+            reason = type(exc).__name__  # The exception message can include the site ID.
+            logger.error("Cannot read site settings (%s). No SNMP location is available.", reason)  # Safe for a portal.
+        logger.debug("Read %d site settings fields.", len(record))  # Exclude private names and values.
         cache[site_id] = record  # Memoize for any repeat site_id.
         return record  # Hand back the settings record.
 
     def _build_resolver(self, browser: Any, perf: PhaseTimer) -> AddressResolver:
         """Use browser evidence only if the audit can access the search field."""
-        if browser is not None and not (browser.connect() and browser.ensure_location_field_ready()):
-            logger.info("Browser search unavailable. Use internal data and Nominatim only.")  # Explain the base path.
+        if browser is not None and not (browser.connect() and browser.ensure_location_field_ready()):  # Require both.
+            InputUtils.show_operator(
+                "Browser search unavailable. Use internal data and Nominatim only."
+            )  # Explain why.
             browser = None  # Keep partial sessions out of the browser cache.
-        return AddressResolver(skip_ssl_verify=self._skip_ssl_verify(), ui_geocoder=browser, perf=perf)
+        return AddressResolver(skip_ssl_verify=self._skip_ssl_verify(), ui_geocoder=browser, perf=perf)  # One per run.
 
     @staticmethod
     def _geocode_mode(default: str = "auto") -> str:
@@ -502,13 +586,13 @@ class AddressAuditEngine:
             "UI_GEOCODE_TIMEOUT_SECONDS", config.per_lookup_timeout_s
         )
         config.max_lookups = int(AddressAuditEngine._env_float("UI_GEOCODE_MAX_LOOKUPS", config.max_lookups))  # Cap.
-        config.min_key_delay_s = (
+        config.min_key_delay_s = (  # The deployment supplies milliseconds, but the browser uses seconds.
             AddressAuditEngine._env_float(  # Lower bound of the typing jitter (ms -> s).
                 "UI_GEOCODE_MIN_KEY_DELAY_MS", config.min_key_delay_s * 1000.0
             )
             / 1000.0
         )
-        config.max_key_delay_s = (
+        config.max_key_delay_s = (  # Use the same units for both delay limits.
             AddressAuditEngine._env_float(  # Upper bound of the typing jitter (ms -> s).
                 "UI_GEOCODE_MAX_KEY_DELAY_MS", config.max_key_delay_s * 1000.0
             )
@@ -541,12 +625,26 @@ class AddressAuditEngine:
         ctx: _AuditContext,
     ) -> list[AuditResult]:
         """Resolve + classify every row, returning one ``AuditResult`` per CSV row."""
+        logger.info("Classifying %d address rows.", len(rows))  # Count even rows without a site.
         results: list[AuditResult] = []  # Accumulator (100% row accountability).
-        for row, site in self._progress(list(zip(rows, matched, strict=False)), len(rows)):  # Iterate w/ progress.
+        for row, site in self._progress(list(zip(rows, matched, strict=True)), len(rows)):  # Reject lost rows.
             results.append(self._build_audit_result(row, site, resolver, ctx))  # One classified result per row.
         logger.debug("Classified %d audit rows", len(results))  # Action-log completion.
         self._flag_duplicate_addresses(results)  # Cross-row safety: flag one address shared by 2+ sites.
+        self._count_results(results, resolver, ctx.counters)  # Count only the final classifications.
         return results  # Hand back all results.
+
+    @staticmethod
+    def _count_results(results: list[AuditResult], resolver: AddressResolver | None, counters: AuditCounters) -> None:
+        """Count the final states and service lookups, not individual HTTP attempts."""
+        logger.info("Counting final address audit results.")  # Exclude private row values.
+        for result in results:  # Each input row contributes to one final state.
+            state = result.issue_type  # Duplicate detection can replace an earlier classification.
+            counters.by_state[state] = counters.by_state.get(state, 0) + 1  # Retain only states that occurred.
+        if resolver is not None:  # An unmatched batch needs no resolver.
+            counters.cache_hits = resolver.cache_hits  # Include repeated queries from the same run.
+            counters.external_calls = resolver.external_calls  # Include validation and each browser lookup.
+        logger.debug("Counted %d rows in %d states.", len(results), len(counters.by_state))  # No private data.
 
     @staticmethod
     def _flag_duplicate_addresses(results: list[AuditResult]) -> None:
@@ -595,11 +693,7 @@ class AddressAuditEngine:
     @staticmethod
     def _mark_duplicate(result: AuditResult, site_count: int) -> None:
         """Rewrite a single result in-place as ``DUPLICATE_ADDRESS`` (review-only, no push)."""
-        logger.info(
-            "Duplicate address across %d sites (e.g. %s): not unique, flagging for review",
-            site_count,
-            result.matched_site.site_name,
-        )  # Action-log the collision so script.log explains the flag.
+        logger.info("Duplicate address across %d sites. Review required.", site_count)  # Log only the count.
         result.issue_type = "DUPLICATE_ADDRESS"  # Review-only: excluded from the correctable/push set.
         result.suggested_address = ""  # Never recommend pushing a non-unique address.
         result.source = "-"  # No trustworthy single source for a colliding address.
@@ -626,7 +720,7 @@ class AddressAuditEngine:
     ) -> AuditResult:
         """Resolve one row's address and wrap it in a classified ``AuditResult``."""
         if site.match_strategy == "unmatched":  # No site -> no resolution attempted.
-            return AuditResult(address_row=row, matched_site=site, issue_type="UNMATCHED", source="-")
+            return AuditResult(address_row=row, matched_site=site, issue_type="UNMATCHED", source="-")  # No lookup.
         candidates = self._build_candidates(row, site, ctx)  # Bundle mist+csv+authority+snmp for the resolver.
         if resolver.has_conflicting_hints(candidates):  # Hints disagree on the building with no majority.
             return self._conflicting_hints_result(row, site)  # Review-only: refuse to auto-pick among divergent hints.
@@ -648,7 +742,7 @@ class AddressAuditEngine:
     @staticmethod
     def _conflicting_hints_result(row: AddressRow, site: MatchedSite) -> AuditResult:
         """Build the review-only ``CONFLICTING_HINTS`` result when the resolver refuses to pick."""
-        logger.info("Conflicting address hints for site %s; flagging CONFLICTING_HINTS", site.site_name)
+        logger.info("Conflicting address hints. Review required.")  # A site name can include an address.
         return AuditResult(  # Review-only: the tool refuses to auto-pick among divergent stores.
             address_row=row,  # Original CSV row.
             matched_site=site,  # Keep the three hint columns visible for manual review.
@@ -894,20 +988,18 @@ class AddressAuditEngine:
         if resolver_result is None or resolver_result.canonical_address is None:  # No suggestion.
             return "-"  # Placeholder when nothing was resolved.
         base = labels.get(resolver_result.source, "-")  # Tier label for the resolved source.
-        if resolver_result.source == "internal" and getattr(resolver_result, "street_validated", False):
+        if resolver_result.source == "internal" and getattr(resolver_result, "street_validated", False):  # Both tiers.
             return "Internal+OSM"  # Internal suite, street externally confirmed by OpenStreetMap.
         return base  # Mapped label or placeholder.
 
-    def _finish(self, results: list[AuditResult], apisession: Any) -> None:
+    def _finish(self, results: list[AuditResult], apisession: Any, counters: AuditCounters) -> None:
         """Save the report (operator's choice), then optionally write corrections back to Mist."""
-        action = self._renderer.prompt_post_table(results)  # Ask save vs quit.
+        action = self._renderer.prompt_post_table(counters)  # The public summary needs no private rows.
         if action != "save":  # Operator quit without saving.
-            # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-            logger.info("No file saved. Exiting address audit.")  # Quit branch confirmation.
+            InputUtils.show_operator("No file saved. Exiting address audit.")  # Confirm a read-only exit.
             return  # No write-back when nothing was saved.
         path = self._reporter.save(results)  # Write the timestamped comparison CSV.
-        # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-        logger.info("Saved to %s", path)  # Confirm the written path.
+        InputUtils.show_operator("Saved to %s", path)  # Identify the generated report.
         self._offer_write_back(results, apisession)  # Offer to push corrections to Mist.
 
     def _offer_write_back(self, results: list[AuditResult], apisession: Any) -> None:
@@ -917,33 +1009,35 @@ class AddressAuditEngine:
         if not targets:  # Nothing to correct.
             logger.debug("No correctable rows; skipping write-back offer")  # Trace the no-op.
             return  # Audit ends here.
-        prompt = f"\nPush corrected addresses back to Mist for up to {len(targets)} site(s)? [y/N]: "
-        choice = InputUtils.safe_input(prompt, context="address_audit_writeback_gate").strip().lower()
+        logger.info("Offering a separate correction review.")  # Saving an audit is not approval.
+        prompt = f"\nPush corrected addresses back to Mist for up to {len(targets)} site(s)? [y/N]: "  # Scope only.
+        choice = InputUtils.safe_input(prompt, context="address_audit_writeback_gate").strip().lower()  # Default no.
+        logger.debug("Correction review requested: %s.", choice in ("y", "yes"))  # Omit the answer text.
         if choice not in ("y", "yes"):  # Operator declined the whole batch.
-            # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-            logger.info("Skipped write-back. No Mist changes made.")  # Confirm no writes.
+            InputUtils.show_operator("Skipped write-back. No Mist changes made.")  # Confirm no writes.
             return  # Audit ends here.
-        outcomes = corrector.review_and_apply(results)  # Per-site review + push.
+        try:
+            outcomes = corrector.review_and_apply(results)  # Require a visible review before each decision.
+        except EOFError:  # A redirected terminal cannot display private corrections.
+            InputUtils.show_operator(
+                "Address corrections stopped. Use an interactive terminal for review."
+            )  # No retry.
+            return  # Keep the comparison report and stop before any further action.
         self._maybe_save_corrections(outcomes)  # Offer the before/after report.
 
     def _maybe_save_corrections(self, outcomes: list[Any]) -> None:
         """Offer to save a before/after report of the reviewed sites."""
         if not outcomes:  # No sites were reviewed.
             return  # Nothing to report.
-        choice = (
-            InputUtils.safe_input(
-                "\nSave a before/after correction report to data/? [y/N]: ", context="address_audit_writeback_report"
-            )
-            .strip()
-            .lower()
-        )
+        logger.info("Requesting permission to save the correction report.")  # This CSV contains both addresses.
+        prompt = "\nSave a before/after correction report to data/? [y/N]: "  # Treat an empty answer as refusal.
+        choice = InputUtils.safe_input(prompt, context="address_audit_writeback_report").strip().lower()  # Opt-in.
+        logger.debug("Correction report requested: %s.", choice in ("y", "yes"))  # Record only the decision.
         if choice not in ("y", "yes"):  # Operator declined the report.
-            # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-            logger.info("No correction report saved.")  # Confirm the skip.
+            InputUtils.show_operator("No correction report saved.")  # Confirm the skip.
             return  # Done.
         path = self._reporter.save_corrections(outcomes)  # Write the before/after CSV.
-        # WHY: preserve operator notice verbatim. Route through logger for capture/redirection.
-        logger.info("Saved correction report to %s", path)  # Confirm the written path.
+        InputUtils.show_operator("Saved correction report to %s", path)  # Identify the second report.
 
     @staticmethod
     def _make_corrector(apisession: Any) -> AddressCorrector:
@@ -982,10 +1076,3 @@ class AddressAuditEngine:
             str(address.get("zip", "")),  # ZIP.
         ]
         return " ".join(part for part in parts if part).strip()  # Skip blanks. Trim.
-
-    def apply_corrections(self, *args: Any, **kwargs: Any) -> None:
-        """Deferred write-back surface (OQ-003). Intentionally not menu-registered."""
-        logger.info(  # Action-log the attempt (and reference args/kwargs for the deferred signature).
-            "apply_corrections invoked with %d args / %d kwargs (feature disabled)", len(args), len(kwargs)
-        )
-        raise NotImplementedError("Address write-back is not enabled in this release.")  # Deferred.

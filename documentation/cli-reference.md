@@ -60,6 +60,33 @@ The audit stores browser results separately so a previous lookup without a brows
 The first run after this change refreshes old cache entries as needed.
 The flag does not authorize a site correction.
 
+The terminal shows the comparison table before the save prompt.
+Enter `1` to save all columns in `data/`, or enter `q` to quit without a file.
+The terminal and portal show valid rows, skipped rows, cache hits, external lookups, and final classifications.
+Each Nominatim validation counts once, even if it makes several HTTP requests.
+Each browser search counts separately. A cache hit skips these lookups, not the Mist inventory and settings reads.
+To review full addresses in the portal, select the CSV report before the run.
+If `data/` has no CSV or TSV file, the portal refuses the run. Add an address file before you retry.
+The portal retains the selected file names while the audit waits, even if it selects a single file automatically.
+If a selected file disappears, refresh the file list and submit the audit again.
+If the portal cannot read either file, check the file permissions and UTF-8 encoding before you retry.
+If Mist cannot return the full inventory and site list, all rows remain `UNMATCHED`.
+Check your access and repeat the audit before you use those results.
+An empty inventory can still permit an address match. A known device without a site cannot use an address match.
+If Mist cannot return valid site settings, the audit continues without that SNMP location.
+The matching messages omit serials, site IDs, and addresses. The CSV contains the full comparison.
+The audit does not send the table or correction values to diagnostic logs or redirected output.
+If a browser or cache request fails, use the operation name and exception type to identify the cause.
+The audit omits the query and raw exception from these messages.
+
+**Warning:** An approved correction changes the address of a Mist site.
+After a save, the CLI requires separate approval for the batch and each site.
+Use an interactive terminal to review the old and new values. The portal does not permit corrections.
+After approval, the terminal reads the site again. If the ID or address differs, it sends no update.
+If the read fails or the address changes, repeat the audit before you approve a new correction.
+Keep the correction report private. It contains site identifiers and the old and new addresses.
+For a request exception, the report shows the HTTP error code or the exception type without the request details.
+
 ## Campus fabric address preview
 
 Run `python MistHelper.py --menu 310` from the repository root.
