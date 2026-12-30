@@ -112,8 +112,8 @@
 
 **Purpose**: Verify the merged image and deploy it only after explicit approval.
 
-- [ ] T026 After merge, wait for the main image build and verify that the image revision matches the merge commit.
-- [ ] T027 After explicit approval, deploy the image and verify container and portal health.
+- [x] T026 After merge, wait for the main image build and verify that the image revision matches the merge commit. The comment of 2026-11-10 records workflow run 42910259774 and the matching revision label. Proof: issue #4734.
+- T027 After explicit approval, deploy the image and verify container and portal health. Retired: no record shows an approval for image 26.11.10.22.11, and later images replaced it. Proof: issue #4734.
 
 ---
 

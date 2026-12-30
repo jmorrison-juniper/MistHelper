@@ -98,8 +98,9 @@ in the same phase, because the two tasks touch no common file.
   the SQLite table, and the ArangoDB collection. Satisfies SC-001 and SC-002. The
   SQLite table stores `is_open` as text, so repair the SQL in `quickstart.md`.
 
-- [ ] **T020** Open the pull request with `Closes #3342`. Wait for every required
+- [x] **T020** Open the pull request with `Closes #3342`. Wait for every required
   check, including CodeQL. Squash-merge, then remove the branch and the worktree.
+  Each required check and CodeQL passed, and the branch is gone. Proof: PR #3344.
 
 ## Dependencies
 

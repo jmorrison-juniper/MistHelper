@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-26
 
-**Status**: Draft
+**Status**: Implemented
 
 **Input**: Issue #4901, "CI: quality-gate `interrogate` failed (PR #4888)". The Quality Gates sync job opened this issue from run 45064243269 on 2026-11-22.
 

@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-25
 
-**Status**: Draft
+**Status**: Partly implemented
 
 **Input**: User description: `"NOC runbook for the Juniper Mist to IBM Netcool alarm integration"`
 

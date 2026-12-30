@@ -4,7 +4,7 @@
 
 **Created**: 2026-09-16
 
-**Status**: Draft
+**Status**: Implemented
 
 **Input**: GitHub issue #2145: Automate and document the container deployment workflow.
 

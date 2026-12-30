@@ -28,4 +28,5 @@
 
 - [x] T011 Build the local image and start the application service with `scripts\compose.ps1 up -d --no-deps misthelper`.
 - [x] T012 Run the local quality gates from issue #2145.
-- [ ] T013 Commit, push, open the pull request, wait for checks, merge, and verify issue closure.
+- [x] T013 Commit, push, open the pull request, wait for checks, merge, and verify issue closure.
+  Each check passed, and the merge closed issue #2145. Proof: PR #2723.

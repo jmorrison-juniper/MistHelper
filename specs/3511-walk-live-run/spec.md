@@ -2,7 +2,7 @@
 
 **Issue**: #3511
 **Feature Branch**: `fix/3511-walk-live-run`
-**Status**: Draft
+**Status**: Implemented
 **Found by**: task T014 of #3507, in a run of `test_capture.py` and `test_existing.py` together
 
 ## Problem

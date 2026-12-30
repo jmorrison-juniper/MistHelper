@@ -2,7 +2,7 @@
 
 **Issue**: #3381
 **Feature Branch**: `fix/3381-options-none-note`
-**Status**: Draft
+**Status**: Implemented
 **Found by**: a screenshot of the #3377 journey on 2026-09-25
 
 ## Problem

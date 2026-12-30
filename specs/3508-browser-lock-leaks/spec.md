@@ -2,7 +2,7 @@
 
 **Issue**: #3508
 **Feature Branch**: `fix/3508-browser-lock-leaks`
-**Status**: Draft
+**Status**: Implemented
 **Found by**: the site lock trail of the full browser run of #3497
 
 ## Problem

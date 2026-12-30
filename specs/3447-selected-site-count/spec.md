@@ -2,7 +2,7 @@
 
 **Issue**: #3447
 **Feature Branch**: `fix/3447-selected-site-count`
-**Status**: Draft
+**Status**: Implemented
 **Found by**: the journey harness of #3200 during the work on #3439
 
 ## Problem

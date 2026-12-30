@@ -10,7 +10,7 @@
 
 - [X] T001 Read issues #1772 and #1768, then add the `in-progress` label to issue #1772. (delivered: GitHub issue state)
 - [X] T002 Create the isolated worktree `..\MistHelper-1772-test-quality` from `origin/main`. (delivered: worktree)
-- [X] T003 Bootstrap the virtual environment and confirm `mistapi` version 0.64.0. (delivered: `.venv`)
+- [X] T003 Bootstrap the virtual environment and confirm `mistapi` version 0.64.0. (delivered: a local environment)
 - [X] T004 Collect tests with `pytest --ignore=tests/e2e --collect-only -q --no-cov`. (delivered: collection output)
 
 ## Phase 2: Measurement and Triage
@@ -22,9 +22,9 @@
 
 ## Phase 3: Analyzer Repair
 
-- [X] T009 Update `tools\test_quality_analyzer\__main__.py` so `UntestedDetector` skips real pytest roots as source-under-test roots. (delivered: `tools\test_quality_analyzer\__main__.py`)
-- [X] T010 Preserve analyzer fixture roots as valid `UntestedDetector` source roots. (delivered: `tools\test_quality_analyzer\__main__.py`)
-- [X] T011 Add a regression test for pytest helper roots. (delivered: `tests\tools\test_quality_analyzer\test_cli.py`)
+- [X] T009 Update `tools\test_quality_analyzer\__main__.py` so `UntestedDetector` skips real pytest roots as source-under-test roots. (Proof: PR #2712. PR #3412 removed the local copy, and `misthelper-devtools` ships the analyzer.)
+- [X] T010 Preserve analyzer fixture roots as valid `UntestedDetector` source roots. (Proof: PR #2712. PR #3412 removed the local copy, and `misthelper-devtools` ships the analyzer.)
+- [X] T011 Add a regression test for pytest helper roots. (Proof: PR #2712. The test left this repository with the analyzer.)
 
 ## Phase 4: Validation
 
@@ -34,7 +34,7 @@
 
 ## Phase 5: Delivery
 
-- [X] T015 Add the release-note fragment. (delivered: `changelog.d\issue-1772-test-quality.md`)
-- [ ] T016 Commit, push, open the pull request, and wait for required checks.
-- [ ] T017 Add `auto-merge` after every required check, including CodeQL, reports green.
+- [X] T015 Add the release-note fragment. (Evidence: `CHANGELOG.md`.)
+- [x] T016 Commit, push, open the pull request, and wait for required checks. Proof: PR #2712.
+- [x] T017 Add `auto-merge` after every required check, including CodeQL, reports green. The label came after the last check passed. Proof: PR #2712.
 

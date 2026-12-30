@@ -4,7 +4,7 @@
 
 **Created**: 2026-09-16
 
-**Status**: Draft
+**Status**: Partly implemented
 
 **Input**: User description: "Create a feature specification for a Juniper documentation corpus harvester with content-derived sub-categorization."
 

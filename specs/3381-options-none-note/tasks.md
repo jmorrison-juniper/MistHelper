@@ -27,5 +27,8 @@
 - [x] T008 Run the portal suites and the browser suite of the upgrade portal.
   The portal suites gave 5745 passed. The browser suite gave 262 passed and 1
   skipped. The skip is `test_capture.py:745`, which issue #3380 covers.
-- [ ] T009 After the merge, deploy the template to port 8056 with a class B
+- T009 After the merge, deploy the template to port 8056 with a class B
   reload, and read the note on the served page.
+  Retired: issue #3381 records the deploy and the health checks, but no read of the served page.
+  The browser test `test_options_page_names_each_type_in_its_note` now reads each note.
+  Proof: `tests/e2e/upgrade_portal/test_upgrade.py`.

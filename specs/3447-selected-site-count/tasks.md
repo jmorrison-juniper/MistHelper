@@ -59,8 +59,11 @@ therefore comes before its code task.
   Result: the contract and unit suites passed 5,085 tests. The integration and
   guardrail suites passed 359 tests and skipped 2 tests. The 6 browser files
   passed 18 tests.
-- [ ] T013 Open the pull request. Merge it by hand after each check passes.
-- [ ] T014 Do the class B deploy of the template to port 8056, and close
+- [x] T013 Open the pull request. Merge it by hand after each check passes.
+  Each check passed before the owner merged it. Proof: PR #3454.
+- [x] T014 Do the class B deploy of the template to port 8056, and close
+  The comment of 2026-09-26 records the deploy and the matching SHA-256 value.
+  Proof: issue #3447.
   #3447.
 
 ## Dependencies

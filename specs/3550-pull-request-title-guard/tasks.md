@@ -415,13 +415,13 @@ The PR template must retain its headings, comments, checklists, and ordering.
 After merge, record evidence in the PR or parent session rather than pushing another commit to the merged branch.
 
 - [x] T035 Record final local results and the owned manifest in `specs/3550-pull-request-title-guard/.spec-context.json`. Include analysis, failure proofs, gate counts, and revision evidence. (delivered: The context records the parent validation and the confirmed publication boundary.)
-- [ ] T036 Commit only the explicit owned manifest, including `specs/3550-pull-request-title-guard/tasks.md`. Use Conventional Commits and the required Copilot co-author trailer.
-- [ ] T037 Verify strict up-to-date protection for the branch that contains `scripts/pr_title_guard/__init__.py`. If the branch needs an update, rebase onto `origin/main`. Repeat affected local gates without main-checkout access.
-- [ ] T038 Push the validated app branch containing `specs/3550-pull-request-title-guard/tasks.md` once. Do not push to `main` or dispatch an unnecessary workflow.
-- [ ] T039 Create the template-preserving PR for `.github/workflows/pull-request-title.yml` and the owned manifest. Include `Closes #3550` and `chore`, `ci`, and `in-progress` labels.
-- [ ] T040 Wait for every required check, CodeQL, and `Conventional Commits PR title` from `.github/workflows/pull-request-title.yml`. Treat skipped required checks as unknown. Preserve existing protection.
-- [ ] T041 Coordinate the squash merge of `.github/workflows/pull-request-title.yml` and the owned manifest with parent `6d71fd26-57c2-48c0-abc8-607af98f75d0`. Require current passing checks.
-- [ ] T042 Verify the exact squash SHA in the parent's isolated checkout using both owned test files and `tests/guardrails/test_ci_gate_triggers.py`. Repeat V1 through V7. Record SHA-specific results.
+- [x] T036 Commit only the explicit owned manifest, including `specs/3550-pull-request-title-guard/tasks.md`. Use Conventional Commits and the required Copilot co-author trailer. The squash commit `02eab6965` holds the manifest and the trailer. Proof: PR #3652.
+- [x] T037 Verify strict up-to-date protection for the branch that contains `scripts/pr_title_guard/__init__.py`. If the branch needs an update, rebase onto `origin/main`. Repeat affected local gates without main-checkout access. The pull request records the rebase and the repeated gates. Proof: PR #3652.
+- [x] T038 Push the validated app branch containing `specs/3550-pull-request-title-guard/tasks.md` once. Do not push to `main` or dispatch an unnecessary workflow. The pull request names the pushed tip `ca76c5fc7`. Proof: PR #3652.
+- [x] T039 Create the template-preserving PR for `.github/workflows/pull-request-title.yml` and the owned manifest. Include `Closes #3550` and `chore`, `ci`, and `in-progress` labels. The pull request held the three labels, and it closed issue #3550. Proof: PR #3652.
+- [x] T040 Wait for every required check, CodeQL, and `Conventional Commits PR title` from `.github/workflows/pull-request-title.yml`. Treat skipped required checks as unknown. Preserve existing protection. Each required check, CodeQL, and the title check passed. Proof: PR #3652.
+- [x] T041 Coordinate the squash merge of `.github/workflows/pull-request-title.yml` and the owned manifest with parent `6d71fd26-57c2-48c0-abc8-607af98f75d0`. Require current passing checks. The squash merge is commit `02eab6965`. Proof: PR #3652.
+- [x] T042 Verify the exact squash SHA in the parent's isolated checkout using both owned test files and `tests/guardrails/test_ci_gate_triggers.py`. Repeat V1 through V7. Record SHA-specific results. A comment on the pull request records 853 passed tests on the squash commit. Proof: PR #3652.
 
 Use this trailer at the end of the Conventional Commits message:
 

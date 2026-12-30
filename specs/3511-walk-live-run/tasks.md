@@ -40,8 +40,8 @@
 ## Phase 5: Delivery
 
 - [x] T016 Commit the change, push the branch, and open the pull request with `Closes #3511`.
-- [ ] T017 Wait for each check and CodeQL, then merge the pull request.
-- [ ] T018 Post the result on issue #3511, and remove the worktree.
+- [x] T017 Wait for each check and CodeQL, then merge the pull request. All 31 checks passed, CodeQL included. Proof: PR #3526.
+- [x] T018 Post the result on issue #3511, and remove the worktree. The comment of 2026-09-28 records the result, and the branch is gone. Proof: issue #3511.
 
 ## Dependencies
 

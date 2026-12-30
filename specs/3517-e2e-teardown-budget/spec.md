@@ -2,7 +2,7 @@
 
 **Issue**: #3517
 **Feature Branch**: `jmorrison-juniper-teardown-timeout-reassessment`
-**Status**: Approved
+**Status**: Implemented
 **Found by**: the full browser run of #3511 on 2026-09-28
 
 ## Problem

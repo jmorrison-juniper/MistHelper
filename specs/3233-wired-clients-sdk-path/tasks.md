@@ -6,4 +6,7 @@
 - [x] T004 Add the SDK drift guard with a floor and a known-drift list.
 - [x] T005 Prove the guard red twice: the wrong module, and a stale exemption.
 - [x] T006 Run the local gates and the portal suite.
-- [ ] T007 Deploy to the 8055 server, and confirm a client list with wired clients in a browser.
+- T007 Deploy to the 8055 server, and confirm a client list with wired clients in a browser.
+  Retired: PR #3237 records the deploy and a browser sample, but it does not name the client
+  list. A guard now resolves each SDK call of the portal.
+  Proof: `tests/unit/web_portal/test_portal_sdk_calls.py`.

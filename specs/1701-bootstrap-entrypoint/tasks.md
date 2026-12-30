@@ -52,7 +52,7 @@
 - [X] T015 Add `changelog.d/issue-1701-bootstrap-entrypoint.md`.
 - [X] T016 Add `specs/1701-bootstrap-entrypoint/analysis.md` with acceptance evidence.
 - [X] T017 Run the local quality gates that finish promptly. CI must finish the full suite.
-- [ ] T018 Open, watch, and merge the pull request.
+- [x] T018 Open, watch, and merge the pull request. Proof: PR #2651.
 
 ## Dependencies
 

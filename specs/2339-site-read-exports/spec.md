@@ -3,7 +3,8 @@
 
 ## Feature Specification: Export twenty site-read endpoint datasets
 
-**Status:** Planning complete. Implementation has not started.
+**Status**: Partly implemented
+**Delivery:** Menu 261 delivers the twenty exports through `SimpleEndpointExporter` since PR #2491.
 **Source:** The twenty issue packets in this thread define the exact endpoint set.
 **Feature directory:** `specs/2339-site-read-exports/`.
 **Scope owner:** This handoff issue. The existing endpoint issues remain open.

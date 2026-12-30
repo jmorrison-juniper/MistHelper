@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-26
 
-**Status**: Draft
+**Status**: Partly implemented
 
 **Input**: Issue #4894, "CI: quality-gate `pytest` failed (PR #4888)". Dependabot raised the pinned mando version from 0.7.1 to 0.8.2. The pip resolver cannot install requirements-dev.txt with that pin, because radon 6.0.1 requires mando below 0.8.
 

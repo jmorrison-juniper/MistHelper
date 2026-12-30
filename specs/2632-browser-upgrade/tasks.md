@@ -64,7 +64,7 @@
 - [x] T017 Run `python -m pytest tests/e2e -q`. Evidence: 239 passed and 4 skipped in 375.19 seconds.
 - [x] T018 Run `python -m pytest tests/unit/upgrade_portal tests/contract/upgrade_portal -q`. Evidence: 4215 passed in 17534.63 seconds.
 - [x] T019 Create the release-note fragment in `changelog.d/issue-2632-browser-upgrade.md`. Evidence: the fragment has one `Fixed` heading.
-- [ ] T020 Commit, push, open the pull request, wait for checks, and merge.
+- [x] T020 Commit, push, open the pull request, wait for checks, and merge. Each check and CodeQL passed. Proof: PR #2737.
 
 ## Dependencies & Execution Order
 

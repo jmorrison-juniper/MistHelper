@@ -4,7 +4,7 @@
 
 **Created**: 2026-09-30
 
-**Status**: Rebased and verified on the coordinator-authorized main revision. Publication, protected merge, and exact-main tests remain incomplete.
+**Status**: Implemented
 
 **Issue**: [MistHelper #3337](https://github.com/jmorrison-juniper/MistHelper/issues/3337)
 

@@ -103,7 +103,7 @@ No branch creation, setup-script execution, dependency change, or new project st
 
 **Purpose**: Prepare the final existing test location without a new abstraction.
 
-- [X] T003 Prepare necessary imports and path-specific parameter IDs in `tests/unit/capture/test_multi_ap_scan_workflow.py`. Use the real prompt classes and `InputUtils`. (delivered: tests/unit/capture/test_multi_ap_scan_workflow.py)
+- [X] T003 Prepare necessary imports and path-specific parameter IDs in `tests/unit/capture/test_multi_ap_scan_workflow.py`. Use the real prompt classes and `InputUtils`. (delivered: tests/unit/prod_readiness/operations/execution/capture/device_scan/test_multi_ap_scan_workflow.py)
 
 T003 permits imports for pytest, existing mock utilities, and the real classes only.
 Keep new behavior inside `test_packet_length_prompt_limits` and `test_packet_length_prompt_defaults`.
@@ -137,12 +137,12 @@ Call `PacketCapturePrompts.prompt_max_packet_length` directly.
 Call `SiteWirelessClientCaptureService._collect_bounded_ints(InputUtils)` for wireless cases.
 Do not construct a capture session or start a capture.
 
-- [X] T004 [US1] Add accepted and padded cases to `tests/unit/capture/test_multi_ap_scan_workflow.py::test_packet_length_prompt_limits`. Cover all integers from 64 through 1536 for both paths. (delivered: tests/unit/capture/test_multi_ap_scan_workflow.py)
-- [X] T005 [US1] Add lower invalid cases to `tests/unit/capture/test_multi_ap_scan_workflow.py::test_packet_length_prompt_limits`. Reject 63, 0, and -1 through both real paths. (delivered: tests/unit/capture/test_multi_ap_scan_workflow.py)
-- [X] T006 [US1] Add upper invalid cases to `tests/unit/capture/test_multi_ap_scan_workflow.py::test_packet_length_prompt_limits`. Reject 1537 through 2048, 2049, and 9999 through both paths. (delivered: tests/unit/capture/test_multi_ap_scan_workflow.py)
-- [X] T007 [US1] Add conversion and interruption cases to `tests/unit/capture/test_multi_ap_scan_workflow.py::test_packet_length_prompt_limits`. Cover `text`, `64.0`, `1e3`, and `KeyboardInterrupt` through both paths. (delivered: tests/unit/capture/test_multi_ap_scan_workflow.py)
-- [X] T008 [US1] Add `tests/unit/capture/test_multi_ap_scan_workflow.py::test_packet_length_prompt_defaults`. Cover blank input, spaces, tabs, defaults, packet-length EOF, and complete wireless default sequences. (delivered: tests/unit/capture/test_multi_ap_scan_workflow.py)
-- [X] T009 [US1] Record the focused red run against unchanged production source in `data/issue-3337/red-pytest.xml`. Require failures from the old maximum or actual messages. (delivered: data/issue-3337/red-pytest.xml)
+- [X] T004 [US1] Add accepted and padded cases to `tests/unit/capture/test_multi_ap_scan_workflow.py::test_packet_length_prompt_limits`. Cover all integers from 64 through 1536 for both paths. (delivered: tests/unit/prod_readiness/operations/execution/capture/device_scan/test_multi_ap_scan_workflow.py)
+- [X] T005 [US1] Add lower invalid cases to `tests/unit/capture/test_multi_ap_scan_workflow.py::test_packet_length_prompt_limits`. Reject 63, 0, and -1 through both real paths. (delivered: tests/unit/prod_readiness/operations/execution/capture/device_scan/test_multi_ap_scan_workflow.py)
+- [X] T006 [US1] Add upper invalid cases to `tests/unit/capture/test_multi_ap_scan_workflow.py::test_packet_length_prompt_limits`. Reject 1537 through 2048, 2049, and 9999 through both paths. (delivered: tests/unit/prod_readiness/operations/execution/capture/device_scan/test_multi_ap_scan_workflow.py)
+- [X] T007 [US1] Add conversion and interruption cases to `tests/unit/capture/test_multi_ap_scan_workflow.py::test_packet_length_prompt_limits`. Cover `text`, `64.0`, `1e3`, and `KeyboardInterrupt` through both paths. (delivered: tests/unit/prod_readiness/operations/execution/capture/device_scan/test_multi_ap_scan_workflow.py)
+- [X] T008 [US1] Add `tests/unit/capture/test_multi_ap_scan_workflow.py::test_packet_length_prompt_defaults`. Cover blank input, spaces, tabs, defaults, packet-length EOF, and complete wireless default sequences. (delivered: tests/unit/prod_readiness/operations/execution/capture/device_scan/test_multi_ap_scan_workflow.py)
+- [X] T009 [US1] Record the focused red run against unchanged production source in `data/issue-3337/red-pytest.xml`. Require failures from the old maximum or actual messages. (Proof: issue #3337 records the result. The file stayed in the local workspace.)
 
 ### Shared Matrix and Observable Results
 
@@ -187,7 +187,7 @@ Both results violate the required maximum.
 ### Implementation for User Story 1
 
 - [X] T010 [P] [US1] Replace exactly three `2048` literals in `src/operations/execution/capture/_packet_capture_prompts.py::PacketCapturePrompts.prompt_max_packet_length`. Change the prompt, inclusive upper guard, and range-error maximum to `1536`. (delivered: src/operations/execution/capture/_packet_capture_prompts.py)
-- [X] T011 [US1] Record the `shared` cases from both final functions in `tests/unit/capture/test_multi_ap_scan_workflow.py`. Use the final green report and require correct values and messages. (delivered: data/issue-3337/green-pytest.xml)
+- [X] T011 [US1] Record the `shared` cases from both final functions in `tests/unit/capture/test_multi_ap_scan_workflow.py`. Use the final green report and require correct values and messages. (Proof: issue #3337 records the result. The file stayed in the local workspace.)
 
 Preserve minimum 64, default 128, valid caller default 1300, integer conversion, EOF handling, and cancellation.
 Do not add a shared constant or change the method body beyond those literals.
@@ -207,7 +207,7 @@ Assert complete tuples, exact packet-length prompts, and actual WARNING diagnost
 
 ### Tests for User Story 2
 
-- [X] T012 [US2] Verify wireless failures and executed-case counts in `data/issue-3337/red-pytest.xml`. Reuse both final functions in `tests/unit/capture/test_multi_ap_scan_workflow.py` without another function. (delivered: data/issue-3337/red-pytest.xml)
+- [X] T012 [US2] Verify wireless failures and executed-case counts in `data/issue-3337/red-pytest.xml`. Reuse both final functions in `tests/unit/capture/test_multi_ap_scan_workflow.py` without another function. (Proof: issue #3337 records the result. The file stayed in the local workspace.)
 
 The matrix already covers both wireless limits and real collection behavior.
 T012 verifies that the original red run measured wireless behavior.
@@ -216,7 +216,7 @@ It does not substitute a later run against modified source for the original evid
 ### Implementation for User Story 2
 
 - [X] T013 [P] [US2] Replace exactly three `2048` literals in `_MAX_PKT_LEN_SPEC` in `src/foundation/support/refactors/serial_cc/start_site_client_capture_wireless.py`. Change `prompt`, `high`, and `range_lines` to use `1536`. (delivered: src/foundation/support/refactors/serial_cc/start_site_client_capture_wireless.py)
-- [X] T014 [US2] Record the `wireless` cases from both final functions in `tests/unit/capture/test_multi_ap_scan_workflow.py`. Use the final green report and require complete settings or `None`. (delivered: data/issue-3337/green-pytest.xml)
+- [X] T014 [US2] Record the `wireless` cases from both final functions in `tests/unit/capture/test_multi_ap_scan_workflow.py`. Use the final green report and require complete settings or `None`. (Proof: issue #3337 records the result. The file stayed in the local workspace.)
 
 Preserve all other specification fields, minimum 64, default `"1300"`, and existing duration and packet-count behavior.
 Do not edit `_prompt_bounded_int`, `_collect_bounded_ints`, or later capture actions.
@@ -234,8 +234,8 @@ An interruption returns `None` with the existing notice.
 
 ### Tests and Preservation for User Story 3
 
-- [X] T015 [US3] Record default, whitespace, and padded-input results from both final functions in `tests/unit/capture/test_multi_ap_scan_workflow.py`. Use the final green report and assert real values and prompts. (delivered: data/issue-3337/green-pytest.xml)
-- [X] T016 [US3] Record EOF and interruption results from both final functions in `tests/unit/capture/test_multi_ap_scan_workflow.py`. Use the final green report and assert defaults, complete tuples, and safety notices. (delivered: data/issue-3337/green-pytest.xml)
+- [X] T015 [US3] Record default, whitespace, and padded-input results from both final functions in `tests/unit/capture/test_multi_ap_scan_workflow.py`. Use the final green report and assert real values and prompts. (Proof: issue #3337 records the result. The file stayed in the local workspace.)
+- [X] T016 [US3] Record EOF and interruption results from both final functions in `tests/unit/capture/test_multi_ap_scan_workflow.py`. Use the final green report and assert defaults, complete tuples, and safety notices. (Proof: issue #3337 records the result. The file stayed in the local workspace.)
 - [X] T017 [US3] Verify the unchanged sender-file state against `specs/3337-packet-length-validation/design/research.md`. Confirm no sender or bundled OpenAPI edit without repeating the completed acceptance review. (delivered: specs/3337-packet-length-validation/design/research.md)
 
 The input helper already supplies these behaviors.
@@ -251,13 +251,13 @@ The three existing definitions remain unchanged apart from necessary imports and
 
 ### Local Gates and Release Note
 
-- [X] T018 Record both final function nodes from `tests/unit/capture/test_multi_ap_scan_workflow.py` in `data/issue-3337/green-pytest.xml`. Use the existing coverage API to export branch evidence to `data/issue-3337/coverage.json`. (delivered: data/issue-3337/green-pytest.xml)
-- [X] T019 Measure the two guard regions and real collector from `data/issue-3337/coverage.json`. Require at least 80% statement coverage in each region. (delivered: data/issue-3337/coverage.json)
-- [X] T020 Record adjacent capture pytest results in `data/issue-3337/adjacent-pytest.xml`. Run all five existing capture targets listed below without network contact. (delivered: data/issue-3337/adjacent-pytest.xml)
+- [X] T018 Record both final function nodes from `tests/unit/capture/test_multi_ap_scan_workflow.py` in `data/issue-3337/green-pytest.xml`. Use the existing coverage API to export branch evidence to `data/issue-3337/coverage.json`. (Proof: issue #3337 records the result. The file stayed in the local workspace.)
+- [X] T019 Measure the two guard regions and real collector from `data/issue-3337/coverage.json`. Require at least 80% statement coverage in each region. (Proof: issue #3337 records the result. The file stayed in the local workspace.)
+- [X] T020 Record adjacent capture pytest results in `data/issue-3337/adjacent-pytest.xml`. Run all five existing capture targets listed below without network contact. (Proof: issue #3337 records the result. The file stayed in the local workspace.)
 - [X] T021 Compile both prompt files, `tests/unit/capture/test_multi_ap_scan_workflow.py`, and `MistHelper.py`. Use the unchanged repository syntax command listed below. (delivered: specs/3337-packet-length-validation/.spec-context.json)
 - [X] T022 Run repository-scope Ruff and Black. Require clean results without unrelated edits. Black checked 1882 files without changes. (delivered: specs/3337-packet-length-validation/.spec-context.json)
 - [X] T023 Run configured mypy using `MYPY_PATHS` from `.github/workflows/ci.yml` and `pyproject.toml`. Use the existing inline command in `specs/3337-packet-length-validation/design/quickstart.md`. (delivered: specs/3337-packet-length-validation/.spec-context.json)
-- [X] T024 Run repository-configured Bandit with `pyproject.toml`. Record its complete result under `data/issue-3337/` without new exclusions or suppressions. (delivered: data/issue-3337/bandit.json)
+- [X] T024 Run repository-configured Bandit with `pyproject.toml`. Record its complete result under `data/issue-3337/` without new exclusions or suppressions. (Proof: issue #3337 records the result. The file stayed in the local workspace.)
 - [X] T025 Run pip-audit against `requirements.txt`. Record the macOS failure before scanning and the documented local audit alternative. Keep the Git pin explicitly unaudited. (delivered: specs/3337-packet-length-validation/.spec-context.json)
 - [X] T026 Rerun the configured test-quality ratchet for the final `tests/unit/capture/test_multi_ap_scan_workflow.py` edit and current test tree. Preserve `.github/test-quality-config.toml` and `.github/test-quality-baseline.json`. (delivered: specs/3337-packet-length-validation/.spec-context.json)
 - [X] T027 [P] Add one `### Fixed` heading and one bullet to `changelog.d/issue-3337-packet-length-validation.md`. Link issue #3337 in that bullet. (delivered: changelog.d/issue-3337-packet-length-validation.md)
@@ -382,11 +382,11 @@ The initial source-base SHA remains red-test evidence, not publication authoriza
 - [X] T031 Record the coordinator-authorized main SHA `bceba98ff1177ab32ed65ef90279baccba85a47f`. (delivered: specs/3337-packet-length-validation/.spec-context.json)
 - [X] T032 Rebase the preserved local tip onto that exact authorized main revision. (delivered: 4dbe3a7fa374459f406309c4c11faf6c93639bb3)
 - [X] T033 Refresh the isolated environment and repeat all scoped tests, coverage, quality checks, and the runtime audit. (delivered: specs/3337-packet-length-validation/.spec-context.json)
-- [ ] T034 Push only the verified issue branch after confirming the authorized main revision still matches.
-- [ ] T035 Create the complete-template pull request with `Closes #3337`, exact evidence, and required labels.
-- [ ] T036 Verify every CI, title, CodeQL, and normal requirements-audit result.
-- [ ] T037 Complete the protected, up-to-date, exact-head squash merge. Omit `--delete-branch`.
-- [ ] T038 Test the exact merged main revision locally without any capture request or Mist cloud contact.
+- [x] T034 Push only the verified issue branch after confirming the authorized main revision still matches. The closing comment names the pushed head `adf956405`. Proof: issue #3337.
+- [x] T035 Create the complete-template pull request with `Closes #3337`, exact evidence, and required labels. Proof: PR #3664.
+- [x] T036 Verify every CI, title, CodeQL, and normal requirements-audit result. The closing comment records a pass for each check and for the CVE scan. Proof: issue #3337.
+- [x] T037 Complete the protected, up-to-date, exact-head squash merge. Omit `--delete-branch`. The squash merge is commit `92a310125`. Proof: PR #3664.
+- [x] T038 Test the exact merged main revision locally without any capture request or Mist cloud contact. The closing comment records 4010 and 4373 passed cases on the merged commit. Proof: issue #3337.
 
 Record publication and post-merge evidence in the issue, pull request, and session artifacts.
 Do not create an orphan commit after the squash merge merely to update these delivery checkboxes.
@@ -614,12 +614,12 @@ It is not the complete feature or permission for remote delivery.
 | **Total** | **38** |
 
 Four tasks carry `[P]`: T002, T010, T013, and T027.
-Five delivery tasks, T034 through T038, remain incomplete.
+Five delivery tasks, T034 through T038, are complete since PR #3664.
 All 38 tasks retain their sequential IDs and exact file paths.
 T001 through T029 are complete from the supplied verified local evidence.
 T030 is complete in local implementation commit `e74a996777d9fffb163c1be904f497132cbb7081`.
 T031 through T033 are complete after coordinator authorization and repeated verification.
-There are 33 completed tasks and five remaining tasks.
+There are 38 completed tasks and no remaining task.
 The normal requirements audit remains failed before scanning.
 The documented local audit alternative does not audit the Git-pinned package.
 Story tasks also carry their required label.

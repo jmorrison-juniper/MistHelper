@@ -1,5 +1,7 @@
 # Specification: MistHelper menu and mode cache
 
+**Status**: Implemented
+
 ## Objective
 
 Measure a sequential Python optimization for `MistHelper.py`. Retain it only when the measured result passes the rule.

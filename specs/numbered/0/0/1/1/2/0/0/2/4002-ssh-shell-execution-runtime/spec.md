@@ -4,7 +4,7 @@
 
 **Created**: 2026-10-06
 
-**Status**: Draft
+**Status**: Implemented
 
 **Input**: Issue #4002: Move the SSH shell execution package under the SSH runtime package.
 

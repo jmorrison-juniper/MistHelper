@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-26
 
-**Status**: Draft
+**Status**: Implemented
 
 **Input**: Issue #4892, "CI: quality-gate `black` failed (PR #4888)". The report comes from Quality Gates run 45064243269.
 

@@ -4,7 +4,7 @@
 
 **Created**: 2026-09-24
 
-**Status**: Approved for implementation
+**Status**: Implemented
 
 **Issue**: #3342
 

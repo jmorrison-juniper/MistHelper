@@ -2,7 +2,7 @@
 
 **Issue**: #3512
 **Feature Branch**: `fix/3512-trail-guard-order`
-**Status**: Draft
+**Status**: Implemented
 **Found by**: a run of `test_existing.py` alone, during the work on #3507
 
 ## Problem

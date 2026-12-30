@@ -42,11 +42,13 @@
 
 ## Phase 4: Delivery
 
-- [ ] T016 Commit, push, and open the pull request.
-- [ ] T017 Wait for each check and CodeQL. Merge the pull request by hand.
-- [ ] T018 Copy the two files under `src/` into the container of port 8056.
+- [x] T016 Commit, push, and open the pull request. Proof: PR #3504.
+- [x] T017 Wait for each check and CodeQL. Merge the pull request by hand.
+  Each check and CodeQL passed before the owner merged it. Proof: PR #3504.
+- [x] T018 Copy the two files under `src/` into the container of port 8056.
   Verify the SHA-256 values and `/healthz`.
-- [ ] T019 Comment on #3501, and log the result.
+  The comment of 2026-09-27 records both SHA-256 values and the 200 answers. Proof: issue #3501.
+- [x] T019 Comment on #3501, and log the result. Proof: issue #3501.
 
 ## Dependencies
 

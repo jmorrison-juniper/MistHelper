@@ -14,5 +14,7 @@
 
 ## Validate and commit
 
-- [ ] Run focused tests and required quality gates.
-- [ ] Commit with `Closes #4002` and the Copilot co-author trailer.
+- [x] Run focused tests and required quality gates.
+  The pull request records 192 passed SSH tests, and each check passed. Proof: PR #4110.
+- [x] Commit with `Closes #4002` and the Copilot co-author trailer.
+  The squash commit `e0dc054d7` holds the link and the trailer. Proof: PR #4110.

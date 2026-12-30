@@ -2,7 +2,7 @@
 
 **Issue**: #3501
 **Feature Branch**: `fix/3501-e2e-dead-isolation-keys`
-**Status**: Draft
+**Status**: Implemented
 **Found by**: the research of #3498
 
 ## Problem

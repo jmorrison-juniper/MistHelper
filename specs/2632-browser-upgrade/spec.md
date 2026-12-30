@@ -4,7 +4,7 @@
 
 **Created**: 2026-09-16
 
-**Status**: Draft
+**Status**: Implemented
 
 **Input**: GitHub issue #2632 reports that the browser suite does not finish an upgrade start journey.
 
