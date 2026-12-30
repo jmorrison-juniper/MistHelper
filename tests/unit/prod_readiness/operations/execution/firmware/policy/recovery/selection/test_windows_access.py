@@ -123,7 +123,7 @@ def test_windows_private_file_branch_requires_the_acl_query(
     if attributes is not None:
         status.st_file_attributes = attributes
     calls: list[Path] = []
-    monkeypatch.setattr(BackupAccess, "windows", lambda value: calls.append(value))
+    monkeypatch.setattr(BackupAccess, "windows", lambda value, descriptor=None: calls.append(value))
     with monkeypatch.context() as context:
         context.setattr("src.operations.execution.firmware_policy.recovery.backup.sys.platform", "win32")
         context.delattr("src.operations.execution.firmware_policy.recovery.backup.os.getuid", raising=False)
@@ -146,7 +146,7 @@ def test_posix_private_access_requires_current_owner_and_private_mode(
     path = tmp_path / "private.json"
     status = SimpleNamespace(st_mode=(stat.S_IFDIR if directory else stat.S_IFREG) | mode, st_nlink=1, st_uid=owner)
     calls: list[Path] = []
-    monkeypatch.setattr(BackupAccess, "windows", lambda value: calls.append(value))
+    monkeypatch.setattr(BackupAccess, "windows", lambda value, descriptor=None: calls.append(value))
     with monkeypatch.context() as context:
         context.setattr("src.operations.execution.firmware_policy.recovery.backup.sys.platform", platform)
         context.setattr(

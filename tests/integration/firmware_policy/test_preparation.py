@@ -123,46 +123,46 @@ def test_restore_source_change_after_org_write_stops_sites(tmp_path: Path, monke
     assert len(session.writes) == 1
 
 
-def test_each_restored_write_makes_four_verifications_and_two_identity_reads(
+def test_each_restored_write_checks_both_files_through_one_open_each(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Each restored target verifies the source, then the recovery proof, and reads two identities."""
+    """Each restored target checks the source, then the recovery file, and opens each file only once."""
     session = RestoreSession(tmp_path)
     workflow = session.workflow()
     plan = session.prepare()
     proof = workflow.back_up(plan)
-    verify_count = 0  # Running total of backup verifications
-    identity_count = 0  # Running total of handle identity reads
-    original_verify = BackupAccess.verify  # Keep the production verifier for the wrapper to call
-    original_identity = BackupAccess.handle_identity  # Keep the production identity read for the wrapper to call
+    checked: list[Path] = []  # Each path whose owner and access rules passed a check
+    opened: list[Path] = []  # Each path that a check opened
+    original_verify = BackupAccess.verify  # Keep the production access check for the wrapper to call
+    original_open = BackupAccess.open_no_follow  # Every production open of a backup passes through this function
     original_write = workflow._write  # Keep the production write for the wrapper to call
-    per_target: list[tuple[int, int]] = []  # Verification and identity counts that each target adds
+    per_target: list[tuple[list[Path], list[Path]]] = []  # Checks and opens that each target adds
 
-    def counting_verify(path: Path, directory: bool = False, status: Any = None) -> None:
-        """Count one backup verification, then run the production check."""
-        nonlocal verify_count
-        verify_count += 1  # Record the verification before it runs
-        original_verify(path, directory=directory, status=status)
+    def counting_verify(path: Path, *details: Any, **options: Any) -> None:
+        """Record one access check after the production function accepts the path."""
+        original_verify(path, *details, **options)
+        checked.append(path)
 
-    def counting_identity(path: Path) -> tuple[int, ...]:
-        """Count one handle identity read, then return the production value."""
-        nonlocal identity_count
-        identity_count += 1  # Record the identity read before it runs
-        return original_identity(path)
+    def counting_open(path: Path) -> int:
+        """Record one open, then return the production handle."""
+        opened.append(path)
+        return original_open(path)
 
     def counting_write(write_plan: Any, target: Any, write_proof: Any) -> None:
-        """Record the counts that one target adds, then run the production write."""
-        before = (verify_count, identity_count)  # Counts before this target starts
+        """Record the checks and the opens of one target around the production write."""
+        checked.clear()
+        opened.clear()
         original_write(write_plan, target, write_proof)
-        per_target.append((verify_count - before[0], identity_count - before[1]))
+        per_target.append((list(checked), [path for path in opened if path.suffix == ".json"]))
 
     monkeypatch.setattr(BackupAccess, "verify", counting_verify)
-    monkeypatch.setattr(BackupAccess, "handle_identity", counting_identity)
+    monkeypatch.setattr(BackupAccess, "open_no_follow", counting_open)
     monkeypatch.setattr(workflow, "_write", counting_write)
     result = workflow.apply(plan, "RESTORE", proof=proof)
     assert result.failed == result.remaining == []
-    # Four verifications cover the source directory and file, then the recovery directory and file.
-    assert per_target == [(4, 2)] * len(plan.targets)
+    root = session.backup.root  # Both files share one private directory
+    # The source comes first, then the recovery file. Each check covers the directory and the file.
+    assert per_target == [([root, session.path, root, proof.path], [session.path, proof.path])] * len(plan.targets)
 
 
 def test_source_change_during_settings_read_stops_before_that_write(

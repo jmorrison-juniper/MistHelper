@@ -12,7 +12,7 @@ import pytest
 
 from src.operations.execution.firmware_policy import sdk as policy_sdk
 from src.operations.execution.firmware_policy.changes import FirmwarePolicy
-from src.operations.execution.firmware_policy.recovery.backup import PolicyBackup
+from src.operations.execution.firmware_policy.recovery.backup import PolicyBackup, PrivateFile
 from src.operations.execution.firmware_policy.recovery.bundle import BundleFiles
 from src.operations.execution.firmware_policy.recovery.workflow import RestoreWorkflow
 from src.operations.execution.firmware_policy.sdk import PolicyApi, PolicyError
@@ -92,17 +92,25 @@ def test_complete_4001_site_run_has_exact_linear_calls_and_org_first_writes(
             }
             for uri, settings in session.settings.items()
         ]
-        source = backup.save(records)
+        source = backup.save(records).path
         files = BundleFiles(backup)
         parsed: list[str] = []
+        matched: list[str] = []  # Files whose complete raw bytes were compared with their pin
         read = BundleFiles.read
+        digest = PrivateFile.digest  # Keep the production raw read for the wrapper to call
 
         def counted_read(self: BundleFiles, token: str) -> Any:
             """Record complete source parses without replacing integrity checks."""
             parsed.append(token)
             return read(self, token)
 
+        def counted_digest(root: Path, path: Path) -> Any:
+            """Record complete raw reads without replacing the pinned comparison."""
+            matched.append(path.stem)
+            return digest(root, path)
+
         monkeypatch.setattr(BundleFiles, "read", counted_read)
+        monkeypatch.setattr(PrivateFile, "digest", counted_digest)
         workflow_restore = RestoreWorkflow(api, files, progress=events.append)
         selected = [f"{record['scope']}:{record['id']}" for record in records]
         plan = workflow_restore.prepare(source.stem, selected, session.cloud)
@@ -110,7 +118,9 @@ def test_complete_4001_site_run_has_exact_linear_calls_and_org_first_writes(
         restored = workflow_restore.apply(plan, "RESTORE", proof=proof)
         assert restored.failed == restored.remaining == []
         assert len(restored.completed) == 4003
-        assert parsed.count(source.stem) == 3
+        assert parsed == [source.stem, proof.path.stem]  # Each file is parsed once
+        # The preparation and the apply stage each compare the raw bytes of both files again.
+        assert matched == [source.stem, proof.path.stem, proof.path.stem, source.stem]
     expected_orgs = [f"/api/v1/orgs/{identifier}/setting" for identifier in session.organizations]
     expected_sites = sorted(uri for uri in session.settings if "/sites/" in uri)
     writes = [uri for uri, body in session.writes]
@@ -147,7 +157,7 @@ def test_realistic_144_site_backup_above_17402805_bytes_roundtrips_privately(
         for uri, settings in session.settings.items()
     ]
     backup = PolicyBackup(tmp_path)
-    source = backup.save(records)
+    source = backup.save(records).path
     assert source.stat().st_size > 17402805
     files = BundleFiles(backup)
     workflow = RestoreWorkflow(PolicyApi(session), files)
@@ -204,16 +214,10 @@ class FakeClock:
         self.now += seconds
 
 
-@pytest.mark.timeout(300)  # Use a 300-second budget for this test only. The global limit stays at 120 seconds.
 def test_realistic_4001_site_policy_backup_restore_pipeline_has_complete_ordered_calls(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Restore the actual large policy recovery file with exact complete SDK call evidence.
-
-    The 300-second budget covers one recovery bundle of more than 480 MB, ten complete bundle reads,
-    twenty-two canonical digests, and per-write Windows ACL and identity checks. The optimized Windows run
-    measured 203.55 seconds for the test call, so the budget keeps a margin for host variation.
-    """
+    """Restore the actual large policy recovery file with exact complete SDK call evidence."""
     monkeypatch.setattr(policy_sdk, "time", FakeClock())  # Quota refresh follows fake sleeps, not the wall clock
     session = LargeSession(tmp_path, 4001)
     payload = "x" * 121856

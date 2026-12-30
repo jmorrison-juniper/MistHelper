@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from src.operations.execution.firmware_policy.recovery.backup import PolicyBackup
+from src.operations.execution.firmware_policy.recovery.backup import BackupPin, PolicyBackup
 from src.operations.execution.firmware_policy.sdk import PolicyError
 from tests.unit.prod_readiness.operations.execution.firmware.policy.fakes import ORG_ID, SITE_ID
 from tests.unit.prod_readiness.operations.execution.firmware.policy.recovery.fakes import RestoreSession
@@ -29,7 +29,7 @@ def test_scope_and_cloud_mismatch_fail_before_writes(tmp_path: Path, monkeypatch
     if case == "ambiguous-owner":
         session.saved[1]["settings"].pop("org_id")
         session.saved.append({"scope": "org", "id": "00000000-0000-0000-0000-000000000099", "settings": {}})
-        session.path = session.backup.save(session.saved)
+        session.path = session.backup.save(session.saved).path
     with pytest.raises(PolicyError):
         workflow.prepare(session.path.stem, [f"org:{ORG_ID}", f"site:{SITE_ID}"], cloud)
     assert session.writes == []
@@ -41,11 +41,11 @@ def test_settings_changed_during_recovery_backup_stops_all_writes(tmp_path: Path
     plan = session.prepare()
     save = PolicyBackup.save
 
-    def changed(self: PolicyBackup, records: list[dict[str, Any]]) -> Path:
+    def changed(self: PolicyBackup, records: list[dict[str, Any]]) -> BackupPin:
         """Change current state only after the recovery bundle is durable."""
-        path = save(self, records)
+        pin = save(self, records)
         session.settings[f"/api/v1/orgs/{ORG_ID}/setting"]["allow_mist"] = True
-        return path
+        return pin
 
     monkeypatch.setattr(PolicyBackup, "save", changed)
     with pytest.raises(PolicyError, match="changed after preview"):

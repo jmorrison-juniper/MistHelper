@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from src.operations.execution.firmware_policy.cli import PolicyMenuInputs, PolicyPrompt
-from src.operations.execution.firmware_policy.recovery.backup import BackupAccess, PolicyBackup
+from src.operations.execution.firmware_policy.recovery.backup import BackupAccess, BackupPin, PolicyBackup
 from src.operations.execution.firmware_policy.recovery.cli import RestoreMenu
 from src.operations.execution.firmware_policy.sdk import PolicyError
 from tests.unit.prod_readiness.operations.execution.firmware.policy.fakes import ORG_ID, SITE_ID
@@ -36,17 +36,27 @@ def test_complete_restore_preserves_original_and_verifies_all_recovery_records(
     assert preview["restoration_scope"] == "firmware_policies_only"
     assert preview["normalizations"][f"org:{ORG_ID}"] == preview["excluded"][f"org:{ORG_ID}"][1:]
     verified: list[list[dict[str, Any]]] = []
+    matched: list[BackupPin] = []  # Each pin whose raw bytes matched the recovery file
     verify = PolicyBackup.verify
+    reread = PolicyBackup.reread  # Keep the production raw comparison for the wrapper to call
     put = session.mist_put
 
-    def checked_verify(self: PolicyBackup, path: Path, records: list[dict[str, Any]]) -> None:
+    def checked_verify(self: PolicyBackup, path: Path, records: list[dict[str, Any]]) -> BackupPin:
         """Record actual durable comparisons without weakening their behavior."""
-        verify(self, path, records)
+        pin = verify(self, path, records)
         verified.append(records)
+        return pin
+
+    def checked_reread(self: PolicyBackup, pin: BackupPin) -> tuple[int, ...]:
+        """Record each raw comparison only after the production check accepts it."""
+        identity = reread(self, pin)  # A changed byte raises here and records nothing
+        matched.append(pin)
+        return identity
 
     def checked_put(uri: str, body: dict[str, Any]) -> Any:
         """Fail if any write precedes complete verified recovery coverage."""
-        assert len(verified) >= 2
+        assert len(verified) == 1  # One complete parse compares every record of the recovery file
+        assert len(matched) == 2 and matched[0] is matched[1]  # Preparation and apply match its raw bytes again
         assert {record["id"] for record in verified[-1]} == {ORG_ID, SITE_ID}
         assert all(
             record["settings"] == target.original for record, target in zip(verified[-1], plan.targets, strict=True)
@@ -54,6 +64,7 @@ def test_complete_restore_preserves_original_and_verifies_all_recovery_records(
         return put(uri, body)
 
     monkeypatch.setattr(PolicyBackup, "verify", checked_verify)
+    monkeypatch.setattr(PolicyBackup, "reread", checked_reread)
     monkeypatch.setattr(session, "mist_put", checked_put)
     result = session.workflow().apply(plan, "RESTORE")
     assert result.completed == [f"org:{ORG_ID}", f"site:{SITE_ID}"]
@@ -109,7 +120,7 @@ def test_stale_or_cancelled_plan_stops_before_recovery_and_writes(
     assert len(list(session.backup.root.iterdir())) == 1
 
 
-@pytest.mark.parametrize("stage", ["save", "verify"])
+@pytest.mark.parametrize("stage", ["save", "verify", "reread"])
 def test_failed_recovery_gate_sends_no_write(tmp_path: Path, monkeypatch: Any, stage: str) -> None:
     """A failed durable recovery step cannot become a partially protected restore."""
     session = RestoreSession(tmp_path)
@@ -131,11 +142,11 @@ def test_private_recovery_access_precedes_backup_contents_and_cloud_writes(tmp_p
     plan = session.prepare()
     verify = BackupAccess.verify
 
-    def access(path: Path, directory: bool = False, status: Any = None) -> None:
+    def access(path: Path, directory: bool = False, **evidence: Any) -> None:
         """Reject only a new recovery file while retaining the original source checks."""
         if not directory and path != session.path:
             raise PolicyError("Recovery file access could not be verified.")
-        verify(path, directory=directory, status=status)
+        verify(path, directory=directory, **evidence)
 
     monkeypatch.setattr(BackupAccess, "verify", access)
     with pytest.raises(PolicyError, match="Recovery file access"):
@@ -200,7 +211,7 @@ def test_restore_only_policies_preserves_120kb_current_siblings_and_unknown_fiel
         "unknown_readonly": ORG_ID,
         "auto_upgrade": {"enabled": True, "snapshot": False},
     }
-    session.path = session.backup.save(session.saved)
+    session.path = session.backup.save(session.saved).path
     session.settings[org_uri]["ssr"] = {
         "conductor_token": "x" * 121856,
         "unknown": None,

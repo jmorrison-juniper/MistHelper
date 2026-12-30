@@ -16,7 +16,7 @@ from playwright.sync_api import expect
 from werkzeug.serving import make_server
 
 from src.foundation.support.utils.rate_limiting import RateLimitingUtils
-from src.operations.execution.firmware_policy.recovery.backup import PolicyBackup
+from src.operations.execution.firmware_policy.recovery.backup import BackupPin, PolicyBackup
 from src.operations.execution.firmware_policy.sdk import PolicyError, PolicyResponse
 from tests.e2e.web_portal.firmware_restore.evidence import BrowserEvidence
 from tests.unit.prod_readiness.operations.execution.firmware.policy.fakes import ORG_ID, SITE_ID, SettingsSession
@@ -327,12 +327,12 @@ def test_browser_confirmation_waits_for_complete_backup_verification(
     released = threading.Event()
     verify = PolicyBackup.verify
 
-    def delayed(backup: PolicyBackup, path: Path, records: list[dict[str, Any]]) -> None:
+    def delayed(backup: PolicyBackup, path: Path, records: list[dict[str, Any]]) -> BackupPin:
         """Hold fixture verification so the browser can inspect the incomplete state."""
         entered.set()
         if not released.wait(10):
             raise PolicyError("The fixture verification wait exceeded ten seconds.")
-        verify(backup, path, records)
+        return verify(backup, path, records)
 
     monkeypatch.setattr(PolicyBackup, "verify", delayed)
     page.goto(url + "/operations?menu=305", wait_until="networkidle")
@@ -727,12 +727,12 @@ def test_browser_definite_preparation_failure_allows_one_deliberate_retry(
     verify = PolicyBackup.verify
     attempts = []
 
-    def fail_once(backup: PolicyBackup, path: Path, records: list[dict[str, Any]]) -> None:
+    def fail_once(backup: PolicyBackup, path: Path, records: list[dict[str, Any]]) -> BackupPin:
         """Reject the first synthetic verification without changing cloud settings."""
         attempts.append(path)
         if len(attempts) == 1:
             raise PolicyError("The settings backup could not be verified.")
-        verify(backup, path, records)
+        return verify(backup, path, records)
 
     monkeypatch.setattr(PolicyBackup, "verify", fail_once)
     page.goto(url + "/operations?menu=305", wait_until="networkidle")
@@ -956,8 +956,10 @@ def test_portal_http_4xx_and_http_5xx_result_reports_partial(
 def test_portal_backup_download_and_preview_are_denied(policy_portal: tuple[Any, SettingsSession]) -> None:
     """Even a known settings-backup filename cannot be downloaded through data routes."""
     app, session = policy_portal
-    path = PolicyBackup(session.data_directory).save(
-        [{"scope": "org", "id": ORG_ID, "settings": {"conductor_token": "private-fixture"}}]
+    path = (
+        PolicyBackup(session.data_directory)
+        .save([{"scope": "org", "id": ORG_ID, "settings": {"conductor_token": "private-fixture"}}])
+        .path
     )
     client = app.test_client()
     relative = path.relative_to(session.data_directory).as_posix()

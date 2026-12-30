@@ -51,7 +51,7 @@ class RestoreSession(SettingsSession):
                 "settings": {"org_id": ORG_ID, "site_id": SITE_ID, "dns_servers": ["8.8.8.8"]},
             },
         ]
-        self.path = self.backup.save(self.saved)
+        self.path = self.backup.save(self.saved).path  # Keep the location of the one source file
 
     def get_cloud(self) -> str:
         """Expose an explicit mock cloud without a network authentication step."""

@@ -192,9 +192,9 @@ class RestoreWorkflow:
         """Verify the source, cloud, memberships, and every current complete snapshot."""
         if self.stopped():
             raise PolicyError("The restoration was cancelled.")
-        source = self.files.read(plan.bundle.token)
-        if source != plan.bundle or RestoreSelection.cloud(self.api) != plan.cloud:
-            raise PolicyError("The source backup or active cloud changed. Create a new preview.")
+        self.files.reread(plan.bundle)  # The pinned raw bytes prove the records that the preview parsed
+        if RestoreSelection.cloud(self.api) != plan.cloud:
+            raise PolicyError("The active cloud changed. Create a new preview.")
         if RestoreSelection.membership(self.api, set(plan.membership)) != plan.membership:
             raise PolicyError("Site membership changed. Create a new preview.")
         records: list[dict[str, Any]] = []
@@ -214,12 +214,11 @@ class RestoreWorkflow:
             raise PolicyError("The restoration has no selected target.")
         records = self.current(plan)
         self.event("backing_up", None, 0, len(records))
-        path = self.files.backup.save(records)
+        pin = self.files.backup.save(records)  # Parse the new file once with the restore loader and pin its bytes
         self.event("verifying_backup", None, 0, len(records))
-        self.files.backup.verify(path, records)
-        self.files.read(path.stem)
+        self.files.backup.reread(pin)  # The same raw bytes prove the same records without a second parse
         self.event("backup_verified", None, len(records), len(records))
-        return BackupProof(path, records, self.binding(plan))
+        return BackupProof(pin, records, self.binding(plan))  # Bind the pinned file to this exact plan
 
     @staticmethod
     def binding(plan: RestorePlan) -> str:

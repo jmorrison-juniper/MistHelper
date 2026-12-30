@@ -132,6 +132,9 @@ INTENTIONAL_SYMBOL_REMOVALS: dict[str, set[str]] = {
     # The Windows firmware backup reader replaces the PowerShell ACL query with an in-process
     # GetSecurityInfo read, so the query constant and the subprocess import are removed on purpose.
     "src/operations/execution/firmware_policy/recovery/backup.py": {"WINDOWS_ACL_QUERY", "subprocess"},
+    # Issue #5705 moves the file open and the identity checks of a bundle read to PrivateFile. The parser
+    # reads PinnedText, so the bundle module no longer needs these two standard-library imports.
+    "src/operations/execution/firmware_policy/recovery/bundle.py": {"TextIO", "os"},
 }  # Record each reviewed module-level removal, so the guard reports only an unapproved loss.
 
 

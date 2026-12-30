@@ -11,8 +11,11 @@ import re
 import stat
 import sys
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from io import BufferedReader
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -22,41 +25,46 @@ from ..sdk import PolicyError
 logger = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True)
+class BackupPin:
+    """Pin one completely parsed backup file to its raw bytes and to its canonical record checksum."""
+
+    path: Path
+    raw: str  # SHA-256 of each raw byte that the complete parse read
+    checksum: str  # Canonical checksum of the records that the parse compared with the saved settings
+
+
 @dataclass
 class BackupProof:
     """Bind a durable recovery file to one unchanged, single-use plan."""
 
-    path: Path
+    pin: BackupPin
     records: list[dict[str, Any]] = field(repr=False)
     binding: str = ""
     consumed: bool = False
     lock: Any = field(default_factory=threading.Lock, repr=False, compare=False)
     fingerprint: tuple[int, ...] = field(default=(), repr=False)
 
+    @property
+    def path(self) -> Path:
+        """Return the one recovery file that the pin names."""
+        return self.pin.path  # Keep a single source for the location
+
     def verify(self, backup: PolicyBackup, records: list[dict[str, Any]], binding: str) -> None:
-        """Reject another plan, a consumed proof, or a changed durable backup."""
+        """Reject another plan, a consumed proof, changed records, or a changed durable backup."""
         with self.lock:  # Prevent concurrent callers from consuming one prepared operation twice.
             if self.consumed or self.records != records or self.binding != binding:
                 raise PolicyError("The recovery proof is consumed or belongs to another plan.")
-            try:
-                before = BackupAccess.handle_identity(
-                    self.path
-                )  # Read change time from a handle, because path reports can lag
-                backup.verify(self.path, records)  # Recheck private durable recovery before consumption.
-                self.fingerprint = BackupAccess.handle_identity(self.path)  # Keep the handle-based change time
-            except OSError:
-                raise PolicyError("The recovery backup could not be verified.") from None
-            if before != self.fingerprint:
-                raise PolicyError("The recovery backup changed during verification.")
+            if backup.digest(records) != self.pin.checksum:  # A record that changed in memory fails here
+                raise PolicyError("The settings backup does not match the original settings.")
+            self.fingerprint = backup.reread(self.pin)  # Equal raw bytes prove the records that the parse accepted
             self.consumed = True  # Never reuse a proof after the apply boundary.
 
     def ensure(self, backup: PolicyBackup) -> None:
         """Require the verified complete recovery file to remain private before each write."""
         try:
             BackupAccess.verify(backup.root, directory=True)
-            status = self.path.lstat()
-            BackupAccess.verify(self.path, status=status)
-            if not self.consumed or BackupAccess.handle_identity(self.path) != self.fingerprint:
+            if not self.consumed or PrivateFile.identity(self.path) != self.fingerprint:  # One handle for both checks
                 raise PolicyError("The verified recovery backup changed. Changes can remain.")
         except OSError:
             raise PolicyError("The verified recovery backup is unavailable. Changes can remain.") from None
@@ -315,16 +323,6 @@ class BackupAccess:
             raise
 
     @staticmethod
-    def handle_identity(path: Path) -> tuple[int, ...]:
-        """Read the identity from a descriptor bound to the validated file, so the change time is handle-based."""
-        validated = path.lstat()  # Path status that the handle must match
-        descriptor = BackupAccess.open_bound(path, validated)  # Refuse a swapped, linked, or non-regular name
-        try:
-            return BackupAccess.identity(os.fstat(descriptor))  # Compare handle values only with handle values
-        finally:
-            os.close(descriptor)  # Release the handle before the caller continues
-
-    @staticmethod
     def windows_document(path: Path) -> dict[str, Any]:
         """Read the owner, the current account, and the DACL rules from a handle bound to this path."""
         descriptor: int | None = None  # Set only after the no-follow open succeeds
@@ -338,10 +336,13 @@ class BackupAccess:
                 os.close(descriptor)  # Release the handle after the single read
 
     @staticmethod
-    def windows(path: Path) -> None:
+    def windows(path: Path, descriptor: int | None = None) -> None:
         """Permit only the current owner, SYSTEM, the local Administrators group, and OWNER RIGHTS."""
         logger.info("Verify Windows private backup ownership and access")
-        document = BackupAccess.windows_document(path)
+        if descriptor is None:  # A path check, for example of a directory, opens its own handle
+            document = BackupAccess.windows_document(path)
+        else:  # The caller holds a handle, so the access list must come from that same file
+            document = WindowsAclReader.read_descriptor(descriptor)
         current = BackupAccess.sid(document.get("current"))
         if document.get("owner") != current or document.get("null_dacl") is not False:
             raise PolicyError("The Windows backup has another owner or unrestricted access.")
@@ -373,9 +374,8 @@ class BackupAccess:
         return value
 
     @staticmethod
-    def verify(path: Path, directory: bool = False, status: os.stat_result | None = None) -> None:
-        """Require an owned private directory or an owned regular file with one link."""
-        status = path.lstat() if status is None else status
+    def shape(status: os.stat_result, directory: bool = False) -> None:
+        """Refuse a wrong type, a second link, or a reparse point from the status values alone."""
         expected = stat.S_ISDIR(status.st_mode) if directory else stat.S_ISREG(status.st_mode)
         if not expected or (not directory and status.st_nlink != 1):
             raise PolicyError("The backup must be a private regular file with one link.")
@@ -383,9 +383,74 @@ class BackupAccess:
             attributes = getattr(status, "st_file_attributes", stat.FILE_ATTRIBUTE_REPARSE_POINT)
             if attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
                 raise PolicyError("Windows backup access requires verified attributes without reparse points.")
-            BackupAccess.windows(path)
+
+    @staticmethod
+    def verify(
+        path: Path, directory: bool = False, status: os.stat_result | None = None, descriptor: int | None = None
+    ) -> None:
+        """Require an owned private directory or an owned regular file with one link."""
+        status = path.lstat() if status is None else status
+        BackupAccess.shape(status, directory)  # Check the type and the links before the owner and the access
+        if sys.platform == "win32":
+            BackupAccess.windows(path, descriptor)  # Read the access list from the handle of the caller, if it has one
         elif status.st_uid != os.getuid() or status.st_mode & 0o077:
             raise PolicyError("The backup belongs to a different account or permits access from another account.")
+
+
+@dataclass(frozen=True)
+class PrivateRead:
+    """Give a reader one verified stream and the identity that must hold for the complete read."""
+
+    stream: BufferedReader
+    identity: tuple[int, ...]
+
+
+class PrivateFile:
+    """Check and read one private backup file through one handle, so no change fits between two checks."""
+
+    @staticmethod
+    def open(path: Path) -> int:
+        """Return one handle that itself proves its type, its single link, its owner, and its private access."""
+        validated = path.lstat()  # Status of the checked name before the open
+        BackupAccess.shape(validated)  # Refuse a link, a directory, or a device before any open
+        descriptor = BackupAccess.open_bound(path, validated)  # Refuse a name that changed during the open
+        private = False  # Set only after the owner and access check passes
+        try:
+            BackupAccess.verify(path, status=os.fstat(descriptor), descriptor=descriptor)  # Ask the open handle
+            private = True  # The handle passed every check, so the caller owns it
+        finally:
+            if not private:
+                os.close(descriptor)  # Never leak a handle that failed the access check
+        return descriptor
+
+    @staticmethod
+    def identity(path: Path) -> tuple[int, ...]:
+        """Prove private access and read the identity from one handle, never from two separate opens."""
+        descriptor = PrivateFile.open(path)  # The access check passed on this handle
+        try:
+            return BackupAccess.identity(os.fstat(descriptor))  # Handle values, because path reports can lag
+        finally:
+            os.close(descriptor)  # Release the handle before the caller continues
+
+    @staticmethod
+    @contextmanager
+    def reading(root: Path, path: Path) -> Iterator[PrivateRead]:
+        """Open one private file, then refuse the read when the file or its name changed meanwhile."""
+        BackupAccess.verify(root, directory=True)  # The directory must be private before its file opens
+        descriptor = PrivateFile.open(path)  # This handle proves the type, the link, the owner, and the access
+        with os.fdopen(descriptor, "rb") as stream:  # The stream owns the handle and closes it
+            source = PrivateRead(stream, BackupAccess.identity(os.fstat(descriptor)))  # Identity before the first byte
+            yield source  # The caller reads every byte from this one handle
+            after = BackupAccess.identity(os.fstat(descriptor))  # Identity after the last byte
+            if source.identity != after or PrivateFile.identity(path) != after:  # The name must still hold this file
+                raise PolicyError("The backup file changed while it was read.")
+
+    @staticmethod
+    def digest(root: Path, path: Path) -> tuple[str, tuple[int, ...]]:
+        """Hash every raw byte of one private file and return the identity that held for the read."""
+        with PrivateFile.reading(root, path) as source:  # Keep every owner, access, link, and identity check
+            raw = hashlib.file_digest(source.stream, "sha256").hexdigest()  # Read the file in bounded chunks
+        return raw, source.identity  # The identity is proven only after the block ends without an error
 
 
 class PolicyBackup:
@@ -411,7 +476,7 @@ class PolicyBackup:
             raise PolicyError("The complete settings cannot be serialized into a valid backup.") from None
         return digest.hexdigest()  # Record integrity without revealing settings.
 
-    def save(self, records: list[dict[str, Any]]) -> Path:
+    def save(self, records: list[dict[str, Any]]) -> BackupPin:
         """Write every target's settings before the workflow can send its first change."""
         logger.info("Save firmware policy backup for %s settings records", len(records))
         document = {  # Retain complete settings, not only the targeted auto-upgrade policy.
@@ -421,9 +486,9 @@ class PolicyBackup:
             "records": records,
         }
         path = self._create_file(document)  # Exclusive creation preserves every previous backup.
-        self.verify(path, records)  # The write alone does not satisfy the backup gate.
+        pin = self.verify(path, records)  # The write alone does not satisfy the backup gate.
         logger.debug("Verified firmware policy backup for %s settings records", len(records))
-        return path  # Only the local operator receives its location.
+        return pin  # Later checks compare the raw bytes with this one complete parse.
 
     def _create_file(self, document: dict[str, Any]) -> Path:
         """Restrict local permissions and flush the unique bundle before verification."""
@@ -446,8 +511,8 @@ class PolicyBackup:
             logger.error("Firmware policy backup write failed: %s", type(error).__name__)
             raise PolicyError("The settings backup could not be written. No settings change is permitted.") from None
 
-    def verify(self, path: Path, expected: list[dict[str, Any]]) -> None:
-        """Read the complete bundle and compare every original setting and identifier."""
+    def verify(self, path: Path, expected: list[dict[str, Any]]) -> BackupPin:
+        """Parse the complete bundle, compare every original setting and identifier, and pin its raw bytes."""
         logger.info("Verify firmware policy backup for %s settings records", len(expected))
         try:
             if path.is_symlink() or path.parent != self.root:
@@ -470,3 +535,19 @@ class PolicyBackup:
             logger.error("Firmware policy backup read failed: %s", type(error).__name__)
             raise PolicyError("The settings backup could not be verified. No settings change is permitted.") from None
         logger.debug("Verified %s complete settings backup records", len(expected))
+        return BackupPin(path, document.raw, document.checksum)  # Bind the bytes that this one parse accepted
+
+    def reread(self, pin: BackupPin) -> tuple[int, ...]:
+        """Require the pinned raw bytes again, because equal bytes prove equal records without a second parse."""
+        logger.info("Read the pinned firmware policy backup again")  # Mark the start of one complete raw read
+        if pin.path.parent != self.root:  # A pin can never move the check to another directory
+            raise PolicyError("The backup file is outside the private backup directory.")
+        try:
+            raw, identity = PrivateFile.digest(self.root, pin.path)  # Repeat every access, link, and identity check
+        except OSError as error:
+            logger.error("Firmware policy backup read failed: %s", type(error).__name__)  # Name the type only
+            raise PolicyError("The settings backup could not be verified. No settings change is permitted.") from None
+        if raw != pin.raw:  # One changed byte refuses the operation
+            raise PolicyError("The settings backup does not match the original settings.")
+        logger.debug("Matched the raw bytes of the pinned firmware policy backup")  # Report the result without a value
+        return identity  # The apply stage compares each later write with this identity

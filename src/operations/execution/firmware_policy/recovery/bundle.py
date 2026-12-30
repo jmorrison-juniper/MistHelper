@@ -2,25 +2,46 @@
 
 from __future__ import annotations
 
+import codecs
+import hashlib
 import json
 import logging
-import os
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, TextIO
+from pathlib import Path
+from typing import Any, BinaryIO
 from uuid import UUID
 
 from ..sdk import PolicyApi, PolicyError, PolicyResponse
-from .backup import BackupAccess, PolicyBackup
+from .backup import BackupAccess, PolicyBackup, PrivateFile
 
 logger = logging.getLogger(__name__)
+
+
+class PinnedText:
+    """Decode one open backup for the parser and hash the same raw bytes."""
+
+    def __init__(self, stream: BinaryIO) -> None:
+        """Start one empty SHA-256 and one strict UTF-8 decoder for a verified stream."""
+        self.stream = stream  # Read the verified handle rather than the path
+        self.digest = hashlib.sha256()  # Cover each raw byte that the parser receives
+        self.decoder = codecs.getincrementaldecoder("utf-8")()  # Keep a split character for the next chunk
+
+    def read(self, limit: int) -> str:
+        """Return the next text, or an empty string only at the end of the file."""
+        while True:
+            raw = self.stream.read(limit)  # Read one bounded chunk of raw bytes
+            self.digest.update(raw)  # Pin the exact bytes that become text
+            text = self.decoder.decode(raw, final=not raw)  # Refuse a truncated character at the end
+            if text or not raw:  # A chunk that holds only a part of one character is not the end
+                return text
 
 
 class LegacyStream:
     """Parse the legacy envelope with bounded tokens, records, and nesting."""
 
-    def __init__(self, stream: TextIO) -> None:
+    def __init__(self, stream: PinnedText) -> None:
         """Keep only a small input chunk while scanning a single record."""
         self.stream = stream  # Retain the verified descriptor rather than reopening its path.
         self.chunk = ""  # Read only a bounded input chunk at a time.
@@ -212,6 +233,7 @@ class RestoreBundle:
     created_at: str
     fingerprint: tuple[int, ...] = field(default=(), repr=False)
     organizations: set[str] = field(default_factory=set, repr=False, compare=False)
+    raw: str = field(default="", repr=False)  # SHA-256 of each raw byte that the parser read
 
     def summary(self) -> dict[str, Any]:
         """Return no names or settings values from an untrusted bundle."""
@@ -229,26 +251,19 @@ class BundleFiles:
 
     backup: PolicyBackup
 
+    def path(self, token: str) -> Path:
+        """Name the one private file that belongs to an opaque backup identifier."""
+        return self.backup.root / f"{token}.json"  # Never accept a location from the caller
+
     def read(self, token: str) -> RestoreBundle:
-        """Use a bounded descriptor read and compare file identity before parsing."""
+        """Parse one private file through one handle and pin each raw byte that the parser reads."""
         logger.info("Read a private restoration backup")
         try:
             if not isinstance(token, str) or str(UUID(token)) != token:
                 raise PolicyError("Select a valid backup identifier.")
-            BackupAccess.verify(self.backup.root, directory=True)
-            path = self.backup.root / f"{token}.json"
-            before = path.lstat()
-            BackupAccess.verify(path, status=before)
-            descriptor = BackupAccess.open_bound(path, before)  # Bind the handle to the validated file
-            with os.fdopen(descriptor, "r", encoding="utf-8") as stream:
-                opened = os.fstat(stream.fileno())  # Handle status taken at open
-                BackupAccess.verify(path, status=opened)
-                document = LegacyStream(stream).document()  # Bound parsing to each legacy record.
-                after = os.fstat(stream.fileno())  # Detect replacement or modification during the read.
-                if BackupAccess.identity(opened) != BackupAccess.identity(after):
-                    raise PolicyError("The backup file changed while it was read.")
-                if BackupAccess.handle_identity(path) != BackupAccess.identity(after):
-                    raise PolicyError("The backup file changed while it was read.")
+            with PrivateFile.reading(self.backup.root, self.path(token)) as source:  # Prove access and identity
+                text = PinnedText(source.stream)  # Hash the same raw bytes that the parser decodes
+                document = LegacyStream(text).document()  # Bound parsing to each legacy record.
             records = BundleValidation.records(document)  # Preserve complete integrity and identity checks.
             logger.debug("Validated %s private restoration records", len(records))
             return RestoreBundle(
@@ -256,21 +271,31 @@ class BundleFiles:
                 document["sha256"],
                 records,
                 document["created_at"],
-                BackupAccess.identity(after),
+                source.identity,
                 {record["id"] for record in records if record["scope"] == "org"},
+                text.digest.hexdigest(),
             )
         except (OSError, ValueError, TypeError, RecursionError):
             logger.error("Private restoration backup could not be read or parsed")
             raise PolicyError("The private backup could not be read or parsed.") from None
 
+    def reread(self, bundle: RestoreBundle) -> None:
+        """Require the raw bytes and the identity of the parsed source, because equal bytes prove equal records."""
+        logger.info("Read the pinned source backup again")  # Mark the start of one complete raw read
+        try:
+            raw, identity = PrivateFile.digest(self.backup.root, self.path(bundle.token))  # Repeat every file check
+        except OSError:
+            logger.error("The pinned source backup could not be read")  # Keep the path out of the log
+            raise PolicyError("The private backup could not be read or parsed.") from None
+        if raw != bundle.raw or identity != bundle.fingerprint:  # A changed byte or a replaced file ends the plan
+            raise PolicyError("The source backup changed. Create a new preview.")
+        logger.debug("Matched the pinned source backup of %s records", len(bundle.records))  # Report only a count
+
     def unchanged(self, bundle: RestoreBundle) -> None:
         """Check private source identity at every write without parsing all records again."""
         BackupAccess.verify(self.backup.root, directory=True)
-        path = self.backup.root / f"{bundle.token}.json"
         try:
-            status = path.lstat()
-            BackupAccess.verify(path, status=status)
-            if BackupAccess.handle_identity(path) != bundle.fingerprint:  # Compare change time from a handle
+            if PrivateFile.identity(self.path(bundle.token)) != bundle.fingerprint:  # One handle for both checks
                 raise PolicyError("The source backup changed during restoration. Changes can remain.")
         except OSError:
             raise PolicyError("The source backup is unavailable. Changes can remain.") from None

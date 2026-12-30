@@ -22,7 +22,7 @@ def test_full_backup_verifies_content_count_checksum_and_permissions(tmp_path: P
         {"scope": "site", "id": SITE_ID, "settings": {"auto_upgrade": {"enabled": False}, "timezone": "UTC"}},
     ]
     backup = PolicyBackup(tmp_path)
-    path = backup.save(records)
+    path = backup.save(records).path
     document = json.loads(path.read_text())
     assert document["records"] == records
     assert document["record_count"] == 2
@@ -39,7 +39,7 @@ def test_corrupted_backup_fails_verification(tmp_path: Path, field: str) -> None
     """Reject changed settings, incomplete counts, and invalid checksums."""
     backup = PolicyBackup(tmp_path)
     records = [{"scope": "org", "id": ORG_ID, "settings": {"timezone": "UTC"}}]
-    path = backup.save(records)
+    path = backup.save(records).path
     document = json.loads(path.read_text())
     document[field] = None
     path.write_text(json.dumps(document))
@@ -51,7 +51,7 @@ def test_missing_and_unreadable_backups_fail(tmp_path: Path) -> None:
     """A missing or invalid JSON file cannot satisfy the backup gate."""
     backup = PolicyBackup(tmp_path)
     records = [{"scope": "org", "id": ORG_ID, "settings": {}}]
-    path = backup.save(records)
+    path = backup.save(records).path
     path.write_text("{incomplete")
     with pytest.raises(PolicyError, match="could not be verified"):
         backup.verify(path, records)
@@ -65,7 +65,7 @@ def test_empty_body_and_malformed_json_backup_fail(tmp_path: Path, content: byte
     """Reject empty files and malformed JSON rather than treating them as good backups."""
     backup = PolicyBackup(tmp_path)
     records = [{"scope": "site", "id": SITE_ID, "settings": {"timezone": "UTC"}}]
-    path = backup.save(records)
+    path = backup.save(records).path
     path.write_bytes(content)
     with pytest.raises(PolicyError, match="could not be verified"):
         backup.verify(path, records)
@@ -90,8 +90,10 @@ def test_private_backup_is_not_listed_previewed_downloaded_or_scanned(tmp_path: 
     """Deny full settings bundles, including access through another symbolic link."""
     scanner = OutputFileScanner(str(tmp_path))
     scanner.snapshot()
-    path = PolicyBackup(tmp_path).save(
-        [{"scope": "org", "id": ORG_ID, "settings": {"conductor_token": "private-fixture"}}]
+    path = (
+        PolicyBackup(tmp_path)
+        .save([{"scope": "org", "id": ORG_ID, "settings": {"conductor_token": "private-fixture"}}])
+        .path
     )
     browser = DataBrowserService(str(tmp_path))
     assert browser.list_files() == []
