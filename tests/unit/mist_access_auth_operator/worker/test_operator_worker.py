@@ -233,7 +233,7 @@ def test_failed_login_closes_the_worker(monkeypatch: pytest.MonkeyPatch) -> None
     routes = {"/api/v1/login": [401, {"detail": RAW_MARKER}]}  # Password rejected
     worker, fake = _in_process_worker(monkeypatch, routes)
     reply = _login(worker)  # Wrong password path
-    assert reply == {"ok": False, "reason": "login_rejected"}  # Fixed reason only
+    assert reply == {"ok": False, "reason": "worker_unavailable"}  # The SDK discards the status
     assert RAW_MARKER not in json.dumps(reply)  # The Mist detail is dropped
     assert worker.is_closed is True  # The worker is closed by the failure
     later = worker.handle({"op": "read", "name": "self"})  # A command after the failure
@@ -280,6 +280,15 @@ def test_oversized_reply_is_refused_not_cut(monkeypatch: pytest.MonkeyPatch) -> 
     _login(worker)  # Verified operator
     reply = worker.handle({"op": "read", "name": "org_sites", "args": {"org_id": ORG_A}})  # About 100 KB of names
     assert reply == {"ok": False, "reason": "result_too_large"}  # Refused as a whole
+
+
+def test_empty_input_sends_no_reply_or_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An immediate end of input must not start an operator command."""
+    worker, fake = _in_process_worker(monkeypatch, {})  # No HTTP route is valid before a command.
+    replies: list[str] = []  # Capture any spurious response to the parent.
+    serve_lines(worker, [], replies.append)  # The parent closed its pipe before the first line.
+    assert replies == []  # An empty stream is not a malformed request.
+    assert fake.calls == []  # The worker must not contact Mist at startup.
 
 
 def test_serve_lines_refuses_malformed_and_oversized_requests(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -570,7 +579,7 @@ SECRET_MARKER = "SECRET-PASSWORD-MARKER-5e1d"  # Synthetic password text that mu
 
 
 def _login_with_secret(child: ChildWorker) -> dict[str, Any]:
-    """Send a failing login that carries the synthetic secret, and return the reply."""
+    """Send the synthetic secret to the child and let its configured route determine the login result."""
     return child.send(
         {
             "op": "login",
@@ -594,7 +603,7 @@ def test_silenced_child_leaks_no_secret_to_any_output(tmp_path: Path, caplog: py
     child = ChildWorker(tmp_path, "silent", {"/api/v1/login": [401, {"detail": RAW_MARKER}]})  # Password rejected
     try:  # Always clean up the child
         reply = _login_with_secret(child)  # Failing login with the synthetic secret
-        assert reply == {"ok": False, "reason": "login_rejected"}  # Fixed reason only
+        assert reply == {"ok": False, "reason": "worker_unavailable"}  # The SDK discards the status
         child.process.wait(timeout=30)  # The closed worker ends the loop and the child exits
         remaining_stdout = child.process.stdout.read()  # Everything left on stdout after the reply
     finally:  # Stop the child before the checks
@@ -625,21 +634,12 @@ def test_forced_kill_during_a_hung_call_cleans_up(tmp_path: Path) -> None:
     routes[f"/api/v1/orgs/{ORG_A}/sites"] = [HANG_STATUS, None]  # The site read never answers
     child = ChildWorker(tmp_path, "forced", routes, timeout_seconds=60.0)  # A deadline longer than the test
     try:  # Always clean up the child
-        child.send(
-            {
-                "op": "login",
-                "credentials": {
-                    "email": "a@example.com",
-                    "password": SYNTHETIC_PASSWORD,
-                    "cloud_host": SYNTHETIC_CLOUD_HOST,
-                },
-            }
-        )  # Verified
-        assert child.process.stdin is not None  # The request pipe is open
-        child.process.stdin.write(  # Send the hanging read without waiting for its reply
-            json.dumps({"op": "read", "name": "org_sites", "args": {"org_id": ORG_A}}) + "\n"
-        )
-        child.process.stdin.flush()  # Deliver it now
+        assert _login_with_secret(child)["ok"] is True  # Only a verified worker can reach the stalled route.
+        pipe = child.process.stdin  # The read must start without a synchronous wait for its reply.
+        assert pipe is not None and pipe.writable()  # A closed pipe cannot deliver the request.
+        request = {"op": "read", "name": "org_sites", "args": {"org_id": ORG_A}}  # Select the stalled route.
+        pipe.write(json.dumps(request) + "\n")  # The worker accepts one command per line.
+        pipe.flush()  # Deliver it before the forced stop.
         time.sleep(1.0)  # Give the child time to enter the stalled SDK call
         assert child.process.poll() is None  # The child is still inside the hung call
         child.process.kill()  # Force termination while the call is stalled
@@ -683,14 +683,16 @@ def test_every_supported_command_logs_no_response_data(
 ) -> None:
     """Login, both reads, and shutdown log no Mist response data, even when the replies carry planted text."""
     caplog.set_level(logging.DEBUG)  # Capture every level from every logger
-    worker, _ = _in_process_worker(monkeypatch, _operator_routes(OPERATOR_A_USER, ORG_A, _sites(1)))
-    _login(worker)  # Carries the private self field
-    worker.handle({"op": "read", "name": "self"})  # The self read
-    worker.handle({"op": "read", "name": "org_sites", "args": {"org_id": ORG_A}})  # Carries the nested site field
-    worker.handle({"op": "shutdown"})  # The shutdown command
+    routes = _operator_routes(OPERATOR_A_USER, ORG_A, _sites(1))  # Both responses contain the private marker.
+    worker, _ = _in_process_worker(monkeypatch, routes)  # Keep the SDK on synthetic HTTP.
+    assert _login(worker)["ok"] is True  # A refused login cannot exercise the read paths.
+    assert worker.handle({"op": "read", "name": "self"})["ok"] is True  # Exercise the private identity field.
+    request = {"op": "read", "name": "org_sites", "args": {"org_id": ORG_A}}  # Select the nested site field.
+    assert worker.handle(request)["ok"] is True  # A refusal would omit the planted field.
+    assert worker.handle({"op": "shutdown"})["ok"] is True  # Include the final lifecycle event.
     messages = [record.getMessage() for record in caplog.records]  # Every log line from this test
-    assert messages, "The worker logged nothing, so the check proves nothing"  # Guard against an empty capture
-    assert not any(RAW_MARKER in message for message in messages), "Response data reached a log line"
+    assert "Operator worker shut down" in messages  # SDK records alone cannot prove that worker logging was active.
+    assert not any(RAW_MARKER in message for message in messages)  # Check the worker and SDK records for private data.
 
 
 class RaisingSdkClient:
@@ -859,6 +861,39 @@ def test_sites_refuse_unproven_pagination(monkeypatch: pytest.MonkeyPatch, heade
         "ok": False,
         "reason": "pagination_incomplete",
     }
+
+
+@pytest.mark.parametrize("body", [b"", b"bad json", b"null"])
+def test_sites_refuse_invalid_http_body(monkeypatch: pytest.MonkeyPatch, body: bytes) -> None:
+    """An empty body, malformed JSON, or a null value must not look like a verified empty inventory."""
+    routes = _operator_routes(OPERATOR_A_USER, ORG_A, [])  # Even valid zero-count headers cannot prove a body.
+    worker, fake = _in_process_worker(monkeypatch, routes)  # Keep the real SDK response parser.
+    assert _login(worker)["ok"] is True  # Only the site read should fail.
+    path = f"/api/v1/orgs/{ORG_A}/sites"  # Change only the selected organization response.
+    response = fake.routes[path]  # Preserve the successful status and paging headers.
+    response._content = body  # Send raw bytes instead of a parsed Python list.
+    monkeypatch.setattr(response, "json", lambda: requests.Response.json(response))  # Decode the actual bytes.
+    reply = worker.handle({"op": "read", "name": "org_sites", "args": {"org_id": ORG_A}})  # Read through the SDK.
+    assert fake.calls.count(("GET", path)) == 1  # Prove that the worker reached the invalid body.
+    assert reply == {"ok": False, "reason": "unexpected_shape"}  # Do not return a partial or empty success.
+
+
+def test_site_connection_timeout_returns_no_inventory(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Distinguish a connection timeout from a valid list and from the worker deadline."""
+    routes = _operator_routes(OPERATOR_A_USER, ORG_A, _sites(1))  # Login and grant verification must succeed.
+    worker, fake = _in_process_worker(monkeypatch, routes)  # Replace only the site transport after login.
+    assert _login(worker)["ok"] is True  # Reach the authorized site request.
+    attempts: list[str] = []  # Distinguish transport failure from an early refusal.
+
+    def timeout(url: str) -> FakeHttpResponse:
+        """Simulate a connection failure before any HTTP status arrives."""
+        attempts.append(url)  # Record each attempt to detect an unintended retry.
+        raise requests.exceptions.ConnectTimeout(RAW_MARKER)  # The worker must not return transport details.
+
+    monkeypatch.setattr(fake, "get", timeout)  # Keep the SDK error handling in the test.
+    reply = worker.handle({"op": "read", "name": "org_sites", "args": {"org_id": ORG_A}})  # Exercise the read.
+    assert attempts == [f"https://{SYNTHETIC_CLOUD_HOST}/api/v1/orgs/{ORG_A}/sites"]  # No retry or unrelated GET.
+    assert reply == {"ok": False, "reason": "upstream_error", "status": None}  # No status or site data exists.
 
 
 def test_empty_site_page_with_valid_headers_is_complete(monkeypatch: pytest.MonkeyPatch) -> None:

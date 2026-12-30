@@ -55,11 +55,13 @@ class OperatorVerifier:  # pylint: disable=too-few-public-methods  # One entry p
         """Store the callable that performs the read-only self request."""
         self._fetch_self = fetch_self  # Injected so tests can replace the Mist call
 
-    def verify(self) -> OperatorIdentity:
+    def verify(self, require_two_factor: bool = False) -> OperatorIdentity:
         """Return the verified identity, or raise ``OperatorAuthenticationError``."""
         response = self._fetch_self()  # One read-only request per login
         self._reject_failed_response(response)  # Stop on any transport or status failure
         self._reject_pending_two_factor(response.data)  # A two-factor challenge must be passed first
+        if require_two_factor and response.data.get("two_factor_passed") is not True:  # Require proof
+            raise OperatorAuthenticationError("Two-factor authentication was not confirmed")  # Fail closed
         identity = identity_from_self_payload(response.data)  # Build the identity from verified data
         logger.info(
             "Verified operator %s with %d organization grants", identity.mist_user_id, len(identity.org_roles)

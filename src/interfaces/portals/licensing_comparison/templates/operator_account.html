@@ -22,15 +22,15 @@
   <p><a href="#operator-account-panel" data-testid="operator-sign-in-link">Sign in with a Mist account</a></p>
   {% endif %}
   <form id="operator-sign-in-form" class="operator-sign-in-form" data-testid="operator-sign-in-form" method="post" action="/operator/login" {% if is_signed_in %}hidden{% endif %}>
-    <div class="licensing-field">
+    <div class="licensing-field" data-password-stage>
       <label for="operator-email">Work email</label>
       <input id="operator-email" name="email" type="email" autocomplete="username" required data-testid="operator-email">
     </div>
-    <div class="licensing-field">
+    <div class="licensing-field" data-password-stage>
       <label for="operator-password">Password</label>
       <input id="operator-password" name="password" type="password" autocomplete="current-password" required data-testid="operator-password">
     </div>
-    <div class="licensing-field">
+    <div class="licensing-field" data-password-stage>
       <label for="operator-cloud">Mist cloud</label>
       <select id="operator-cloud" name="cloud" required data-testid="operator-cloud">
         {% for cloud in account.cloud_hosts %}{# Each entry is a host string, or a {short, host} record from the trusted catalog. #}
@@ -42,8 +42,8 @@
         {% endfor %}
       </select>
     </div>
-    <div class="licensing-field">
-      <label for="operator-two-factor">Second-factor code (only if your account asks for one)</label>
+    <div class="licensing-field" id="operator-code-field" hidden>
+      <label for="operator-two-factor">Second-factor code</label>
       <input id="operator-two-factor" name="two_factor" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="16" data-testid="operator-two-factor">
     </div>
     <button id="operator-sign-in-submit" type="submit" data-testid="operator-sign-in-submit">Sign in</button>

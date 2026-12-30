@@ -19,7 +19,6 @@ from typing import Any
 import pytest
 
 from src.mist.access.auth.operator.sessions.operator_sessions import (
-    GRACE_SECONDS,
     REASON_MSP_EVIDENCE_MISSING,
     REASON_NOT_VERIFIED,
     REASON_ORG_NOT_PERMITTED,
@@ -27,8 +26,8 @@ from src.mist.access.auth.operator.sessions.operator_sessions import (
     OpenedSession,
     OperatorSessionService,
 )
-from src.mist.access.auth.operator.sessions.session_store import OperatorSessionStore
-from src.mist.access.auth.operator.worker.licensing import LICENSING_COMMAND_DEADLINES
+from src.mist.access.auth.operator.sessions.session_store import OperatorCleanupError, OperatorSessionStore
+from src.mist.access.auth.operator.worker.licensing import COMMAND_GRACE_SECONDS, LICENSING_COMMAND_DEADLINES
 from src.mist.access.auth.operator.worker.worker import MSP_SITE_READ_TIMEOUT_SECONDS
 from src.mist.access.auth.operator.worker.worker_client import WorkerClient
 from tests.unit.mist_access_auth_operator.worker.test_operator_worker import (
@@ -202,7 +201,7 @@ def test_msp_only_operator_reads_only_a_discovered_organization(tmp_path: Path) 
         reply = harness.service.read_org_sites(opened.token, ORG_A)  # The organization is in the MSP list.
         assert reply["ok"] is True  # Complete worker discovery permits the site read.
         assert reply["data"][0]["name"] == f"name-{USER_A[:4]}"  # Return only the selected organization's sites.
-        assert harness.clients[EMAIL_A].deadlines[-1] == MSP_SITE_READ_TIMEOUT_SECONDS + GRACE_SECONDS
+        assert harness.clients[EMAIL_A].deadlines[-1] == MSP_SITE_READ_TIMEOUT_SECONDS + COMMAND_GRACE_SECONDS
         denied = harness.service.read_org_sites(opened.token, ORG_B)  # The other organization is not in the list.
         assert denied == {"ok": False, "reason": REASON_ORG_NOT_PERMITTED}
     finally:
@@ -222,10 +221,10 @@ def test_forged_or_absent_tokens_reach_no_worker(tmp_path: Path) -> None:
 
 
 def test_failed_login_stores_nothing_and_ends_the_worker(tmp_path: Path) -> None:
-    """A rejected password returns a fixed reason, stores no session, and ends the worker."""
+    """An unconfirmed password failure stores no session and ends the worker."""
     harness = Harness(tmp_path, _profiles(password_ok=False))
     opened = harness.service.open(EMAIL_A, WRONG_PASSWORD)
-    assert opened.ok is False and opened.reason == "login_rejected" and opened.token is None  # Fixed reason, no token
+    assert opened.ok is False and opened.reason == "worker_unavailable" and opened.token is None  # No verified status
     assert len(harness.store._sessions) == 0  # Nothing was stored
     assert harness.clients[EMAIL_A]._process is None  # The worker was ended
 
@@ -332,6 +331,34 @@ def test_incomplete_identity_evidence_fails_closed(tmp_path: Path) -> None:
     assert worker.closed is True  # The worker was ended
 
 
+class EchoingRefusalWorker(IncompleteWorker):
+    """A worker that refuses every login and repeats the submitted password as its reason text."""
+
+    def request(
+        self, session_id: str, operation: dict[str, Any], timeout_seconds: float | None = None
+    ) -> dict[str, Any]:
+        """Return a refusal whose reason is the password from the login request, which is never a fixed code."""
+        password = operation["credentials"]["password"]  # The synthetic secret that this request carried
+        return {"ok": False, "reason": password}  # Worker text in the reason field, as an unsafe worker could send
+
+
+def test_a_refusal_that_echoes_the_password_is_reduced_to_a_fixed_reason(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A worker reason that repeats the password is never logged or returned, and the refused worker is ended."""
+    caplog.set_level(logging.DEBUG)  # Capture every parent log line
+    worker = EchoingRefusalWorker()
+    service = OperatorSessionService(
+        OperatorSessionStore(), lambda session_id, email, directory: worker, tmp_path  # type: ignore[arg-type,return-value]
+    )
+    opened = service.open(EMAIL_A, GOOD_PASSWORD)  # The worker repeats this password in its refusal
+    logs = " ".join(record.getMessage() for record in caplog.records)  # Everything the parent logged
+    assert opened.ok is False and opened.reason == REASON_NOT_VERIFIED  # Only the fixed reason is returned
+    assert GOOD_PASSWORD not in logs and GOOD_PASSWORD not in repr(opened)  # The echoed secret stays out of both
+    assert "reason not_verified" in logs  # The log names the fixed label, not the echoed text
+    assert worker.closed is True  # The refused worker is still ended
+
+
 def test_no_secret_reaches_any_reply_or_log(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     """A failed login and a successful read carry no password, no Mist detail, and no nested field."""
     caplog.set_level(logging.DEBUG)  # Capture every parent log line
@@ -382,6 +409,7 @@ def _scripted_service(
     tmp_path: Path,
     handler: Callable[[dict[str, Any], Path], dict[str, Any]],
     on_close: Callable[[str], None] | None = None,
+    on_session_closed: Callable[[str], None] | None = None,
 ) -> tuple[OperatorSessionService, OperatorSessionStore, list[ScriptedClient]]:
     """Build a service whose every login gets a scripted stand-in and a private folder."""
     clients: list[ScriptedClient] = []  # Every stand-in the factory created
@@ -393,8 +421,56 @@ def _scripted_service(
         return client  # type: ignore[return-value]
 
     store = OperatorSessionStore()  # Fresh store for each test
-    service = OperatorSessionService(store, factory, tmp_path, on_close=on_close)  # Service under test
+    service = OperatorSessionService(  # Service under test
+        store, factory, tmp_path, on_close=on_close, on_session_closed=on_session_closed
+    )
     return service, store, clients
+
+
+class ChallengingClient(ScriptedClient):
+    """A stand-in whose password step opens a second-factor challenge, and whose code step accepts one code."""
+
+    def request(
+        self, session_id: str, operation: dict[str, Any], timeout_seconds: float | None = None
+    ) -> dict[str, Any]:
+        """Open the challenge on login, and accept only the synthetic code on the second-factor step."""
+        self.requests.append((operation, timeout_seconds))  # Keep each request for the assertions
+        if operation["op"] == "login":  # Mist asks for a second factor after the password
+            return {"ok": False, "reason": "mfa_required"}  # The challenge is open on this worker
+        if operation["credentials"]["two_factor"] == "482913":  # The one synthetic code that Mist accepts
+            identity = {"mist_user_id": USER_A, "email": EMAIL_A, "org_roles": {ORG_A: "admin"}, "msp_operator": True}
+            return {"ok": True, "reason": "authenticated", "identity": identity}  # Verified after the code
+        return {"ok": False, "reason": "code_not_confirmed"}  # Any other code is not confirmed
+
+
+def _challenging_service(tmp_path: Path) -> tuple[OperatorSessionService, list[ChallengingClient]]:
+    """Build a service whose every login opens a challenge on its own stand-in worker."""
+    clients: list[ChallengingClient] = []  # Every stand-in the factory created
+
+    def factory(session_id: str, email: str, directory: Path) -> WorkerClient:
+        """Create one challenging stand-in for one login, with its own folder."""
+        client = ChallengingClient(session_id, directory, _no_reply)  # One stand-in per login
+        clients.append(client)  # Keep it for the assertions
+        return client  # type: ignore[return-value]
+
+    return OperatorSessionService(OperatorSessionStore(), factory, tmp_path), clients  # type: ignore[arg-type]
+
+
+def test_a_one_shot_code_finishes_the_challenge_on_the_same_worker(tmp_path: Path) -> None:
+    """A one-shot login with its code answers the challenge on the worker that opened it, and returns a session."""
+    service, clients = _challenging_service(tmp_path)
+    opened = service.open(EMAIL_A, GOOD_PASSWORD, "482913")  # The password and its code in one call
+    assert opened.ok is True and opened.reason == "authenticated"  # The code completed the sign-in
+    assert [operation["op"] for operation, _ in clients[0].requests] == ["login", "second_factor"]  # One password only
+    service.close(opened.token)
+
+
+def test_a_one_shot_unconfirmed_code_releases_its_challenge(tmp_path: Path) -> None:
+    """A one-shot code that Mist does not confirm ends the worker, because no browser is left to retry it."""
+    service, clients = _challenging_service(tmp_path)
+    opened = service.open(EMAIL_A, GOOD_PASSWORD, "000000")  # A code that Mist does not confirm
+    assert opened.ok is False and opened.reason == "code_not_confirmed"  # Refused with the unconfirmed reason
+    assert opened.token is None and clients[0].closed is True  # No session, and the worker is released
 
 
 def _no_reply(operation: dict[str, Any], directory: Path) -> dict[str, Any]:
@@ -416,6 +492,42 @@ def test_close_runs_the_hook_before_the_worker_stops_and_the_folder_goes(tmp_pat
     assert digest == hashlib.sha256(opened.token.encode("utf-8")).hexdigest()  # 64-character session digest
     assert len(digest) == 64 and (closed_at_hook, folder_at_hook) == (False, True)  # Hook runs first
     assert clients[0].closed is True and not clients[0].export_directory.exists()  # Then worker and folder go
+
+
+def test_session_closed_hook_runs_after_successful_cleanup(tmp_path: Path) -> None:
+    """The retention hook receives the store digest only after the worker and folder are released."""
+    seen: list[tuple[str, bool, bool]] = []  # Digest, worker state, and folder state at callback time
+    service, _store, clients = _scripted_service(
+        tmp_path,
+        _no_reply,
+        on_session_closed=lambda digest: seen.append((digest, clients[0].closed, clients[0].export_directory.exists())),
+    )
+    opened = service.open(EMAIL_A, GOOD_PASSWORD)  # Open one synthetic session
+    service.close(opened.token)  # Complete worker and folder cleanup
+    expected = hashlib.sha256(opened.token.encode("utf-8")).hexdigest()  # The store's digest key
+    assert seen == [(expected, True, False)]  # Callback runs after all resources are released
+
+
+def test_session_closed_hook_waits_until_failed_cleanup_retries_successfully(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed cleanup keeps the retention entry until a later release succeeds."""
+    seen: list[str] = []  # Digests removed from browser retention
+    service, _store, _clients = _scripted_service(tmp_path, _no_reply, on_session_closed=seen.append)
+    original_remove = service._remove_directory  # Restore the real file cleanup for the retry
+    opened = service.open(EMAIL_A, GOOD_PASSWORD)  # Open one synthetic session
+
+    def fail_remove(_directory: Path | None) -> None:
+        """Simulate a private-folder failure without deleting test data."""
+        raise OperatorCleanupError("synthetic folder cleanup failure")  # The store must retain the session
+
+    monkeypatch.setattr(service, "_remove_directory", fail_remove)  # Fail only the first cleanup attempt
+    with pytest.raises(OperatorCleanupError) as failure:  # The browser receives a retry handle
+        service.close(opened.token)  # No successful release has occurred
+    assert seen == []  # A failed cleanup keeps its browser retention entry
+    monkeypatch.setattr(service, "_remove_directory", original_remove)  # Allow the retained cleanup to finish
+    assert service.retry_close(failure.value.retry_token) is True  # Retry releases the worker and folder
+    assert seen == [hashlib.sha256(opened.token.encode("utf-8")).hexdigest()]  # Now the retention entry is removed
 
 
 def test_export_directory_resolves_only_for_a_live_session(tmp_path: Path) -> None:
@@ -472,7 +584,7 @@ def test_run_licensing_uses_the_command_deadline_and_returns_metadata_only(tmp_p
     opened = service.open(EMAIL_A, GOOD_PASSWORD)
     reply = service.run_licensing(opened.token, "history_export", {"selected_ids": [ORG_A], "formats": ["csv"]})
     _operation, deadline = clients[0].requests[-1]
-    assert deadline == LICENSING_COMMAND_DEADLINES["history_export"] + GRACE_SECONDS  # Its own, longer deadline
+    assert deadline == LICENSING_COMMAND_DEADLINES["history_export"] + COMMAND_GRACE_SECONDS  # Its own deadline
     assert reply["files"] == [{"format": "csv", "filename": "a.csv", "bytes": 9}]  # Metadata only
     assert str(tmp_path) not in json.dumps(reply)  # No absolute path reaches the caller
     service.close(opened.token)
