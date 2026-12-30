@@ -2,13 +2,18 @@
 
 from __future__ import annotations  # Keep nested evidence records safe to reference.
 
+import atexit  # Remove each seeded template when the test process ends.
 import json  # Read real analyzer reports and write fixture-local baselines.
 import logging  # Record each fixture mutation and analyzer observation.
 import os  # Copy the environment without changing process or global state.
 import re  # Measure installed stdout and detector logging.
 import shlex  # Quote static fixture paths without disabling base expansion.
+import shutil  # Copy a seeded template into each test root without Git processes.
+import stat  # Name the permission bits that clear a read-only Git object.
 import subprocess  # Run real Git and analyzer processes without a shell.
 import sys  # Use the active isolated interpreter for analyzer execution.
+import tempfile  # Create each template outside every test root.
+from collections.abc import Callable  # Type the removal retry handler without suppression.
 from dataclasses import dataclass, field  # Keep related evidence in typed records.
 from pathlib import Path  # Confine fixture inputs and reports to temporary roots.
 from typing import cast  # Narrow validated JSON structures without type suppression.
@@ -128,19 +133,24 @@ class FixtureRepository:  # Keep all file, identity, and reference changes dispo
             (self.root / source).rename(target)  # Use a genuine rename without touching real Git state.
             logging.debug("Renamed fixture input %s to %s", source, destination)  # Confirm the mutation.
 
-    def __init__(self, root: Path) -> None:  # Create a repository only under the supplied temporary root.
+    def __init__(self, root: Path, template: Path | None = None) -> None:  # Create or copy a repository under root.
         self.root = root  # Keep every subprocess bound to the fixture directory.
         logging.info("Preparing temporary repository directory")  # Announce the fixture-only directory write.
         root.mkdir(parents=True, exist_ok=True)  # Permit nested fixture roots without touching a real checkout.
         logging.debug("Prepared temporary repository directory")  # Confirm the local directory boundary.
         self.environment = FixtureEnvironment.create()  # Remove real worktree and credential overrides.
         self.files = self.Files(root)  # Give fixture writes the same explicit root.
+        if template is not None:  # A seeded template already holds the Git setup and the committed base.
+            logging.info("Copying the seeded fixture repository into %s", root)  # Announce the copy action.
+            shutil.copytree(template, root, dirs_exist_ok=True)  # Copy files and objects without a Git process.
+            logging.debug("Copied the seeded fixture repository")  # Confirm the completed copy.
+            return  # Skip the Git setup that the template already performed.
         self.git("init", "--quiet", "--initial-branch=fixture")  # Initialize only this offline repository.
         settings = {  # Make identity, hooks, line endings, and rename behavior fixture-local.
             "user.name": "Offline fixture",  # Do not use the real author identity.
             "user.email": "fixture@example.invalid",  # Do not use a production address.
             "commit.gpgsign": "false",  # Do not access signing keys.
-            "core.hooksPath": str(root / ".fixture-hooks"),  # Do not run real or installed hooks.
+            "core.hooksPath": ".fixture-hooks",  # Resolve inside each copy, so no hooks run from any template.
             "core.autocrlf": "false",  # Keep source line numbers stable across platforms.
             "core.fsmonitor": "false",  # Do not inherit an editor filesystem monitor.
             "diff.renames": "true",  # Keep exact rename detection deterministic.
@@ -183,6 +193,46 @@ class FixtureRepository:  # Keep all file, identity, and reference changes dispo
         for path in paths:  # Supply every additional live trigger without caching its values.
             self.files.write(path, "fixture tooling\n")  # Trigger content is not executed by the analyzer.
         return self.commit("base")  # Establish the independent committed baseline history.
+
+
+def _remove_directory(path: Path) -> None:  # Remove a template even when Git made its objects read-only.
+    """Delete a template tree, clearing the read-only flag that blocks a Windows removal."""
+
+    def clear_read_only(function: Callable[..., object], target: str, _error: BaseException) -> None:
+        """Make a blocked entry writable, then retry the failed removal."""
+        os.chmod(target, stat.S_IRWXU)  # Clear the read-only flag that Git sets on object files.
+        function(target)  # Retry the removal that the flag blocked.
+
+    shutil.rmtree(path, onexc=clear_read_only)  # Remove every file and folder of this template.
+
+
+class SeededTemplates:  # Commit each seeded history once, then copy it for every test root.
+    """Reuse one committed fixture history for each trigger set in this process."""
+
+    _roots: dict[tuple[str, ...], Path] = {}  # Keep each template repository with its trigger set.
+    _bases: dict[tuple[str, ...], str] = {}  # Keep the committed base that each copy must expose.
+
+    @classmethod
+    def instantiate(cls, root: Path, explicit_paths: tuple[str, ...]) -> tuple[FixtureRepository, str]:
+        """Return a fixture repository under root and the base revision of its seeded history."""
+        if explicit_paths not in cls._roots:  # Build the template once for each trigger set.
+            cls._build(explicit_paths)  # Run the real Git setup before the first copy.
+        logging.debug("Copying the seeded template for %s explicit trigger(s)", len(explicit_paths))  # Measure.
+        repository = FixtureRepository(root, template=cls._roots[explicit_paths])  # Copy the committed history.
+        return repository, cls._bases[explicit_paths]  # Return the same base that the template committed.
+
+    @classmethod
+    def _build(cls, explicit_paths: tuple[str, ...]) -> None:
+        """Seed one template with the full Git setup and register its removal."""
+        template_root = Path(tempfile.mkdtemp(prefix="misthelper-fixture-template-"))  # Keep it outside test roots.
+        logging.info("Seeding a fixture template for %s explicit trigger(s)", len(explicit_paths))  # Announce it.
+        template = FixtureRepository(template_root)  # Run the real Git initialization once.
+        base = template.seed(explicit_paths)  # Commit the valid inputs for this trigger set.
+        template.git("update-ref", "refs/remotes/origin/intended", base)  # Represent the fetched base locally.
+        cls._roots[explicit_paths] = template_root  # Keep the template for later copies.
+        cls._bases[explicit_paths] = base  # Keep the base that the template committed.
+        atexit.register(_remove_directory, template_root)  # Remove the template when the test process ends.
+        logging.debug("Seeded fixture template at base %s", base)  # Measure the committed base.
 
 
 class ScopeObservation:  # Separate raw process evidence from measured results.
@@ -426,12 +476,8 @@ class AnalyzerFixture:  # Use unchanged installed processes for every scope obse
             text = live_path.read_text(encoding="utf-8")  # Do not use the old guard's cached trigger values.
             logging.debug("Read %s live CI characters for analyzer controls", len(text))  # Measure the real read.
             explicit_paths = tuple(sorted(CiGateContract.from_text(text).explicit_paths))  # Derive additional paths.
-        self.repository = FixtureRepository(root)  # Create no production or global Git state.
         self.explicit_paths = explicit_paths  # Do not cache a second trigger list in this module.
-        self.base = self.repository.seed(explicit_paths)  # Commit valid inputs before the intended base.
-        self.repository.git(  # Represent a fetched base locally.
-            "update-ref", "refs/remotes/origin/intended", self.base
-        )  # Represent a fetched base locally.
+        self.repository, self.base = SeededTemplates.instantiate(root, explicit_paths)  # Copy the committed seed here.
         self.observation_count = 0  # Allocate unique outputs for each actual invocation.
 
     def observe(  # Allocate fresh process and output evidence for each case.
