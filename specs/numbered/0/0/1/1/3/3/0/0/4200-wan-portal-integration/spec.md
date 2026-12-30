@@ -85,18 +85,18 @@ A network operator reviews stored hourly observations and daily, weekly, and mon
 
 ---
 
-### User Story 6 - Use the synthetic preview with clear labels (Priority: P2)
+### User Story 6 - Keep sample data off operator pages (Priority: P2)
 
-A user opens the synthetic preview to learn the layout without a live Mist connection. Every value on the page is marked as synthetic.
+An operator never sees simulated data on a WAN page. Synthetic fixtures exist only in automated tests.
 
-**Why this priority**: The preview supports training and layout review. It must never pass as live data.
+**Why this priority**: Simulated values can pass as live network data. An operator must never mistake them for observations.
 
-**Independent Test**: Open each synthetic preview page with no live configuration. Every metric value carries the synthetic label.
+**Independent Test**: Open each WAN route with no live cache. No page shows simulated values, and each removed preview path returns 404.
 
 **Acceptance Scenarios**:
 
-1. **Given** no live configuration, **When** the user opens a synthetic preview page, **Then** a banner states that the data is synthetic.
-2. **Given** a synthetic record, **When** the live page renders the same scope, **Then** the live page does not show the synthetic record.
+1. **Given** no live cache, **When** the operator opens a live WAN page, **Then** the page states that live data is unavailable and shows no sample values.
+2. **Given** a removed preview path, **When** the operator requests it, **Then** the portal returns 404.
 
 ---
 
@@ -119,7 +119,7 @@ A user opens the synthetic preview to learn the layout without a live Mist conne
 - **FR-001**: The feature MUST classify each source page, route, and metric as completed, marker, goal, or unverified before any parity claim.
 - **FR-002**: The portal MUST show the WAN Performance navigation item only when `wan_performance.live.overview` is registered and `WAN_PERFORMANCE_NAV_ENABLED` is true.
 - **FR-003**: The portal MUST provide the overview, gateway, WAN port, and VPN peer pages, with source identifiers and query names preserved.
-- **FR-004**: Synthetic preview routes MUST live under `/wan-performance/preview/`. Each synthetic page MUST show a banner and mark each record with `data_origin` set to `synthetic`.
+- **FR-004**: Synthetic fixture data MUST stay in automated tests and MUST NOT appear on any operator page. Each fixture record MUST carry `data_origin` set to `synthetic`.
 - **FR-005**: Live pages MUST show utilization, congestion, availability, path quality, packet loss, latency, and jitter. A missing value MUST show "no data", never zero.
 - **FR-006**: Time values MUST use UTC. Summaries MUST derive from stored hourly rows with equal weights.
 - **FR-007**: The portal MUST validate site, device, port, and peer identifiers with `IdentityValidator` before any Mist call or store query.
@@ -197,6 +197,6 @@ A user opens the synthetic preview to learn the layout without a live Mist conne
 
 - Q: May the team copy source code from MistWANPerformance? A: No. Use an independent implementation. Any copy needs the D-1 human decision.
 - Q: Does this planning record close issue #4200? A: No. The issue stays open until acceptance (D-13).
-- Q: Which routes do the new pages use? A: Live pages use `/wan-performance/live/`. Synthetic pages use `/wan-performance/preview/` (D-6).
+- Q: Which routes do the new pages use? A: Live pages use `/wan-performance/live/`. The synthetic preview route was removed (D-6 superseded).
 - Q: Is background refresh on by default? A: No. Operators enable it with `WAN_BACKGROUND_REFRESH=true` (D-5).
 - Q: Does PR 4208 become the base for the feature? A: No. Main is the base, and PR 4208 changes are ported (D-11).

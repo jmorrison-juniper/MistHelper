@@ -20,6 +20,9 @@ description: "Implementation tasks for the MistCircuitStats Redis dashboard migr
 - [x] T002 Map the #4252 dashboard, its four bulk SDK reads, existing Redis cache, and the #4208 proposal in `specs/live/0/0/0/1/2/1/3/2/2/2/0/0/1/4/2/2/0/20261014-050510-mistcircuitstats-redis/contracts/ownership.md`. (delivered: `contracts/ownership.md`)
 - [x] T003 Record the production bands, 12–35+ request estimate, lab row counts, and SDK startup diagnostic in `specs/live/0/0/0/1/2/1/3/2/2/2/0/0/1/4/2/2/0/20261014-050510-mistcircuitstats-redis/research.md`. (delivered: `research.md`)
 - [ ] T004 During a scheduled maintenance window, run an approved production-scale load test across the stated site, gateway, and port bands. Measure all four bulk reads, additional non-WAN port pages, shared token usage, full refresh duration, and failure recovery. Record the evidence and only then select the refresh interval and renewable worker lease duration in `specs/live/0/0/0/1/2/1/3/2/2/2/0/0/1/4/2/2/0/20261014-050510-mistcircuitstats-redis/contracts/redis-cache.md`.
+  - As built (code review, not measured): the four bulk reads use `limit=1000`. The worker follows each `next` link until none remains, checks the lease before each page, and rejects a repeated link. No fixed page cap exists. The organization port read passes no device type, so the API default scope decides whether switch ports add pages. The default one-day window also applies.
+  - Still required from the maintenance-window run: page count per bulk read at each production band, additional non-WAN port pages, total calls per hour against the 5,000-per-token limit including other MistHelper use, full refresh duration, overlapping request behavior, and recovery time after worker failure.
+  - Lab evidence, not T004: one bounded live-collector capture read one page of 64 WAN port rows and one page of 66 VPN peer rows at a one-day window, using three admitted requests in total. This does not establish production scale.
 
 ## Phase 2: Foundational
 
@@ -101,6 +104,9 @@ description: "Implementation tasks for the MistCircuitStats Redis dashboard migr
 - [x] T025 Verify that only the four approved bulk SDK reads run from the worker and that per-site/per-port loops and per-port Insights calls are absent in `tests/integration/web_portal/wan_dashboard/test_mistapi_contract.py`. (delivered: `tests/integration/web_portal/wan_dashboard/test_mistapi_contract.py`)
 - [x] T026 Verify that log records redact credentials and that synthetic fixtures contain no production data in `tests/integration/web_portal/wan_dashboard/test_mistapi_contract.py` and `tests/unit/wan_dashboard/test_worker.py`. (delivered: `tests/integration/web_portal/wan_dashboard/test_mistapi_contract.py`, `tests/unit/wan_dashboard/test_worker.py`)
 - [ ] T027 Verify that the worker lease duration and refresh interval use measured T004 results in `src/interfaces/portals/wan_dashboard/services/worker.py`. Keep collection disabled and both values unset until then.
+  - Derive the interval from measured shared-token headroom and freshness needs. Derive the lease from measured refresh duration and recovery time. Record both values with the T004 evidence in `contracts/redis-cache.md`.
+  - Until T004 passes, keep `WAN_DASHBOARD_LOAD_TEST_APPROVED` false. The code and the example environment file leave both timing values unset, and unit tests cover the disabled defaults.
+  - Evidence still missing: every T004 measurement above. T027 stays open.
 - [x] T028 Verify that the implementation adds no application, service, Compose group, port, Redis service, database, or unapproved cache key in `compose.yml` and `specs/live/0/0/0/1/2/1/3/2/2/2/0/0/1/4/2/2/0/20261014-050510-mistcircuitstats-redis/contracts/redis-cache.md`. (delivered: `compose.yml`, `contracts/redis-cache.md`)
 - [x] T029 Record source attribution and license handling for every reused source artifact in `specs/live/0/0/0/1/2/1/3/2/2/2/0/0/1/4/2/2/0/20261014-050510-mistcircuitstats-redis/research.md`. (delivered: `research.md`)
 - [x] T030 Run the applicable tests and local quality gates from `.github/copilot-instructions.md`. Include class structure, inline comments, action logging, and documentation checks. Record exact commands and results in `specs/live/0/0/0/1/2/1/3/2/2/2/0/0/1/4/2/2/0/20261014-050510-mistcircuitstats-redis/quickstart.md`. (delivered: `quickstart.md`)
@@ -112,6 +118,15 @@ description: "Implementation tasks for the MistCircuitStats Redis dashboard migr
 **Purpose**: Keep the gateway table out of its loading state after a failed overview read. The requirement is User Story 3, scenario 6.
 
 - [x] T033 [US3] Replace the loading placeholder with an unavailable state after a failed or non-live overview read. Hide the filter message when a filter change ran before the failure. Keep that state through later filter changes in `src/interfaces/portals/wan_dashboard/static/dashboard.js`. Cover the HTTP 503, filter-change, filter-before-failure, and synthetic-rejection journeys in `tests/e2e/web_portal/test_wan_dashboard_cache_only.py`. (delivered: `src/interfaces/portals/wan_dashboard/static/dashboard.js`, `tests/e2e/web_portal/test_wan_dashboard_cache_only.py`, `changelog.d/issue-5316-wan-unavailable-table.md`)
+
+## Phase 9: Repair - Worker Disabled Reason (Issue #5634)
+
+**Purpose**: Show which worker setting keeps the refresh disabled, without a value. Keep every default off.
+
+- [x] T034 [US2] Name the first disabled worker setting in the refresh status, without its value, in `src/interfaces/portals/wan_dashboard/services/worker.py`. Test the reason text, the complete-settings result, and the blueprint status in `tests/unit/wan_dashboard/test_worker.py`. (delivered: `src/interfaces/portals/wan_dashboard/services/worker.py`, `tests/unit/wan_dashboard/test_worker.py`)
+- [x] T035 [US2] Document the four worker settings with off defaults and the T004 gate in `deploy/.env.example`. Leave the interval and lease values unset until the T004 measurement. (delivered: `deploy/.env.example`)
+- [ ] T036 BLOCKED: Enable collection for the authorized local deployment. Requires T004 evidence or an explicit owner exception recorded in this record. This change sets no value. Blocked by T004 and T027. The VPN peer identity blocker is fixed by T037, so it no longer blocks this task.
+- [x] T037 Key VPN peer paths from the fields that the live organization response returns. The optional remote site is metadata and not part of the key. Conflicting metrics for one key still fail closed under issue #4681 decision D-2. Tracked by #5654. (delivered: `src/interfaces/wan_performance/domain/identity.py`; tests: `tests/unit/wan_performance/test_snapshot_records.py`, `tests/unit/wan_performance/test_peer_insights.py`, `tests/e2e/web_portal/test_wan_performance_live.py`)
 
 ## Dependencies and Execution Order
 
