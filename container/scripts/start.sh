@@ -89,32 +89,28 @@ for CA_VARIABLE in REQUESTS_CA_BUNDLE CURL_CA_BUNDLE SSL_CERT_FILE; do
     fi
 done
 
-# Repair container name resolution before any service starts.
-#
-# Why: the container must resolve api.mist.com. Under Podman the container gets
-# one nameserver, the Podman DNS proxy on the bridge gateway. That proxy answers
-# a container name, and it forwards every other name to an upstream resolver.
-# When the network holds no upstream resolver, the proxy forwards nothing, and
-# every Mist API call fails with "Temporary failure in name resolution".
-#
-# The manual repair is "podman network update <network> --dns-add <address>".
-# That command is manual, and "compose down" discards the network, so the repair
-# does not survive a restart. This step removes the manual work. It reads the
-# resolver list of the host, which compose mounts at /etc/resolv.conf.host, and
-# it adds the first address that answers.
-#
-# The step runs before every service, because a service that starts without name
-# resolution reports a wrong fault to the operator.
-#
-# Warning: keep the "|| true" guard. A container that cannot resolve a name must
-# still start, because the portal then names the fault. A container that never
-# starts gives the operator no message at all.
-DNS_PREFLIGHT_REPORT="$(cd /app && /usr/local/bin/python3.13 -m src.foundation.runtime.bootstrap.dns_preflight 2>/dev/null)" || true
-if [ -n "$DNS_PREFLIGHT_REPORT" ]; then
-    log_container_event "$DNS_PREFLIGHT_REPORT"  # One line, so the container log stays readable.
-else
-    log_container_event "[DNS] WARNING: the name resolution preflight did not run."
+# DNS_PREFLIGHT_BEGIN
+# Repair container name resolution before any service starts. The preflight runs with the interpreter that the image provides.
+DNS_PREFLIGHT_PYTHON="/usr/local/bin/python3"  # The image interpreter. The image has no python3.13.
+DNS_PREFLIGHT_ERRORS="$(mktemp 2>/dev/null)" || DNS_PREFLIGHT_ERRORS="/dev/null"  # Hold the error output. Fall back to /dev/null, so the start continues.
+DNS_PREFLIGHT_STATUS=0  # Hold the exit status. Zero means the interpreter finished.
+log_container_event "[DNS] Detail: running the name resolution preflight with $DNS_PREFLIGHT_PYTHON."  # Log before the action, so the log shows each attempt.
+DNS_PREFLIGHT_REPORT="$(cd /app && "$DNS_PREFLIGHT_PYTHON" -m src.foundation.runtime.bootstrap.dns_preflight 2>"$DNS_PREFLIGHT_ERRORS")" || DNS_PREFLIGHT_STATUS=$?  # The || keeps set -e from stopping the start. The status keeps the cause.
+if [ -s "$DNS_PREFLIGHT_ERRORS" ]; then  # Log each detail line, because a warning explains a failed repair.
+    while IFS= read -r DNS_PREFLIGHT_DETAIL || [ -n "$DNS_PREFLIGHT_DETAIL" ]; do  # Read each line, including a last line without a newline.
+        log_container_event "[DNS] Detail: $DNS_PREFLIGHT_DETAIL"  # One detail line in the container log.
+    done < "$DNS_PREFLIGHT_ERRORS"
 fi
+if [ "$DNS_PREFLIGHT_STATUS" -eq 0 ] && [ -n "$DNS_PREFLIGHT_REPORT" ]; then  # The preflight finished and printed its result line.
+    log_container_event "$DNS_PREFLIGHT_REPORT"  # The one result line.
+else
+    DNS_PREFLIGHT_LAST_ERROR="$(grep -v '^[[:space:]]*$' "$DNS_PREFLIGHT_ERRORS" 2>/dev/null | tail -n 1 || true)"  # The last non-empty error line names the cause, because a traceback ends with the exception.
+    log_container_event "[DNS] WARNING: the name resolution preflight did not finish. Exit status $DNS_PREFLIGHT_STATUS. Last error line: ${DNS_PREFLIGHT_LAST_ERROR:-no error text was written}."  # Explain the failure in one line.
+fi
+if [ "$DNS_PREFLIGHT_ERRORS" != "/dev/null" ]; then  # Never remove /dev/null, because other commands depend on it.
+    rm -f "$DNS_PREFLIGHT_ERRORS"  # Remove the temporary error file.
+fi
+# DNS_PREFLIGHT_END
 
 # If a different username is requested, create it (idempotent).
 if ! id "$USERNAME" >/dev/null 2>&1; then
