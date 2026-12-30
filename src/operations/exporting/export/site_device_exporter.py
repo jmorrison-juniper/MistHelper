@@ -250,7 +250,14 @@ class SiteDeviceExporter:
             vc_data = [response.data] if isinstance(response.data, dict) else response.data  # Normalize to a list.
             flattened = DataProcessingUtils.flatten_nested_fields(vc_data)  # Flatten nested fields.
             sanitized = DataProcessingUtils.escape_multiline(flattened)
-            filename = f"VirtualChassis_{device_name.replace(' ', '_')}.csv"  # Build the CSV name.
+            from src.operations.execution.ssh.ssh_runner import (
+                EnhancedSSHRunner,
+            )  # WHY: reuse the established filename sanitizer so device names are portable on Windows.
+
+            safe_device_name = EnhancedSSHRunner.sanitize_filename(
+                device_name.replace(" ", "_")
+            )  # WHY: characters such as < and > cannot appear in a Windows file name.
+            filename = f"VirtualChassis_{safe_device_name}.csv"  # Build the portable CSV name.
             mh.DataExporter.write_with_format_selection(
                 sanitized, filename, api_function_name="getSiteDeviceVirtualChassis"
             )

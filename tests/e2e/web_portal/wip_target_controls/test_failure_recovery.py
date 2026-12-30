@@ -165,7 +165,10 @@ class TestTargetIdentityAndKeyboard:
         with page.expect_response(lambda response: response.url.endswith("/api/operations/run")) as started:
             page.keyboard.press("Enter")
         result = wip_journey.server.portal.wait(started.value.json()["run_id"])
-        assert result["output_files"][0] == "VirtualChassis_Recovery_<Switch>.csv"
+        output_name = "VirtualChassis_Recovery__Switch_.csv"  # Sanitized: < and > become underscores on every OS.
+        assert result["output_files"][0] == output_name  # The export reports the portable name.
+        output_path = wip_journey.server.portal.scenario.root / "data" / output_name  # The owned output location.
+        assert output_path.is_file()  # The real file exists on disk.
         assert wip_journey.input_requests()[0]["parameters"]["input_answers"] == [
             "Recovery <Site>",
             "Recovery <Switch>",

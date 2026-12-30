@@ -587,3 +587,33 @@ class TestDevices:
             SiteDeviceExporter.devices()
 
         assert "Error fetching device data" in caplog.text
+
+
+class TestVirtualChassisOutputFilename:
+    """Cover the portable CSV name that a virtual chassis export writes."""
+
+    @pytest.mark.parametrize(
+        ("device_name", "expected_name"),
+        [
+            ("Lab Switch", "VirtualChassis_Lab_Switch.csv"),  # Ordinary names keep the space-to-underscore rule.
+            ("Recovery <Switch>", "VirtualChassis_Recovery__Switch_.csv"),  # Windows-invalid characters are replaced.
+            ("../evil:name", "VirtualChassis__evil_name.csv"),  # Path separators cannot leave the data folder.
+        ],
+    )
+    def test_device_name_becomes_a_portable_file_name(self, fake_mh, device_name, expected_name):
+        """The written file name contains no invalid characters and no path separators."""
+        from src.operations.exporting.export.site_device_exporter import SiteDeviceExporter
+
+        with (
+            patch(
+                "src.operations.exporting.export.site_device_exporter.mistapi.api.v1.sites.devices.getSiteDeviceVirtualChassis",
+                return_value=MagicMock(data=[{"members": ["m1"]}]),
+            ),
+            patch.object(SiteDeviceExporter, "_print_vc_summary"),
+        ):  # Keep the summary print out of this name check.
+            SiteDeviceExporter._export_vc_for_device("s1", "d1", device_name)
+
+        write_call = fake_mh.DataExporter.write_with_format_selection.call_args  # The arguments of the writer call.
+        written_name = write_call.args[1]  # The file name is the second positional argument.
+        assert written_name == expected_name
+        assert "/" not in written_name and "\\" not in written_name
