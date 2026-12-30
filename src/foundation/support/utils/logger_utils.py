@@ -15,6 +15,7 @@ from collections.abc import MutableMapping  # Type structlog event dictionaries 
 from typing import Any  # Type key-value event dictionaries used by structlog processors
 
 import structlog  # Structured event frontend for database and DNS diagnostics
+from structlog.typing import ExcInfo  # Type the exception tuple that structlog and logging share
 
 REDACTED_PLACEHOLDER = "***REDACTED***"  # Canonical placeholder for scrubbed values
 PRIVATE_DIGEST_EMPTY = "none"  # Token used when the caller supplies no private text
@@ -126,7 +127,8 @@ class StructuredLoggingFrontend:
             structlog.stdlib.add_logger_name,
             structlog.stdlib.add_log_level,
             StructuredLoggingFrontend.redact_sensitive_fields,
-        ]  # Add timestamp, level, logger, and redaction to foreign records.
+            structlog.processors.ExceptionRenderer(SensitiveFilter().exception_text),
+        ]  # Add timestamp, level, logger, and redaction to foreign records and their exceptions.
 
     @staticmethod
     def redact_sensitive_fields(
@@ -145,7 +147,11 @@ class StructuredLoggingFrontend:
             foreign_pre_chain=StructuredLoggingFrontend._foreign_pre_chain(),
             processors=[
                 structlog.stdlib.ProcessorFormatter.remove_processors_meta,
-                structlog.dev.ConsoleRenderer(colors=supports_color, sort_keys=True),
+                structlog.dev.ConsoleRenderer(
+                    colors=supports_color,
+                    sort_keys=True,
+                    exception_formatter=structlog.dev.plain_traceback,  # The default prints local variables.
+                ),
             ],
         )  # Render one shared event style for terminal and stdlib records.
 
@@ -175,7 +181,7 @@ class StructuredLoggingFrontend:
                 structlog.processors.TimeStamper(fmt="iso"),
                 StructuredLoggingFrontend.redact_sensitive_fields,
                 structlog.processors.StackInfoRenderer(),
-                structlog.processors.format_exc_info,
+                structlog.processors.ExceptionRenderer(SensitiveFilter().exception_text),
                 structlog.processors.UnicodeDecoder(),
                 structlog.stdlib.ProcessorFormatter.wrap_for_formatter,
             ],
@@ -287,7 +293,16 @@ class SensitiveFilter(logging.Filter):
 
     def _redact_traceback(self, record: logging.LogRecord) -> None:
         """Protect the exception cache, including text from earlier handlers."""
-        if record.exc_info and not record.exc_text:
-            record.exc_text = logging.Formatter().formatException(record.exc_info)
-        if record.exc_text:
-            record.exc_text = self._redact_text(record.exc_text)
+        if record.exc_info and not record.exc_text:  # No earlier handler rendered this exception.
+            record.exc_text = self.exception_text(record.exc_info)  # Cache only the protected text.
+        elif record.exc_text:  # An earlier handler can cache text that holds a credential.
+            record.exc_text = self._redact_text(record.exc_text)  # Protect that text before it is reused.
+
+    def exception_text(self, exc_info: ExcInfo | tuple[None, None, None]) -> str:
+        """Render an exception without local variables and with credential values removed.
+
+        Why: ``ProcessorFormatter`` ignores ``record.exc_text`` and renders the exception again.
+        The structured handlers call this method, so each output holds the same protected text.
+        """
+        text = logging.Formatter().formatException(exc_info)  # The standard text shows source lines, not values.
+        return self._redact_text(text)  # An exception message can repeat a credential.
