@@ -11,14 +11,17 @@ from __future__ import annotations  # Enable PEP 604 union types on Python 3.10+
 
 import logging  # Standard library logging for creating test LogRecord objects
 import sys
+from collections.abc import Iterator  # Type the fixture that restores the structlog configuration
 from io import StringIO
 from unittest.mock import Mock
 
 import pytest
+import structlog  # Restore the process-wide configuration after a native event test
 
 from src.foundation.support.utils.logger_utils import (  # Module under test
     REDACTED_PLACEHOLDER,  # The canonical replacement string
     SensitiveFilter,  # Logging filter class
+    StructuredLoggingFrontend,  # Structured handlers that render each exception
     redact_if_sensitive,  # Conditional redaction helper
     redact_secret,  # Unconditional redaction helper
 )
@@ -300,3 +303,100 @@ class TestLabeledCredentials:
         record = logging.makeLogRecord({"msg": message})
         assert SensitiveFilter().filter(record) is True
         assert record.getMessage() == message
+
+
+FAKE_SECRET = "FAKE-SECRET-0123456789abcdef"  # A synthetic value that must never reach an output.
+
+
+class TestStructuredHandlerExceptions:
+    """Prove that the console and the log file protect each exception. Issue #5820."""
+
+    FORMATTERS = {
+        "console": StructuredLoggingFrontend.console_formatter,  # The output of `podman logs`.
+        "file": StructuredLoggingFrontend.file_formatter,  # The output of `script.log`.
+    }
+
+    @pytest.fixture(params=sorted(FORMATTERS))
+    def handler(self, request: pytest.FixtureRequest) -> logging.StreamHandler[StringIO]:
+        """Build one real handler with the production formatter and filter."""
+        handler = logging.StreamHandler(StringIO())  # Capture the bytes that an operator reads.
+        handler.setFormatter(self.FORMATTERS[request.param]())  # Use the formatter of the selected output.
+        handler.addFilter(SensitiveFilter())  # Production installs this filter on each handler.
+        return handler
+
+    @pytest.fixture
+    def native_events(self) -> Iterator[None]:
+        """Configure structlog as production does, then restore the shared settings."""
+        previous = structlog.get_config()  # Other tests share this process-wide configuration.
+        StructuredLoggingFrontend.configure()  # Render native events through the stdlib handlers.
+        yield  # Run the test with the production chain.
+        structlog.configure(**previous)  # Leave no setting for the next test.
+
+    @staticmethod
+    def _failing_request(message: str) -> None:
+        """Fail in a frame that holds a credential, as an SDK request does."""
+        api_token = FAKE_SECRET  # A frame local that a rich traceback would print.
+        if api_token:  # Keep the local in use until the failure.
+            raise ConnectionError(message)  # Model a failed name lookup.
+
+    def _output(self, handler: logging.StreamHandler[StringIO], message: str, chained: bool = False) -> str:
+        """Log one failure through a private logger and return the complete output."""
+        logger = logging.getLogger("test.structured.exceptions")  # Keep the root handlers out of this check.
+        logger.propagate, logger.handlers = False, [handler]  # Send the record to one handler only.
+        try:
+            try:
+                self._failing_request(message)  # Raise from the frame that holds the credential.
+            except ConnectionError as error:
+                if chained:  # The SDK often raises its own error from the transport error.
+                    raise RuntimeError(message) from error
+                raise
+        except (ConnectionError, RuntimeError):
+            logger.exception("Request failed")  # Log as the production code does.
+        finally:
+            logger.handlers = []  # Detach the handler for the next test.
+        return handler.stream.getvalue()
+
+    def test_local_value_never_reaches_the_output(self, handler: logging.StreamHandler[StringIO]) -> None:
+        """A traceback names the frame and the cause, but not the value of a local variable."""
+        output = self._output(handler, "name lookup failed")
+        assert FAKE_SECRET not in output  # The renderer must not print frame locals.
+        assert "ConnectionError: name lookup failed" in output  # The cause stays visible for diagnosis.
+        assert "_failing_request" in output  # The failing function stays visible for diagnosis.
+
+    @pytest.mark.parametrize("chained", [False, True], ids=["single", "chained"])
+    def test_exception_message_is_redacted(self, handler: logging.StreamHandler[StringIO], chained: bool) -> None:
+        """The credential rule applies to the message of each exception in the chain."""
+        output = self._output(handler, f"refused: password={FAKE_SECRET}", chained)
+        assert FAKE_SECRET not in output  # The cached redaction alone does not protect these handlers.
+        assert output.count(REDACTED_PLACEHOLDER) >= (2 if chained else 1)  # Each message shows its redaction.
+
+    def test_pipe_output_holds_no_escape_sequence(self, handler: logging.StreamHandler[StringIO]) -> None:
+        """A container log is a pipe, so a traceback must stay plain text."""
+        output = self._output(handler, "name lookup failed")
+        assert "Traceback (most recent call last)" in output  # The standard text is complete.
+        assert "\x1b[" not in output  # A color code would break a search in the log.
+
+    @pytest.mark.usefixtures("native_events")
+    def test_native_event_is_protected(self, handler: logging.StreamHandler[StringIO]) -> None:
+        """An event from a structlog logger follows the same rule as a stdlib record."""
+        name = "test.structured.native"  # Keep the native logger separate from the stdlib case.
+        target = logging.getLogger(name)  # structlog sends each event through this stdlib logger.
+        target.propagate, target.handlers = False, [handler]  # Capture this event only.
+        try:
+            self._failing_request(f"refused: token={FAKE_SECRET}")
+        except ConnectionError:
+            structlog.get_logger(name).exception("request_failed")  # Emit the event with its exception.
+        finally:
+            target.handlers = []  # Detach the handler for the next test.
+        output = handler.stream.getvalue()
+        assert FAKE_SECRET not in output  # Neither the local nor the message can leak.
+        assert "ConnectionError" in output and REDACTED_PLACEHOLDER in output  # The cause stays visible.
+
+    def test_record_without_exception_is_unchanged(self, handler: logging.StreamHandler[StringIO]) -> None:
+        """An ordinary message gets no exception field."""
+        logger = logging.getLogger("test.structured.ordinary")  # Use a separate logger for the plain record.
+        logger.propagate, logger.handlers = False, [handler]  # Capture this record only.
+        logger.warning("Site list has %d rows", 3)  # No exception exists here.
+        logger.handlers = []  # Detach the handler for the next test.
+        output = handler.stream.getvalue()
+        assert "Site list has 3 rows" in output and "exception" not in output  # Only the message appears.
