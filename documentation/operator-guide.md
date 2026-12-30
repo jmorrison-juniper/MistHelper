@@ -596,6 +596,12 @@ After the login, MistHelper prints `+ Login successful!`. It then prints
 role. If the account has no MSP grant, it prints `- No MSP privileges detected
 (org-level access only)`, and the run covers one organization.
 
+If the log shows `MSP profile lookup failed`, the login message does not confirm the account scope.
+If the grant list is empty, menu 13 checks the profile again.
+Only a successful check with no MSP grants starts the single-organization inventory.
+If the check fails, verify account access before you repeat the operation.
+If the check finds MSP grants, restart MistHelper to load them.
+
 Step 1 of menu 309 confirms the result. For a login, it prints `Credential:
 interactive login (user account)`, `Scope: MSP`, and `Organizations in scope:
 <n>`. Check these lines before you type the confirmation phrase. The Multi Site

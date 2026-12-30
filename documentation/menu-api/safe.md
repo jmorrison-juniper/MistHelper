@@ -29,7 +29,7 @@ flowchart LR
     root --> f_sites_stats["sites/stats<br/>4 menu options"]
     root --> f_orgs_admins["orgs/admins<br/>3 menu options"]
     root --> f_orgs_alarms["orgs/alarms<br/>3 menu options"]
-    root --> more["72 more families"]
+    root --> more["73 more families"]
 ```
 
 ## Menu 1
@@ -197,7 +197,7 @@ flowchart LR
 - Title: Export org device model counts, firmware version distribution, and versions per model (MSP-aware)
 - Handler: `OrgDeviceInventorySummary.dispatch`
 - Shared helpers: [`DataExporter`](README.md#dataexporter), [`InputUtils`](README.md#inpututils), [`SourceDependencyResolver`](README.md#sourcedependencyresolver)
-- Endpoints: 4
+- Endpoints: 6
 
 ```mermaid
 flowchart LR
@@ -208,14 +208,20 @@ flowchart LR
     c1 --> e3["GET<br/>/api/v1/orgs<br/>/{org_id}/inventory"]
     menu --> c2["_call_list_msp_orgs"]
     c2 --> e4["GET<br/>/api/v1/msps<br/>/{msp_id}/orgs"]
+    menu --> c3["_fetch_msp_name"]
+    c3 --> e5["GET<br/>/api/v1/msps<br/>/{msp_id}"]
+    menu --> c4["_msp_fetch_user_data"]
+    c4 --> e6["GET<br/>/api/v1/self"]
 ```
 
 | Method | Path | SDK function | Called from | Found by |
 | - | - | - | - | - |
+| GET | `/api/v1/msps/{msp_id}` | [`msps.msps.getMspDetails`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/msps/get-msp-details) | [`_fetch_msp_name`](../../src/foundation/support/refactors/msp_privilege_detection.py) | Call |
 | GET | `/api/v1/msps/{msp_id}/orgs` | [`msps.orgs.listMspOrgs`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/msps/orgs/list-msp-orgs) | [`_call_list_msp_orgs`](../../src/mist/resources/inventory/org_device_inventory_msp.py) | Call |
 | GET | `/api/v1/orgs/{org_id}` | [`orgs.orgs.getOrg`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/orgs/get-org) | [`OrgDeviceInventorySummaryCore._lookup_org_name_from_api`](../../src/mist/resources/inventory/org_device_inventory_summary.py) | Call |
 | GET | `/api/v1/orgs/{org_id}/devices/search` | [`orgs.devices.searchOrgDevices`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/orgs/devices/search-org-devices) | [`OrgDeviceInventorySummaryCore._search_switch_page`](../../src/mist/resources/inventory/org_device_inventory_summary.py) | Call |
 | GET | `/api/v1/orgs/{org_id}/inventory` | [`orgs.inventory.getOrgInventory`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/orgs/inventory/get-org-inventory) | [`OrgDeviceInventorySummaryCore._fetch_ap_inventory`](../../src/mist/resources/inventory/org_device_inventory_summary.py) | Call |
+| GET | `/api/v1/self` | [`self.self.getSelf`](https://www.juniper.net/documentation/us/en/software/mist/api/http/api/self/account/get-self) | [`_msp_fetch_user_data`](../../src/foundation/support/refactors/msp_privilege_detection.py) | Call |
 
 ## Menu 15
 

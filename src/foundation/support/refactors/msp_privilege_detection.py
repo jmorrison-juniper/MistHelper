@@ -1,38 +1,24 @@
-"""detect_msp_privileges extracted from MistHelper (initiative 1015 T-05 + cleanup).
+"""Read MSP grants without changing the active session.
 
-Owns the module-level ``detect_msp_privileges()`` function originally
-defined at MistHelper.py:2232, and the six private helpers that made up
-its call chain (``_msp_fetch_user_data``, ``_msp_extract_from_user_data``,
-``_msp_parse_one_privilege``, ``_msp_resolve_name``, ``_fetch_msp_name``,
-``_extract_msp_name``). The entire chain now lives here so this module
-is fully self-contained: no the source dependency resolver, no ``mh.*`` reach-back,
-no dependency on any MistHelper module-global.
-
-``detect_msp_privileges(session)`` now takes ``session`` as a REQUIRED
-positional parameter, threads it through the private helper chain, and
-RETURNS the detected MSP grant list. It does NOT write to any global.
-Callers that want to publish the result to MistHelper's ``msp_privileges``
-module-global do so explicitly at the callsite:
-``MistHelper.msp_privileges = detect_msp_privileges(apisession)``.
-
-Callsites rewritten in this PR:
-- MistHelper.py two internal calls (``attempt_interactive_login_with_rollback``
-  and ``establish_mist_session``) explicitly assign the return value to the
-  module-global cache.
-- ``src/foundation/support/refactors/initialize_mist_session_interactive.py`` already passed the
-  session and returned the list to the LoginOrchestrator, which stashes it
-  into the state bag. No change required beyond signature (session now
-  required, no default).
-- ``src/operations/exporting/export/msp_inventory_exporter.py`` explicitly assigns the return
-  value to ``MistHelper.msp_privileges`` after detection.
+Use ``lookup_msp_privileges`` to distinguish a failed profile read from an account without grants.
+Use ``detect_msp_privileges`` when the caller needs only the grant list.
 """
 
 from __future__ import annotations  # Enable postponed evaluation for forward-ref typing on 3.10+
 
 import logging  # Structured action logging per Constitution VII
+from dataclasses import dataclass  # Keep the result and the grants from the same profile read.
 from typing import Any  # session + priv-grant values are dynamically typed at the mistapi seam
 
 logger = logging.getLogger(__name__)  # Keep refactor logs tied to this module.
+
+
+@dataclass(frozen=True)
+class MspPrivilegeLookup:
+    """Distinguish unverified access from a profile with no MSP grants."""
+
+    succeeded: bool  # Only a valid profile can establish the scope.
+    grants: list[dict[str, Any]]  # Retain the grant format that inventory and login share.
 
 
 def _extract_msp_name(response: Any) -> str | None:
@@ -50,7 +36,7 @@ def _extract_msp_name(response: Any) -> str | None:
 
 def _fetch_msp_name(msp_id: str, session: Any) -> str | None:
     """Fetch MSP name from the MSP details API when not carried inside the privilege grant."""
-    logger.info("_fetch_msp_name: entry (msp_id=%s...)", msp_id[:8])  # BEFORE: trace fetch entry
+    logger.info("Reading the missing MSP name.")  # Do not log the identifier from the profile.
     if session is None:  # No active session to query with
         logger.debug("_fetch_msp_name: no session, returning None")  # AFTER: no-session trace
         return None  # Cannot look anything up
@@ -61,18 +47,18 @@ def _fetch_msp_name(msp_id: str, session: Any) -> str | None:
         result = _extract_msp_name(response)  # Pull the name from the payload (None when absent/malformed)
         logger.debug("_fetch_msp_name: exit -- result=%s", "<set>" if result else "None")  # AFTER: success trace
         return result  # Hand back the resolved name (or None)
-    except Exception as e:  # Lookup failed (network, permissions, and so on)
-        logging.debug("Could not fetch MSP name for %s...: %s", msp_id[:8], e)  # Note the failure at debug level
+    except (AttributeError, ImportError, LookupError, OSError, RuntimeError, TypeError, ValueError) as error:
+        logger.error("MSP name lookup failed: %s.", type(error).__name__)  # Exclude private request details.
         return None  # Default to None when the name cannot be resolved
 
 
 def _msp_resolve_name(msp_id: str, priv: dict[str, Any], session: Any) -> str:
     """Resolve a human-readable MSP name from a grant, falling back to the MSP API or a short id label."""
-    logger.debug("_msp_resolve_name: entry (msp_id=%s...)", msp_id[:8])  # BEFORE: trace resolve entry
+    logger.info("Resolving the MSP display name.")  # Keep the profile out of the log.
     msp_name = priv.get("msp_name") or priv.get("name")  # The API uses different keys across versions.
     if not msp_name or msp_name == "Unknown":  # Name absent or placeholder.
         resolved = _fetch_msp_name(msp_id, session) or f"MSP-{msp_id[:8]}"  # Look it up, else derive short label.
-        logger.debug("_msp_resolve_name: fell back to fetch or short label -- %s", resolved)  # AFTER: fallback trace
+        logger.debug("Resolved a missing MSP display name.")  # Only report the outcome.
         return resolved  # Return the fallback name
     logger.debug("_msp_resolve_name: exit -- using grant-provided name")  # AFTER: happy-path trace
     return str(msp_name)  # The grant already carried a usable name (str-coerced for return typing)
@@ -80,13 +66,10 @@ def _msp_resolve_name(msp_id: str, priv: dict[str, Any], session: Any) -> str:
 
 def _msp_parse_one_privilege(priv: Any, session: Any) -> dict[str, Any] | None:
     """Parse one privilege grant into a normalized MSP record, or None when it is not a valid MSP grant."""
-    logger.debug("_msp_parse_one_privilege: entry")  # BEFORE: trace parse entry
+    logger.info("Checking the profile entry for an MSP grant.")  # Do not print the grant.
     if not (isinstance(priv, dict) and priv.get("msp_id")):  # Only MSP-scoped dict grants qualify.
         logger.debug("_msp_parse_one_privilege: not an MSP grant, returning None")  # AFTER: non-msp trace
         return None  # Not an MSP grant. Skip it.
-    logger.debug(
-        "MSP privilege found: scope=%s, role=%s", priv.get("scope"), priv.get("role")
-    )  # Log the grant details.
     msp_id = priv.get("msp_id")  # Extract the MSP identifier.
     if not msp_id or not isinstance(msp_id, str):  # Guard against missing/invalid IDs.
         logger.debug("_msp_parse_one_privilege: msp_id missing or non-str, returning None")  # AFTER: bad-id trace
@@ -98,13 +81,6 @@ def _msp_parse_one_privilege(priv: Any, session: Any) -> dict[str, Any] | None:
         "role": priv.get("role", "unknown"),  # The user's role within this MSP.
         "scope": priv.get("scope", "unknown"),  # The scope of the grant.
     }
-    logger.info(
-        "Detected MSP privilege: %s (ID: %s..., role: %s, scope: %s)",
-        msp_info["msp_name"],
-        msp_info["msp_id"][:8],
-        msp_info["role"],
-        msp_info["scope"],
-    )  # Report the detected grant.
     logger.debug("_msp_parse_one_privilege: exit -- built normalized MSP record")  # AFTER: success trace
     return msp_info  # Hand back the normalized MSP record.
 
@@ -124,54 +100,50 @@ def _msp_extract_from_user_data(user_data: dict[str, Any], session: Any) -> list
 
 
 def _msp_fetch_user_data(session: Any) -> dict[str, Any] | None:
-    """Call getSelf and return the validated user-data dict, or None when unavailable or malformed."""
-    logger.info("_msp_fetch_user_data: entry")  # BEFORE: trace API call
-    import mistapi.api.v1.self.self as self_api  # Lazy import of the "self" endpoint module
+    """Require a successful profile response before the grant list can determine scope."""
+    import mistapi.api.v1.self.self as self_api  # Load the SDK only for an active session.
 
-    response = self_api.getSelf(session)  # Ask the API who the authenticated user is (via injected session).
-    if not response or not hasattr(response, "data"):  # No usable payload came back.
-        logger.warning("getSelf returned no data - cannot detect MSP privileges")  # Warn we cannot determine access.
-        return None  # No privileges could be detected.
-    user_data = response.data  # Extract the decoded JSON body.
-    if not isinstance(user_data, dict):  # The body should be a JSON object.
-        logger.warning("getSelf returned unexpected type: %s", type(user_data))  # Warn about the malformed shape.
-        return None  # Cannot parse privileges from this.
-    logger.debug("_msp_fetch_user_data: exit -- returning validated user_data dict")  # AFTER: success trace
-    return user_data  # Hand back the validated user-data payload.
+    logger.info("Reading the Mist profile to check MSP access.")  # Identify the read without account data.
+    response = self_api.getSelf(session)  # Use the active session and its rate limits.
+    status = getattr(response, "status_code", None)  # A transport failure can omit the status.
+    if status is None and not hasattr(response, "data"):  # No response fields exist.
+        logger.warning("MSP profile lookup failed: getSelf returned no response.")  # Distinguish missing data.
+        return None  # Do not infer a scope.
+    if not isinstance(status, int) or isinstance(status, bool):  # Do not echo an arbitrary status value.
+        logger.warning("MSP profile lookup failed: getSelf returned no HTTP status.")  # No verified outcome.
+        return None  # A body alone does not prove success.
+    if not 200 <= status < 300:  # Error responses can also contain JSON objects.
+        logger.warning("MSP profile lookup failed: getSelf returned HTTP %s. MSP access is not confirmed.", status)
+        return None  # Ignore the error body.
+    data = getattr(response, "data", None)  # A successful response can still lack a body.
+    if not isinstance(data, dict):  # A proxy can return text instead of a profile.
+        logger.warning("MSP profile lookup failed: profile body is not a JSON object. HTTP %d.", status)
+        return None  # Reject non-profile data.
+    if not isinstance(data.get("privileges"), list):  # An empty list is valid. A missing list is not.
+        logger.warning("MSP profile lookup failed: profile has no privileges list. HTTP %d.", status)
+        return None  # Do not substitute an empty list.
+    logger.debug("Verified the MSP profile response with HTTP %d.", status)  # Record only the status.
+    return data  # Preserve the existing grant parser.
+
+
+def lookup_msp_privileges(session: Any) -> MspPrivilegeLookup:
+    """Return the profile outcome and the grants that detect_msp_privileges exposes as a list."""
+    if not session:  # A disconnected session cannot prove the account scope.
+        logger.warning("MSP profile lookup failed: no active session.")  # Explain why the request did not run.
+        return MspPrivilegeLookup(False, [])  # Do not contact Mist.
+    try:  # Keep the SDK failure separate from a successful empty result.
+        data = _msp_fetch_user_data(session)  # Validate one profile read.
+    except (AttributeError, ImportError, LookupError, OSError, RuntimeError, TypeError, ValueError) as error:
+        logger.warning("MSP profile lookup failed: getSelf raised %s.", type(error).__name__)  # Exclude the message.
+        return MspPrivilegeLookup(False, [])  # No profile is available.
+    if data is None:  # The response check already reported the reason.
+        return MspPrivilegeLookup(False, [])  # Keep one warning per failure.
+    logger.info("Extracting MSP grants from the verified profile.")  # Separate validation from grant parsing.
+    grants = _msp_extract_from_user_data(data, session)  # Keep the current grant format.
+    logger.debug("MSP profile lookup succeeded with %d MSP grant(s).", len(grants))  # Report only the count.
+    return MspPrivilegeLookup(True, grants)  # Zero grants now mean confirmed absence.
 
 
 def detect_msp_privileges(session: Any) -> list[dict[str, Any]]:
-    """Detect MSP-level privileges from the authenticated user's profile via GET /api/v1/self.
-
-    ``session`` is REQUIRED (an authenticated mistapi session). Returns the list of MSP
-    privilege dicts (msp_id, msp_name, role, scope), or [] when there is no MSP access or
-    detection fails. This function does NOT touch any module-global. The caller is
-    responsible for publishing the result to ``MistHelper.msp_privileges`` if desired.
-    """
-    logger.info(
-        "detect_msp_privileges: entry (session=%s)", "provided" if session is not None else "None"
-    )  # BEFORE: log entry for observability
-
-    if not session:  # No usable session was supplied.
-        logger.warning("Cannot detect MSP privileges - no active session")  # Warn that detection cannot proceed.
-        return []  # Treat as no MSP access.
-
-    try:  # API or parsing failures must degrade to "no MSP access" rather than crash the session.
-        user_data = _msp_fetch_user_data(session)  # Call getSelf and validate the payload (None when unavailable).
-        if user_data is None:  # getSelf failed or returned a malformed payload.
-            logger.debug(
-                "detect_msp_privileges: _msp_fetch_user_data returned None; returning empty list"
-            )  # AFTER: trace no-user-data path
-            return []  # No privileges could be detected.
-        detected_msps = _msp_extract_from_user_data(user_data, session)  # Parse the payload for MSP grants.
-        if detected_msps:  # At least one MSP grant was found.
-            logger.info("User has MSP-level access to %s MSP(s)", len(detected_msps))  # Report the count.
-        else:  # No MSP grants present in the payload.
-            logger.debug("No MSP privileges detected for current user")  # Note the absence at debug level.
-        logger.debug(
-            "detect_msp_privileges: exit -- returning %d MSP grant(s)", len(detected_msps)
-        )  # AFTER: trace success path with count
-        return detected_msps  # Hand the parsed MSP list back to the caller.
-    except Exception as e:  # Any API or parsing failure.
-        logging.warning("Failed to detect MSP privileges: %s", e)  # Warn but do not crash the session.
-        return []  # Treat as no MSP access on error.
+    """Return only grants. Use lookup_msp_privileges when the caller must verify absence."""
+    return lookup_msp_privileges(session).grants  # Session and login callers store a list.

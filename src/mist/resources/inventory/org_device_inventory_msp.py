@@ -9,6 +9,8 @@ from typing import Any  # WHY: injected dependencies + Mist API responses are he
 
 from prettytable import PrettyTable  # WHY: render aligned pivot tables for operator console.
 
+from src.foundation.support.refactors.msp_privilege_detection import lookup_msp_privileges  # Verify an empty cache.
+
 logger = logging.getLogger(__name__)  # Name the logger for this module so a reader can filter by source.
 
 # Module-level constants keep magic strings/values out of function bodies.
@@ -17,6 +19,10 @@ _MENU_DIVIDER: str = "=" * 60  # WHY: legacy divider width for the interactive d
 _INVALID_SELECTION_MSG: str = "X Invalid selection"  # WHY: single source of truth for range error prompt.
 _INVALID_INPUT_MSG: str = "X Invalid input"  # WHY: single source of truth for parse error prompt.
 _NO_MSP_MSG: str = "\nX No MSP privileges detected.  Connect with an MSP account to use this mode."  # WHY: shared warn.
+_LOOKUP_FAILED_MSG = "X Cannot confirm MSP access because the profile lookup failed. Inventory did not run."
+_RESTART_FOR_GRANTS_MSG = (
+    "X MSP access was found, but this session did not load it. Restart MistHelper, then run this operation again."
+)
 _NO_API_SESSION_MSG: str = "X No active API session"  # WHY: shared no-session warning shown to operator.
 _NO_ORGS_MSG: str = "  No organizations found under this MSP"  # WHY: shared empty-orgs operator message.
 _MIN_ORGS_FOR_COMBINED: int = 2  # WHY: combined MSP reports require at least two orgs to be meaningful.
@@ -202,6 +208,20 @@ def _print_combined_version_report(version_rows: list[dict[str, Any]]) -> None:
     print("  Combined MSP Firmware Version Summary (All Orgs)")  # WHY: preserve legacy report header text.
     print(f"{_HEADER_DIVIDER}")  # WHY: preserve legacy divider after header.
     print(version_table)  # WHY: render the version summary table.
+
+
+def _confirm_no_msp_access() -> bool:
+    """Allow single-organization inventory only after a valid profile confirms zero grants."""
+    logger.info("Confirming MSP access with a live profile lookup before the single-organization inventory.")
+    result = lookup_msp_privileges(apisession)  # The startup list cannot distinguish a failed read.
+    logger.debug("Live MSP lookup finished: succeeded=%s, grant count=%d.", result.succeeded, len(result.grants))
+    if not result.succeeded:  # The operator cannot select a scope from missing evidence.
+        print(_LOOKUP_FAILED_MSG)  # Explain why inventory did not run.
+        return False  # Do not invoke any callback.
+    if result.grants:  # The session lacks the grants that Mist now reports.
+        print(_RESTART_FOR_GRANTS_MSG)  # Reload the account before selection.
+        return False  # Do not use stale session state.
+    return True  # The profile confirms the single-organization path.
 
 
 def _print_dispatch_menu() -> None:
@@ -525,9 +545,10 @@ class OrgDeviceInventoryMSPOrchestrator:
         single_org_fn: Callable[[], None], select_org_fn: Callable[[], None], batch_fn: Callable[[], None]
     ) -> None:
         """Interactive dispatcher for menu operation 13 MSP modes."""
-        if not msp_privileges:  # WHY: no MSP privileges -> single-org path only.
-            single_org_fn()  # WHY: run current-org inventory directly.
-            return  # WHY: skip menu display when there is no MSP choice.
+        if not msp_privileges:  # An empty cache can also mean a failed startup request.
+            if _confirm_no_msp_access():  # Check the active profile before choosing this scope.
+                single_org_fn()  # Run only for confirmed absence.
+            return  # Do not offer modes without loaded grants.
         _print_dispatch_menu()  # WHY: show the three MSP mode options.
         mode = _prompt_dispatch_mode()  # WHY: read the operator's mode selection.
         if mode is None:  # WHY: EOF/interrupt from safe_input -> silent abort.

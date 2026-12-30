@@ -126,6 +126,7 @@ Once you select an MSP in menu 143, MistHelper remembers it for subsequent opera
 - **API Differences**: MSP operations use `mistapi.api.v1.msps.orgs.listMspOrgs()` to enumerate organizations
 - **Dry-Run Support**: All MSP upgrade modes support `--dry-run` for safe validation
 - **Global Variable**: MSP state stored in `msp_privileges` list and `selected_msp` dict
-- **Detection Function**: `detect_msp_privileges()` runs after an interactive login and after a token session starts
+- **Detection Function**: `detect_msp_privileges()` runs after an interactive login and after a token session starts.
+  If the grant list is empty, menu 13 checks the profile again and stops the inventory if the check fails.
 - **Menu 309**: Reads the grants of the profile itself and covers every MSP of the account. It does not use `selected_msp`
 - **Orggroup Grants**: A grant with the `orggroup`, `site`, or `sitegroup` scope adds no organization to the run of menu 309
