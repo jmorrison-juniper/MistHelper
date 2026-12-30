@@ -11,6 +11,8 @@ How this guard works:
     process through `os._exit(1)`. The synthetic project loads the two repair
     hooks from the real `tests/e2e/conftest.py`, so this guard proves the
     shipped code and not a copy. Each synthetic test uses `time.sleep` only.
+    The last test also stalls before it reports. The stall models a loaded host,
+    so the item budget must still leave room for the teardown to start.
     Timing assertions start before the test loop, so they include all item
     setup, calls, and teardown, but not collection or interpreter startup.
     The reported wall clock cost still includes the whole subprocess.
@@ -42,7 +44,8 @@ E2E_CONFTEST_PATH = REPO_ROOT / "tests" / "e2e" / "conftest.py"  # The file unde
 REQUIRED_HOOK_NAMES = ("pytest_runtest_teardown", "pytest_runtest_logreport")  # The two repair hooks.
 
 TEST_BUDGET_SECONDS = 4.0  # The synthetic per-item budget, which stands for E2E_TIMEOUT_SECONDS.
-LAST_TEST_SLEEP_SECONDS = 3.5  # The last test spends most of the item budget before the teardown.
+LAST_TEST_SLEEP_SECONDS = 1.5  # The last test sleeps before the stall, so the teardown can start in budget.
+REPORT_STALL_SECONDS = 1.0  # A stall before the last test reports, which models a loaded host.
 TEARDOWN_SLEEP_SECONDS = 6.0  # The synthetic session teardown costs more than one item budget.
 GENEROUS_TEARDOWN_BUDGET_SECONDS = 20.0  # A budget that the synthetic teardown cannot exceed.
 TIGHT_TEARDOWN_BUDGET_SECONDS = 2.5  # A budget that the synthetic teardown must exceed.
@@ -64,7 +67,7 @@ sys.modules["misthelper_e2e_conftest"] = _MODULE
 _SPEC.loader.exec_module(_MODULE)
 
 pytest_runtest_logreport = _MODULE.pytest_runtest_logreport
-{teardown_hook_line}
+
 
 def pytest_collection_modifyitems(config, items):
     mark = pytest.mark.timeout({test_budget})
@@ -76,6 +79,21 @@ def pytest_collection_modifyitems(config, items):
 def pytest_runtestloop(session):
     root = session.config.rootpath
     (root / "execution-start.marker").write_text(str(time.monotonic()), encoding="ascii")
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    if call.when == "call" and item.session.items[-1] is item:  # Stall only the report of the last test.
+        time.sleep({report_stall})  # Model the bookkeeping delay of a loaded host.
+    yield
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_teardown(item, nextitem):
+    if nextitem is None:  # Only the last item starts the session teardown.
+        marker = item.config.rootpath / "budget-start.marker"  # Name the marker of the teardown budget.
+        marker.write_text(str(time.monotonic()), encoding="ascii")  # Stamp the start before the repair arms.
+{repair_call}
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -169,6 +187,23 @@ class PytestRunResult:
         teardown_at = float((project / "teardown-start.marker").read_text(encoding="ascii"))  # Read teardown start.
         return teardown_at - loop_start  # Both values share one monotonic clock, so the difference is valid.
 
+    def budget_offset_seconds(self) -> float:
+        """Measure when the last item's teardown budget began, counted from the execution start.
+
+        Why:
+            The repair arms the teardown budget at the start of the last item's
+            teardown. The guard writes its marker before the repair runs, so the
+            marker is never later than the arm. The measured budget is therefore
+            never shorter than the real budget.
+
+        Returns:
+            The seconds from the execution start to the start of the teardown budget.
+        """
+        project = self.trail_path.parent  # The temporary project holds both markers.
+        loop_start = float((project / "execution-start.marker").read_text(encoding="ascii"))  # Read the loop start.
+        budget_at = float((project / "budget-start.marker").read_text(encoding="ascii"))  # Read the budget start.
+        return budget_at - loop_start  # Both values share one monotonic clock, so the difference is valid.
+
     def trail_records(self) -> list[dict[str, object]]:
         """Read the phase trail that this run wrote.
 
@@ -246,12 +281,17 @@ def build_project(root: Path, with_repair: bool) -> Path:
         The project directory.
     """
     root.mkdir(parents=True, exist_ok=True)  # Create the project directory one time.
-    hook_line = "pytest_runtest_teardown = _MODULE.pytest_runtest_teardown" if with_repair else ""
+    repair_call = (  # Call the shipped repair only in the repaired scenarios.
+        "    _MODULE.pytest_runtest_teardown(item, nextitem)  # Run the shipped repair after the marker."
+        if with_repair
+        else "    pass  # The shared budget keeps the item timer, so no repair runs."
+    )
     conftest = CONFTEST_TEMPLATE.format(  # Build the synthetic conftest for this scenario.
         conftest_path=str(E2E_CONFTEST_PATH),  # Load the real hooks from the file under test.
-        teardown_hook_line=hook_line,  # Include the repair only in the repaired scenarios.
+        repair_call=repair_call,  # Include the repair only in the repaired scenarios.
         test_budget=TEST_BUDGET_SECONDS,  # Stand in for the real per-item budget.
         teardown_sleep=TEARDOWN_SLEEP_SECONDS,  # Stand in for the real session teardown cost.
+        report_stall=REPORT_STALL_SECONDS,  # Model the loaded host before the last report.
     )
     (root / "conftest.py").write_text(conftest, encoding="ascii")  # Write the synthetic conftest.
     module = TEST_MODULE_TEMPLATE.format(last_test_sleep=LAST_TEST_SLEEP_SECONDS)  # Build the tests.
@@ -430,12 +470,12 @@ def test_teardown_budget_still_ends_an_overrun(tight_budget_run: PytestRunResult
     assert tight_budget_run.return_code == 1, f"The overrun exited {tight_budget_run.return_code}, not 1."
     assert tight_budget_run.teardown_started(), "The overrun never reached the session teardown."
     assert not tight_budget_run.teardown_finished(), "The overrun completed the session teardown."
-    # Count only the time after the teardown began, so load before the teardown cannot shift the result.
-    teardown_seconds = tight_budget_run.execution_seconds - tight_budget_run.teardown_offset_seconds()
+    # Count from the budget start, which the marker records before the repair arms its timer.
+    budget_seconds = tight_budget_run.execution_seconds - tight_budget_run.budget_offset_seconds()
     assert (
-        teardown_seconds >= TIGHT_TEARDOWN_BUDGET_SECONDS * 0.9
-    ), f"The overrun ended {teardown_seconds:.2f} seconds into its teardown, before its own budget."
-    assert teardown_seconds < TEARDOWN_SLEEP_SECONDS, "The overrun ran the full teardown, so no bound fired."
+        budget_seconds >= TIGHT_TEARDOWN_BUDGET_SECONDS * 0.9
+    ), f"The overrun ended {budget_seconds:.2f} seconds after its budget began, before its own budget."
+    assert budget_seconds < TEARDOWN_SLEEP_SECONDS, "The overrun ran the full teardown, so no bound fired."
 
 
 def assert_stop_point_matches_control(run: PytestRunResult, control: PytestRunResult) -> None:
