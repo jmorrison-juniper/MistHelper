@@ -428,6 +428,41 @@ class TestConcurrentOwnerTracking:
         assert second.changed_files() == ["SecondOnly.csv"]  # Keep the later run's owned file.
 
 
+class TestScanScopeReleasesItsOwner:
+    """A with block starts the scan and releases its owner on every exit path."""
+
+    def test_block_collects_the_names_it_wrote(self, tmp_path):
+        """Entering the block must start the scan, so a file written inside it is reported."""
+        with OutputFileScanner(str(tmp_path)) as scanner:  # Start the scan at block entry.
+            (tmp_path / "Report.csv").write_text("a,b\n", encoding="utf-8")  # Write owned evidence.
+            assert scanner.changed_files() == ["Report.csv"]  # Collect the name before the block exits.
+
+    def test_error_inside_the_block_frees_the_owner_for_the_next_scan(self, tmp_path):
+        """Issue 5567: a failed caller must not block the next scanner on the same thread."""
+        with pytest.raises(RuntimeError, match="operation failed"):  # The caller's own error reaches the test.
+            with OutputFileScanner(str(tmp_path)):  # Start the scan, then fail before any collection.
+                raise RuntimeError("operation failed")  # Simulate a backup or export that raises.
+        follow_up = OutputFileScanner(str(tmp_path))  # Build a scanner on the same thread as the failed one.
+        follow_up.snapshot()  # Start it without the duplicate owner error.
+        assert follow_up.changed_files() == []  # Finish the follow-up scan cleanly.
+
+    def test_failed_start_does_not_keep_the_owner(self, tmp_path, monkeypatch):
+        """A scan whose hook installation fails must not stay registered for its owner."""
+
+        def fail_to_install_hooks(*arguments: object) -> None:
+            """Simulate a hook installation failure after the owner registered."""
+            raise OSError("hook installation failed")
+
+        with monkeypatch.context() as patch:  # Limit the failing installer to this start attempt.
+            patch.setattr(OutputFileScanner, "_install_hooks_locked", fail_to_install_hooks)
+            with pytest.raises(OSError, match="hook installation failed"):  # The start error reaches the caller.
+                with OutputFileScanner(str(tmp_path)):  # Enter the scan, which fails while it starts.
+                    pass  # The block never runs after a failed start.
+        follow_up = OutputFileScanner(str(tmp_path))  # Build a scanner on the same thread as the failed start.
+        follow_up.snapshot()  # Start it without the duplicate owner error.
+        assert follow_up.changed_files() == []  # Finish the follow-up scan cleanly.
+
+
 # Issue #3201: the test suites write their artifacts into the data folder, and
 # the live container mounts that folder. The tree reached 1,522 directories, and
 # the walk of it cost 67 seconds for every operation the portal ran.

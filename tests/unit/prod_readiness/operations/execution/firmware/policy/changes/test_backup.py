@@ -88,17 +88,17 @@ def test_non_json_settings_cannot_be_backed_up(tmp_path: Path) -> None:
 
 def test_private_backup_is_not_listed_previewed_downloaded_or_scanned(tmp_path: Path) -> None:
     """Deny full settings bundles, including access through another symbolic link."""
-    scanner = OutputFileScanner(str(tmp_path))
-    scanner.snapshot()
-    path = PolicyBackup(tmp_path).save(
-        [{"scope": "org", "id": ORG_ID, "settings": {"conductor_token": "private-fixture"}}]
-    )
-    browser = DataBrowserService(str(tmp_path))
-    assert browser.list_files() == []
-    assert browser.resolve_safe_path(str(path.relative_to(tmp_path))) is None
-    assert browser.preview_file(str(path.relative_to(tmp_path)), 1, 50, "") == {"error": "File not found"}
-    assert scanner.changed_files() == []
-    if os.name != "nt":
-        alias = tmp_path / "visible.json"
-        alias.symlink_to(path)
-        assert browser.resolve_safe_path(alias.name) is None
+    with OutputFileScanner(str(tmp_path)) as scanner:  # Release the scan owner even when the backup raises.
+        path = PolicyBackup(tmp_path).save(  # Write the private bundle that the portal must never expose.
+            [{"scope": "org", "id": ORG_ID, "settings": {"conductor_token": "private-fixture"}}]  # Fake token only.
+        )
+        browser = DataBrowserService(str(tmp_path))  # Read the data directory through the portal service.
+        assert browser.list_files() == []  # The private bundle must not appear in the listing.
+        assert browser.resolve_safe_path(str(path.relative_to(tmp_path))) is None  # Refuse a direct path to it.
+        preview = browser.preview_file(str(path.relative_to(tmp_path)), 1, 50, "")  # Request a preview of it.
+        assert preview == {"error": "File not found"}  # The portal must not preview the bundle.
+        assert scanner.changed_files() == []  # The generic output scan must not report the bundle.
+    if os.name != "nt":  # Symbolic links need extra rights on Windows, so run this check on POSIX only.
+        alias = tmp_path / "visible.json"  # Name a link that looks like a public file.
+        alias.symlink_to(path)  # Point the link at the private bundle.
+        assert browser.resolve_safe_path(alias.name) is None  # Refuse access through the link.
