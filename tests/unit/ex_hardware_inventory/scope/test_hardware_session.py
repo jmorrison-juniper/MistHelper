@@ -123,8 +123,11 @@ class TestSdkErrorMute:
         assert "kept warning" in messages  # A warning is not an error text.
         assert "visible error" in messages  # The mute ended with the block.
 
-    def test_turns_the_sdk_console_off_and_restores_its_level(self, capsys: pytest.CaptureFixture[str]) -> None:
+    def test_turns_the_sdk_console_off_and_restores_its_level(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """The direct SDK print stops inside the block and returns after it."""
+        monkeypatch.setattr(sdk_console, "level", 20)  # Enable error output regardless of earlier tests.
         level = sdk_console.level  # The level before the mute.
         with SdkErrorMute():  # The mute is on.
             assert sdk_console.level == 0  # Level 0 turns the print off.
