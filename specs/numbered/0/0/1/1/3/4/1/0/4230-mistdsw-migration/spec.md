@@ -4,7 +4,7 @@
 
 **Created**: 2026-10-15
 
-**Status**: Planning complete. Implementation requires the release conditions in the plan.
+**Status**: Partly implemented. The open tasks require the release conditions in the plan.
 
 **Input**: Consolidate MistDSW into MistHelper for issue [#4230](https://github.com/jmorrison-juniper/MistHelper/issues/4230).
 Preserve useful workflows within one application, shared database, and Compose group.

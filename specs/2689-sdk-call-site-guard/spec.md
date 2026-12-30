@@ -4,7 +4,7 @@
 
 **Created**: 2026-09-16
 
-**Status**: Draft
+**Status**: Implemented
 
 **Input**: GitHub issue #2689: "test: the mistapi SDK compatibility guard skips every test, so SDK drift reaches CI unmeasured"
 

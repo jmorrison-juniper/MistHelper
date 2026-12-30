@@ -4,7 +4,7 @@
 
 **Created**: 2026-09-29
 
-**Status**: Draft
+**Status**: Implemented
 
 **Scope**: This branch is a package-only precursor. The operation is not integration-complete until the integration pull request applies the deferred menu registration, primary key registration, README update, and generated references in `wiring.md`.
 

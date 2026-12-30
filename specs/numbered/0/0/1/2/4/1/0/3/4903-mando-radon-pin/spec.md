@@ -4,7 +4,7 @@
 **Feature Branch**: `fix/4903-mando-radon-pin`
 **Record**: `specs/numbered/0/0/1/2/4/1/0/3/4903-mando-radon-pin`
 **Created**: 2026-11-26
-**Status**: Draft
+**Status**: Partly implemented
 **Input**: CI quality-gate failure report for pull request #4888. Dependabot raised `mando` from 0.7.1 to 0.8.2.
 
 ## Clarifications

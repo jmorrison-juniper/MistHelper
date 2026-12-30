@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-26
 
-**Status**: Draft
+**Status**: Implemented
 
 **Input**: Issue #4302, "chore(git): a branch holds work with no pull request"
 

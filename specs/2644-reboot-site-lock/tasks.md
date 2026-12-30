@@ -36,6 +36,6 @@
 
 ## Phase 6: Release Note and Validation
 
-- [x] T016 Add `changelog.d\issue-2644-reboot-site-lock.md`. (delivered: `changelog.d\issue-2644-reboot-site-lock.md`)
+- [x] T016 Add `changelog.d\issue-2644-reboot-site-lock.md`. (delivered: `CHANGELOG.md`, because the release moved the fragment into it)
 - [x] T017 Run ruff, black, mypy, radon, and upgrade portal pytest gates. (delivered: local gate output)
-- [ ] T018 Commit, push, and open a pull request.
+- T018 Commit, push, and open a pull request. Retired: this was a delivery step, and the change is merged. Proof: PR #2729.

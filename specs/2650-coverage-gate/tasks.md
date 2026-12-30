@@ -18,7 +18,7 @@ description: "Task list for pytest coverage gate headroom"
 
 - [x] T001 Read issue #2650 and add the `in-progress` label. (delivered: GitHub issue #2650)
 - [x] T002 Create the isolated worktree `MistHelper-2650-coverage-gate` from `origin/main`. (delivered: worktree)
-- [x] T003 Read the repository instructions and the SpecKit constitution. (delivered: `.github/instructions/git-flow-multi-agent.instructions.md`)
+- [x] T003 Read the repository instructions and the SpecKit constitution. (delivered: `AGENTS.md`, which replaced the instruction files)
 - [x] T004 Measure recent CI coverage job duration across multiple runs. (delivered: `specs/2650-coverage-gate/spec.md`)
 - [x] T005 Check open pull requests for file overlap. (delivered: command output)
 
@@ -51,6 +51,6 @@ description: "Task list for pytest coverage gate headroom"
 **Purpose**: Prove the change and deliver the pull request.
 
 - [x] T015 Run Ruff, Black, mypy, the contract test, and the final duration measure. (delivered: local gate output)
-- [x] T016 Add the release-note fragment `changelog.d/issue-2650-coverage-gate.md`. (delivered: `changelog.d/issue-2650-coverage-gate.md`)
-- [ ] T017 Commit the change, push the branch, and open the pull request.
-- [ ] T018 Watch required checks, repair failures, and add `auto-merge` only after all required checks pass.
+- [x] T016 Add the release-note fragment `changelog.d/issue-2650-coverage-gate.md`. (delivered: `CHANGELOG.md`, because the release moved the fragment into it)
+- T017 Commit the change, push the branch, and open the pull request. Retired: this was a delivery step, and the change is merged. Proof: PR #2690.
+- T018 Watch required checks, repair failures, and add `auto-merge` only after all required checks pass. Retired: this was a delivery step, and the change is merged. Proof: PR #2690.

@@ -4,7 +4,7 @@
 
 **Created**: 2026-10-07
 
-**Status**: Draft
+**Status**: Implemented
 
 **Input**: Issue #4118: add a nested source package ratchet guard for issue #3824.
 

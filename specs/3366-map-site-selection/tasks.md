@@ -112,9 +112,9 @@ Other local failures in changed code must be repaired before the commit.
 ## Phase 8: Released Publication
 
 - [x] T019 Record the parent's explicit full verified-main SHA release here at position 15 after #3353.
-- [ ] T020 Rebase, read current manifests, repeat local proof, push once, and create the original-template pull request.
-- [ ] T021 Verify exact-head quality, title, CodeQL, strict base checks, and a protected squash merge without admin bypass or branch deletion.
-- [ ] T022 Run exact merged-main local proof in this isolated worktree and report persistent completion to the parent.
+- T020 Rebase, read current manifests, repeat local proof, push once, and create the original-template pull request. Retired: this was a delivery step, and the change is merged. Proof: PR #3727.
+- T021 Verify exact-head quality, title, CodeQL, strict base checks, and a protected squash merge without admin bypass or branch deletion. Retired: this was a delivery step, and the change is merged. Proof: PR #3727.
+- T022 Run exact merged-main local proof in this isolated worktree and report persistent completion to the parent. Retired: this was a delivery step, and the change is merged. Proof: PR #3727.
 
 T019 requires T018 and explicit parent release. T020 requires T019.
 T021 requires T020 and all required checks. T022 requires T021.

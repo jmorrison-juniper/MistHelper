@@ -4,7 +4,7 @@
 
 **Created**: 2026-10-06
 
-**Status**: Draft
+**Status**: Implemented
 
 **Issue Title**: `docs(upgrade): clarify the phase-watch submission boundary`
 

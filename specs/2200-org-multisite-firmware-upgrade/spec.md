@@ -3,7 +3,7 @@
 **Issue**: #2475
 **Feature Branch**: `feat/2200-org-multisite-firmware-upgrade`
 **Updated**: 2026-09-11
-**Status**: Specified
+**Status**: Partly implemented
 **Application**: `src/interfaces/portals/upgrade_portal`
 
 ## Purpose

@@ -4,7 +4,7 @@
 
 **Created**: 2026-09-16
 
-**Status**: Draft
+**Status**: Implemented
 
 **Input**: GitHub issue #2644: "A long scheduled reboot outlives the site lock"
 

@@ -30,7 +30,7 @@
 
 - [x] T009 [US1] Report the new `getSiteSettings` defect on issue #2689 before repair. (delivered: issue comment)
 - [x] T010 [US1] Change `getSiteSettings` to `getSiteSetting` in the site auto-upgrade reader. (delivered: `src/operations/execution/firmware/site_auto_upgrade.py`)
-- [x] T011 [US1] Update site auto-upgrade unit mocks to match the installed SDK function name. (delivered: `tests/unit/test_site_auto_upgrade.py`)
+- [x] T011 [US1] Update site auto-upgrade unit mocks to match the installed SDK function name. (delivered: `tests/unit/config/standalone/foundation/support/quality/cross_domain/test_site_auto_upgrade.py`)
 
 ## Phase 4: Negative proof tests
 
@@ -39,7 +39,7 @@
 - [x] T012 [US1] Add a deliberately missing SDK function fixture and assert the failure names the file and line. (delivered: `tests/integration/test_mistapi_sdk_compatibility.py`)
 - [x] T013 [US2] Add a zero-call-site fixture and assert the guard fails. (delivered: `tests/integration/test_mistapi_sdk_compatibility.py`)
 - [x] T014 [US3] Add a dynamic module fixture and assert unresolved growth can fail against a lower baseline. (delivered: `tests/integration/test_mistapi_sdk_compatibility.py`)
-- [x] T015 [US2] Remove issue #2689 from the known unmeasured guard baseline. (delivered: `tools/guard_proof_audit.py`)
+- [x] T015 [US2] Remove issue #2689 from the known unmeasured guard baseline. (delivered: `tests/guardrails/test_guard_proof_audit.py`, because the tool moved to `misthelper-devtools`)
 - [x] T016 [US2] Update the guard proof test to assert the SDK guard is no longer known debt. (delivered: `tests/guardrails/test_guard_proof_audit.py`)
 
 ## Phase 5: Documentation and release note
@@ -47,14 +47,14 @@
 **Purpose**: Record the design and the user-visible repair.
 
 - [x] T017 Create `spec.md`, `plan.md`, and `tasks.md` from the SpecKit templates. (delivered: `specs/2689-sdk-call-site-guard/`)
-- [x] T018 Add one release-note fragment for issue #2689. (delivered: `changelog.d/issue-2689-sdk-guard.md`)
+- [x] T018 Add one release-note fragment for issue #2689. (delivered: `CHANGELOG.md`, because the release moved the fragment into it)
 
 ## Phase 6: Validation and pull request
 
 **Purpose**: Prove the change locally and in CI.
 
 - [x] T019 Run ruff, black, mypy, radon, the compatibility test, `tools.guard_proof_audit`, and collection. (delivered: local gate output)
-- [ ] T020 Commit, push, open the pull request, wait for checks, merge, and verify issue #2689 closure.
+- T020 Commit, push, open the pull request, wait for checks, merge, and verify issue #2689 closure. Retired: this was a delivery step, and the change is merged. Proof: PR #2727.
 
 ## Dependencies & Execution Order
 

@@ -4,7 +4,7 @@
 
 **Created**: 2026-10-01
 
-**Status**: Specified
+**Status**: Implemented
 
 **Input**: Repair [issue #3366](https://github.com/jmorrison-juniper/MistHelper/issues/3366) without changing ordinary Maps behavior.
 

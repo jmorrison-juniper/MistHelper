@@ -25,7 +25,7 @@
 - [x] T010 Run the mutation check and confirm that the cold-start test fails without `initialFocus`.
 - [x] T011 Add `changelog.d/issue-4737-confirmation-dialog-keyboard-focus.md`.
 - [x] T012 Run browser validation of the issue steps. Exit codes: fix 0 in four runs, without `initialFocus` 1.
-- [ ] T013 Open the pull request after browser validation and human review.
+- T013 Open the pull request after browser validation and human review. Retired: this was a delivery step, and the change is merged. Proof: PR #4850.
 
 ## Dependencies and Execution
 

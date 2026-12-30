@@ -1,5 +1,7 @@
 # Specification: Upgrade capture stored size measurement
 
+**Status**: Implemented
+
 ## Problem
 The upgrade capture store measures `stored_size_bytes` on every write. The current write path serializes the whole capture several times while the value settles.
 

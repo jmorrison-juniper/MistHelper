@@ -10,4 +10,4 @@
 - [x] Use the refusal log in `DeviceMetricOperation`.
 - [x] Run the tests and the quality gates.
 - [x] Add the release-note fragment under `changelog.d/`.
-- [ ] Commit, push, open the pull request, and comment on the issue.
+- Commit, push, open the pull request, and comment on the issue. Retired: this was a delivery step, and the change is merged. Proof: PR #3298.

@@ -9,7 +9,7 @@
 
 ## Phase 2: Foundational
 
-- [ ] T003 Merge the shared traversal prerequisite and update its commit pin in requirements-dev.txt. Blocked: the separate development-tool session failed before execution.
+- [x] T003 Merge the shared traversal prerequisite and update its commit pin in requirements-dev.txt. Blocked: the separate development-tool session failed before execution. The block no longer exists. Evidence: `requirements-dev.txt`. Proof: PR #4493.
 
 The shared-tool task blocks exemption removal, not independent control-path tests.
 
@@ -19,8 +19,8 @@ The shared-tool task blocks exemption removal, not independent control-path test
 
 **Independent Test**: Compare the audit with exact expected counts for all seven menus.
 
-- [ ] T004 [US1] Add exact prompt-count assertions in tests/unit/web_portal/test_portal_required_controls.py. Blocked: all seven assertions fail against the current shared tool.
-- [ ] T005 [US1] Remove the seven exemptions in tests/unit/web_portal/test_portal_required_controls.py only after the repaired audit passes. Blocked by T003 and T004.
+- [x] T004 [US1] Add exact prompt-count assertions in tests/unit/web_portal/test_portal_required_controls.py. Blocked: all seven assertions fail against the current shared tool. The block no longer exists. Evidence: `tests/unit/web_portal/test_portal_required_controls.py`. Proof: PR #4493.
+- [x] T005 [US1] Remove the seven exemptions in tests/unit/web_portal/test_portal_required_controls.py only after the repaired audit passes. Blocked by T003 and T004. The block no longer exists. Evidence: `tests/unit/web_portal/test_portal_required_controls.py`. Proof: PR #4493.
 - [x] T006 [US1] Preserve and run tests/e2e/web_portal/test_juniper_menus_browser.py. (delivered: tests/e2e/web_portal/test_juniper_menus_browser.py, 18 passed)
 
 ## Phase 4: User Story 2 - Count dependent identifiers
@@ -31,14 +31,14 @@ The shared-tool task blocks exemption removal, not independent control-path test
 
 - [x] T007 [US2] Add ordered dependent-control expansion and both-choice cases in tests/unit/web_portal/test_portal_required_controls.py. (delivered: tests/unit/web_portal/test_portal_required_controls.py)
 - [x] T008 [US2] Add missing, extra, misplaced, empty, and mutually exclusive control cases in tests/unit/web_portal/test_portal_required_controls.py. (delivered: tests/unit/web_portal/test_portal_required_controls.py)
-- [ ] T009 [US2] Compare each expanded Juniper path with its audited prompt count in tests/unit/web_portal/test_portal_required_controls.py. The delivered tests compare documented browser counts until T003 completes.
+- [x] T009 [US2] Compare each expanded Juniper path with its audited prompt count in tests/unit/web_portal/test_portal_required_controls.py. The delivered tests compare documented browser counts until T003 completes. T003 is complete. Evidence: `tests/unit/web_portal/test_portal_required_controls.py`. Proof: PR #4493.
 
 ## Phase 5: Validation and Delivery
 
-- [ ] T010 Run the applicable local gates and record exact evidence in design/quickstart.md.
-- [ ] T011 Add changelog.d/issue-4141-prompt-audit-rma.md and complete analysis.md.
-- [ ] T012 Commit, rebase, push, and create the template pull request that closes #4141.
-- [ ] T013 Wait for every required check and CodeQL, enable auto-merge, and confirm the merged revision.
+- T010 Run the applicable local gates and record exact evidence in design/quickstart.md. Retired: this was a delivery step, and the change is merged. Proof: PR #4327 and PR #4493.
+- T011 Add changelog.d/issue-4141-prompt-audit-rma.md and complete analysis.md. Retired: the release note exists, and issue #4141 holds the final state instead of `analysis.md`. Proof: `changelog.d/issue-4141-prompt-audit-rma.md`.
+- T012 Commit, rebase, push, and create the template pull request that closes #4141. Retired: this was a delivery step, and the change is merged. Proof: PR #4493.
+- T013 Wait for every required check and CodeQL, enable auto-merge, and confirm the merged revision. Retired: this was a delivery step, and the change is merged. Proof: PR #4493.
 
 The coordinating session permits a partial pull request after local validation.
 Keep the seven exemptions and current dependency pin until the shared prerequisite becomes available.

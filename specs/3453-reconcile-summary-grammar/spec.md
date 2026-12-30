@@ -2,7 +2,7 @@
 
 **Issue**: #3453
 **Feature Branch**: `fix/3453-reconcile-summary-grammar`
-**Status**: Draft
+**Status**: Implemented
 **Found by**: a code scan during the work on #3447
 
 ## Problem

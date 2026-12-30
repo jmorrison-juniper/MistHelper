@@ -1,5 +1,7 @@
 # Feature Specification: Compliance cleanup for org probes and AP profile migration
 
+**Status**: Implemented
+
 ## User stories
 
 1. As a reviewer, I need the compliance score and findings for both files before and after the refactor.

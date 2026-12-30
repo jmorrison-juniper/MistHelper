@@ -138,12 +138,12 @@ description: "Tasks for issue #3332 Child 1 phase-watch wording"
 - [x] T045 Rerun T019 through T040 after the rebase and record each exact post-rebase result against the same paths.
 - [x] T046 Run `test-quality-analyzer --gate --config .github/test-quality-config.toml --baseline .github/test-quality-baseline.json --changed-from origin/main --full-gate-path .github/workflows/ci.yml --full-gate-path requirements-dev.txt`.
 - [x] T047 Confirm that the test-quality result for both changed test files states `gate: 0 new findings vs baseline`.
-- [ ] T048 Confirm the branch has no earlier push for this implementation, then run one `git push --force-with-lease origin jmorrison-juniper-docs-3332-phase-watch-boundary`.
-- [ ] T049 Create a ready pull request to `main` with no draft option, title `docs(upgrade): clarify the phase-watch submission boundary`, and `.github/PULL_REQUEST_TEMPLATE.md`.
-- [ ] T050 Preserve every heading, comment, checklist item, and order from `.github/PULL_REQUEST_TEMPLATE.md`, then add `Closes #3332`, the exact manifest, and each command result.
-- [ ] T051 Run `gh pr view --json number,title,isDraft,baseRefName,headRefName,mergeable,reviewDecision,url` and verify `isDraft` is `false`, base is `main`, and the head is the issue branch.
-- [ ] T052 Run `gh pr checks --watch`, record every required check and CodeQL result, and confirm the pull request has no `auto-merge` label.
-- [ ] T053 Report the exact commit SHA, rebase base SHA, single push command, pull request URL, `isDraft: false`, changed paths, test counts, gate results, and exclusions.
+- T048 Confirm the branch has no earlier push for this implementation, then run one `git push --force-with-lease origin jmorrison-juniper-docs-3332-phase-watch-boundary`. Retired: this was a delivery step, and the change is merged. Proof: PR #4075.
+- T049 Create a ready pull request to `main` with no draft option, title `docs(upgrade): clarify the phase-watch submission boundary`, and `.github/PULL_REQUEST_TEMPLATE.md`. Retired: this was a delivery step, and the change is merged. Proof: PR #4075.
+- T050 Preserve every heading, comment, checklist item, and order from `.github/PULL_REQUEST_TEMPLATE.md`, then add `Closes #3332`, the exact manifest, and each command result. Retired: this was a delivery step, and the change is merged. Proof: PR #4075.
+- T051 Run `gh pr view --json number,title,isDraft,baseRefName,headRefName,mergeable,reviewDecision,url` and verify `isDraft` is `false`, base is `main`, and the head is the issue branch. Retired: this was a delivery step, and the change is merged. Proof: PR #4075.
+- T052 Run `gh pr checks --watch`, record every required check and CodeQL result, and confirm the pull request has no `auto-merge` label. Retired: this was a delivery step, and the change is merged. Proof: PR #4075.
+- T053 Report the exact commit SHA, rebase base SHA, single push command, pull request URL, `isDraft: false`, changed paths, test counts, gate results, and exclusions. Retired: this was a delivery step, and the change is merged. Proof: PR #4075.
 
 ---
 

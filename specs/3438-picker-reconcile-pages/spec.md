@@ -2,7 +2,7 @@
 
 **Issue**: #3438
 **Feature Branch**: `fix/3438-picker-reconcile-pages`
-**Status**: Draft
+**Status**: Implemented
 **Found by**: the code review of the #3424 fix on 2026-09-26
 
 ## Problem

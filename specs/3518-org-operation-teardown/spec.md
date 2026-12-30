@@ -2,7 +2,7 @@
 
 **Issue**: #3518
 **Feature Branch**: `fix/3518-org-operation-leak`
-**Status**: Draft
+**Status**: Implemented
 **Found by**: the full browser run of 2026-09-28 for issue #3511
 
 ## Problem

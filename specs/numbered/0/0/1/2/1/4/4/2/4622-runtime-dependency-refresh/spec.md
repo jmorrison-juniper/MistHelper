@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-06
 
-**Status**: Draft
+**Status**: Implemented
 
 **Input**: Issue #4622 requests a safe refresh of the current runtime dependency versions.
 

@@ -58,11 +58,11 @@
 
 ## Deferred Integration Tasks
 
-- [ ] D001 Register menu 282 in `MistHelper.py` during the integration pull request only.
-- [ ] D002 Register menu 282 in `src/foundation/support/utils/operation_registry.py` during the integration pull request only.
-- [ ] D003 Add primary key strategies to `src/foundation/support/refactors/endpoint_primary_key_strategies.py` during the integration pull request only.
-- [ ] D004 Update generated menu references during the integration pull request only.
-- [ ] D005 Update README operation counts and menu documentation during the integration pull request only.
+- [x] D001 Register menu 282 in `MistHelper.py` during the integration pull request only. Evidence: `MistHelper.py`. Proof: PR #3644.
+- [x] D002 Register menu 282 in `src/foundation/support/utils/operation_registry.py` during the integration pull request only. Evidence: `src/foundation/support/utils/operation_registry.py`. Proof: PR #3644.
+- [x] D003 Add primary key strategies to `src/foundation/support/refactors/endpoint_primary_key_strategies.py` during the integration pull request only. Evidence: `src/foundation/support/refactors/endpoint_primary_key_strategies.py`. Proof: PR #3644.
+- [x] D004 Update generated menu references during the integration pull request only. Evidence: `documentation/menu_reference.md`. Proof: PR #3644.
+- [x] D005 Update README operation counts and menu documentation during the integration pull request only. Evidence: `README.md`. Evidence: `documentation/menu-operations-271-293.md`. Proof: PR #3644.
 
 ## Dependencies
 

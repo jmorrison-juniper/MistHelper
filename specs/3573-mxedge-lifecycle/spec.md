@@ -4,7 +4,7 @@
 
 **Created**: 2026-09-29
 
-**Status**: Draft
+**Status**: Implemented
 
 **Input**: User description: "menu 293 Mist Edge lifecycle: claim, assign, bounce ports, upgrade. Five menus read Mist Edge data (50, 71, 201, 205, 253) and none changes it. An operator who claims a Mist Edge, assigns it to a site, bounces its data ports, or upgrades it must open the Mist UI. Mist offers one endpoint for each step. The operation opens a sub-menu with claim (claim code), assign to site, unassign from site, bounce data ports, and upgrade (with the upgrade status read). Each step shows the target, asks for a typed confirmation word (CLAIM, ASSIGN, UNASSIGN, BOUNCE, UPGRADE), sends the request, and writes MxEdgeLifecycleLog.csv."
 

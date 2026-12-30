@@ -59,8 +59,8 @@
 - [x] T019 Run the STE linter on each written Markdown file.
 - [x] T020 Run the required local repository gates.
 - [x] T021 Add `changelog.d/issue-2393-mist-api-skill.md`.
-- [ ] T022 Commit, push, open the pull request, and wait for checks.
-- [ ] T023 Merge after all checks pass and verify issue closure.
+- T022 Commit, push, open the pull request, and wait for checks. Retired: this was a delivery step, and the change is merged. Proof: PR #2722.
+- T023 Merge after all checks pass and verify issue closure. Retired: this was a delivery step, and the change is merged. Proof: PR #2722.
 
 ## Dependencies and Execution Order
 

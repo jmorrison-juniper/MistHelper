@@ -4,7 +4,7 @@
 
 **Created**: 2026-09-15
 
-**Status**: Ready to implement
+**Status**: Implemented
 
 **Input**: GitHub issue #2650 reports that the `pytest (coverage gate)` job runs near its 15 minute limit and cancels.
 

@@ -45,8 +45,8 @@ No separate setup task is required. The parent owns the dependency changes.
 
 **Purpose**: Publish the completed work after branch and check validation.
 
-- [ ] T007 Rebase the feature branch on current `main` and open the pull request with `.github/PULL_REQUEST_TEMPLATE.md`. Include the test results and link issue #4622.
-- [ ] T008 Enable squash auto-merge only after all required checks and CodeQL pass on the current `main` base. Check `.github/workflows/ci.yml` and `.github/workflows/codeql.yml` for the required workflows.
+- [x] T007 Rebase the feature branch on current `main` and open the pull request with `.github/PULL_REQUEST_TEMPLATE.md`. Include the test results and link issue #4622. Issue #4622 records this task as complete. Proof: PR #4623.
+- [x] T008 Enable squash auto-merge only after all required checks and CodeQL pass on the current `main` base. Check `.github/workflows/ci.yml` and `.github/workflows/codeql.yml` for the required workflows. Issue #4622 records this task as complete. Proof: PR #4623.
 
 ## Dependencies and Execution Order
 

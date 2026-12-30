@@ -36,9 +36,9 @@
 
 ## Phase 5: Delivery
 
-- [ ] T013 Commit the change, push the branch, and open the pull request with `Closes #3518`.
-- [ ] T014 Wait for each check, CodeQL included. Merge the pull request with a squash merge and the head match.
-- [ ] T015 Post the result on #3518, remove the worktree, and write the MERGED line in the coordination log.
+- T013 Commit the change, push the branch, and open the pull request with `Closes #3518`. Retired: this was a delivery step, and the change is merged. Proof: PR #3539.
+- T014 Wait for each check, CodeQL included. Merge the pull request with a squash merge and the head match. Retired: this was a delivery step, and the change is merged. Proof: PR #3539.
+- T015 Post the result on #3518, remove the worktree, and write the MERGED line in the coordination log. Retired: this was a delivery step, and the change is merged. Proof: PR #3539.
 
 ## Dependencies
 

@@ -63,9 +63,8 @@ test task therefore comes before its code task.
   passed and 2 skipped. The changelog guard skips outside a pull request
   event. The coverage guard skips because no option has the class
   `unregistered`.
-- [ ] T015 Open the pull request. Merge it by hand after each check passes.
-- [ ] T016 Do the class B deploy of `org_reconcile.py` to port 8056, and
-  close #3453.
+- T015 Open the pull request. Merge it by hand after each check passes. Retired: this was a delivery step, and the change is merged. Proof: PR #3458.
+- [x] T016 Do the class B deploy of `org_reconcile.py` to port 8056, and close #3453. The issue records the deploy. Proof: issue #3453.
 
 ## Dependencies
 

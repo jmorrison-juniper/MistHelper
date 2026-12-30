@@ -4,7 +4,7 @@
 
 **Created**: 2026-09-29
 
-**Status**: Draft
+**Status**: Implemented
 
 **Input**: User description: "menu 283 trigger a synthetic test on demand. Menus 33 and 34 read synthetic test results, but no operation starts one. Before a cutover an operator wants to prove RADIUS reachability from a switch or run the site synthetic test now instead of at the next schedule. The operation asks for a site, a scope (site, one device, or RADIUS check from one switch), and the test parameters. It starts the test, polls the result endpoint until the result arrives or a timeout passes, prints the result, and writes SyntheticTestTrigger.csv with the request and the result."
 

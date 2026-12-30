@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-19
 
-**Status**: Draft
+**Status**: Implemented
 
 **Input**: Fix issue #4737. The confirmation dialog does not focus the keyword field when it opens.
 

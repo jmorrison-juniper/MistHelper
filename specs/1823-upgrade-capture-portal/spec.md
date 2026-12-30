@@ -4,7 +4,7 @@
 
 **Created**: 2026-08-19
 
-**Status**: Draft
+**Status**: Partly implemented
 
 **Input**: User description: "I need your help to build a tool which can be used for pre-check and post-check before and after the code upgrade. This tool should show before and after code version, wired, wireless clients, Router/switch/APs status"
 

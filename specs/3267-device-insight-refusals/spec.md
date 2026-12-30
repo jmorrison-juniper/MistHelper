@@ -1,5 +1,7 @@
 # Feature Specification: Report refused device insight metrics
 
+**Status**: Implemented
+
 ## Problem
 
 Menu 76 exports an HTTP error body as a metric row. mistapi 0.64.0 does not raise an exception for an HTTP 400. It returns a response that holds the status and the error body. The operation catches only an exception, so it counts each error body as a retrieved metric. The operator then reads a wrong count and gets no statement about the refused metrics.

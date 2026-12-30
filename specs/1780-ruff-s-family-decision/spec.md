@@ -6,7 +6,7 @@
 
 **Created**: 2026-08-05
 
-**Status**: Specification. The team has not made the decision yet.
+**Status**: Implemented
 
 **Input**: The root ruff configuration does not select the `S` family, so every `# noqa: S...` annotation does nothing. Three options exist. Gather the data, choose one option, record the reason, and apply the choice.
 

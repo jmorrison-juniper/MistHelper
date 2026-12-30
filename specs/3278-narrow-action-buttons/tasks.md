@@ -8,4 +8,4 @@
 - [x] T004 Unit test for the cell class of each page state and for the rule declarations.
 - [x] T005 Browser test at 390 by 844 pixels for the three page states, with screenshots.
 - [x] T006 Guard proof: the new tests fail on the old code.
-- [ ] T007 Remove the strict xfail of #3278 from the journeys of #3200 after this change merges.
+- T007 Remove the strict xfail of #3278 from the journeys of #3200 after this change merges. Retired: the journeys on `main` never held an expected failure for #3278. Proof: `tests/e2e/upgrade_portal/journeys/test_crosscut_journeys.py`.

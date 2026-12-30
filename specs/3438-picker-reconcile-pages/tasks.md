@@ -141,8 +141,8 @@ statistics read loses its second page.
   changed file.
 - [x] T030 Run the upgrade-portal unit, contract, integration, and browser
   suites.
-- [ ] T031 Open the pull request, wait for each check, and merge it by hand.
-- [ ] T032 Do the class B deploy to port 8056, and close #3438.
+- T031 Open the pull request, wait for each check, and merge it by hand. Retired: this was a delivery step, and the change is merged. Proof: PR #3440.
+- [x] T032 Do the class B deploy to port 8056, and close #3438. The issue records the deploy. Proof: issue #3438.
 
 ## Dependencies
 

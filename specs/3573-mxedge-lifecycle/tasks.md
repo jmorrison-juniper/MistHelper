@@ -62,8 +62,8 @@
 
 ## Deferred integration tasks
 
-- [ ] D001 Add `MxEdgeLifecycleOperation.run` import and dispatch in `MistHelper.py`. Deferred to the integration pull request because this branch must not edit `MistHelper.py`.
-- [ ] D002 Add menu `293` to `src/foundation/support/utils/operation_registry.py` as `destructive`. Deferred to the integration pull request because this branch must not edit `OperationRegistry`.
-- [ ] D003 Add primary key strategy records for `mxedge_lifecycle_log`. Deferred to the integration pull request because this branch must not edit `endpoint_primary_key_strategies.py`.
-- [ ] D004 Regenerate menu references. Deferred to the integration pull request because this branch must not edit generated menu files.
+- [x] D001 Add `MxEdgeLifecycleOperation.run` import and dispatch in `MistHelper.py`. Deferred to the integration pull request because this branch must not edit `MistHelper.py`. Evidence: `MistHelper.py`. Proof: PR #3679.
+- [x] D002 Add menu `293` to `src/foundation/support/utils/operation_registry.py` as `destructive`. Deferred to the integration pull request because this branch must not edit `OperationRegistry`. Evidence: `src/foundation/support/utils/operation_registry.py`. Proof: PR #3679.
+- [x] D003 Add primary key strategy records for `mxedge_lifecycle_log`. Deferred to the integration pull request because this branch must not edit `endpoint_primary_key_strategies.py`. Evidence: `src/foundation/support/refactors/endpoint_primary_key_strategies.py`. Proof: PR #3679.
+- [x] D004 Regenerate menu references. Deferred to the integration pull request because this branch must not edit generated menu files. Evidence: `documentation/menu_reference.md`. Proof: PR #3679.
 

@@ -4,7 +4,7 @@
 
 **Created**: 2026-09-16
 
-**Status**: Draft
+**Status**: Implemented
 
 **Input**: GitHub issue #2393 asks for a repository skill for source-grounded Mist API work.
 
