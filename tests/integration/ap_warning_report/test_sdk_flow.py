@@ -4,6 +4,7 @@ import argparse
 import csv
 import json
 import time
+from collections.abc import Iterator  # Restore shared SDK settings after each simulated session.
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -12,12 +13,24 @@ from urllib.parse import parse_qs, urlsplit
 
 import mistapi
 import pytest
+from mistapi.__logger import console, logger  # The SDK constructor changes both process-wide levels.
 from requests import PreparedRequest, Response
 
 import MistHelper
 from src.operations.exporting.export.data_exporter import DataExporter
 
 ORG_ID = "00000000-0000-0000-0000-000000000001"
+
+
+@pytest.fixture(autouse=True)
+def _restore_sdk_levels() -> Iterator[None]:
+    """Keep the quiet AP report session from muting later SDK tests."""
+    console_level, log_level = console.level, logger.level  # Save the caller's settings before session creation.
+    try:
+        yield  # Run the real SDK, including the error and CLI exit paths.
+    finally:
+        console.level = console_level  # Closing the HTTP session does not reset console output.
+        logger.setLevel(log_level)  # Restore the logger and invalidate its cached level decisions.
 
 
 class SdkScenario:
