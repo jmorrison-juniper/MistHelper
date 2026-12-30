@@ -82,9 +82,18 @@ def test_sensitive_fields_are_redacted_at_boundary(caplog: pytest.LogCaptureFixt
 def test_safe_text_values_redact_embedded_secrets(caplog: pytest.LogCaptureFixture, detail: str) -> None:
     """Remove recognized secret forms from an otherwise safe text field."""
     target = logging.getLogger("test.transport.embedded")  # Use one capture logger for embedded values.
+    unrelated = logging.getLogger("test.transport.unrelated")  # Model a foreign record that shares the capture.
     logger = StructuredTransportLogger(target)  # Apply the production logging boundary.
-    with caplog.at_level(logging.DEBUG, logger=target.name):  # Capture one debug record.
+    with (
+        caplog.at_level(logging.DEBUG, logger=target.name),  # Capture the logger under test.
+        caplog.at_level(logging.DEBUG, logger=unrelated.name),  # Capture the foreign record too.
+    ):
+        StructuredTransportLogger(unrelated).emit(
+            logging.DEBUG, "terminal_history_read_complete", {"byte_count": 0}
+        )  # Emit a foreign record without a detail field, as a background reader can.
         logger.emit(logging.DEBUG, "embedded_secret", {"detail": detail})  # Submit the secret in an allowlisted field.
-    message = caplog.records[0].message  # Inspect the exact serialized boundary output.
+    target_records = [record for record in caplog.records if record.name == target.name]  # Keep only this logger.
+    assert len(target_records) == 1  # The boundary must write exactly one record for the target.
+    message = target_records[0].message  # Inspect the exact serialized boundary output.
     assert detail not in message  # The complete original secret form must not reach a handler.
-    assert REDACTED_VALUE in _records(caplog)[0]["detail"]  # The parsed field must show redaction.
+    assert REDACTED_VALUE in json.loads(message)["detail"]  # The parsed field must show redaction.
