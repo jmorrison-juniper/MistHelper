@@ -708,27 +708,45 @@ class TestReports:
             AuditReportWriter.write(report, tmp_path)  # Refuse an unapproved artifact destination.
         assert report["isolated_inspection"]["measured_dialogs"] == 0  # A blocker is not measured inspection.
 
-    def test_real_restricted_writer_keeps_distinct_modes_and_permissions(self):
-        import stat
-        from pathlib import Path
+    @staticmethod
+    def _assert_private_report(path: Path, mode: int) -> None:
+        """Check the final object with the access rules of its host system."""
+        import stat  # POSIX systems store the access bits in the file mode.
 
-        destination = Path(__file__).resolve().parents[4] / "test-artifacts" / "websocket-dialog-audit"
-        report = AuditReportWriter.build(["synthetic"], [{"key": "synthetic", "status": "passed"}])
-        previous = {
-            name: (destination / name).read_bytes() if (destination / name).exists() else None
-            for name in ("report.json", "report.md")
-        }  # Do not replace retained measured evidence with this synthetic contract test.
+        if sys.platform != "win32":  # Windows reports synthetic mode bits instead of the access list.
+            assert stat.S_IMODE(path.stat().st_mode) == mode  # Reject any group or public access.
+            return
+
+        import msvcrt  # Read the same native handle for both checks.
+        import os  # Release the descriptor on assertion failures.
+
+        from src.operations.execution.firmware_policy.recovery import backup  # Reuse the read-only handle checks.
+        from tests.e2e.websockets_tab.dialog_audit.support import reporting  # Check the protection bits separately.
+
+        descriptor = backup.BackupAccess.open_no_follow(path)  # Inspect the published object without changing access.
+        try:
+            handle = msvcrt.get_osfhandle(descriptor)  # Check protection after the final rename.
+            reporting.WindowsAuditReportDaclVerifier.verify(reporting.WindowsAuditReportApis.load(), handle, path)
+            access = backup.WindowsAclReader.read_descriptor(descriptor)  # Inspect each rule on the same handle.
+            owner_matches = access["owner"] == access["current"]  # Do not print account identifiers on failure.
+            owner_only = access["rules"] == [{"sid": "S-1-3-4", "allowed": True, "rights": 0x1F01FF}]  # OWNER RIGHTS.
+            assert owner_matches and owner_only, "Expected only the current owner to have full access."
+        finally:
+            os.close(descriptor)  # Allow the test to restore the original reports.
+
+    def test_real_restricted_writer_keeps_distinct_modes_and_permissions(self) -> None:
+        """Keep both report formats private without replacing earlier audit evidence."""
+        destination = TestWindowsAuditReportWriter.destination()  # Use the approved report directory.
+        report = AuditReportWriter.build(["synthetic"], [{"key": "synthetic", "status": "passed"}])  # No live data.
+        previous = TestWindowsAuditReportWriter.snapshot(destination)  # Preserve both earlier reports.
         try:
             AuditReportWriter.write(report, destination)  # Actual approved boundary, not arbitrary tmpdir.
-            saved = json.loads((destination / "report.json").read_text())
-            assert stat.S_IMODE(destination.stat().st_mode) == 0o700
-            assert stat.S_IMODE((destination / "report.json").stat().st_mode) == 0o600
+            self._assert_private_report(destination, 0o700)  # Check directory traversal rights separately.
+            for name in previous:  # Require the same protection for JSON and Markdown.
+                self._assert_private_report(destination / name, 0o600)  # Check each final file after publication.
+            saved = json.loads((destination / "report.json").read_text(encoding="utf-8"))  # Verify published content.
         finally:
-            for name, content in previous.items():
-                if content is None:
-                    (destination / name).unlink(missing_ok=True)
-                else:
-                    (destination / name).write_bytes(content)  # Restore owner-only pre-existing evidence unchanged.
+            TestWindowsAuditReportWriter.restore(destination, previous)  # Remove only the synthetic evidence.
         assert saved["inventory"] == ["synthetic"] and saved["isolated_inspection"]["measured_dialogs"] == 1
         assert saved["live_subscription"]["status"] == "blocked"
         with pytest.raises(ValueError, match="unknown status"):
