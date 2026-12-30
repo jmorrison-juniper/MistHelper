@@ -15,6 +15,7 @@ from src.interfaces.portals.wan_dashboard.services import (
     WanDashboardService,
     WanDataNormalizer,
 )
+from src.interfaces.portals.wan_dashboard.services.gateway_detail import CachedGatewayPortView
 from src.interfaces.portals.wan_dashboard.services.worker import WanDashboardWorker
 
 logger = logging.getLogger(__name__)  # Keep feature route records under one module name.
@@ -115,13 +116,14 @@ class DashboardReadRoutes:
 
     @staticmethod
     def gateway_ports(gateway_id: str) -> tuple[Any, int] | Any:
-        """Return details only for a gateway in the active authorized organization."""
+        """Return the limited cached port view only for a gateway in the active authorized organization."""
         if not WanDataNormalizer.identifier(gateway_id):  # Reject a malformed path identifier.
-            return DashboardReadRoutes._invalid()  # Stop before data collection.
+            return DashboardReadRoutes._invalid()  # Stop before the cache lookup.
         service = DashboardServiceProvider.get()  # Use the process-local cache service.
         if service is None:  # The cache cannot be scoped without an active organization.
             return DashboardReadRoutes._unavailable()
-        return DashboardReadRoutes._result(service.get_cached_gateway_ports(gateway_id))
+        view = CachedGatewayPortView(service)  # Read the retained snapshot port rows without a Mist request.
+        return DashboardReadRoutes._result(view.read(gateway_id))  # Partial snapshot detail returns HTTP 200.
 
     @staticmethod
     def traffic(gateway_id: str, port_id: str) -> tuple[Any, int] | Any:
