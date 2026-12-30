@@ -30,13 +30,14 @@
 | Function | Behavior |
 | - | - |
 | `share_step <description> <command...>` | Logs the step before it runs. Runs the command. Logs `Done` on success. On failure, logs a named warning, logs the tool text with the account name replaced, and adds one to the failure count. |
-| `data_sharing_applies <data root>` | Returns 1 and logs one line for each refusal: the default account, an invalid name, or a missing data root. Returns 0 otherwise. |
+| `data_sharing_applies <data root>` | Returns 1 and logs one line for each refusal: an invalid name or a missing data root. Returns 0 otherwise. The default account never reaches this function. |
 | `ensure_shared_group` | Creates `misthelper-shared` with GID 1500 when the container does not have it. |
 | `join_shared_group` | Adds the configured account and the service account to the shared group. |
 | `share_data_root <data root>` | Sets owner `misthelper:misthelper-shared` and mode 2775 on the data root. |
 | `share_top_level_files <data root>` | Sets the shared group and adds group write to each regular file directly in the data root. It does not enter a subfolder. |
 | `share_session_folders <data root> <session folder>` | Sets the configured account as owner of `per-host-logs` and of the session folder, when each exists. The change does not recurse. |
-| `share_data_folder <data root> <session folder>` | Runs the steps in order, and logs the final line. |
+| `repair_service_data_root <data root>` | Runs when the configured account is the service account. Logs the scope. Sets the owner to the service account, and adds read, write, and search access for the owner (`u+rwx`), on the data root. It changes no group, no other mode bit, and no entry below the root. Logs a warning and changes nothing when the folder is missing. |
+| `share_data_folder <data root> <session folder>` | When the configured account is the service account, calls `repair_service_data_root` only. Otherwise runs the steps in order, and logs the final line. |
 | `apply_session_umask <sshd drop-in>` | Rewrites `ForceCommand <command>` to `ForceCommand umask 0002 && exec <command>`. Does nothing when the wrapper already exists. Logs a warning when no `ForceCommand` line exists. |
 
 ## Report lines
@@ -49,12 +50,14 @@
 | `[DATA] Tool reason: <text>` | After a failed step, when the tool printed text. The account name is replaced. |
 | `[DATA] The data folder sharing finished.` | When every step passed. |
 | `[DATA] WARNING: <count> data folder step(s) failed.` | When at least one step failed. |
-| `[DATA] Nothing changed.` | When the configured account is the service account, or the name or the data root is refused. |
+| `[DATA] The configured SSH account is the service account. Only the data folder owner and owner bits change.` | When the default-account repair runs. |
+| `[DATA] Nothing changed.` | When the name or the data root is refused. |
 
 ## Invariants
 
 - The block runs no recursive command. No `-R` flag appears in it.
 - The data root never gets a mode wider than 2775.
+- The default-account repair changes only the owner and the owner bits of the data root.
 - Only the top level of the data root changes group or mode. A subfolder keeps its own owner and mode.
 - No report line contains the configured account name.
 - A failed step never stops the startup.

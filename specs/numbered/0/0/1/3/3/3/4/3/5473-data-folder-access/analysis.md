@@ -31,7 +31,7 @@
 | FR-006 no world-writable mode | Yes | T018 | Mode test and probe modes. |
 | FR-007 no recursive walk | Yes | T016, T018 | Guard test and the no-`-R` assertion. |
 | FR-008 per-host log folder keeps owner-only policy | Yes | T020, T021 | Owner change without recursion. |
-| FR-009 default account changes nothing | Yes | T024, T025 | Unit test. |
+| FR-009 default account repairs the data root owner | Yes | T035, T036 | Unit test and red run. The wording of FR-009 changed in the follow-up, see Phase 7. |
 | FR-010 failed step is named, startup continues | Yes | T022, T023 | Failure test. |
 | FR-011 report never prints the account name | Yes | T022 | Redaction test. The scope note appears in M2. |
 | FR-012 startup creates the shared group | Yes | T011, T012 | Probe shows the group with GID 1500. |

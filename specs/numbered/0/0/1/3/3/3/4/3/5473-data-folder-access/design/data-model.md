@@ -22,7 +22,8 @@ An account or group name must match `^[a-z_][a-z0-9_-]{0,31}$`. A name that does
 
 | Starting state | Configured account | Result |
 | - | - | - |
-| Fresh data folder | Default account | The data root is unchanged. The block makes no change. |
+| Data folder owned by another user, for example after an earlier run under another account ID | Default account | The owner becomes the service account. The owner gains read, write, and search access. The group and the other mode bits stay. No entry below the root changes. |
+| Fresh data folder | Default account | The owner is already the service account. The repair changes no visible owner or mode. |
 | Fresh data folder | Custom account | The shared group is applied. The services and the SSH account both write the data folder. |
 | Data folder from an earlier failed start (owner: the SSH account, mode 755) | Custom account | The owner becomes the service account. The group becomes the shared group. The mode becomes 2775. Existing files keep their content. |
 | Any | Invalid name | No change. The startup continues and names the refusal. |

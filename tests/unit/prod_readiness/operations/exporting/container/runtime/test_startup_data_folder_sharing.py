@@ -56,6 +56,7 @@ groupadd() { record_call groupadd "$@"; }
 usermod() { record_call usermod "$@"; }
 chown() { record_call chown "$@"; }
 chgrp() { record_call chgrp "$@"; }
+chmod() { printf '%s\n' "chmod $*" >> "$STUB_CALL_LOG"; command chmod "$@"; }
 """
 
 
@@ -113,16 +114,46 @@ def _share_call(data_root: Path, session_directory: str = ABSENT_SESSION_DIRECTO
     return f'share_data_folder "{data_root.as_posix()}" "{session_directory}"'  # Quote both paths.
 
 
+def _entry_snapshot(data_root: Path) -> dict[str, tuple[int, bytes]]:
+    """Return the mode and the content of each entry below the data root, keyed by path."""
+    snapshot: dict[str, tuple[int, bytes]] = {}  # Hold one record for each entry below the root.
+    for entry in data_root.rglob("*"):  # Visit each entry below the root, at every depth.
+        content = entry.read_bytes() if entry.is_file() else b""  # Read a file, and keep a folder empty.
+        snapshot[entry.as_posix()] = (stat.S_IMODE(entry.stat().st_mode), content)  # Record the mode and the content.
+    return snapshot  # Return the record for the comparison.
+
+
 class TestDataFolderSharing:
     """Run the real block, and check each root command, each message, and each outcome."""
 
-    def test_the_default_account_changes_nothing(self, tmp_path: Path) -> None:
-        """The service account already owns the folder, so no root command may run."""
-        data_root = _make_data_root(tmp_path)  # Build the folder that the block would otherwise change.
+    def test_the_default_account_repairs_only_the_data_root_owner(self, tmp_path: Path) -> None:
+        """A data root that another UID owns needs one owner repair, and no group or child change."""
+        data_root = _make_data_root(tmp_path)  # Build the folder that holds entries below the root.
         completed, calls = _run_block(tmp_path, _share_call(data_root), {"FIXTURE_ACCOUNT": "misthelper"})
-        assert completed.returncode == 0, completed.stderr  # The block must never stop the startup.
-        assert calls == [], f"the default account must record no root command: {calls}"  # No change is allowed.
-        assert "Nothing changed." in completed.stdout  # The operator sees why nothing ran.
+        assert completed.returncode == 0, completed.stderr  # The repair must never stop the startup.
+        assert calls == [
+            f"chown misthelper {data_root.as_posix()}",
+            f"chmod u+rwx {data_root.as_posix()}",
+        ], f"the default account must repair only the data root: {calls}"  # Exactly two root commands, in order.
+        assert "Only the data folder owner and owner bits change." in completed.stdout  # The operator sees the scope.
+
+    @pytest.mark.skipif(os.name == "nt", reason="Windows does not keep POSIX permission bits")
+    def test_the_default_repair_gives_the_owner_write_and_keeps_every_entry(self, tmp_path: Path) -> None:
+        """A data root that denies its owner write gets the owner bits only, and the metrics log then opens."""
+        data_root = _make_data_root(tmp_path)  # Build the folder with entries below the root.
+        data_root.chmod(0o555)  # Deny the owner write, which blocks the service account from creating a log.
+        mode_before = stat.S_IMODE(data_root.stat().st_mode)  # Keep the mode of the data root before the repair.
+        before = _entry_snapshot(data_root)  # Keep the mode and the content of each entry below the root.
+        completed, _ = _run_block(tmp_path, _share_call(data_root), {"FIXTURE_ACCOUNT": "misthelper"})
+        assert completed.returncode == 0, completed.stderr  # The repair must complete.
+        mode_after = stat.S_IMODE(data_root.stat().st_mode)  # Read the mode of the data root after the repair.
+        expected_mode = mode_before | 0o700  # Only the owner bits may change, so compute the one allowed result.
+        assert mode_after == expected_mode, f"unexpected mode: {oct(mode_after)}"  # Fail on any other bit change.
+        assert _entry_snapshot(data_root) == before  # No entry below the root changes its mode or its content.
+        log_path = data_root / "metrics_gateway.log"  # The file that the gateway opens by redirection.
+        with log_path.open("a", encoding="utf-8") as log:  # Open the log in append mode, as the redirection does.
+            log.write("gateway-start\n")  # Append one line, as the gateway does at start.
+        assert log_path.read_text(encoding="utf-8") == "gateway-start\n"  # The appended line reaches the file.
 
     def test_an_invalid_account_name_is_refused_without_echoing_it(self, tmp_path: Path) -> None:
         """An unsafe name must stop before any command, and the refusal must not repeat the name."""

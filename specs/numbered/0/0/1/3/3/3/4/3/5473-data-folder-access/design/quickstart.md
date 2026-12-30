@@ -72,7 +72,7 @@ Check each result below. Read the container log through a filter that removes th
 | Metrics gateway | It starts. Without a token, it exits at the credential check, which is a configuration stage and not this defect. |
 | Data root owner, group, and mode | `1000:1500` and mode `2775` |
 | Files created by the services | `metrics_gateway.log` and `ssh.log` are `1000:1500` with mode `664` |
-| Default account run | No owner, group, or mode change in the data root |
+| Default account run | The data root owner is the service account, and the owner can write. No group or other mode bit changes, and no entry below the root changes |
 | Cross-account append | A line appended by the SSH account to a service-created file, and by the service account to an SSH-created file, succeeds |
 | Created resources | Only the isolated volume is created. No network changes. |
 

@@ -381,6 +381,10 @@ group writable. The SSH session takes its mask from its forced command.
 Do not change the owner of `data` to the SSH account, because the services then
 lose write access.
 
+### Data folder owner for the default account
+
+When `MISTHELPER_SSH_USERNAME` is not set, or names `misthelper`, the startup gives the data folder owner to the service account `misthelper`. It also gives the owner read, write, and search access. It changes no group, no other permission bit, and no entry below the data folder. An earlier run can leave the folder under another owner. This step repairs that owner, so the services can write the folder.
+
 ### Concurrent application logging
 
 MistHelper processes share `data/script.log` and its `data/script.log.lock` file.

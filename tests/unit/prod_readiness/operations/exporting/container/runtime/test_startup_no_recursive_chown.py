@@ -42,6 +42,7 @@ class TestStartupNeverWalksTheDataMount:
         "share_data_root",
         "share_top_level_files",
         "share_session_folders",
+        "repair_service_data_root",
         "share_data_folder",
         "apply_session_umask",
     )
@@ -63,6 +64,11 @@ class TestStartupNeverWalksTheDataMount:
         block = self._block_text()  # Read the block between its markers.
         missing = [name for name in self.BLOCK_FUNCTIONS if f"{name}() {{" not in block]  # Find each absent function.
         assert missing == [], f"the sharing block no longer defines these functions: {missing}"
+
+    def test_the_share_call_reaches_the_default_account_repair(self):
+        """The default account reaches the owner repair from the share call, so a removed call fails here."""
+        block = self._block_text()  # Read the block between its markers.
+        assert 'repair_service_data_root "$data_root"' in block, "the share call no longer reaches the owner repair"
 
     def test_no_recursive_chown_over_the_data_root(self):
         """The script must not walk /app/data, whatever owner it sets."""

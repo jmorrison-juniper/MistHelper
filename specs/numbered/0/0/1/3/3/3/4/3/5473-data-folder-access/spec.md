@@ -44,7 +44,7 @@ The service account and the configured SSH account can both create and change fi
 
 ### User Story 3 - The default account and existing data stay stable (Priority: P3)
 
-When the operator keeps the default account, the startup changes no owner, group, or permission of the data folder. When a data folder remains from an earlier failed start, the next start restores shared access and keeps every existing file.
+When the operator keeps the default account, the startup gives the data folder owner to the service account and gives the owner write access. It changes no group, no other permission, and no entry below the data folder. When a data folder remains from an earlier failed start, the next start restores shared access and keeps every existing file.
 
 **Why this priority**: Most deployments use the default account. An operator who recovers from the failed start must not lose data.
 
@@ -52,7 +52,7 @@ When the operator keeps the default account, the startup changes no owner, group
 
 **Acceptance Scenarios**:
 
-1. **Given** the default account, **When** the container starts, **Then** no owner, group, or permission of the data folder changes.
+1. **Given** the default account, **When** the container starts, **Then** the data folder owner is the service account, the owner can write the folder, and no group, other permission, or entry below the folder changes.
 2. **Given** a data folder left by an earlier failed start, **When** the container starts again, **Then** the services run and each existing file keeps its content.
 
 ### Edge Cases
@@ -61,6 +61,7 @@ When the operator keeps the default account, the startup changes no owner, group
 - What happens when the data folder does not accept an owner or permission change, such as a host share on Windows or macOS? The startup names the failed step in the container log and continues. The operator then checks the host share.
 - What happens to the per-host log folder? It stays with the configured SSH account, and its owner-only policy stays in force.
 - What happens to a log file that an earlier failed start created? The startup shares that file with the shared group and keeps its content.
+- What happens when the data folder belongs to another user and the default account is configured? The startup gives the owner to the service account. Each entry below the folder keeps its owner and mode.
 
 ## Requirements *(mandatory)*
 
@@ -74,7 +75,7 @@ When the operator keeps the default account, the startup changes no owner, group
 - **FR-006**: The fix MUST grant access through the shared group only. The fix MUST NOT grant write access to every user or to any other account.
 - **FR-007**: The startup MUST NOT walk the whole data folder recursively.
 - **FR-008**: The per-host log folder MUST stay with the configured SSH account and keep its owner-only policy.
-- **FR-009**: When the configured SSH account is the default account, the startup MUST NOT change any owner, group, or permission of the data folder.
+- **FR-009**: When the configured SSH account is the default account, the startup MUST set the data folder owner to the service account and MUST give the owner write access. It MUST NOT change the group, the other permission bits, or any entry below the data folder.
 - **FR-010**: When a share step fails, the container log MUST name the failed step, and the container MUST continue to start.
 - **FR-011**: The share report MUST NOT print the configured SSH account name. The startup MUST check the name before any account or permission command uses it.
 - **FR-012**: The startup MUST create the shared group with a fixed numeric identifier, and MUST add the service account and the configured SSH account to that group. The change MUST NOT alter the pinned build files, because an existing guard pins their bytes.
@@ -95,7 +96,7 @@ When the operator keeps the default account, the startup changes no owner, group
 - **SC-001**: In 10 consecutive fresh starts with a custom SSH account and an empty data folder, all services still run 60 seconds after startup.
 - **SC-002**: In 10 consecutive fresh starts with a custom SSH account, every service log file named in the startup report exists after the first minute.
 - **SC-003**: A file that either account creates accepts an append from the other account in every check.
-- **SC-004**: After a start with the default account, the owner, group, and permissions of the data folder are unchanged in every check.
+- **SC-004**: After a start with the default account, the data folder owner is the service account in every check, the owner can write the folder, and no entry below the folder changes.
 - **SC-005**: No entry in the data folder grants write access to a user outside the two accounts.
 - **SC-006**: The automated checks for this fix fail on the previous behavior and pass on the repaired behavior.
 

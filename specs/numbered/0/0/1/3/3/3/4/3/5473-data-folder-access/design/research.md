@@ -97,3 +97,16 @@
 - The block does not change any private folder that the product creates with owner-only mode.
 - One `chgrp` call names every top-level file. A data root with very many top-level files can exceed the argument list limit. The block then reports a failed step.
 - The bash tests skip on Windows unless Git for Windows runs. The POSIX mode tests skip on Windows, and they run on Linux continuous integration.
+
+## 12. Default account data root
+
+**Decision**: With the default account, the block gives the data root owner to the service account, and it gives the owner read, write, and search access. The block changes no group, no other mode bit, and no entry below the root.
+
+**Evidence**: The base branch ran `chown "$USERNAME" /app/data` in the account step (`container/scripts/start.sh` on `main`, line 147). That line gave the root to the configured account, which is the service account in the default case. This branch removed the line, and the block returned early for the default account. So a data root that an earlier run left under another owner stayed under that owner. On a data volume, the root belonged to UID 1001 with mode 0755. The service account, UID 1000, could not create a file there, so the metrics gateway failed at its redirection before Python started.
+
+**Rationale**: One account needs no shared group. The owner repair restores the write access that the service account lost, and it changes one folder. A recursive change would walk the whole data folder, which issue #3138 measured at minutes.
+
+| Alternative | Result | Reason |
+| - | - | - |
+| Shared group for the default account | Rejected | It adds the group write bit and the set-group bit, and one account needs neither. |
+| Recursive owner change over the data root | Rejected | It walks the whole data folder. |

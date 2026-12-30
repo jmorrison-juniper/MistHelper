@@ -24,6 +24,7 @@ log_container_event() {
 # The service account runs the web portal, the capture portal, and the metrics
 # gateway, so it must write the data folder. A custom SSH account must write it too.
 # Both accounts join one shared group, and each one writes through the group bit.
+# With the default account, the startup repairs only the owner of the data folder.
 # The steps never widen a mode for other users, and they never walk the data folder.
 #
 # Warning: never add a recursive change to this block. A walk of a large data folder
@@ -53,13 +54,9 @@ share_step() {
     fi
 }
 
-# Return 0 when the sharing applies. A refusal is logged here, and the caller stops.
+# Return 0 when the sharing applies to a second account. A refusal is logged here, and the caller stops.
 data_sharing_applies() {
     local data_root="$1"  # The data folder that both accounts write.
-    if [ "$USERNAME" = "$SERVICE_ACCOUNT" ]; then  # One account already owns the folder, so nothing changes.
-        log_container_event "[DATA] The configured SSH account is the service account. Nothing changed."  # Explain the no-op without the name.
-        return 1  # Tell the caller that no sharing applies.
-    fi
     if ! [[ "$USERNAME" =~ $SHARE_NAME_PATTERN ]]; then  # The account tools cannot use an unsafe name, so refuse it first.
         log_container_event "[DATA] WARNING: the configured SSH account name is not valid. Nothing changed."  # Explain the refusal without the value.
         return 1  # Tell the caller that the sharing did not run.
@@ -119,10 +116,27 @@ share_session_folders() {
     fi
 }
 
+# Give the service account the data folder when it is also the configured account. One
+# account needs no shared group, so only the owner and the owner bits change.
+repair_service_data_root() {
+    local data_root="$1"  # The data folder that the service account writes.
+    if [ ! -d "$data_root" ]; then  # Every step needs the folder to exist.
+        log_container_event "[DATA] WARNING: the data folder is missing. Nothing changed."  # Name the missing folder.
+        return 0  # Keep the startup going, because the warning is already logged.
+    fi
+    log_container_event "[DATA] The configured SSH account is the service account. Only the data folder owner and owner bits change."  # Explain the scope without the name.
+    share_step "Setting the data folder owner to the service account." chown "$SERVICE_ACCOUNT" "$data_root"  # Change the owner of this folder only.
+    share_step "Giving the owner read, write, and search access to the data folder." chmod u+rwx "$data_root"  # Add the owner bits, and keep the other bits.
+}
+
 # Share the data folder through the shared group, and report the outcome once.
 share_data_folder() {
     local data_root="$1"  # The data folder that both accounts write.
     local session_directory="$2"  # The folder that each SSH connection uses.
+    if [ "$USERNAME" = "$SERVICE_ACCOUNT" ]; then  # One account owns the folder, so only the owner needs a repair.
+        repair_service_data_root "$data_root"  # Give the service account the folder, and change no entry below it.
+        return 0  # Keep the startup going, because each step logs its own outcome.
+    fi
     if ! data_sharing_applies "$data_root"; then  # Stop when the sharing does not apply.
         return 0  # Keep the startup going, because the refusal is already logged.
     fi

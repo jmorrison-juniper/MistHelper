@@ -69,10 +69,10 @@
 
 ## Phase 5: User Story 3 - The default account and existing data stay stable (Priority: P3)
 
-**Goal**: The default account changes nothing. A data folder that an earlier failed start left behind is repaired, and its files keep their content.
+**Goal**: A data folder that an earlier failed start left behind is repaired, and its files keep their content. The default-account case is superseded by Phase 7.
 
-- [X] T024 Write the default-account and repair tests. (delivered: `test_startup_data_folder_sharing.py`, `test_the_default_account_changes_nothing` and `test_an_earlier_failed_start_is_repaired_without_losing_content`)
-- [X] T025 Implement the early exit. (delivered: `container/scripts/start.sh`, function `data_sharing_applies`, which returns before any change). Constraint source: `design/data-model.md` `Configured SSH account.name` (name rule).
+- [X] T024 Write the default-account and repair tests. (delivered: `test_startup_data_folder_sharing.py`, `test_an_earlier_failed_start_is_repaired_without_losing_content`. Its default-account case was replaced in T035.)
+- [X] T025 Implement the early exit. (delivered: `container/scripts/start.sh`, function `data_sharing_applies`, which returns before any change for an invalid name or a missing folder. Its default-account exit was replaced in T036.) Constraint source: `design/data-model.md` `Configured SSH account.name` (name rule).
 
 **Checkpoint**: All three stories pass their tests.
 
@@ -94,8 +94,22 @@
 
 ---
 
+## Phase 7: Default-account owner repair (follow-up)
+
+**Goal**: With the default account, the startup gives the data folder owner to the service account and gives the owner write access. A folder that an earlier run left under another owner then accepts the service writes.
+
+- [X] T035 Write the default-account repair tests. (delivered: `test_startup_data_folder_sharing.py`, `test_the_default_account_repairs_only_the_data_root_owner` and `test_the_default_repair_restores_owner_write_and_keeps_every_entry`; `test_startup_no_recursive_chown.py`, `test_the_share_call_reaches_the_default_account_repair`. The red run failed four cases against the previous `start.sh`.)
+- [X] T036 Implement `repair_service_data_root`, and remove the default branch from `data_sharing_applies`. (delivered: `container/scripts/start.sh`). Constraint source: `design/data-model.md` `Data root.Owner` (service account).
+- [X] T037 Update the contract, the data model, the quickstart, the plan, the research notes, the operator guide, and the changelog fragment. (delivered: `design/contracts/data-folder-sharing-block.md`, `design/data-model.md`, `design/quickstart.md`, `design/research.md` section 12, `plan.md`, `documentation/container-deployment.md`, `changelog.d/issue-5473-data-folder-access.md`)
+- [ ] T038 Run the focused tests and the applicable gates. Push the commit to the existing pull request, and wait for its required checks. Do not merge.
+
+**Checkpoint**: The default account repairs the data root owner, and the existing custom-account behavior stays unchanged.
+
+---
+
 ## Dependencies & Execution Order
 
 - Phases 1 and 2 are superseded. Their replacements are in phases 3 to 5.
 - US2 depends on the block from US1. US3 depends on the failure counting from US2.
 - Phase 6 depends on every story. T031 depends on T029 and T030. T034 depends on T031 and T032.
+- Phase 7 depends on phases 5 and 6. T038 depends on T035, T036, and T037.
