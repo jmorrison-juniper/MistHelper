@@ -255,7 +255,8 @@ function Assert-SpecFeatureSelection {
         if (Test-Path -LiteralPath $current) {
             $examined++
             $entry = Get-Item -LiteralPath $current -Force -ErrorAction Stop
-            if (-not $entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            # OneDrive placeholders have the ReparsePoint flag but no redirecting link type.
+            if (-not $entry.PSIsContainer -or -not [string]::IsNullOrEmpty($entry.LinkType)) {
                 throw "Unsafe selected feature path: $current. Examined $examined parents."
             }
             if ($current -ne $FeatureDir -and (Test-Path -LiteralPath (Join-Path $current 'spec.md'))) {
