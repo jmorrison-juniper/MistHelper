@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import os
 import stat
 from pathlib import Path
@@ -157,3 +158,60 @@ def test_posix_private_access_requires_current_owner_and_private_mode(
             with pytest.raises(PolicyError, match="different account or permits access"):
                 BackupAccess.verify(path, directory=directory, status=status)
     assert calls == []
+
+
+class FakeWindowsFunction:
+    """Accept the argument and return type declarations that the Windows library pair makes."""
+
+    def __init__(self) -> None:
+        """Start without declared argument types or a declared return type."""
+        self.argtypes: Any = None  # Argument types that the library pair declared
+        self.restype: Any = None  # Return type that the library pair declared
+
+
+class FakeWindowsLibrary:
+    """Return the same function object for each name, as a real library object does."""
+
+    def __init__(self, name: str) -> None:
+        """Remember the library name and start with no function objects."""
+        self.name = name  # Library name for the construction record
+        self.functions: dict[str, FakeWindowsFunction] = {}  # Function objects created on first use
+
+    def __getattr__(self, function_name: str) -> FakeWindowsFunction:
+        """Create a function object on first use and return that same object afterwards."""
+        return self.functions.setdefault(function_name, FakeWindowsFunction())  # Keep one object per name
+
+
+def test_windows_libraries_are_constructed_once_per_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Repeated Windows checks must reuse one kernel32 object and one advapi32 object."""
+    constructed: list[str] = []  # Library names in the order that they were constructed
+
+    def fake_library(name: str, use_last_error: bool = False) -> FakeWindowsLibrary:
+        """Record each construction and return a fake library with the requested name."""
+        constructed.append(name)  # Count every construction so a repeat is visible
+        return FakeWindowsLibrary(name)
+
+    monkeypatch.setattr(WindowsAclReader.Libraries, "_instance", None)  # Start from an empty process cache
+    monkeypatch.setattr(ctypes, "WinDLL", fake_library, raising=False)  # Replace the loader on every platform
+    with monkeypatch.context() as context:
+        # Simulate the Windows branch on any test host
+        context.setattr("src.operations.execution.firmware_policy.recovery.backup.sys.platform", "win32")
+        first = WindowsAclReader.Libraries.load()  # The first check loads both libraries
+        second = WindowsAclReader.Libraries.load()  # Later checks reuse the same pair
+    assert first is second  # One pair serves every check in the process
+    assert constructed == ["kernel32", "advapi32"]  # Each library loads exactly once
+    assert first.kernel.CreateFileW.restype is ctypes.c_void_p  # The declared prototype stays on the cached object
+
+
+def test_windows_libraries_refuse_other_platforms_without_loading(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A non-Windows process must refuse the Windows pair before any library loads."""
+    constructed: list[str] = []  # Any construction attempt would appear here
+    monkeypatch.setattr(WindowsAclReader.Libraries, "_instance", None)  # Start from an empty process cache
+    monkeypatch.setattr(ctypes, "WinDLL", lambda name, **options: constructed.append(name), raising=False)
+    with monkeypatch.context() as context:
+        # Simulate the non-Windows branch so the refusal path runs
+        context.setattr("src.operations.execution.firmware_policy.recovery.backup.sys.platform", "linux")
+        with pytest.raises(PolicyError):
+            WindowsAclReader.Libraries.load()  # The refusal happens before any Windows library loads
+    assert constructed == []  # No Windows library was constructed
+    assert WindowsAclReader.Libraries._instance is None  # The process cache stays empty
