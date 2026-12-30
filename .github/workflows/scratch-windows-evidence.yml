@@ -1,0 +1,90 @@
+name: Scratch Windows evidence
+
+on:
+  push:
+    branches:
+      - 'scratch/**'
+
+concurrency:
+  group: scratch-windows-evidence-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+
+jobs:
+  firmware:
+    name: Firmware policy on Windows
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          path: main-tree
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.15'
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - run: python -m pip install -q -r requirements.txt
+      - run: python -m pip install -q -r requirements-dev.txt
+      - name: Show the account and the owner of a new file
+        shell: pwsh
+        run: |
+          whoami /user
+          whoami /groups /fo csv | ConvertFrom-Csv | Select-Object 'Group Name','SID','Attributes' | Format-Table -AutoSize -Wrap
+          'x' | Out-File probe.txt
+          Get-Acl probe.txt | Format-List Owner, AccessToString
+          python -c "import tempfile, pathlib; p = pathlib.Path(tempfile.mkdtemp()); print(p); (p / 'a.txt').write_text('x')"
+          Get-CimInstance Win32_Processor | Format-List Name, NumberOfLogicalProcessors, MaxClockSpeed
+          $env:PSModulePath -split ';'
+      - name: Main, scale test only
+        shell: pwsh
+        continue-on-error: true
+        working-directory: main-tree
+        run: |
+          python -m pytest -q -p no:cacheprovider --timeout 1200 --durations=0 -s "tests/integration/firmware_policy/test_scale.py::test_realistic_4001_site_policy_backup_restore_pipeline_has_complete_ordered_calls"
+      - name: Branch, scale test only
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          python -m pytest -q -p no:cacheprovider --timeout 1200 --durations=0 -s "tests/integration/firmware_policy/test_scale.py::test_realistic_4001_site_policy_backup_restore_pipeline_has_complete_ordered_calls"
+      - name: Branch, all firmware policy tests
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          python -m pytest -q -p no:cacheprovider --timeout 120 --durations=10 -rsfE --tb=short tests/contract/firmware_policy tests/integration/firmware_policy tests/unit/prod_readiness/operations/execution/firmware/policy tests/unit/prod_readiness/operations/execution/firmware/policy_jobs
+
+  guardrails:
+    name: Guardrails of main on Windows
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.15'
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - run: python -m pip install -q -r requirements.txt
+      - run: python -m pip install -q -r requirements-dev.txt
+      - name: Guardrails
+        shell: pwsh
+        run: |
+          python -m pytest -q -p no:cacheprovider --timeout 120 --durations=60 -rsfE --tb=short tests/guardrails
